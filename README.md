@@ -3,7 +3,28 @@
 > **Arbeitstitel:** `Atelier` (Platzhalter, jederzeit änderbar).
 > **Ziel:** Eine Android-App, die den Funktionsumfang und die Bedienlogik von Procreate (iPadOS, Savage Interactive) möglichst vollständig nachbildet – als eigenständiges Produkt mit eigener Marke, eigenem Code und eigenen Assets.
 
-Dieses Repository enthält zunächst **nur Spezifikationen** in Markdown. Sie sind so geschrieben, dass sie Schritt für Schritt umgesetzt werden können.
+Dieses Repository enthält die Spezifikationen (Markdown) und den Quellcode. Die Specs sind so geschrieben, dass sie Schritt für Schritt umgesetzt werden können.
+
+## Bauen
+
+**Voraussetzungen**
+- JDK 17 oder 21 zum Ausführen von Gradle (z. B. das in Android Studio enthaltene JBR). Neuere JDKs werden von Gradle 8.14 nicht unterstützt.
+- Android SDK mit Plattform 36, NDK `28.2.13676358` und CMake `3.22.1` (Pfad in `local.properties` als `sdk.dir` oder über `ANDROID_HOME`).
+
+**Befehle**
+```bash
+./gradlew build                      # alle Module bauen, Lint und Unit-Tests
+./gradlew :app:installDebug          # auf Gerät/Emulator installieren
+```
+
+Host-Tests des Native-Kerns (ohne Android):
+```bash
+cmake -S native/engine -B native/engine/build-host -DATELIER_BUILD_TESTS=ON
+cmake --build native/engine/build-host
+ctest --test-dir native/engine/build-host --output-on-failure
+```
+
+**Projektaufbau:** Module nach `android/11_architektur.md` §10. Gemeinsame Build-Konfiguration liegt als Convention-Plugins in `build-logic/` (`atelier.android.application`, `…library`, `…compose`, `…hilt`, `…feature`, `atelier.jvm.library`), Versionen in `gradle/libs.versions.toml`. CI: `.forgejo/workflows/ci.yml` (in den Repo-Einstellungen auf Codeberg „Actions" aktivieren).
 
 ## Dokumentstruktur
 

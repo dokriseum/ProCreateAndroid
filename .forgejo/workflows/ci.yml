@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Die Container haben kein Node.js, daher wird ohne actions/checkout per git geklont.
+jobs:
+  android:
+    name: Android-Build und Unit-Tests
+    runs-on: codeberg-medium
+    container:
+      image: eclipse-temurin:17-jdk
+    env:
+      ANDROID_HOME: /opt/android-sdk
+    steps:
+      - name: Werkzeuge installieren
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends unzip curl git ca-certificates
+
+      - name: Quellcode holen
+        run: |
+          git clone "${{ github.server_url }}/${{ github.repository }}.git" src
+          git -C src checkout "${{ github.sha }}"
+
+      - name: Android SDK installieren
+        run: |
+          mkdir -p "$ANDROID_HOME/cmdline-tools"
+          curl -fsSL -o /tmp/cmdline-tools.zip https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip
+          unzip -q /tmp/cmdline-tools.zip -d "$ANDROID_HOME/cmdline-tools"
+          mv "$ANDROID_HOME/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses > /dev/null
+          "$SDKM" "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358" "cmake;3.22.1"
+
+      - name: Bauen und testen
+        working-directory: src
+        run: ./gradlew --no-daemon --stacktrace build
+
+  native:
+    name: Native-Kern (Host-Tests)
+    runs-on: codeberg-small
+    container:
+      image: gcc:14
+    steps:
+      - name: Werkzeuge installieren
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends cmake git ca-certificates
+
+      - name: Quellcode holen
+        run: |
+          git clone "${{ github.server_url }}/${{ github.repository }}.git" src
+          git -C src checkout "${{ github.sha }}"
+
+      - name: Bauen und testen
+        working-directory: src
+        run: |
+          cmake -S native/engine -B native/engine/build-host -DATELIER_BUILD_TESTS=ON -DCMAKE_BUILD_TYPE=Debug
+          cmake --build native/engine/build-host -j
+          ctest --test-dir native/engine/build-host --output-on-failure

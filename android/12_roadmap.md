@@ -10,7 +10,7 @@ Bereiche: `SET` Setup · `IN` Eingabe · `RD` Rendering · `BR` Pinsel · `LY` E
 
 | ID | Aufgabe | Abh. | Spec |
 |---|---|---|---|
-| M0-SET-01 | Gradle-Multimodul-Projekt laut Architektur §10, Hilt, Compose, CMake-Integration, CI (Build + Tests) | – | 11 §10 |
+| M0-SET-01 ✅ | Gradle-Multimodul-Projekt laut Architektur §10, Hilt, Compose, CMake-Integration, CI (Build + Tests) | – | 11 §10 |
 | M0-SET-02 | JNI-Brücke `EngineFacade` mit Lebenszyklus (create/destroy, Surface attach/detach) | 01 | 11 §2 |
 | M0-RD-01 | RHI-Grundgerüst + GLES-Backend: Clear, Textur, Quad zeichnen auf `SurfaceView` | 02 | 11 §4 |
 | M0-IN-01 | Stylus-Event-Erfassung inkl. historischer Samples, Ringbuffer zum Render-Thread | 02 | 02 §3.2, 11 §7 |
