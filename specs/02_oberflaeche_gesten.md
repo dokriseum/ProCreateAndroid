@@ -1,0 +1,152 @@
+# 02 – Leinwand-Oberfläche & Gesten
+
+## 1. Bildschirmaufbau (Leinwand geöffnet)
+
+```
+┌───────────────────────────────────────────────────────────────┐
+│ Galerie  🔧Aktionen  ✨Anpassungen  ⬚Auswahl  ➚Transform │ 🖌 ☁ ⌫ ▤ ● │
+├──┬────────────────────────────────────────────────────────────┤
+│▮ │                                                            │
+│▮ │ Größe                                                      │
+│▯ │                                                            │
+│□ │ Modify-Button                    LEINWAND                  │
+│▮ │                                                            │
+│▯ │ Deckkraft                                                  │
+│↶ │                                                            │
+│↷ │                                                            │
+└──┴────────────────────────────────────────────────────────────┘
+```
+
+### 1.1 Obere Leiste links (Fortgeschrittene Funktionen)
+| Element | Funktion | Spec |
+|---|---|---|
+| Galerie | Speichern & zurück zur Galerie | 01 |
+| Aktionen (Schraubenschlüssel) | Hinzufügen, Leinwand, Teilen, Video, Einstellungen, Hilfe | §4 |
+| Anpassungen (Zauberstab) | Filter | 07 |
+| Auswahl (S-Band) | Auswahlwerkzeuge | 06 |
+| Transformieren (Pfeil) | Transformationen | 06 |
+
+### 1.2 Obere Leiste rechts (Malwerkzeuge)
+| Element | Funktion | Tipp | Lange drücken / zweites Tippen |
+|---|---|---|---|
+| Malen (Pinsel) | Malwerkzeug aktiv | Pinselbibliothek | – |
+| Wischen (Finger) | Verwischen mit Pinsel | Pinselbibliothek | – |
+| Radieren | Radierer mit Pinsel | Pinselbibliothek | – |
+| Ebenen | Ebenen-Panel | – | – |
+| Farbe (Kreis mit aktueller Farbe) | Farbpanel | – | Lange drücken = vorherige Farbe |
+
+Lange drücken auf Wischen/Radieren → „Mit aktuellem Pinsel" übernehmen.
+
+### 1.3 Seitenleiste (links, wahlweise rechts in Einstellungen)
+- **Pinselgröße-Slider** (oben), **Deckkraft-Slider** (unten)
+- Dazwischen **Modify-Button** (Quadrat): Halten = temporäre Pipette (konfigurierbar)
+- **Undo-** und **Redo-Pfeil**; Halten = schnelles Wiederholen
+- Slider: Ziehen ändert Wert, Vorschau-Dab-Bubble neben Slider zeigt Größe/Deckkraft in %
+- Pinselgröße-Slider: „Feinjustierung" durch horizontales Wegziehen beim Ziehen (je weiter weg, desto feiner)
+- Seitenleiste vertikal verschiebbar (Ziehen am Griff)
+- **Pinselgrößen-Favoriten:** Tipp auf Slider-Bubble → `+` speichert Größe als Markierung
+
+### 1.4 Vollbild
+- Vier-Finger-Tipp oder Button in Aktionen → alle UI-Elemente ausblenden
+- Erneut Vier-Finger-Tipp → einblenden
+
+## 2. Leinwand-Navigation
+
+| Geste | Aktion |
+|---|---|
+| 2 Finger Pinch | Zoom (stufenlos, 1 %–3200 %) |
+| 2 Finger Drag | Verschieben |
+| 2 Finger Drehen | Drehen (mit Einrasten bei 0/90/180/270° innerhalb ±5°, abschaltbar) |
+| Schnelles Pinch-In (Flick) | Leinwand einpassen („Fit to screen") |
+| 2 Finger Halten nach Zoom | Zoomstufe & Winkel einblenden |
+| Spiegeln (Aktionen > Leinwand > Ansicht spiegeln) | Nur Anzeige horizontal spiegeln, Dokument unverändert |
+
+Anzeige: Bei Zoom > 400 % **Nearest-Neighbor** (Pixel sichtbar), darunter **Trilinear + Mipmaps**.
+
+## 3. Gesten-Kontrollen (konfigurierbar, Standardbelegung)
+
+| Geste | Standardaktion |
+|---|---|
+| 2-Finger-Tipp | Rückgängig |
+| 2-Finger-Tipp-Halten | Mehrfach Rückgängig (beschleunigend) |
+| 3-Finger-Tipp | Wiederholen |
+| 3-Finger-Tipp-Halten | Mehrfach Wiederholen (beschleunigend) |
+| Stift hovern + Pinch (2 Finger) | Pinselgröße ändern (wenn in Gestensteuerung aktiviert, Gerät muss Hover melden) |
+| Stift hovern + Finger gleiten | Pinseldeckkraft ändern (wie oben) |
+| 3-Finger-Wischen nach unten | Kopieren-&-Einfügen-Menü |
+| 3-Finger-Wischen hin und her („Scrub") | Ebene leeren |
+| 4-Finger-Tipp | Vollbild |
+| Finger halten auf Leinwand | Pipette (Eyedropper) |
+| Strich + am Ende halten | QuickShape |
+| Wischen + halten (ColorDrop) | Füllen, siehe Spec 05 |
+| Tippen + Halten mit □ | QuickMenu (frei belegbar, 6 Slots) |
+| Stift Doppeltipp/Seitentaste | Konfigurierbar (Standard: Radierer umschalten) |
+
+### 3.1 Gestensteuerung-Einstellungen (Panel)
+Kategorien: Wischen · Radieren · Assistiertes Zeichnen · Pipette · QuickShape · QuickMenu · Vollbild · Ebene leeren · Kopieren & Einfügen · Allgemein.
+Für jede Kategorie Auslöser wählbar: `Tippen auf □`, `□ + Stift`, `□ + Berühren`, `Berühren und halten (Verzögerung s)`, `Stift Doppeltipp`, `Stift-Seitentaste 1/2`, `Finger-Tipp mit 1/2/3 Fingern`.
+Allgemein: „Malen mit Finger" an/aus, „Wischen mit Finger", „Gesten bei Stifteingabe deaktivieren", „Handflächenerkennung" (Aus / Standard / Fein).
+Regeln: Jede Belegung einzeln an/aus; eine Funktion darf mehrere Auslöser haben, ein Auslöser aber nur eine Funktion (Konflikt = gelbes Warnsymbol). Halte-Auslöser haben einen Verzögerungs-Slider.
+
+### 3.1a Barrierefreiheit: Einzelfinger-Begleiter
+Optional einblendbare, verschiebbare Button-Leiste für Nutzer:innen, die keine Mehrfingergesten ausführen können: **Rückgängig, Wiederholen, Zoomen, Verschieben, Einpassen** (entspricht dem „Single Touch Gestures Companion" im Referenzprodukt).
+
+### 3.2 Stifteingabe (Android-spezifisch)
+- `MotionEvent.TOOL_TYPE_STYLUS` → Malen; `TOOL_TYPE_FINGER` → Gesten (wenn „Malen mit Finger" aus)
+- `TOOL_TYPE_ERASER` (Stift-Rückseite) → Radierer
+- Druck (`AXIS_PRESSURE`), Neigung (`AXIS_TILT`), Azimut (`AXIS_ORIENTATION`), Hover (`ACTION_HOVER_*`) auswerten
+- Hover-Vorschau: Pinsel-Umriss unter der Stiftspitze (wenn Gerät Hover meldet)
+- Historische Samples (`getHistoricalX/Y`) immer verarbeiten
+- Motion Prediction (`androidx.input:input-motionprediction`) für Vorhersage-Segment, das beim nächsten Frame ersetzt wird
+- Seitentasten: `BUTTON_STYLUS_PRIMARY/SECONDARY`, Samsung S Pen Remote SDK optional
+
+## 4. Aktionen-Menü (Schraubenschlüssel)
+
+Tabs:
+1. **Hinzufügen:** Datei einfügen, Foto einfügen, Foto aufnehmen, Text hinzufügen, Ausschneiden, Kopieren, Leinwand kopieren, Einfügen
+2. **Leinwand:** Zuschneiden & Größe ändern, Animationsassistent, Zeichenhilfe (an/aus + Bearbeiten), Referenz, Leinwand horizontal/vertikal spiegeln, Leinwandinformationen
+3. **Teilen:** Bild teilen (Formate Spec 09), Ebenen teilen (PDF, PNG-Dateien, animiertes GIF/PNG/MP4/HEVC)
+4. **Video:** Zeitraffer-Wiedergabe, Zeitraffer exportieren (Ganz / 30 s), Zeitraffer-Aufnahme an/aus, Video löschen
+5. **Einstellungen** (im Referenzprodukt „Prefs"): Helle Oberfläche, Rechtshändige Oberfläche, Pinselcursor, Dynamisches Pinselskalieren, Projekt-Leinwand (externes Display), Druck- und Glättungseinstellungen, Gestensteuerung, Schnelles Rückgängig-Verzögerung, Auswahlmasken-Sichtbarkeit
+6. **Hilfe:** Erweiterte Einstellungen (App-Systemeinstellungen), Neuigkeiten, Handbuch (eigenes!), Support
+
+### 4.1 Leinwandinformationen
+Abmessungen, Ebenenanzahl/Max., Farbprofil, Video-Einstellungen, Statistik (Anzahl Striche, Zeit gezeichnet, Erstellungsdatum), Autor/Signatur, Dateigröße.
+
+### 4.2 Druck & Glättung
+- **Stabilisierung** (global, 0–100 %), **Bewegungsfilterung** (0–100 %) + „Ausdruck" (0–100 %)
+- **Druckkurve:** editierbare Kurve (Catmull-Rom), Standard Diagonale, **bis 6 Griffe**, Griff antippen → Löschen/Zurücksetzen, Live-Test-Feld; **Spitzen-Anbindung** an/aus (Standard an); „Alles zurücksetzen"
+- **Druck- und Neigungs-Rate** (Hz) Anzeige zur Diagnose
+
+## 5. QuickMenu
+- Radiales Menü mit 6 Slots um Finger/Stift-Position
+- Belegung pro Slot: jede Aktion aus einem Katalog (Neue Ebene, Ebene leeren, Spiegeln, Pipette, Füllen, Auswahl umkehren, Transformieren, Alpha-Lock …)
+- Mehrere QuickMenu-Sets speicherbar, Umschalten über Titel in der Mitte
+- Gleitbedienung: Halten, zum Slot ziehen, loslassen = ausführen
+
+## 6. Kopieren & Einfügen Menü (3-Finger nach unten)
+Ausschneiden · Kopieren · Alles kopieren · Duplizieren · Ausschneiden & Einfügen · Einfügen. System-Clipboard-Integration (Bild als PNG).
+
+## 7. Benachrichtigungs-Banner
+Oben mittig, kurz (1,2 s): „Rückgängig: Pinselstrich", „Ebene 3 geleert", „Ebene gesperrt" usw.
+
+## 8. Akzeptanzkriterien
+- [ ] Alle Standardgesten funktionieren, auch während UI-Panels geöffnet sind (Panels schließen sich beim Antippen der Leinwand)
+- [ ] Handflächen werden zuverlässig ignoriert, wenn Stift erkannt wurde
+- [ ] Zoom/Pan/Rotate flüssig 120 fps auf 120-Hz-Displays
+- [ ] Gestenbelegung persistent; Konflikte werden im Panel als Warnung angezeigt
+- [ ] Rechtshändig/linkshändig spiegelt Seitenleiste
+
+## Ergänzungen aus dem Handbuch (siehe referenz/R01)
+- [ ] Slider: Tippen auf eine Stelle springt zum Wert; Seitenleiste herausziehbar und verschiebbar; Seitenleiste ausblendbar
+- [ ] **Größen-/Deckkraft-Marken:** bis 4 + 4 pro Pinsel und Werkzeug (R02 §1)
+- [ ] Vollbild-Indikator oben links zum Zurückkehren; **Automatisches Vollbild** beim Malen
+- [ ] QuickMenu: standardmäßig **aus**; Standardbelegung Neue Ebene, Horizontal spiegeln, Kopieren, Nach unten zusammenführen, Ebene leeren, Vertikal spiegeln; **59 Aktionen** (R01 §7); **unbegrenzte Profile**
+- [ ] Kopieren-&-Einfügen-Menü mit Nummern 1–6 (Zifferntasten)
+- [ ] **Ebenenauswahl per Berührung** mit Popup bei Überlappung
+- [ ] **Tastaturkürzel** vollständig (R01 §5), Übersicht per Meta-Taste
+- [ ] Einstellungen: Pinselskalierung (Leinwand/Bildschirm), Erweiterter Cursor, Schnelles-Rückgängig-Verzögerung 0–1,5 s, Sichtbarkeit Auswahlmaske
+- [ ] Erweiterte Einstellungen: Ausrichtung pro Leinwand merken, Leinwand innerhalb der Oberfläche einpassen, **Vereinfachtes Rückgängig** (Standard an), **Maximale Geschwindigkeitsdistanz**, Drag-&-Drop-Formate, Zeitraffer global aus
+- [ ] Barrierefreiheit: Einzelfinger-Begleiter (inkl. Drehen), große-Schrift-Popups, Farbbeschreibung, Feedback-Töne, **Tipp-Assistenz** (nur erste Berührung zählt)
+- [ ] Stift-Seitentasten mit allen Optionen, die das Referenzprodukt für Doppeltipp/Squeeze anbietet
+- [ ] Handschrift in Textfeldern (Android Stylus Handwriting)

@@ -1,0 +1,41 @@
+# Projekt „Atelier" – Procreate-artige Zeichen-App für Android
+
+> **Arbeitstitel:** `Atelier` (Platzhalter, jederzeit änderbar).
+> **Ziel:** Eine Android-App, die den Funktionsumfang und die Bedienlogik von Procreate (iPadOS, Savage Interactive) möglichst vollständig nachbildet – als eigenständiges Produkt mit eigener Marke, eigenem Code und eigenen Assets.
+
+Dieses Repository enthält zunächst **nur Spezifikationen** in Markdown. Sie sind so geschrieben, dass sie Schritt für Schritt umgesetzt werden können.
+
+## Dokumentstruktur
+
+| Datei | Inhalt |
+|---|---|
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Arbeitsregeln für Mitwirkende (zuerst lesen!) |
+| [docs/00_produktueberblick.md](docs/00_produktueberblick.md) | Produktvision, Zielgruppe, rechtliche Leitplanken, Glossar |
+| [specs/01_galerie.md](specs/01_galerie.md) | Galerie, Stacks, Import/Export, Leinwand-Erstellung |
+| [specs/02_oberflaeche_gesten.md](specs/02_oberflaeche_gesten.md) | Leinwand-UI, Seitenleiste, Gesten, QuickMenu, Einstellungen |
+| [specs/03_pinsel_engine.md](specs/03_pinsel_engine.md) | Pinsel-Engine, Pinselstudio (alle Parameter), Wischen, Radieren |
+| [specs/04_ebenen.md](specs/04_ebenen.md) | Ebenen, Gruppen, Masken, Füllmethoden |
+| [specs/05_farbe.md](specs/05_farbe.md) | Farbwähler (Disc, Classic, Harmony, Value, Palettes), ColorDrop |
+| [specs/06_auswahl_transformation.md](specs/06_auswahl_transformation.md) | Auswahlwerkzeuge, Transformieren, Verzerren, Warp, Liquify |
+| [specs/07_anpassungen.md](specs/07_anpassungen.md) | Filter und Anpassungen (HSB, Kurven, Unschärfe, Rauschen …) |
+| [specs/08_hilfswerkzeuge.md](specs/08_hilfswerkzeuge.md) | Zeichenhilfen, QuickShape, StreamLine, Text, Referenz, Animation, Zeitraffer, 3D |
+| [specs/09_dateiformate.md](specs/09_dateiformate.md) | Eigenes Projektformat, Import/Export-Formate |
+| [specs/10_performance_qualitaet.md](specs/10_performance_qualitaet.md) | Latenz-, Speicher- und Qualitätsanforderungen, Tests |
+| [android/11_architektur.md](android/11_architektur.md) | Technisches Konzept: Module, Rendering (Vulkan/GLES), Datenmodell |
+| [android/12_roadmap.md](android/12_roadmap.md) | Meilensteine MVP → 1.0 → Feature-Parität, Aufgabenpakete |
+| [referenz/R01_oberflaeche_galerie_aktionen.md](referenz/R01_oberflaeche_galerie_aktionen.md) | Detailreferenz Original: Oberfläche, Gesten, Stift, Tastatur, QuickMenu, Aktionen, Galerie, Zeitraffer |
+| [referenz/R02_pinsel_ebenen.md](referenz/R02_pinsel_ebenen.md) | Detailreferenz Original: Malwerkzeuge, Bibliotheken, Pinselstudio (jeder Parameter), Dual Brush, Ebenen |
+| [referenz/R03_farbe_auswahl_transform_anpassungen.md](referenz/R03_farbe_auswahl_transform_anpassungen.md) | Detailreferenz Original: Farbe, Auswahl, Transformieren, alle Anpassungen |
+| [referenz/R04_hilfen_text_animation_seiten_3d.md](referenz/R04_hilfen_text_animation_seiten_3d.md) | Detailreferenz Original: Zeichenhilfen, QuickShape, Text, Animation, Seitenassistent, 3D |
+| [docs/pruefbericht_2026-10-31.md](docs/pruefbericht_2026-10-31.md) | Abgleich Specs ↔ Handbuch |
+
+**`specs/` vs. `referenz/`:** `referenz/` beschreibt detailliert, wie das **Original** sich verhält (Quelle: offizielles Handbuch). `specs/` legt fest, was **wir bauen**. Bei Widersprüchen gilt die Spec; jede Spec hat einen Abschnitt „Ergänzungen aus dem Handbuch" mit den übernommenen Details.
+
+## Lesereihenfolge
+
+1. `CONTRIBUTING.md`
+2. `docs/00_produktueberblick.md`
+3. `android/11_architektur.md`
+4. `android/12_roadmap.md` → aktuellen Meilenstein wählen
+5. Die für das Aufgabenpaket referenzierten `specs/*.md`
+6. Für Verhaltensdetails den passenden Abschnitt in `referenz/R0x_*.md`

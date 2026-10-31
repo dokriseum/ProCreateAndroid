@@ -1,0 +1,49 @@
+# 07 – Anpassungen (Filter)
+
+Menü über Zauberstab-Symbol, aufgeteilt in **Farbanpassungen** (HSB, Farbbalance, Kurven, Verlaufsumsetzung) und **Filter** (alle übrigen). Jede Anpassung kann im Modus **Ebene** (ganze Ebene / Auswahl) oder **Stift** (mit dem Pinsel lokal auftragen) angewendet werden – Auswahl beim Öffnen per Toggle oben. **Ausnahme:** Verflüssigen und Klonen haben nur den Ebenen-Modus. Der Stift-Modus setzt im Referenzprodukt einen Stift voraus; bei uns ist er auch mit dem Finger nutzbar, wenn „Malen mit Finger" aktiv ist.
+
+## 1. Bedienmuster (für alle Anpassungen gleich)
+- Horizontales Wischen irgendwo auf der Leinwand = Hauptwert ändern (Prozentanzeige oben)
+- Tippen auf Leinwand → Mini-Menü: `Anwenden` · `Vorschau` (Vorher/Nachher halten) · `Zurücksetzen` · `Rückgängig` · `Abbrechen`
+- Erneutes Tippen auf anderes Werkzeug = Anwenden
+- Vorschau läuft live auf GPU; Anwenden schreibt in Ebenen-Tiles + Undo-Eintrag
+- Im **Stift-Modus** wird der Filter in einen Masken-Puffer gemalt; Ergebnis = mix(original, gefiltert, maske)
+
+## 2. Liste
+
+| Anpassung | Parameter | Implementierungshinweis |
+|---|---|---|
+| Farbton, Sättigung, Helligkeit | H (−180…+180°), S (−100…+100 %), B (−100…+100 %) | HSB-Shader |
+| Farbbalance | Für Tiefen/Mitten/Lichter: Cyan↔Rot, Magenta↔Grün, Gelb↔Blau | Luminanz-gewichtete Offsets |
+| Kurven | Gamma-Kurve, Rot, Grün, Blau (jeweils editierbar, Histogramm im Hintergrund) | 1D-LUT 1024 Einträge |
+| Verlaufsumsetzung (Gradient Map) | Verlaufsbibliothek (eigene Presets), Verlauf editierbar (Farbstopps) | 1D-LUT nach Luminanz |
+| Gaußscher Weichzeichner | Radius 0–100 % (≈ 0–200 px skaliert mit Leinwand) | Separierbarer Kernel, ab Radius > 32 Downsample-Pyramide |
+| Bewegungsunschärfe | Stärke + Richtung durch Wischrichtung | Gerichteter Kernel |
+| Perspektivische Unschärfe | Positionell (Zentrum per Punkt) / Richtungsabhängig | Radialer Zoom-Blur |
+| Rauschen | Menge, Skala, Oktaven, Turbulenz; Typ: Wolken / Wogen / Kämme; „Überlagerung" | Gradient Noise (Simplex/fBm) |
+| Schärfen | Stärke | Unsharp Mask |
+| Bloom | Übergang, Größe, Brennen | Threshold + Blur + Screen |
+| Glitch | Artefakt, Wellen, Signal, Diverge; Menge, Blockgröße, Zoom | Seeded Block-Offsets, RGB-Split |
+| Halbton | Vollfarbe / Bildschirmdruck / Zeitung; Größe | Rasterpunkt-Shader (Winkel CMYK 15/75/0/45°) |
+| Chromatische Aberration | Perspektivisch / Verschieben; Transparenz, Abfall | Kanal-Offset radial |
+| Verflüssigen | siehe Spec 06 §3 | – |
+| Klonen | Quelle per Kreis-Marker setzen, mit Pinsel malen | Offset-Sampling, Quelle folgt Pinsel |
+
+## 3. Akzeptanzkriterien
+- [ ] Alle Anpassungen im Ebenen-Modus, alle außer Verflüssigen und Klonen auch im Stift-Modus
+- [ ] Vorschau ≥ 30 fps bei 4K (Gaußscher Weichzeichner Radius max eingeschlossen)
+- [ ] Anwenden auf Auswahl respektiert weiche Kante
+- [ ] Golden-Image-Tests pro Anpassung mit festen Parametern
+
+## Ergänzungen aus dem Handbuch (siehe referenz/R03 §4)
+- [ ] Blauer Balken „Zum Anpassen ziehen" mit Prozent; Ebene/Stift über Dreieck neben dem Prozentwert
+- [ ] Stift-Modus: Glitzer-Symbol; Wischen und Radieren wirken auf den aufgemalten Filter
+- [ ] Kurven: bis 11 Knoten, Kanal Gamma/R/G/B
+- [ ] Verlaufsumsetzung: 8 eigene Presets, Wischen über Leinwand blättert, Standards wiederherstellen, 2–12 Farbpunkte
+- [ ] Farbbalance: Standardbereich Mitteltöne
+- [ ] Rauschen: Einzeln/Mehrfach, Additiv
+- [ ] Bloom: Übergang, Größe, Brennen
+- [ ] Glitch: Artefakt / Welle / Signal / Divergieren mit allen Slidern (R03 §4.3)
+- [ ] Chromatische Aberration: Fokuspunkt auch außerhalb der Leinwand; Übergang, Abfall; Verschieben mit Unschärfe, Transparenz
+- [ ] Klonen: Quelle halten = fixieren; Seitenleiste = Größe/Stärke
+- [ ] Gauß, Bewegung, Perspektive, Verflüssigen, Klonen nicht im 3D-Modus

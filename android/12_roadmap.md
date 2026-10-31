@@ -1,0 +1,101 @@
+# 12 – Roadmap & Aufgabenpakete
+
+Jedes Paket hat eine ID `M<Meilenstein>-<Bereich>-<Nr>`, Abhängigkeiten und referenziert Spec-Abschnitte. Pro Arbeitsschritt wird genau ein Paket bearbeitet.
+
+Bereiche: `SET` Setup · `IN` Eingabe · `RD` Rendering · `BR` Pinsel · `LY` Ebenen · `UI` Oberfläche · `CL` Farbe · `IO` Dateien · `SEL` Auswahl/Transform · `FX` Anpassungen · `TL` Hilfswerkzeuge · `QA` Qualität
+
+---
+
+## M0 – Fundament (Ziel: „ein Strich auf dem Bildschirm")
+
+| ID | Aufgabe | Abh. | Spec |
+|---|---|---|---|
+| M0-SET-01 | Gradle-Multimodul-Projekt laut Architektur §10, Hilt, Compose, CMake-Integration, CI (Build + Tests) | – | 11 §10 |
+| M0-SET-02 | JNI-Brücke `EngineFacade` mit Lebenszyklus (create/destroy, Surface attach/detach) | 01 | 11 §2 |
+| M0-RD-01 | RHI-Grundgerüst + GLES-Backend: Clear, Textur, Quad zeichnen auf `SurfaceView` | 02 | 11 §4 |
+| M0-IN-01 | Stylus-Event-Erfassung inkl. historischer Samples, Ringbuffer zum Render-Thread | 02 | 02 §3.2, 11 §7 |
+| M0-BR-01 | Runder Pinsel: Dab-Resampling mit Abstand, Druck → Größe, Instanced Rendering | RD-01, IN-01 | 03 §2 |
+| M0-RD-02 | Front-Buffer-Rendering + Motion Prediction | BR-01 | 10 §3 |
+| M0-QA-01 | Latenz-Messwerkzeug (In-App-Overlay: Event-Zeit → Present-Zeit) | RD-02 | 10 §2 |
+
+**Exit-Kriterium:** Auf Referenzgerät flüssiger, druckempfindlicher Strich, Latenz-Overlay zeigt Werte innerhalb Mittelklasse-Budget.
+
+## M1 – MVP Malen (Ziel: interne Alpha)
+
+| ID | Aufgabe | Abh. | Spec |
+|---|---|---|---|
+| M1-RD-01 | Tile-System (256², sparse), Ebenen-Compositing mit Caches | M0 | 11 §4.3–4.4 |
+| M1-RD-02 | Vulkan-Backend (Parität zu GLES), Backend-Auswahl | RD-01 | 11 §4.1 |
+| M1-LY-01 | Dokumentmodell + Ebenen (Raster, Hintergrund), Sichtbarkeit, Deckkraft | RD-01 | 04, 11 §5 |
+| M1-LY-02 | Füllmethoden alle 27 (GPU + CPU-Referenz + Golden-Tests) | LY-01 | 04 §5 |
+| M1-LY-03 | Ebenen-Panel UI mit Gesten (Wischen, Drag, Merge-Pinch) | LY-01 | 04 §1 |
+| M1-UI-01 | Command-System + Undo/Redo (Tile-Snapshots) | LY-01 | 11 §6 |
+| M1-UI-02 | Canvas-Screen: obere Leisten, Seitenleiste (Größe/Deckkraft/Undo/Redo) | UI-01 | 02 §1 |
+| M1-IN-02 | Gesten: Pinch/Pan/Rotate, 2-/3-Finger-Tipp, Fit-Flick, Palm Rejection | M0 | 02 §2–3 |
+| M1-BR-02 | Shape + Grain (Bewegend/Texturiert), Rotation, Streuung, Jitter, Fluss | M0-BR-01 | 03 §3.4–3.5 |
+| M1-BR-03 | Rendering-Modi (Lasuren, Mischungen) mit Strich-Puffer | BR-02 | 03 §4 |
+| M1-BR-04 | StreamLine / Stabilisierung / Bewegungsfilter, Verjüngung | BR-02 | 03 §3.2–3.3 |
+| M1-BR-05 | Radieren + Wischen | BR-03 | 03 §5–6 |
+| M1-BR-06 | Pinselbibliothek UI + 30 eigene Startpinsel (Assets selbst erstellt) | BR-03 | 03 §1 |
+| M1-BR-07 | Modulationssystem (`ModulatedParam`: Basis + Druck/Neigung/Drehung) als Grundlage aller Pinselparameter | BR-02 | 03 §3.0 |
+| M1-CL-01 | Farbpanel: Disc, Classic, Value, letzte Farben; Pipette | UI-02 | 05 §1–2 |
+| M1-CL-02 | ColorDrop + Schwellwert | LY-01 | 05 §3 |
+| M1-IO-01 | `.atelier`-Format, Autosave, Laden | LY-01 | 09 §1 |
+| M1-IO-02 | Galerie (Raster, Neue Leinwand, Vorlagen, Umbenennen, Löschen, Duplizieren) | IO-01 | 01 |
+| M1-IO-03 | Import Bild / Export PNG, JPEG | IO-01 | 09 §2–3 |
+| M1-QA-01 | Golden-Image-Framework + Stroke-Recorder/Replay | BR-02 | 10 §4 |
+
+**Exit-Kriterium:** Vollständige Illustration von Skizze bis Farbe möglich; Budget Mittelklasse eingehalten; kein Datenverlust in Kill-Tests.
+
+## M2 – Version 1.0 (Ziel: öffentliche Beta → Release)
+
+| ID | Aufgabe | Spec |
+|---|---|---|
+| M2-BR-07 | Pinselstudio komplett (alle Kategorien §3.1–3.13), Testpad, Zurücksetzpunkte | 03 §3 |
+| M2-BR-08 | Nassmischung, Farbdynamik, Dynamik, Neigung, Dual Brush | 03 §3.7–3.10, 3.14 |
+| M2-BR-09 | Pinsel-Import/Export `.atbrush(set)`, ~150 eigene Standardpinsel | 03 §1, 09 §4 |
+| M2-LY-04 | Gruppen, Masken, Clipping, Alpha-Lock, Referenz-Ebene, alle Ebenenoptionen | 04 §2–6 |
+| M2-SEL-01 | Auswahl (alle Modi, Feather, Speichern/Laden) | 06 §1 |
+| M2-SEL-02 | Transformieren (Freiform, Gleichmäßig, Verzerren, Warp), Einrasten | 06 §2 |
+| M2-SEL-03 | Zuschneiden & Größe ändern | 06 §4 |
+| M2-FX-01 | Anpassungen: HSB, Farbbalance, Kurven, Verlaufsumsetzung, Gauß, Bewegung, Schärfen, Rauschen | 07 |
+| M2-FX-02 | Liquify, Klonen, Perspektivische Unschärfe, Bloom, Glitch, Halbton, Chrom. Aberration | 06 §3, 07 |
+| M2-CL-03 | Harmonie, Paletten (inkl. aus Foto/Kamera), `.ase/.aco/.gpl` | 05 §1.3–1.5 |
+| M2-TL-01 | QuickShape | 08 §2 |
+| M2-TL-02 | Zeichenhilfen + Assistiertes Zeichnen (Raster, Iso, Perspektive, Symmetrie) | 08 §1 |
+| M2-TL-03 | Text-Ebenen (HarfBuzz/FreeType), Font-Import | 08 §4 |
+| M2-TL-04 | Zeitraffer-Aufnahme + Export | 08 §7 |
+| M2-TL-05 | Referenzfenster | 08 §5 |
+| M2-UI-03 | QuickMenu, Gesten-Einstellungen komplett, Kopieren&Einfügen-Menü, Vollbild | 02 §3–6 |
+| M2-UI-04 | Einstellungen, Druckkurve, Kalibrierungsassistent, hell/dunkel, Linkshänder | 02 §4 |
+| M2-IO-04 | PSD Import/Export, PDF, TIFF, WebP, Ebenen-Export | 09 |
+| M2-IO-05 | Stacks, Galerie-Mehrfachauswahl, Share-Ziel, Drag & Drop | 01 |
+| M2-BR-10 | Bibliotheken (Bibliothek → Set → Pinsel), Pinselsuche, Größen-/Deckkraft-Marken | 03 Ergänzungen, R02 §1–2 |
+| M2-LY-05 | Private Ebenen, Solo-Sichtbarkeit, Ebenen-Sammelmenü, Ebenenauswahl per Berührung, Ebenen zwischen Leinwänden | 04 Ergänzungen |
+| M2-CL-04 | SwatchDrop, Umfärben, Farb-Begleiter, Pipette Ebene ↔ Gesamtbild | 05 Ergänzungen |
+| M2-UI-06 | QuickMenu-Profile + 59 Aktionen, Tastaturkürzel, Barrierefreiheit (Einzelfinger-Begleiter, Tipp-Assistenz), Erweiterte Einstellungen | 02 Ergänzungen, R01 |
+| M2-TL-08 | Seitenassistent inkl. PDF-Import als Seiten | 08 §11 |
+| M2-QA-02 | Performance-CI-Gate, TalkBack, Lokalisierung DE/EN | 10 |
+
+## M3 – Feature-Parität+ (nach 1.0)
+
+| ID | Aufgabe | Spec |
+|---|---|---|
+| M3-TL-06 | Animationsassistent + Export GIF/APNG/MP4/WebM | 08 §6 |
+| M3-TL-07 | 3D-Malen (glTF/OBJ), Lichtstudio | 08 §8 |
+| M3-IO-06 | Interop-Import `.procreate`, `.brush(set)` (nach rechtlicher Freigabe) | 09 §2 |
+| M3-IO-07 | `.abr`-Import | 09 §2 |
+| M3-UI-05 | Externer Bildschirm / DeX, Mehrfenster | 08 §9 |
+| M3-RD-03 | 16-Bit-Leinwände, CMYK-Soft-Proof + CMYK-TIFF-Export | 05 §4 |
+| M3-TL-09 | Gesichtsmalerei (ARCore Augmented Faces) im Referenz-Begleiter | R01 §10 |
+| M3-UI-07 | Startbildschirm-Widget, Hover-Vorschau in der Galerie | 01 Ergänzungen |
+
+## Grobe Aufwandsschätzung (1 erfahrenes Team à 3–4 Entwickler:innen)
+
+| Meilenstein | Dauer |
+|---|---|
+| M0 | 4–6 Wochen |
+| M1 | 3–4 Monate |
+| M2 | 5–7 Monate |
+| M3 | 4–6 Monate |
+

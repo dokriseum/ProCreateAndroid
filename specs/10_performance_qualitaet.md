@@ -1,0 +1,56 @@
+# 10 – Performance & Qualität
+
+## 1. Referenzgeräte
+
+| Klasse | Gerät (Beispiel) | Ziel |
+|---|---|---|
+| High-End | Samsung Galaxy Tab S10 Ultra / S9 | Alle Budgets einhalten |
+| Mittelklasse | Galaxy Tab S9 FE, Xiaomi Pad 6 | Budgets mit max. 4K-Leinwand |
+| Einstieg | Lenovo Tab M10 Plus (Finger), Galaxy Tab A9+ | Nutzbar, reduzierte Ebenenzahl |
+
+## 2. Budgets
+
+| Metrik | Ziel High-End | Grenze Mittelklasse |
+|---|---|---|
+| Stift-zu-Pixel-Latenz (ohne Prediction, gemessen mit Highspeed-Kamera) | ≤ 25 ms | ≤ 40 ms |
+| Wahrgenommene Latenz (mit Prediction) | ≤ 12 ms | ≤ 25 ms |
+| Frame-Rate beim Malen | Display-Hz (120) | 60 |
+| Frame-Rate Pan/Zoom/Rotate | 120 | 60 |
+| Kaltstart bis Galerie | ≤ 800 ms | ≤ 1500 ms |
+| Leinwand öffnen (4K, 20 Ebenen) | ≤ 600 ms | ≤ 1200 ms |
+| Undo/Redo | ≤ 50 ms | ≤ 100 ms |
+| Max. Leinwand | 16384 × 16384 (wenige Ebenen) | 8192 × 8192 |
+| Undo-Tiefe | 250 Schritte (konfigurierbar, RAM/Disk-Spill) | 100 |
+| Speichern (Autosave) UI-Blockade | 0 ms (asynchron) | 0 ms |
+| App-Größe (APK/AAB Download) | ≤ 60 MB | – |
+
+## 3. Techniken (verbindlich)
+- **Front-Buffer-Rendering** über `androidx.graphics:graphics-core` (`GLFrontBufferedRenderer` / `CanvasFrontBufferedRenderer`) bzw. Vulkan-Äquivalent für den aktuellen Strich
+- **Motion Prediction**: `androidx.input:input-motionprediction`
+- `View.requestUnbufferedDispatch()` für Stylus-Events
+- Tile-basiertes Ebenenmodell (256²), Dirty-Rect-Rendering, Komposit-Cache „unter aktiver Ebene" und „über aktiver Ebene"
+- Undo-Tiles komprimiert (LZ4) und bei Speicherdruck auf Disk ausgelagert (`onTrimMemory`)
+- Kein GC-Druck im Malpfad: Objekt-Pools, keine Allokationen pro Event in Kotlin; Hot Path in C++
+- Hintergrund-Threads: Encoding (Zeitraffer), Speichern, Vorschau-Generierung – mit niedriger Priorität
+
+## 4. Teststrategie
+
+| Ebene | Werkzeug | Umfang |
+|---|---|---|
+| Unit (Kotlin) | JUnit5, MockK | Commands, Undo-Stack, Datenmodell, Parser |
+| Unit (Native) | GoogleTest | Blend-Formeln, Dab-Generierung, Flood-Fill, QuickShape |
+| Golden Images | eigenes Tool, Vergleich mit Toleranz | Pinsel, Füllmethoden, Filter, Export |
+| UI | Compose UI Test, Espresso | Panels, Gesten (synthetische MotionEvents inkl. Stylus) |
+| Stroke-Replay | Aufgezeichnete Stift-Sessions (JSON) | Deterministische Wiedergabe → Golden Image |
+| Performance | Macrobenchmark, Perfetto-Traces | Latenz, Jank, Startzeit; CI-Gate |
+| Robustheit | Monkey-Tests, Absturz während Speichern (Prozess-Kill) | Datenintegrität |
+
+## 5. Barrierefreiheit & Lokalisierung
+- TalkBack-Labels für alle Bedienelemente, Mindest-Touch-Ziel 48 dp
+- Kontrastmodus, skalierbare UI (Systemschriftgröße)
+- Sprachen 1.0: Deutsch, Englisch; danach ES, FR, JA, KO, ZH, PT-BR
+
+## 6. Datenschutz
+- Keine Telemetrie ohne Opt-in; Crash-Reports opt-in
+- Keine Netzwerkberechtigung im Kern (außer optionaler Pinsel-/Hilfe-Download später)
+- Kamera nur bei Nutzung (Foto, Palette aus Kamera, Referenz Gesicht)

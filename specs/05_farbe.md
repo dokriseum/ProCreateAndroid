@@ -1,0 +1,78 @@
+# 05 – Farbe
+
+## 1. Farbpanel
+
+Popover (oder schwebendes Fenster, wenn aus dem Panel gezogen). Oben: **aktuelle Farbe** (groß) und **sekundäre Farbe**; Tipp auf sekundäre = tauschen. Darunter ein Verlauf der **letzten 10 Farben**.
+
+Unten Tabs:
+
+### 1.1 Disc
+- Äußerer Farbtonring, innere Sättigungs-/Helligkeitsscheibe
+- Pinch-Zoom in die innere Scheibe für Feinauswahl
+- Doppeltipp rastet auf nächsten Hauptwert (z. B. reines Weiß, 50 % Grau, volle Sättigung)
+
+### 1.2 Klassisch (Classic)
+- Quadrat Sättigung (x) × Helligkeit (y), darunter Slider H, S, B
+
+### 1.3 Harmonie
+- Farbscheibe mit Harmonie-Modi: **Komplementär, Geteilt-komplementär, Analog, Triadisch, Tetradisch**
+- Helligkeitsslider unten
+- Tipp auf Harmonie-Farbpunkt = als aktuelle Farbe übernehmen
+
+### 1.4 Werte (Value)
+- Slider + Zahlenfelder: **HSB**, **RGB** (0–255), **Hex**
+- Bei CMYK-Leinwand zusätzlich CMYK-Werte (Anzeige über Soft-Proof)
+
+### 1.5 Paletten
+- Liste von Paletten; Standardpalette markiert (erscheint unten in jedem Tab als Kompaktansicht)
+- Ansichten: Kompakt / Karten (mit Farbnamen)
+- Palette erstellen: leer, **aus Kamera**, **aus Datei**, **aus Foto** (k-means mit k = 30 im Lab-Raum)
+- Farbfeld: Tipp = wählen, lange drücken = Ersetzen/Löschen, Leere Zelle tippen = aktuelle Farbe speichern
+- Import/Export: `.swatches`-ähnliches eigenes Format (JSON in ZIP), Interop: `.ase` (Adobe Swatch Exchange), `.aco`, GIMP `.gpl`
+- Raster: Kompakt 10 Felder pro Zeile, Karten 3 pro Zeile; Standardgröße 30 Felder (das Referenzprodukt nennt kein Limit)
+
+## 2. Pipette (Eyedropper)
+- Auslöser: Finger halten auf Leinwand oder □-Button (konfigurierbar)
+- Lupe mit Ring: obere Hälfte neue Farbe, untere Hälfte vorherige
+- Sampling: zusammengesetztes Bild (Standard) oder nur aktive Ebene (Option); Mittelwert 1×1 / 3×3 / 5×5 (Option)
+
+## 3. ColorDrop (Füllen)
+- Farbkreis oben rechts **auf Leinwand ziehen** und loslassen → Flood-Fill auf aktiver Ebene
+- **Ohne Loslassen** horizontal ziehen → **ColorDrop-Schwellwert** (0–100 %) live anpassen, Anzeige oben
+- Beim Loslassen auf eine geschlossene Linie füllt die Fläche, sonst die ganze Ebene
+- Nach dem Füllen: Banner „Füllung fortsetzen" → weitere Taps füllen mit selben Einstellungen
+- **Referenz-Ebene:** Füllgrenzen werden aus der als Referenz markierten Ebene gelesen, Füllung auf aktive Ebene
+- Optionen: Antialiasing an Rändern (Kante um 1 px erweitern, um Halos zu vermeiden)
+- Ziehen auf Auswahl → Auswahl füllen; Ziehen auf Ebene mit Alpha-Lock → nur opake Pixel umfärben
+- Sekundärfarbe ziehbar (kleiner Kreis)
+
+### Algorithmus
+- Scanline Flood Fill auf CPU (Multithread nach Tiles) oder GPU Jump-Flood für große Flächen
+- Toleranz: Euklidische Distanz in RGBA (gamma) gegen Startpixel, skaliert mit Schwellwert
+- Akzeptanz: 4K-Fläche füllen < 150 ms auf Referenzgerät
+
+## 4. Farbmanagement
+- Leinwandfarbprofil bei Erstellung (Spec 01)
+- Anzeige: Konvertierung Leinwand-Profil → Display-Profil (Android `ColorSpace`, Wide-Color-Gamut-Modus `ActivityInfo.COLOR_MODE_WIDE_COLOR_GAMUT` bei P3-Leinwand)
+- Farbwerte im UI immer im Leinwandprofil
+- „Farbprofil ändern" nachträglich via Aktionen > Leinwand > Leinwandinformationen (mit Konvertierung)
+
+## 5. Akzeptanzkriterien
+- [ ] Alle 5 Tabs vollständig, Werte synchron
+- [ ] Palette aus Foto erzeugt in < 1 s
+- [ ] ColorDrop mit Schwellwert-Live-Vorschau ≥ 30 fps
+- [ ] `.ase`-Import/Export Roundtrip
+
+## Ergänzungen aus dem Handbuch (siehe referenz/R03 §1)
+- [ ] Primär-/Sekundärfarbe als zwei Rechtecke oben rechts; geteiltes Fadenkreuz (Vergleich mit letzter Farbe)
+- [ ] **Farb-Begleiter** (schwebendes, verkleinertes Panel)
+- [ ] Verlauf 10 Farben pro Kunstwerk, Leeren-Option
+- [ ] ColorDrop-Schwellwert merken; **100 % wird als 97,6 % gespeichert**
+- [ ] **SwatchDrop** (Palettenfeld auf Leinwand ziehen, eigener Schwellwert)
+- [ ] **Umfärben (Recolor)** mit Fadenkreuz und Flut-Slider
+- [ ] ColorDrop mit Hover + Stift-Seitentaste
+- [ ] Pipette: zweiter Finger schaltet aktive Ebene ↔ Gesamtbild; Rücksetzen auf Gesamtbild beim Verlassen der Leinwand
+- [ ] Harmonie: Helligkeitsslider unter dem Rad; Standard Komplementär
+- [ ] Werte: H mit einer Nachkommastelle; Hex halten = kopieren/einfügen
+- [ ] Paletten: Karten mit automatischen Farbnamen; Menü „…" (Aktiv, Duplizieren, Teilen, Löschen); Kamera-Modi **Visuell / Indiziert**
+- [ ] Profilwechsel nur innerhalb RGB bzw. CMYK; Warnhinweis zum Zeitraffer

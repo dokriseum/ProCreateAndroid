@@ -1,0 +1,204 @@
+# 03 – Pinsel-Engine & Pinselstudio
+
+Herzstück der App. Ein Pinsel ist eine **Parametermenge + zwei Texturen (Shape, Grain)**. Malen, Wischen und Radieren nutzen dieselbe Engine mit unterschiedlichem Compositing.
+
+## 1. Pinselbibliothek (UI)
+
+- Popover mit zwei Spalten: links **Pinselsets** (Kategorien), rechts **Pinsel** des Sets mit Strich-Vorschau
+- Zuletzt verwendet-Set oben (automatisch, **max. 8** Einträge; Wischen links: Finden, Anheften/Lösen, Entfernen)
+- Standard-Sets (eigene Pinsel, ~150 bei 1.0): Skizzieren, Tinte, Zeichnen, Malen, Künstlerisch, Kalligrafie, Airbrush, Textur, Abstrakt, Kohle, Elemente, Sprühfarbe, Materialien, Retro, Leuchten, Industrie, Organisch, Wasser
+- Aktionen: Pinsel antippen = wählen; erneut antippen = Pinselstudio; Wischen links = Teilen/Duplizieren/Zurücksetzen/Löschen; Drag zum Umsortieren / zwischen Sets verschieben
+- Mehrfachauswahl (Wischen rechts auf mehreren) → **Kombinieren** (Dual Brush, max. 2)
+- `+` oben: neuer Pinsel; Set-Liste: nach unten ziehen → `+` neues Set
+- Importieren: eigenes Format `.atbrush` / `.atbrushset`; optional Interop-Import `.brush` / `.brushset` (Spec 09)
+
+## 2. Strich-Pipeline (Laufzeit)
+
+```
+Stylus-Events (inkl. historische, vorhergesagte)
+   → Eingabe-Normalisierung (Druckkurve, Neigung, Azimut, Zeitstempel)
+   → Glättung (StreamLine → Stabilisierung → Bewegungsfilter)
+   → Pfad-Interpolation (Catmull-Rom / Centripetal)
+   → Resampling in Dab-Positionen gemäß Abstand
+   → Pro Dab: Dynamik auswerten (Größe, Deckkraft, Fluss, Rotation, Farbe, Jitter)
+   → Dab rendern in Strich-Puffer (GPU, Instanced Quads)
+   → Strich-Puffer mit Ebene compositen (Rendering-Modus, Füllmethode)
+   → Beim Absetzen: Commit in Tiles + Undo-Snapshot der betroffenen Tiles
+```
+
+- **Strich-Puffer** ist eine separate Float16-Textur in Leinwandgröße (bzw. nur Bounding-Tiles), damit „Glaze"-Modi die Deckkraft pro Strich begrenzen können.
+- Vorhergesagte Segmente werden in einem Overlay gerendert und beim nächsten Event verworfen.
+- **Determinismus:** Jitter nutzt seed-basierten PRNG (seed pro Strich gespeichert) → Zeitraffer und Wiederholung reproduzierbar.
+
+## 3. Pinselstudio – Parameter (vollständig)
+
+Pinselstudio = Vollbild-Editor mit drei Spalten: **Attribut-Kategorien** | **Einstellungen** | **Zeichenfläche (Testpad)** mit Größe/Deckkraft/Farbe.
+Alle Slider 0–100 % sofern nicht anders angegeben. Graph-Parameter = editierbare Kurve.
+
+### 3.0 Modulationssystem (Grundlage aller Parameter)
+Im Referenzprodukt öffnet ein Tipp auf den Zahlenwert eines Sliders „Erweiterte Pinseleinstellungen": Ziffernblock, optional **Druckkurve** (4×4-Graph, bis 4 Zusatzpunkte), **Neigung** (Schalter, Schwelle 0–90°, Standard 9°) und **Barrel Roll** („Relativ zum Strich"). Viele Parameter lassen sich so einzeln an Stifteingaben koppeln.
+Umsetzung: Jeder numerische Pinselparameter ist ein `ModulatedParam { base: Float, pressure: Curve?, tilt: TiltMod?, barrelRoll: RollMod? }`. Das UI zeigt die Kopplungen nur für Parameter, die sie im Referenzprodukt anbieten (Liste im Pinsel-Schema `brush.schema.json`). Die Engine wertet alle Modulatoren pro Dab aus.
+
+### 3.1 Strichpfad (Stroke Path)
+| Parameter | Bereich | Beschreibung |
+|---|---|---|
+| Abstand (Spacing) | 0–100 % (von Dab-Größe, nicht linear, max ≈ 400 %) | Abstand zwischen Dabs |
+| Abstand-Jitter (Spacing Jitter) | 0–100 % | Zufällige Variation des Abstands pro Dab |
+| Jitter lateral | 0–100 % | Zufallsversetzung senkrecht zum Pfad |
+| Jitter linear | 0–100 % | Zufallsversetzung entlang des Pfads |
+| Abfall (Fall off) | 0–100 % | Deckkraft-Abnahme über Strichlänge |
+
+### 3.2 Stabilisierung
+| Parameter | Beschreibung |
+|---|---|
+| StreamLine: Menge, Druck | Gleitender Nachzieh-Filter (Strich „hängt" am Stift); Druck-Glättung separat |
+| Stabilisierung: Menge, Geschwindigkeitsabhängig an/aus | Gewichteter Mittelwert über Zeitfenster, stärker bei schnellen Strichen |
+| Bewegungsfilterung: Menge, Ausdruck | Entfernt Zittern (Low-pass), „Ausdruck" erhält Absicht |
+
+### 3.3 Verjüngung (Taper)
+- **Druck-Verjüngung:** Anfang/Ende-Slider (Doppel-Slider), „Größe verknüpfen" an/aus, Größe, Deckkraft, Druck, Spitze, Spitzenanimation an/aus
+- **Berührungs-Verjüngung** (Finger): gleiche Parameter separat
+- „Klassische Verjüngung" an/aus (anderes Längenmodell)
+
+### 3.4 Form (Shape)
+| Parameter | Beschreibung |
+|---|---|
+| Formquelle | Bild (Graustufen, weiß = Farbe); Quellen: Formbibliothek, Datei, Foto, Einfügen; „Umkehren" |
+| Eingabestil | **Nur Berührung** (Rotation folgt Strich) / **Azimut** (folgt Stiftazimut) / **Azimut + Drehung um Stiftachse** (nur Stifte, die Barrel Roll melden, siehe §3.10) |
+| Streuung (Scatter) | Zufallsrotation pro Dab 0–360° |
+| Rotation (Berührung) | −100 % (folgt Strich invertiert) … 0 % (fest) … +100 % (folgt Strich) |
+| Anzahl | 1–16 Dabs pro Position |
+| Anzahl-Jitter | Zufällige Anzahl |
+| Randomisiert | Zufällige Startrotation pro Strich |
+| X spiegeln / Y spiegeln | Dab horizontal/vertikal spiegeln |
+| Rundheit (Graph) | Rundheit in Abhängigkeit von Neigung; + Druck-Rundheit, Neigungs-Rundheit |
+| Rundheit-Jitter vertikal / horizontal | Zufällige Stauchung pro Dab je Achse |
+| Formfilterung | Keine / Klassisch / Verbessert (Mip-Filter-Qualität) |
+
+### 3.5 Körnung (Grain)
+| Parameter | Beschreibung |
+|---|---|
+| Modus | **Bewegend** (Grain rollt mit dem Strich mit, pro Dab versetzt) / **Texturiert** (fixiert auf Leinwand, „Papier") |
+| Quelle | Graustufenbild, kachelbar; Grain-Editor: Import Foto/Datei/Bibliothek/Einfügen; **Automatisch wiederholen** mit Grain-Skalierung, Drehen, Randüberlappung, Maskenhärte, Spiegel-Überlappung, Pyramiden-Blending (nahtlose Kachel erzeugen) |
+| Bewegung (nur Bewegend) | 0 % = gleiche Stelle, 100 % = folgt Strich |
+| Skalieren, Zoom | Größe des Grains / „Größe mit Pinsel skalieren" (Zoom: Ausschnitt fix vs. mit Größe) |
+| Drehung | −100…+100 % (folgt Strich) |
+| Tiefe, Tiefe Minimum, Tiefe-Jitter | Kontrast der Grain-Modulation |
+| Versatz-Jitter | Zufälliger Grain-Startpunkt pro Strich |
+| Füllmethode | Füllmethode zwischen Shape und Grain (Multiplizieren, Subtrahieren, Linear nachbelichten …) |
+| Helligkeit, Kontrast | Grain-Vorverarbeitung |
+| Körnungsfilterung | Keine / Klassisch / Verbessert |
+| 3D-Grain-Verhalten | „Grain folgt Kamera" an/aus (3D-Malen, Spec 08) |
+
+### 3.6 Rendering
+| Parameter | Beschreibung |
+|---|---|
+| Rendering-Modus | **Leichte Lasur** (Light Glaze), **Gleichmäßige Lasur**, **Intensive Lasur**, **Schwere Lasur**, **Gleichmäßige Mischung**, **Intensive Mischung** – siehe §4 |
+| Fluss | Deckkraft pro Dab |
+| Nasse Kanten | Dunklerer Rand des Strichs (Aquarell) |
+| Verbrannte Kanten + Modus | Rand-Effekt mit Füllmethode (Multiplizieren, Linear nachbelichten …) |
+| Füllmethode | Füllmethode des Strichs auf die Ebene (alle aus Spec 04) |
+| Luminanz-Mischung | Helligkeitsbasiertes Mischen (für helle Farben auf dunkel) |
+| Alpha-Schwelle | Pixel unter Schwelle werden verworfen (harte Kanten) |
+| Klassische Normal-Kombination | Kompatibilitätsmodus für das Kombinieren im Modus Normal (ältere Pinsel) |
+
+Im Referenz-Handbuch heißt der Block Fluss … Alpha-Schwelle „Blending" und ist ein Unterabschnitt von Rendering.
+
+### 3.7 Nassmischung (Wet Mix)
+| Parameter | Beschreibung |
+|---|---|
+| Verdünnung (Dilution) | Wassergehalt; senkt Pigmentdichte |
+| Ladung (Charge) | Wie viel Farbe der Pinsel aufnimmt, bevor er „leer" läuft |
+| Angriff (Attack) | Wie stark Farbe beim Aufsetzen abgegeben wird |
+| Zug (Pull) | Wie stark vorhandene Leinwandfarbe mitgezogen wird |
+| Abstufung (Grade) | Textur-/Pigment-Granulation |
+| Unschärfe, Unschärfe-Jitter | Weichzeichnung beim Mischen |
+| Nässe-Jitter | Zufällige Nässe pro Strich |
+
+Implementierung: Pinsel hat einen „Reservoir"-Farbzustand, der pro Dab mit dem darunterliegenden Pixel-Mittelwert (Sampling im Dab-Bereich, GPU-Reduktion auf 4×4) gemischt wird.
+
+### 3.8 Farbdynamik
+- **Stempelfarben-Jitter:** Farbton, Sättigung, Helligkeit, Dunkelheit, Sekundärfarbe (0–100 %)
+- **Strichfarben-Jitter:** gleiche Werte, aber einmal pro Strich
+- **Farbdruck:** Farbton, Sättigung, Helligkeit, Sekundärfarbe abhängig von Druck
+- **Farbneigung:** Farbton, Sättigung, Helligkeit, Sekundärfarbe abhängig von Neigung
+- **Farbe bei Stiftdrehung (Barrel Roll):** Farbton, Sättigung, Helligkeit (nur wenn Stift Drehung meldet)
+- Sekundärfarbe = zuletzt gewählte zweite Farbe aus Farbpanel
+
+### 3.9 Dynamik
+- **Geschwindigkeit:** Größe (−/+), Deckkraft (−/+), Abstand (−/+)
+- **Jitter:** Größe, Deckkraft (pro Dab)
+
+### 3.10 Stift-Eigenschaften (im Referenzprodukt „Apple Pencil")
+- **Druckgraph:** Größe, Deckkraft, Fluss, Ausblutung (Bleed); Druckglättung liegt unter Stabilisierung (§3.2)
+- **Neigung:** Neigungsgraph (Winkel-Schwelle 0–90°), Deckkraft, Abstufung, Ausblutung, Größe, „Größenkompression" an/aus
+- **Drehung um Stiftachse (Barrel Roll):** Größe, Deckkraft, Ausblutung
+- **Cursor-Umriss:** Keiner / Kontrast / Aktive Farbe
+- **Hover:** „Geschätzter Druck" (Vorschau mit angenommenem Druck), Hover-Füllung: Keine / Form / Alles
+- Für Geräte ohne Neigung/Hover/Drehung: Parameter ausgegraut mit Hinweis
+
+**Android-Hinweis Barrel Roll:** Android hat keine Standard-Achse für die Drehung um die Stiftachse; die meisten S-Pen-/USI-Stifte melden sie nicht. Umsetzen über eine Abstraktion `StylusCapabilities.barrelRoll`, die nur bei erkannten Geräten/SDKs aktiv ist. Ohne Unterstützung verhalten sich alle Barrel-Roll-Parameter wie 0.
+
+### 3.11 Eigenschaften
+- Pinseleigenschaften: Stempelvorschau an/aus, Vorschau-Größe, **An Bildschirm ausrichten**, Wisch-Zug (Smudge Pull, 0–100 % wenn als Wischwerkzeug)
+- Pinselverhalten: **Max. Größe**, **Min. Größe**, **Max. Deckkraft**, **Min. Deckkraft** (Bereich, den die Slider der Seitenleiste abbilden)
+
+### 3.12 Materialien (3D)
+- Metallisch (Menge, Skalierung, Grain-Quelle), Rauheit (Menge, Skalierung, Grain-Quelle)
+
+### 3.12a Vorschau
+- Darstellung des Pinsels in der Bibliothek: Stempelvorschau verwenden, Größe, Druck-Minimum, Druck-Skalierung, Nassmischung, Neigungswinkel
+
+### 3.13 Über diesen Pinsel
+- Name, Autor, Signatur (eigene Unterschrift zeichnen), Foto, Erstellt-Datum
+- „Neuer Zurücksetzpunkt" / „Pinsel zurücksetzen"
+
+### 3.14 Dual Brush (Kombination)
+- Zwei Pinsel; Primär- und Sekundärpinsel, Kombinationsmodus = Füllmethode (Multiplizieren, Subtrahieren, Überlagern …)
+- Jeder Teilpinsel einzeln editierbar
+
+## 4. Rendering-Modi (Implementierungsdefinition)
+
+| Modus | Strich-Puffer-Akkumulation | Composite auf Ebene |
+|---|---|---|
+| Leichte Lasur | Dabs: `max(alpha)` Akkumulation, Deckkraftlimit = Fluss | Source-over mit Strich-Deckkraft |
+| Gleichmäßige Lasur | Dabs addieren gleichmäßig, Limit = Deckkraft | Source-over |
+| Intensive Lasur | Additiver Aufbau, höherer Kontrast | Source-over |
+| Schwere Lasur | Wie intensiv, Farbe gesättigter, Grain härter | Source-over |
+| Gleichmäßige Mischung | Kein Strich-Puffer; Dabs direkt auf Ebene (wie Airbrush, Aufbau innerhalb Strich) | direkt |
+| Intensive Mischung | Direkt, mit Kontrastverstärkung | direkt |
+
+Die exakten Formeln werden in M1 mit Referenz-Golden-Images festgelegt (Akzeptanz: subjektiver Vergleich durch Künstler:innen-Panel).
+
+## 5. Wischen (Smudge)
+- Nutzt Shape/Grain des gewählten Pinsels
+- Pro Dab: Pixel unter vorherigem Dab werden in Richtung des aktuellen Dabs verschoben (Texture-Copy mit Mischfaktor = Wischstärke × Druck)
+- Implementierung via Ping-Pong-Texturen auf GPU
+
+## 6. Radieren
+- Gleicher Pinsel, Composite = Destination-out (Alpha-Subtraktion)
+- Bei Alpha-Lock: Radierer malt mit Hintergrund-Transparenz nicht → stattdessen keine Wirkung (Hinweis-Banner)
+
+## 7. Pinselcursor
+- Umriss der aktuellen Pinselform in aktueller Größe, beim Hovern und während des Malens (abschaltbar)
+- Mindestgröße der Anzeige: 4 dp (dann Fadenkreuz)
+
+## 8. Akzeptanzkriterien
+- [ ] Alle Parameter aus §3 im Pinselstudio editierbar, Live-Vorschau im Testpad < 16 ms Reaktion
+- [ ] Pinsel-Export/Import verlustfrei (Roundtrip-Test)
+- [ ] Strich mit 2000 Dabs bei 500 px Größe ohne Frame-Drop auf Referenzgerät (Spec 10)
+- [ ] Gleicher Strich mit gleichem Seed ergibt bitidentisches Ergebnis (GPU-spezifische Toleranz ±1/255)
+- [ ] Undo eines Strichs < 50 ms
+
+## Ergänzungen aus dem Handbuch (siehe referenz/R02)
+- [ ] Hierarchie **Bibliothek → Set → Pinsel**, zwei eigene Bibliotheken; Bibliotheken als Ordner (SAF-sichtbar)
+- [ ] **Pinselsuche** (nach unten ziehen), Ergebnisse gruppiert
+- [ ] Auf Set-Titel fallen lassen = kopieren, in Pinselbereich = verschieben; mehrere sammeln mit Zähler
+- [ ] Set-Symbol wählbar, sonst erstes Emoji im Namen
+- [ ] Umbenennen nur in der Bibliothek; Namensregeln (keine Sonderzeichen, kein Punkt am Anfang)
+- [ ] Werkzeugwechsel mit gleichem Pinsel: Wischen/Radieren-Symbol halten
+- [ ] Pinselstudio: Zeichenflächen-Einstellungen (leeren, alle Einstellungen zurücksetzen, Vorschaugröße, 8 Vorschaufarben); Leeren per 3-Finger-Schrubben
+- [ ] Shape-/Grain-Editor: 2-Finger-Tipp invertiert; Quellbibliothek > 100 eigene Texturen, durchsuchbar
+- [ ] Dual Brush: beide aus demselben Set; Kombinationsmodus mit Live-Liste; **Trennen**
+- [ ] Genau **ein** Zurücksetzpunkt pro Pinsel
+- [ ] Import `.brushlibrary` (Interop, rechtlich prüfen) und `.abr`

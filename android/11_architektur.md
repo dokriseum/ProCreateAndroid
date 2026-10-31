@@ -1,0 +1,164 @@
+# 11 – Android-Architektur (Konzept v0.1)
+
+## 1. Überblick
+
+```
+┌──────────────────────────────── Android App (Kotlin) ────────────────────────────────┐
+│  :app            Navigation, DI (Hilt), Theme                                        │
+│  :feature:gallery  :feature:canvas  :feature:brushstudio  :feature:color  :feature:… │
+│  :core:ui (Compose-Komponenten, Panels, Slider, Popover)                             │
+│  :core:document  (Dokumentmodell, Commands, Undo, Persistenz-Orchestrierung)         │
+│  :core:input     (Stylus/Gesten-Erkennung, Palm Rejection, Prediction)               │
+│  :core:io        (Formate: atelier, PSD, Bilder, Paletten, Pinsel)                   │
+│  :core:media     (Zeitraffer, Animationsexport – MediaCodec)                         │
+├──────────────────────────────── JNI-Grenze (schmal, batch-orientiert) ───────────────┤
+│  :native:engine (C++20)                                                              │
+│     brush/      Dab-Generator, Dynamik, Glättung, Wet-Mix                            │
+│     render/     RHI-Abstraktion → Vulkan-Backend | GLES-Backend                      │
+│     composite/  Tiles, Füllmethoden, Ebenenbaum-Compositing, Cache                   │
+│     filters/    Anpassungen, Liquify, Transform/Warp                                 │
+│     algo/       Flood-Fill, QuickShape, Farbquantisierung                            │
+│     text/       HarfBuzz + FreeType                                                  │
+│     codec/      LZ4, PNG (libspng), JPEG (libjpeg-turbo), PSD                       │
+└──────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+**Warum nativer Kern?** Latenz und Determinismus: Dab-Rendering, Compositing und Tile-Management dürfen keinen GC und keine JNI-Calls pro Dab erzeugen. Kotlin steuert, C++ rechnet.
+
+## 2. Schichten & Verantwortlichkeiten
+
+| Schicht | Verantwortlich für | Darf nicht |
+|---|---|---|
+| UI (Compose) | Panels, Menüs, Zustand anzeigen | Pixel anfassen |
+| ViewModels | UI-State (StateFlow), Intents → Commands | direkt Native aufrufen außer über `EngineFacade` |
+| Document (Kotlin) | Ebenenbaum-Metadaten, Commands, Undo-Stack, Speichern | Pixel rechnen |
+| EngineFacade (Kotlin) | Typisierte JNI-Hülle, Thread-Konfinierung | Geschäftslogik |
+| Native Engine | Pixel, GPU, Algorithmen | UI-Zustand kennen |
+
+## 3. Threads
+
+| Thread | Aufgabe |
+|---|---|
+| Main | Compose, Event-Dispatch (MotionEvent → Ringbuffer, < 0,2 ms) |
+| Render (nativ, Echtzeit-Priorität `THREAD_PRIORITY_URGENT_DISPLAY`) | Strich-Verarbeitung, GPU-Submission, Present (Front-Buffer) |
+| Document (Coroutine, Single-Thread-Dispatcher) | Commands anwenden, Undo-Verwaltung |
+| IO (Dispatchers.IO) | Speichern/Laden, Import/Export |
+| Encoder | Zeitraffer (MediaCodec-Surface-Input) |
+
+Kommunikation Main → Render: lock-freier SPSC-Ringbuffer mit Eingabe-Samples (x, y, pressure, tiltX, tiltY, azimuth, timestamp, toolType, flags).
+
+## 4. Rendering
+
+### 4.1 RHI (Render Hardware Interface)
+Dünne Abstraktion mit zwei Backends:
+- **Vulkan 1.1** (Standard ab Android 10 auf fast allen Tablets), SPIR-V-Shader aus GLSL (glslang zur Build-Zeit)
+- **GLES 3.2** Fallback (gleiche GLSL-Quellen mit Präprozessor)
+- Auswahl beim Start per Feature-Check + Blockliste problematischer Treiber
+
+### 4.2 Oberflächen
+- `SurfaceView` für die Leinwand (nicht `TextureView` – geringere Latenz)
+- Front-Buffered Layer für aktiven Strich (`androidx.graphics` `GLFrontBufferedRenderer` im GLES-Pfad; Vulkan: eigener Front-Buffer via `SurfaceControl` + `VK_KHR_shared_presentable_image` sofern verfügbar, sonst Mailbox-Präsentation)
+- Compose-UI liegt als Overlay darüber (normales View-Hierarchie-Fenster)
+
+### 4.3 Frame-Ablauf
+1. Eingabe-Samples aus Ringbuffer holen, Prediction anhängen
+2. Dabs für neuen Pfadabschnitt erzeugen → Instanced Draw in Strich-Puffer
+3. Front-Buffer: nur Dirty-Rect aktualisieren
+4. Bei Strich-Ende / Pan/Zoom: Multi-Buffer-Komposit: `below_cache ⊕ (active_layer ⊕ stroke) ⊕ above_cache` → Display mit View-Transform
+5. Caches werden nur bei Änderungen nicht-aktiver Ebenen invalidiert (Tile-genau)
+
+### 4.4 Texturformate
+- Ebenen-Tiles: `RGBA8_UNORM` (Standard) oder `RGBA16F` (16-Bit-Leinwand), premultiplied
+- Strich-Puffer: `RGBA16F`
+- Masken/Auswahl: `R8_UNORM`
+- Tile-Atlas auf GPU (Sparse über Seitentabellen), LRU-Auslagerung in CPU-RAM (LZ4) bei Bedarf
+
+## 5. Dokumentmodell
+
+```kotlin
+class Document(
+    val id: DocumentId,
+    val size: IntSize,
+    val dpi: Float,
+    val colorProfile: ColorProfile,
+    val bitDepth: BitDepth,
+    val root: GroupLayer,          // Ebenenbaum
+    val background: Background,
+    val guides: GuideSettings,
+    val animation: AnimationSettings?,
+    val savedSelections: List<SavedSelection>,
+    val stats: CanvasStats,
+)
+```
+- Pixel-Daten liegen ausschließlich im Native-Kern, referenziert über `LayerId` → `TileGrid` (nativ)
+- Kotlin hält nur Metadaten; Vorschaubilder über Native-Callback als `HardwareBuffer`
+
+## 6. Commands & Undo
+
+```kotlin
+sealed interface Command {
+    val label: Int // @StringRes für Undo-Banner
+    suspend fun apply(ctx: DocContext)
+    suspend fun revert(ctx: DocContext)
+}
+// Beispiele: StrokeCommand, AddLayer, DeleteLayer, MoveLayer, SetBlendMode, Transform, ApplyFilter, Fill, ClearLayer, MergeDown …
+```
+- Pixeländernde Commands speichern **Tile-Snapshots vorher** (Copy-on-Write: nur berührte Tiles, nativ, LZ4)
+- Undo-Stack mit Speicherbudget; älteste Einträge werden auf Disk ausgelagert, über Limit verworfen
+- Gruppierung: Mehrschritt-Operationen (Transformationssitzung) = ein Undo-Eintrag
+- Jeder Commit triggert: Autosave-Dirty-Flag, Zeitraffer-Frame, Vorschau-Invalidierung
+
+## 7. Eingabe (`:core:input`)
+
+```
+MotionEvent → InputClassifier (Stylus | Finger | Eraser | Palm)
+            → GestureRecognizer (Undo-Tipp, Pinch/Rotate, Scrub, Hold) für Finger
+            → StrokeInput (Stylus/Finger-Malen) → Ringbuffer → Native
+```
+- Palm Rejection: Ignoriere Touch mit `TOOL_TYPE_FINGER` während Stylus in Hover/Kontakt, plus `getTouchMajor()`-Schwelle und `FLAG_CANCELED`
+- Gestenerkennung zeitbasiert (Tipp < 250 ms, Bewegung < 10 dp)
+- Konfiguration aus Gesten-Einstellungen (DataStore)
+
+## 8. Persistenz
+- App-Daten: Room (Galerie-Index, Stacks, Sortierung, Vorlagen), DataStore (Einstellungen)
+- Leinwände: Verzeichnis pro Leinwand im internen Speicher (Spec 09), Pinsel/Paletten als Dateien
+- Backup: Android Auto Backup ausgeschlossen für Leinwände (Größe); stattdessen Export/Import „Gesamtsicherung" (ZIP)
+
+## 9. Abhängigkeiten (Lizenz-geprüft)
+
+| Bibliothek | Zweck | Lizenz |
+|---|---|---|
+| Jetpack Compose, Hilt, Room, DataStore | UI/DI/DB | Apache-2.0 |
+| androidx.graphics:graphics-core | Front-Buffer | Apache-2.0 |
+| androidx.input:input-motionprediction | Prediction | Apache-2.0 |
+| HarfBuzz | Text-Shaping | MIT |
+| FreeType | Font-Rendering | FTL (BSD-artig) |
+| LZ4 | Kompression | BSD-2 |
+| libspng / libjpeg-turbo / libwebp | Bildcodecs | BSD / BSD-artig |
+| glslang / SPIRV-Cross | Shader-Toolchain (Build) | BSD-3 / Apache-2.0 |
+| Filament (optional, 3D) | PBR-Renderer | Apache-2.0 |
+| GoogleTest | Tests | BSD-3 |
+
+## 10. Projektstruktur (Ziel)
+
+```
+/app
+/core/{ui,document,input,io,media}
+/feature/{gallery,canvas,brushstudio,color,layers,adjustments,selection,transform,text,animation,settings}
+/native/engine/{src,include,shaders,tests}
+/assets/{brushes,grains,shapes,gradients,palettes}   # nur eigene/CC0-Assets
+/schemas
+/tools/{golden-compare,stroke-recorder}
+/docs /specs /android
+```
+
+## 11. Risiken & Gegenmaßnahmen
+
+| Risiko | Gegenmaßnahme |
+|---|---|
+| Treiberfehler Vulkan auf einzelnen GPUs | GLES-Fallback, Blockliste, frühe Tests auf Mali/Adreno/Xclipse |
+| Hohe Latenz auf Geräten ohne Front-Buffer-Support | Prediction aggressiver, Messung pro Gerät |
+| RAM-Grenzen bei großen Leinwänden | Tile-Auslagerung, dynamisches Ebenen-Limit |
+| Pinsel-Feeling weicht ab | Früher Künstler:innen-Beta-Test, Golden-Referenzen, iteratives Tuning |
+| Rechtliche Risiken (Interop-Import, Look & Feel) | Juristische Prüfung vor 1.0, eigenständiges Design |
+| Stift-Unterschiede (EMR vs. USI vs. AES) | Kalibrierungsassistent: Druckkurve + Neigungstest beim ersten Start |
