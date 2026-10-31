@@ -22,4 +22,14 @@ android {
             version = libs.versions.cmake.get()
         }
     }
+
+    // EngineFacadeTest erzeugt Surface-Objekte aus den android.jar-Attrappen.
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
+}
+
+dependencies {
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.junit)
 }

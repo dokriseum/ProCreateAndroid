@@ -1,0 +1,79 @@
+package app.atelier.engine
+
+import android.view.Surface
+
+/**
+ * Typisierte Hülle um eine Native-Engine-Instanz (eine pro geöffneter Leinwand).
+ *
+ * Thread-Bindung: Alle Aufrufe müssen vom Thread kommen, der die Instanz erzeugt hat
+ * (in der Praxis der Main-Thread, auf dem auch die SurfaceHolder-Callbacks laufen).
+ * Der Native-Kern rendert auf seinem eigenen Thread; diese Klasse steuert nur den Lebenszyklus.
+ *
+ * Nach [close] ist die Instanz unbrauchbar; jeder weitere Aufruf außer [close] wirft.
+ */
+class EngineFacade internal constructor(private val native: EngineNative) : AutoCloseable {
+
+    constructor() : this(JniEngineNative)
+
+    private val ownerThread: Thread = Thread.currentThread()
+    private var handle: Long = native.create()
+
+    init {
+        check(handle != 0L) { "Native-Engine konnte nicht erzeugt werden" }
+    }
+
+    val isClosed: Boolean
+        get() = handle == 0L
+
+    var hasSurface: Boolean = false
+        private set
+
+    /** Bindet die Oberfläche an; eine vorher angebundene wird ersetzt. false, wenn kein Fenster erzeugt werden konnte. */
+    fun attachSurface(surface: Surface): Boolean {
+        checkUsable()
+        hasSurface = native.attachSurface(handle, surface)
+        return hasSurface
+    }
+
+    fun detachSurface() {
+        checkUsable()
+        if (hasSurface) {
+            native.detachSurface(handle)
+            hasSurface = false
+        }
+    }
+
+    /** Größe der angebundenen Oberfläche in Pixeln. false ohne Oberfläche oder bei ungültiger Größe. */
+    fun resize(width: Int, height: Int): Boolean {
+        checkUsable()
+        return native.resize(handle, width, height)
+    }
+
+    override fun close() {
+        checkThread()
+        if (isClosed) return
+        if (hasSurface) {
+            native.detachSurface(handle)
+            hasSurface = false
+        }
+        native.destroy(handle)
+        handle = 0L
+    }
+
+    private fun checkUsable() {
+        checkThread()
+        check(!isClosed) { "EngineFacade wurde bereits geschlossen" }
+    }
+
+    private fun checkThread() {
+        check(Thread.currentThread() === ownerThread) {
+            "EngineFacade darf nur auf dem Thread \"${ownerThread.name}\" benutzt werden, " +
+                "nicht auf \"${Thread.currentThread().name}\""
+        }
+    }
+
+    companion object {
+        /** Versionsstring des Native-Kerns. */
+        fun engineVersion(): String = JniEngineNative.version()
+    }
+}

@@ -1,10 +1,11 @@
 package app.atelier
 
 import android.os.Bundle
+import android.view.SurfaceView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -14,30 +15,50 @@ import androidx.compose.material3.Text
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.viewinterop.AndroidView
 import app.atelier.core.ui.theme.AtelierTheme
-import app.atelier.engine.NativeEngine
+import app.atelier.engine.EngineFacade
+import app.atelier.engine.EngineSurfaceCallback
 import dagger.hilt.android.AndroidEntryPoint
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
 
+    private lateinit var engine: EngineFacade
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val engineVersion = NativeEngine.version()
+        engine = EngineFacade()
+        val engineVersion = EngineFacade.engineVersion()
         setContent {
             AtelierTheme {
                 Scaffold { padding ->
-                    Column(
-                        modifier = Modifier.fillMaxSize().padding(padding),
-                        verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineLarge)
-                        Text(stringResource(R.string.engine_version, engineVersion))
+                    Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+                        // Leinwand-Oberfläche des Native-Kerns; gezeichnet wird ab M0-RD-01.
+                        AndroidView(
+                            modifier = Modifier.fillMaxSize(),
+                            factory = { context ->
+                                SurfaceView(context).apply {
+                                    holder.addCallback(EngineSurfaceCallback(engine))
+                                }
+                            },
+                        )
+                        Column(
+                            modifier = Modifier.align(Alignment.Center),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineLarge)
+                            Text(stringResource(R.string.engine_version, engineVersion))
+                        }
                     }
                 }
             }
         }
+    }
+
+    override fun onDestroy() {
+        engine.close()
+        super.onDestroy()
     }
 }
