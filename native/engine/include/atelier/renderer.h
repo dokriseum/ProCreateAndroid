@@ -7,6 +7,7 @@
 #include "atelier/brush.h"
 #include "atelier/input.h"
 #include "atelier/rhi/rhi.h"
+#include "atelier/tiles.h"
 #include "atelier/types.h"
 
 namespace atelier {
@@ -24,27 +25,32 @@ struct CanvasLayout {
     }
 };
 
-/// Zeichnet die Leinwand und setzt Eingabe in Pinselstriche um (M0: eine Ebene auf weißem Papier).
+/// Zeichnet die Leinwand und setzt Eingabe in Pinselstriche um.
 ///
-/// Ablauf pro Strich (Spec 03 §2): Dabs landen im Strich-Puffer; erst beim Absetzen wird er in die Ebene
-/// übernommen. Ein verworfener Kontakt (InputPhase::Cancel, z. B. Handballen) hinterlässt so nichts.
+/// Ebenen liegen dünn besetzt in 256²-Tiles eines GPU-Atlas (Architektur §4.3–4.4); leere Tiles kosten
+/// keinen Speicher. Angezeigt wird `Papier ⊕ Cache unten ⊕ (aktive Ebene ⊕ Strich) ⊕ Cache oben`. Die Caches
+/// fassen die Ebenen unter bzw. über der aktiven zusammen und werden tile-genau neu aufgebaut, nur wenn sich
+/// diese Ebenen ändern; Malen auf der aktiven Ebene berührt sie nicht.
+///
+/// Ablauf pro Strich (Spec 03 §2): Dabs landen im Strich-Puffer; erst beim Absetzen werden die berührten
+/// Tiles der aktiven Ebene beschrieben. Ein verworfener Kontakt (InputPhase::Cancel) hinterlässt nichts.
 /// Vorhergesagte Samples verlängern den Strich nur in der Anzeige und werden vom nächsten echten ersetzt.
 /// Hält das Gerät den Frame-Inhalt (Front-Buffer), wird nur der geänderte Bereich neu gezeichnet.
-/// Ebenen-Tiles und Compositing-Caches folgen in M1-RD-01. Alle Methoden nur auf dem Render-Thread.
+/// Alle Methoden nur auf dem Render-Thread.
 class Renderer {
 public:
-    explicit Renderer(SurfaceSize canvasSize = kDefaultCanvasSize) : canvasSize_(canvasSize) {}
+    explicit Renderer(SurfaceSize canvasSize = kDefaultCanvasSize);
 
-    SurfaceSize canvasSize() const { return canvasSize_; }
+    SurfaceSize canvasSize() const { return grid_.canvasSize(); }
 
     /// Mindestabstand der Leinwand zum Oberflächenrand in Pixeln.
     static constexpr float kCanvasMargin = 24.0f;
 
-    /// Legt die GPU-Ressourcen an; eine bei release gesicherte Ebene wird wiederhergestellt.
+    /// Legt die GPU-Ressourcen an; bei release gesicherte Ebenen-Tiles werden wiederhergestellt.
     void init(rhi::Device& device);
 
-    /// Gibt alle GPU-Ressourcen frei. Mit Gerät wird die Ebene vorher zurückgelesen, damit das Bild
-    /// einen Gerätewechsel (z. B. App-Wechsel) übersteht. Ein laufender Strich wird verworfen.
+    /// Gibt alle GPU-Ressourcen frei. Mit Gerät werden die Atlasseiten der Ebenen vorher zurückgelesen, damit
+    /// das Bild einen Gerätewechsel (z. B. App-Wechsel) übersteht. Ein laufender Strich wird verworfen.
     void release(rhi::Device* device);
 
     /// Übernimmt Eingabe-Samples in Reihenfolge; Koordinaten beziehen sich auf eine Oberfläche der Größe surface.
@@ -55,18 +61,36 @@ public:
     SurfaceSize renderFrame(rhi::Device& device, SurfaceSize requested);
 
     /// Leinwand eingepasst und zentriert auf einer Oberfläche der Größe surface.
-    CanvasLayout layoutFor(SurfaceSize surface) const { return fitCanvas(canvasSize_, surface); }
+    CanvasLayout layoutFor(SurfaceSize surface) const { return fitCanvas(canvasSize(), surface); }
     static CanvasLayout fitCanvas(SurfaceSize canvas, SurfaceSize surface);
 
+    // --- Ebenen (Grundlage für das Dokumentmodell in M1-LY-01) ---
+
+    size_t layerCount() const { return layers_.size(); }
+    size_t activeLayer() const { return active_; }
+    /// Neue, leere Ebene über der aktiven; sie wird aktiv. Gibt ihren Index zurück.
+    size_t addLayer();
+    void setActiveLayer(size_t index);
+    void setLayerVisible(size_t index, bool visible);
+    const TileLayer& layer(size_t index) const { return layers_[index]; }
+
+    const TileGrid& grid() const { return grid_; }
     const BrushParams& brush() const { return stroke_.brush(); }
     bool strokeActive() const { return stroke_.active(); }
 
-    /// Diagnose und Tests: noch nicht auf die GPU übertragene Dabs.
+    // --- Diagnose und Tests ---
+
+    /// Noch nicht auf die GPU übertragene Dabs.
     size_t pendingDabCount() const { return dabs_.size(); }
-    /// Diagnose und Tests: Dabs der aktuellen Vorhersage (Leinwandkoordinaten).
+    /// Dabs der aktuellen Vorhersage (Leinwandkoordinaten).
     const std::vector<rhi::DabInstance>& predictionDabs() const { return predictionDabs_; }
-    /// Diagnose und Tests: im letzten Frame neu gezeichneter Bildschirmbereich (ganzer Frame ohne Front-Buffer).
+    /// Im letzten Frame neu gezeichneter Bildschirmbereich (ganzer Frame ohne Front-Buffer).
     rhi::Rect lastDirty() const { return lastDirty_; }
+    const TileLayer& belowCache() const { return below_; }
+    const TileLayer& aboveCache() const { return above_; }
+    /// Seit Erzeugung neu aufgebaute Cache-Tiles.
+    size_t cacheTilesRebuilt() const { return cacheTilesRebuilt_; }
+    int32_t layerPageCount() const { return layerAtlas_.pageCount(); }
 
 private:
     enum class OpType { BeginStroke, Dabs, CommitStroke, CancelStroke };
@@ -75,9 +99,18 @@ private:
         size_t first = 0;  ///< nur Dabs: Bereich in dabs_
         size_t count = 0;
     };
+    using Pages = std::vector<std::unique_ptr<rhi::Texture>>;
 
     void appendDabs(size_t firstNewDab);
     void executeOps(rhi::Device& device);
+    void commitStroke(rhi::Device& device);
+    void rebuildCaches(rhi::Device& device);
+    void rebuildCacheTile(rhi::Device& device, TileLayer& cache, size_t tile, size_t firstLayer, size_t endLayer);
+    void markCachesDirty();
+    TileSlot allocateSlot(rhi::Device& device, TileAtlas& atlas, Pages& pages);
+    /// Genutzter Teil des Atlasplatzes für ein (evtl. zugeschnittenes) Randtile.
+    rhi::Rect slotRegion(TileSlot slot, size_t tile) const;
+    void drawTiles(rhi::Device& device, const TileLayer& tiles, Pages& pages, const CanvasLayout& layout);
     void drawScene(rhi::Device& device, const CanvasLayout& layout);
     rhi::Rect overlayBounds(const CanvasLayout& layout) const;
     float hoverRadius(const CanvasLayout& layout) const;
@@ -85,16 +118,38 @@ private:
     static rhi::Rect toScreen(const rhi::Rect& canvas, const CanvasLayout& layout);
     static bool paints(ToolType tool);
 
-    size_t canvasBytes() const;
-    rhi::Rect canvasBounds() const;
-
-    SurfaceSize canvasSize_;
+    TileGrid grid_;
     StrokeBuilder stroke_;
     int32_t strokePointer_ = -1;
     std::vector<rhi::DabInstance> dabs_;
     std::vector<Op> ops_;
     std::vector<rhi::DabInstance> predictionDabs_;
     std::vector<rhi::DabInstance> screenDabs_;  ///< wiederverwendeter Zwischenspeicher
+
+    struct Hover {
+        bool visible = false;
+        float x = 0.0f;
+        float y = 0.0f;
+    } hover_;
+
+    // Ebenen und Komposit-Caches; getrennte Atlanten, weil GL nicht aus einer Textur lesen darf, in die es zeichnet.
+    TileAtlas layerAtlas_;
+    TileAtlas cacheAtlas_;
+    std::vector<TileLayer> layers_;
+    size_t active_ = 0;
+    TileLayer below_;
+    TileLayer above_;
+    std::vector<bool> belowDirty_;
+    std::vector<bool> aboveDirty_;
+    size_t cacheTilesRebuilt_ = 0;
+
+    std::unique_ptr<rhi::Texture> paperTexture_;
+    std::unique_ptr<rhi::Texture> strokeTexture_;
+    Pages layerPages_;
+    Pages cachePages_;
+    std::vector<std::vector<uint8_t>> savedPages_;  ///< Ebenen-Atlasseiten zwischen release und init
+    std::vector<size_t> pagesToClear_;              ///< Seiten, deren Inhalt verloren ging (beim nächsten Frame leeren)
+    bool strokeVisible_ = false;  ///< Strich-Puffer hat Inhalt des laufenden Strichs
 
     // Bereichsweises Neuzeichnen im Front-Buffer-Betrieb
     rhi::Rect dirtyCanvas_;   ///< seit dem letzten Frame geänderte Leinwandfläche
@@ -104,19 +159,6 @@ private:
     SurfaceSize lastFrameSize_;
     bool lastFramePreserved_ = false;
     bool fullRedraw_ = true;
-
-    struct Hover {
-        bool visible = false;
-        float x = 0.0f;
-        float y = 0.0f;
-    } hover_;
-
-    std::unique_ptr<rhi::Texture> paperTexture_;
-    std::unique_ptr<rhi::Texture> layerTexture_;
-    std::unique_ptr<rhi::Texture> strokeTexture_;
-    bool strokeVisible_ = false;          ///< Strich-Puffer hat Inhalt des laufenden Strichs
-    bool layerNeedsClear_ = false;        ///< neue, leere Ebene: im nächsten Frame auf der GPU leeren
-    std::vector<uint8_t> savedLayer_;     ///< Ebene zwischen release und init
 };
 
 }  // namespace atelier

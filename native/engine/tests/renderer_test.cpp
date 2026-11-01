@@ -11,6 +11,7 @@ using atelier::InputPhase;
 using atelier::InputSample;
 using atelier::Renderer;
 using atelier::SurfaceSize;
+using atelier::TileAtlas;
 using atelier::ToolType;
 using atelier::rhi::Rect;
 using atelier::testing::CallLog;
@@ -18,11 +19,9 @@ using atelier::testing::FakeDevice;
 
 namespace {
 
-// Texturindizes in der Erzeugungsreihenfolge von Renderer::init.
+// Texturindizes in der Erzeugungsreihenfolge von Renderer::init; Atlasseiten folgen bei Bedarf.
 constexpr int kPaper = 0;
-constexpr int kLayer = 1;
-constexpr int kStroke = 2;
-const std::string kLayerTarget = std::to_string(kLayer);
+constexpr int kStroke = 1;
 const std::string kStrokeTarget = std::to_string(kStroke);
 
 constexpr SurfaceSize kSurface{1000, 600};
@@ -52,47 +51,51 @@ struct Fixture {
         std::vector<InputSample> v(samples);
         renderer.applyInput(v.data(), v.size(), kSurface);
     }
-    size_t layerQuads() const {
-        return static_cast<size_t>(std::count(device.quadTargets.begin(), device.quadTargets.end(), kLayerTarget));
+
+    /// Bildschirmposition eines Leinwandpunkts.
+    float sx(float canvasX) const { return renderer.layoutFor(kSurface).screenRect.x + canvasX * scale(); }
+    float sy(float canvasY) const { return renderer.layoutFor(kSurface).screenRect.y + canvasY * scale(); }
+    float scale() const { return renderer.layoutFor(kSurface).scale; }
+
+    /// Strich in Leinwandkoordinaten, abgesetzt und gezeichnet.
+    void stroke(float x0, float y0, float x1, float y1) {
+        input({sample(InputPhase::Down, sx(x0), sy(y0)), sample(InputPhase::Move, sx(x1), sy(y1)),
+               sample(InputPhase::Up, sx(x1), sy(y1))});
+        renderer.renderFrame(device, kSurface);
+    }
+
+    /// Übernahmen: Rechtecke aus dem Strich-Puffer in eine Atlasseite.
+    size_t commitQuads() const {
+        size_t n = 0;
+        for (size_t i = 0; i < device.quadSources.size(); ++i) {
+            if (device.quadSources[i] == kStroke && device.quadTargets[i] != "surface") ++n;
+        }
+        return n;
+    }
+
+    /// Quelltexturen der Rechtecke im zuletzt gezeichneten Frame auf dem Bildschirm.
+    std::vector<int> lastScreenSources() const {
+        std::vector<int> sources;
+        for (size_t i = 0; i < device.quadTargets.size(); ++i) {
+            if (device.quadTargets[i] != "surface") continue;
+            if (device.quadSources[i] == kPaper) sources.clear();  // jeder Frame beginnt mit dem Papier
+            sources.push_back(device.quadSources[i]);
+        }
+        return sources;
     }
 };
 
 }  // namespace
 
-TEST(Renderer, InitLegtPapierEbeneUndStrichPufferAn) {
+TEST(Renderer, InitLegtPapierUndStrichPufferAnAberKeineTiles) {
     Fixture f;
-    ASSERT_EQ(f.device.textureDescs.size(), 3u);
+    ASSERT_EQ(f.device.textureDescs.size(), 2u);
     EXPECT_EQ(f.device.textureDescs[kPaper].width, 1);
-    for (int i : {kLayer, kStroke}) {
-        EXPECT_EQ(f.device.textureDescs[i].width, atelier::kDefaultCanvasSize.width);
-        EXPECT_EQ(f.device.textureDescs[i].height, atelier::kDefaultCanvasSize.height);
-        EXPECT_TRUE(f.device.textureDescs[i].renderTarget);
-    }
-    EXPECT_EQ(f.log.count("createTexture(empty)"), 2u);  // Ebene und Strich-Puffer: kein Upload von Nullen
-}
-
-TEST(Renderer, ErsterFrameLeertDieNeueEbeneAufDerGpu) {
-    Fixture f;
-    f.renderer.renderFrame(f.device, kSurface);
-    f.renderer.renderFrame(f.device, kSurface);
-    const auto entries = f.log.entries();
-    EXPECT_EQ(std::count(entries.begin(), entries.end(), "target:" + kLayerTarget), 1);  // nur einmal
-    const auto target = std::find(entries.begin(), entries.end(), "target:" + kLayerTarget);
-    ASSERT_NE(target, entries.end());
-    EXPECT_EQ(*(target + 1), "clear");
-    EXPECT_EQ(f.device.lastClear, atelier::kWorkspaceColor);
-}
-
-TEST(Renderer, NieGeleerteEbeneWirdNichtGesichert) {
-    CallLog log;
-    Renderer renderer;
-    FakeDevice device(&log);
-    renderer.init(device);
-    renderer.release(&device);  // vor dem ersten Frame: Ebene enthält undefinierten Speicher
-    EXPECT_EQ(log.count("read"), 0u);
-    renderer.init(device);
-    EXPECT_EQ(log.count("createTexture(empty)"), 4u);  // wieder leer angelegt
-    renderer.release(nullptr);
+    EXPECT_EQ(f.device.textureDescs[kStroke].width, atelier::kDefaultCanvasSize.width);
+    EXPECT_TRUE(f.device.textureDescs[kStroke].renderTarget);
+    EXPECT_EQ(f.renderer.layerCount(), 1u);
+    EXPECT_EQ(f.renderer.layer(0).allocatedCount(), 0u);  // leere Ebene kostet keinen GPU-Speicher
+    EXPECT_EQ(f.renderer.layerPageCount(), 0);
 }
 
 TEST(Renderer, LeinwandWirdEingepasstUndZentriert) {
@@ -107,22 +110,18 @@ TEST(Renderer, LeinwandWirdEingepasstUndZentriert) {
     EXPECT_FLOAT_EQ(p.pressure, 0.4f);
 }
 
-TEST(Renderer, FrameOhneEingabeZeigtPapierUndEbene) {
+TEST(Renderer, FrameOhneInhaltZeigtNurPapier) {
     Fixture f;
     f.renderer.renderFrame(f.device, kSurface);
     EXPECT_EQ(f.device.lastClear, atelier::kWorkspaceColor);
-    EXPECT_EQ(f.device.quadSources, (std::vector<int>{kPaper, kLayer}));
-    EXPECT_EQ(f.device.quads[0], Renderer::fitCanvas(atelier::kDefaultCanvasSize, kSurface).screenRect);
+    EXPECT_EQ(f.lastScreenSources(), (std::vector<int>{kPaper}));
+    EXPECT_EQ(f.device.quads[0], f.renderer.layoutFor(kSurface).screenRect);
     EXPECT_EQ(f.log.entries().back(), "end");
-    EXPECT_TRUE(f.device.drawnDabs.empty());
 }
 
-TEST(Renderer, StrichLandetImPufferUndBeimAbsetzenInDerEbene) {
+TEST(Renderer, StrichLandetImPufferUndBeimAbsetzenInSeinemTile) {
     Fixture f;
-    const auto layout = Renderer::fitCanvas(atelier::kDefaultCanvasSize, kSurface);
-    const float x0 = layout.screenRect.x + 10;
-    const float y0 = layout.screenRect.y + 10;
-    f.input({sample(InputPhase::Down, x0, y0), sample(InputPhase::Move, x0 + 50, y0)});
+    f.input({sample(InputPhase::Down, f.sx(100), f.sy(100)), sample(InputPhase::Move, f.sx(150), f.sy(100))});
     EXPECT_GT(f.renderer.pendingDabCount(), 1u);
 
     f.renderer.renderFrame(f.device, kSurface);
@@ -130,23 +129,51 @@ TEST(Renderer, StrichLandetImPufferUndBeimAbsetzenInDerEbene) {
     ASSERT_FALSE(f.device.drawnDabs.empty());
     EXPECT_TRUE(std::all_of(f.device.dabTargets.begin(), f.device.dabTargets.end(),
                             [](const std::string& t) { return t == kStrokeTarget; }));
-    // Erster Dab in Leinwandkoordinaten am Startpunkt.
-    const auto start = layout.toCanvas(x0, y0, 1.0f);
-    EXPECT_NEAR(f.device.drawnDabs[0].x, start.x, 1e-3f);
-    EXPECT_NEAR(f.device.drawnDabs[0].y, start.y, 1e-3f);
-    // Laufender Strich wird über der Ebene angezeigt, aber noch nicht übernommen.
-    EXPECT_EQ(f.device.quadSources, (std::vector<int>{kPaper, kLayer, kStroke}));
-    EXPECT_EQ(f.layerQuads(), 0u);
+    EXPECT_NEAR(f.device.drawnDabs[0].x, 100.0f, 1e-2f);  // Leinwandkoordinaten
+    EXPECT_NEAR(f.device.drawnDabs[0].y, 100.0f, 1e-2f);
+    // Laufender Strich wird angezeigt, aber noch keinem Tile zugeordnet.
+    EXPECT_EQ(f.lastScreenSources(), (std::vector<int>{kPaper, kStroke}));
+    EXPECT_EQ(f.renderer.layer(0).allocatedCount(), 0u);
 
-    f.input({sample(InputPhase::Up, x0 + 60, y0)});
+    f.input({sample(InputPhase::Up, f.sx(150), f.sy(100))});
     f.renderer.renderFrame(f.device, kSurface);
-    ASSERT_EQ(f.layerQuads(), 1u);  // Commit: Strich-Puffer in die Ebene
-    const auto it = std::find(f.device.quadTargets.begin(), f.device.quadTargets.end(), kLayerTarget);
-    EXPECT_EQ(f.device.quadSources[static_cast<size_t>(it - f.device.quadTargets.begin())], kStroke);
-    // Danach nur noch Papier und Ebene auf dem Bildschirm.
-    EXPECT_EQ(std::vector<int>(f.device.quadSources.end() - 2, f.device.quadSources.end()),
-              (std::vector<int>{kPaper, kLayer}));
+    EXPECT_EQ(f.renderer.layer(0).allocatedTiles(), (std::vector<size_t>{0}));
+    ASSERT_EQ(f.commitQuads(), 1u);
+    // Übernahme: Tile-Ausschnitt des Strich-Puffers in den Atlasplatz.
+    size_t index = 0;
+    while (f.device.quadSources[index] != kStroke || f.device.quadTargets[index] == "surface") ++index;
+    EXPECT_EQ(f.device.quadSourceRects[index], f.renderer.grid().tileRect(0));
+    EXPECT_EQ(f.device.quads[index], TileAtlas::slotRect(f.renderer.layer(0).slot(0)));
+    // Danach Papier und das eine Tile, kein Strich-Puffer mehr.
+    const auto screen = f.lastScreenSources();
+    ASSERT_EQ(screen.size(), 2u);
+    EXPECT_NE(screen[1], kStroke);
     EXPECT_FALSE(f.renderer.strokeActive());
+}
+
+TEST(Renderer, StrichUeberTilegrenzeBeschreibtNurBeruehrteTiles) {
+    Fixture f;
+    f.stroke(200, 100, 300, 100);  // überquert die Grenze bei x = 256
+    EXPECT_EQ(f.renderer.layer(0).allocatedTiles(), (std::vector<size_t>{0, 1}));
+    EXPECT_EQ(f.commitQuads(), 2u);
+    EXPECT_EQ(f.renderer.layerPageCount(), 1);
+}
+
+TEST(Renderer, TilesAufDemBildschirmSchliessenLueckenlosAneinander) {
+    Fixture f;
+    f.stroke(200, 100, 300, 100);
+    std::vector<Rect> tiles;
+    for (size_t i = 0; i < f.device.quads.size(); ++i) {
+        if (f.device.quadTargets[i] == "surface" && f.device.quadSources[i] != kPaper &&
+            f.device.quadSources[i] != kStroke) {
+            tiles.push_back(f.device.quads[i]);
+        }
+    }
+    ASSERT_GE(tiles.size(), 2u);
+    const Rect left = tiles[tiles.size() - 2];
+    const Rect right = tiles[tiles.size() - 1];
+    EXPECT_EQ(left.x + left.width, right.x);  // exakt dieselbe Kante
+    EXPECT_FLOAT_EQ(left.width, 256.0f * f.scale());
 }
 
 TEST(Renderer, StrichBeginntMitGeleertemPuffer) {
@@ -161,33 +188,33 @@ TEST(Renderer, StrichBeginntMitGeleertemPuffer) {
 
 TEST(Renderer, CancelVerwirftDenStrichOhneSpur) {
     Fixture f;
-    f.input({sample(InputPhase::Down, 100, 100), sample(InputPhase::Move, 200, 100),
-             sample(InputPhase::Cancel, 200, 100)});
+    f.input({sample(InputPhase::Down, f.sx(100), f.sy(100)), sample(InputPhase::Move, f.sx(400), f.sy(100)),
+             sample(InputPhase::Cancel, f.sx(400), f.sy(100))});
     f.renderer.renderFrame(f.device, kSurface);
-    EXPECT_EQ(f.layerQuads(), 0u);
-    EXPECT_EQ(f.device.quadSources, (std::vector<int>{kPaper, kLayer}));  // kein Strich-Puffer sichtbar
+    EXPECT_EQ(f.commitQuads(), 0u);
+    EXPECT_EQ(f.renderer.layer(0).allocatedCount(), 0u);
+    EXPECT_EQ(f.lastScreenSources(), (std::vector<int>{kPaper}));  // kein Strich-Puffer sichtbar
     EXPECT_FALSE(f.renderer.strokeActive());
 }
 
 TEST(Renderer, ZweiStricheInEinemFrameWerdenNacheinanderUebernommen) {
     Fixture f;
-    f.renderer.renderFrame(f.device, kSurface);  // erster Frame leert die Ebene; hier nur die Striche prüfen
-    f.log.clear();
-    f.input({sample(InputPhase::Down, 100, 100), sample(InputPhase::Up, 150, 100),
-             sample(InputPhase::Down, 100, 200), sample(InputPhase::Up, 150, 200)});
+    f.input({sample(InputPhase::Down, f.sx(100), f.sy(100)), sample(InputPhase::Up, f.sx(150), f.sy(100)),
+             sample(InputPhase::Down, f.sx(100), f.sy(200)), sample(InputPhase::Up, f.sx(150), f.sy(200))});
     f.renderer.renderFrame(f.device, kSurface);
-    EXPECT_EQ(f.layerQuads(), 2u);
+    EXPECT_EQ(f.commitQuads(), 2u);
 
-    // Reihenfolge: Puffer leeren, Dabs, übernehmen – zweimal.
-    std::vector<std::string> gpu;
+    // Reihenfolge: Dabs des ersten Strichs, seine Übernahme, dann der zweite.
+    std::string order;
+    size_t quad = 0;
     for (const auto& e : f.log.entries()) {
-        if (e == "clear" || e == "dabs" || e == "quad" || e.rfind("target:", 0) == 0) gpu.push_back(e);
+        if (e == "dabs") order += 'D';
+        if (e == "quad") {
+            if (f.device.quadSources[quad] == kStroke && f.device.quadTargets[quad] != "surface") order += 'C';
+            ++quad;
+        }
     }
-    const std::vector<std::string> stroke{"target:" + kStrokeTarget, "clear", "target:" + kStrokeTarget, "dabs",
-                                          "target:" + kLayerTarget, "quad"};
-    ASSERT_GE(gpu.size(), 2 * stroke.size());
-    EXPECT_EQ(std::vector<std::string>(gpu.begin(), gpu.begin() + 6), stroke);
-    EXPECT_EQ(std::vector<std::string>(gpu.begin() + 6, gpu.begin() + 12), stroke);
+    EXPECT_EQ(order, "DCDC");
 }
 
 TEST(Renderer, WeitererZeigerUndRadiererMalenNicht) {
@@ -249,29 +276,52 @@ TEST(Renderer, HoverZeigtPinselcursorAufDemBildschirm) {
     ASSERT_EQ(f.device.drawnDabs.size(), 1u);
     EXPECT_EQ(f.device.dabTargets[0], "surface");
     EXPECT_FLOAT_EQ(f.device.drawnDabs[0].x, 321);
-    const float scale = Renderer::fitCanvas(atelier::kDefaultCanvasSize, kSurface).scale;
-    EXPECT_FLOAT_EQ(f.device.drawnDabs[0].radius, f.renderer.brush().maxDiameter / 2 * scale);
+    EXPECT_FLOAT_EQ(f.device.drawnDabs[0].radius, f.renderer.brush().maxDiameter / 2 * f.scale());
 
     f.input({sample(InputPhase::HoverExit, 321, 123, 0.0f)});
     f.renderer.renderFrame(f.device, kSurface);
     EXPECT_EQ(f.device.drawnDabs.size(), 1u);
 }
 
-TEST(Renderer, EbeneUeberstehtGeraetewechsel) {
+TEST(Renderer, TilesUeberstehenGeraetewechsel) {
     CallLog log;
     Renderer renderer;
     {
         FakeDevice first(&log);
         first.readValue = 0x42;
         renderer.init(first);
-        renderer.renderFrame(first, kSurface);  // leert die Ebene
-        renderer.release(&first);               // liest sie zurück
+        const auto layout = renderer.layoutFor(kSurface);
+        const InputSample samples[] = {
+            sample(InputPhase::Down, layout.screenRect.x + 50, layout.screenRect.y + 50),
+            sample(InputPhase::Up, layout.screenRect.x + 60, layout.screenRect.y + 50)};
+        renderer.applyInput(samples, 2, kSurface);
+        renderer.renderFrame(first, kSurface);
+        ASSERT_EQ(renderer.layerPageCount(), 1);
+        renderer.release(&first);  // liest die Atlasseite zurück
         EXPECT_EQ(log.count("read"), 1u);
     }
     FakeDevice second(&log);
     renderer.init(second);
-    EXPECT_EQ(second.firstBytes[kLayer], 0x42u);  // gesicherter Inhalt wieder hochgeladen
+    ASSERT_EQ(second.textureDescs.size(), 3u);  // Papier, Strich-Puffer, wiederhergestellte Seite
+    EXPECT_EQ(second.firstBytes[2], 0x42u);
+    EXPECT_EQ(renderer.layer(0).allocatedCount(), 1u);  // die Zuordnung bleibt erhalten
+    renderer.renderFrame(second, kSurface);
+    EXPECT_EQ(second.quadSources.back(), 2);  // das Tile wird wieder angezeigt
     renderer.release(nullptr);
+}
+
+TEST(Renderer, OhneSicherungWerdenSeitenGeleertStattMuellZuZeigen) {
+    Fixture f;
+    f.stroke(100, 100, 150, 100);
+    f.renderer.release(nullptr);  // kein Gerät: nichts zurückgelesen
+    f.log.clear();
+    f.renderer.init(f.device);
+    f.renderer.renderFrame(f.device, kSurface);
+    const auto entries = f.log.entries();
+    const std::string page = "target:" + std::to_string(f.device.textureDescs.size() - 1);
+    const auto target = std::find(entries.begin(), entries.end(), page);
+    ASSERT_NE(target, entries.end());
+    EXPECT_EQ(*(target + 1), "clear");
 }
 
 TEST(Renderer, GeraetewechselVerwirftLaufendenStrich) {
@@ -296,9 +346,101 @@ TEST(Renderer, LayoutFolgtDemTatsaechlichenPuffer) {
     f.device.staleFrames = 1;
     f.device.staleSize = {1000, 600};  // Puffer noch im Querformat, gemeldet ist Hochformat
     EXPECT_EQ(f.renderer.renderFrame(f.device, {600, 1000}), (SurfaceSize{1000, 600}));
-    EXPECT_EQ(f.device.quads.back(), Renderer::fitCanvas(atelier::kDefaultCanvasSize, {1000, 600}).screenRect);
+    EXPECT_EQ(f.device.quads.back(), f.renderer.layoutFor({1000, 600}).screenRect);
     EXPECT_EQ(f.renderer.renderFrame(f.device, {600, 1000}), (SurfaceSize{600, 1000}));
-    EXPECT_EQ(f.device.quads.back(), Renderer::fitCanvas(atelier::kDefaultCanvasSize, {600, 1000}).screenRect);
+    EXPECT_EQ(f.device.quads.back(), f.renderer.layoutFor({600, 1000}).screenRect);
+}
+
+// --- Ebenen und Komposit-Caches -------------------------------------------------
+
+TEST(RendererLayers, NeueEbeneLiegtUeberDerAktivenUndWirdAktiv) {
+    Fixture f;
+    EXPECT_EQ(f.renderer.addLayer(), 1u);
+    EXPECT_EQ(f.renderer.addLayer(), 2u);
+    f.renderer.setActiveLayer(0);
+    EXPECT_EQ(f.renderer.addLayer(), 1u);  // direkt über der aktiven
+    EXPECT_EQ(f.renderer.layerCount(), 4u);
+    EXPECT_EQ(f.renderer.activeLayer(), 1u);
+}
+
+TEST(RendererLayers, UntererCacheFasstEbenenUnterDerAktivenZusammen) {
+    Fixture f;
+    f.stroke(100, 100, 150, 100);  // Ebene 0, Tile 0
+    f.renderer.addLayer();
+    f.renderer.renderFrame(f.device, kSurface);
+    EXPECT_EQ(f.renderer.belowCache().allocatedTiles(), (std::vector<size_t>{0}));
+    EXPECT_EQ(f.renderer.aboveCache().allocatedCount(), 0u);
+    EXPECT_EQ(f.renderer.cacheTilesRebuilt(), 1u);
+}
+
+TEST(RendererLayers, MalenAufDerAktivenEbeneBautKeinenCacheNeu) {
+    Fixture f;
+    f.stroke(100, 100, 150, 100);
+    f.renderer.addLayer();
+    f.renderer.renderFrame(f.device, kSurface);
+    const size_t rebuilt = f.renderer.cacheTilesRebuilt();
+
+    f.stroke(100, 300, 600, 300);  // aktive Ebene 1
+    f.stroke(700, 700, 900, 900);
+    EXPECT_EQ(f.renderer.cacheTilesRebuilt(), rebuilt);
+    EXPECT_GT(f.renderer.layer(1).allocatedCount(), 0u);
+    EXPECT_EQ(f.renderer.layer(0).allocatedCount(), 1u);
+}
+
+TEST(RendererLayers, WechselDerAktivenEbeneVerschiebtInhalteZwischenDenCaches) {
+    Fixture f;
+    f.stroke(100, 100, 150, 100);  // Ebene 0: Tile 0
+    f.renderer.addLayer();
+    f.stroke(600, 100, 650, 100);  // Ebene 1: Tile 2
+    f.renderer.setActiveLayer(0);
+    f.renderer.renderFrame(f.device, kSurface);
+    EXPECT_EQ(f.renderer.belowCache().allocatedCount(), 0u);
+    EXPECT_EQ(f.renderer.aboveCache().allocatedTiles(), (std::vector<size_t>{2}));
+}
+
+TEST(RendererLayers, AusblendenBautNurDieTilesDieserEbeneNeu) {
+    Fixture f;
+    f.stroke(100, 100, 150, 100);  // Ebene 0: Tile 0
+    f.renderer.addLayer();
+    f.stroke(600, 100, 650, 100);  // Ebene 1: Tile 2
+    f.renderer.addLayer();         // Ebene 2 aktiv, beide darunter im Cache
+    f.renderer.renderFrame(f.device, kSurface);
+    EXPECT_EQ(f.renderer.belowCache().allocatedTiles(), (std::vector<size_t>{0, 2}));
+    const size_t rebuilt = f.renderer.cacheTilesRebuilt();
+
+    f.renderer.setLayerVisible(0, false);
+    f.renderer.renderFrame(f.device, kSurface);
+    EXPECT_EQ(f.renderer.cacheTilesRebuilt(), rebuilt + 1);  // nur Tile 0
+    EXPECT_EQ(f.renderer.belowCache().allocatedTiles(), (std::vector<size_t>{2}));
+
+    f.renderer.setLayerVisible(0, true);
+    f.renderer.renderFrame(f.device, kSurface);
+    EXPECT_EQ(f.renderer.belowCache().allocatedTiles(), (std::vector<size_t>{0, 2}));
+}
+
+TEST(RendererLayers, AusgeblendeteAktiveEbeneWirdWederGezeigtNochBemalt) {
+    Fixture f;
+    f.stroke(100, 100, 150, 100);
+    f.renderer.setLayerVisible(0, false);
+    f.renderer.renderFrame(f.device, kSurface);
+    EXPECT_EQ(f.lastScreenSources(), (std::vector<int>{kPaper}));
+    f.input({sample(InputPhase::Down, f.sx(500), f.sy(500))});
+    EXPECT_FALSE(f.renderer.strokeActive());
+}
+
+TEST(RendererLayers, KeinRechteckLiestAusDerTexturInDieEsZeichnet) {
+    Fixture f;
+    f.stroke(100, 100, 400, 100);
+    f.renderer.addLayer();
+    f.stroke(100, 120, 400, 120);
+    f.renderer.addLayer();
+    f.stroke(100, 140, 400, 140);
+    f.renderer.setActiveLayer(1);  // Caches oben und unten
+    f.renderer.renderFrame(f.device, kSurface);
+    ASSERT_GT(f.renderer.cacheTilesRebuilt(), 0u);
+    for (size_t i = 0; i < f.device.quadSources.size(); ++i) {
+        EXPECT_NE(std::to_string(f.device.quadSources[i]), f.device.quadTargets[i]) << "Rechteck " << i;
+    }
 }
 
 // --- Vorhersage ---------------------------------------------------------------

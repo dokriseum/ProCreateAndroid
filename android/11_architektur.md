@@ -75,6 +75,17 @@ Dünne Abstraktion mit zwei Backends:
 - Strich-Puffer: `RGBA16F` (bis zu den Rendering-Modi in M1-BR-03 genügt `RGBA8`; so umgesetzt in M0-BR-01)
 - Masken/Auswahl: `R8_UNORM`
 - Tile-Atlas auf GPU (Sparse über Seitentabellen), LRU-Auslagerung in CPU-RAM (LZ4) bei Bedarf
+- Stand M1-RD-01:
+  - Atlasseiten 2048² mit je 64 Tiles (2048 ist die von GLES 3 garantierte Texturgröße).
+  - Ebenen und Komposit-Caches liegen in getrennten Atlanten, weil GL nicht aus der Textur lesen darf, in die es zeichnet.
+  - Die Caches sind selbst Tile-Ebenen und werden tile-genau neu aufgebaut.
+  - Beim Skalieren klemmt der Shader die Abtastung auf den Atlasplatz, damit Nachbarplätze nicht einbluten.
+  - Vor einem Gerätewechsel werden die Ebenenseiten zurückgelesen; die Caches werden danach neu aufgebaut.
+- Noch offen:
+  - Strich-Puffer in Leinwandgröße statt nur der berührten Tiles; für sehr große Leinwände nötig.
+  - Mipmaps für starkes Herauszoomen (mit Pan/Zoom, M1-IN-02).
+  - LRU-Auslagerung und LZ4.
+  - Instanziertes Zeichnen der Tiles bei sehr vielen Tiles pro Frame.
 
 ## 5. Dokumentmodell
 

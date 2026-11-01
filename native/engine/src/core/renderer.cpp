@@ -16,20 +16,29 @@ constexpr float kDabPadding = 2.0f;
 /// Zuschlag auf dem Bildschirm für die lineare Filterung beim Skalieren der Leinwand.
 constexpr float kScreenPadding = 2.0f;
 
+constexpr rhi::TextureDesc kPageDesc{TileAtlas::kPageSize, TileAtlas::kPageSize, rhi::TextureFormat::RGBA8,
+                                     rhi::TextureFilter::Linear, /* renderTarget = */ true};
+constexpr size_t kPageBytes = static_cast<size_t>(TileAtlas::kPageSize) * TileAtlas::kPageSize * 4;
+
 rhi::Rect inflate(const rhi::Rect& r, float by) {
     if (r.isEmpty()) return r;
     return {r.x - by, r.y - by, r.width + 2 * by, r.height + 2 * by};
 }
 
+rhi::Texture* pageOf(std::vector<std::unique_ptr<rhi::Texture>>& pages, TileSlot slot) {
+    return slot.valid() && static_cast<size_t>(slot.page) < pages.size() ? pages[static_cast<size_t>(slot.page)].get()
+                                                                         : nullptr;
+}
+
 }  // namespace
 
-size_t Renderer::canvasBytes() const {
-    return static_cast<size_t>(canvasSize_.width) * static_cast<size_t>(canvasSize_.height) * 4;
-}
-
-rhi::Rect Renderer::canvasBounds() const {
-    return {0.0f, 0.0f, static_cast<float>(canvasSize_.width), static_cast<float>(canvasSize_.height)};
-}
+Renderer::Renderer(SurfaceSize canvasSize)
+    : grid_(canvasSize),
+      layers_{TileLayer(grid_.tileCount())},
+      below_(grid_.tileCount()),
+      above_(grid_.tileCount()),
+      belowDirty_(grid_.tileCount(), false),
+      aboveDirty_(grid_.tileCount(), false) {}
 
 rhi::Rect Renderer::dabBounds(const rhi::DabInstance& dab) {
     const float extent = dab.radius + kDabPadding;
@@ -43,35 +52,57 @@ rhi::Rect Renderer::toScreen(const rhi::Rect& canvas, const CanvasLayout& layout
                    kScreenPadding);
 }
 
+rhi::Rect Renderer::slotRegion(TileSlot slot, size_t tile) const {
+    const rhi::Rect slotRect = TileAtlas::slotRect(slot);
+    const rhi::Rect tileRect = grid_.tileRect(tile);
+    return {slotRect.x, slotRect.y, tileRect.width, tileRect.height};
+}
+
 void Renderer::init(rhi::Device& device) {
     const uint8_t white[4] = {0xFF, 0xFF, 0xFF, 0xFF};
     paperTexture_ = device.createTexture({1, 1, rhi::TextureFormat::RGBA8, rhi::TextureFilter::Nearest}, white);
-
-    const rhi::TextureDesc canvas{canvasSize_.width, canvasSize_.height, rhi::TextureFormat::RGBA8,
-                                  rhi::TextureFilter::Linear, /* renderTarget = */ true};
-    // Gesicherten Inhalt hochladen; eine neue Ebene wird billiger auf der GPU geleert als 16 MB Nullen zu senden.
-    const bool restore = savedLayer_.size() == canvasBytes();
-    layerTexture_ = device.createTexture(canvas, restore ? savedLayer_.data() : nullptr);
-    layerNeedsClear_ = !restore;
-    savedLayer_.clear();
-    savedLayer_.shrink_to_fit();
-
-    strokeTexture_ = device.createTexture(canvas, nullptr);  // wird zu Strichbeginn geleert
+    const SurfaceSize canvas = canvasSize();
+    strokeTexture_ = device.createTexture(
+        {canvas.width, canvas.height, rhi::TextureFormat::RGBA8, rhi::TextureFilter::Linear, /* renderTarget = */ true},
+        nullptr);  // wird zu Strichbeginn geleert
     strokeVisible_ = false;
+
+    // Ebenen-Seiten mit gesichertem Inhalt wiederherstellen; ohne Sicherung ist der Inhalt verloren und wird geleert.
+    layerPages_.clear();
+    pagesToClear_.clear();
+    for (int32_t p = 0; p < layerAtlas_.pageCount(); ++p) {
+        const auto index = static_cast<size_t>(p);
+        const bool saved = index < savedPages_.size() && savedPages_[index].size() == kPageBytes;
+        layerPages_.push_back(device.createTexture(kPageDesc, saved ? savedPages_[index].data() : nullptr));
+        if (!saved) pagesToClear_.push_back(index);
+    }
+    savedPages_.clear();
+    savedPages_.shrink_to_fit();
+
+    // Caches werden nicht gesichert, sondern aus den Ebenen neu aufgebaut.
+    cachePages_.clear();
+    cacheAtlas_ = TileAtlas();
+    below_ = TileLayer(grid_.tileCount());
+    above_ = TileLayer(grid_.tileCount());
+    markCachesDirty();
     fullRedraw_ = true;
 }
 
 void Renderer::release(rhi::Device* device) {
-    // Eine noch nie geleerte Ebene enthält nichts Sicherungswürdiges (und undefinierten Speicher).
-    if (device != nullptr && layerTexture_ && !layerNeedsClear_) {
-        savedLayer_.resize(canvasBytes());
-        if (!device->readTexture(*layerTexture_, savedLayer_.data())) {
-            savedLayer_.clear();
+    if (device != nullptr && pagesToClear_.empty()) {
+        savedPages_.assign(layerPages_.size(), {});
+        for (size_t p = 0; p < layerPages_.size(); ++p) {
+            if (!layerPages_[p]) continue;
+            savedPages_[p].resize(kPageBytes);
+            if (!device->readTexture(*layerPages_[p], savedPages_[p].data())) {
+                savedPages_[p].clear();
+            }
         }
     }
     paperTexture_.reset();
-    layerTexture_.reset();
     strokeTexture_.reset();
+    layerPages_.clear();
+    cachePages_.clear();
 
     // Ohne Strich-Puffer kann ein laufender Strich nicht fortgesetzt werden.
     stroke_.end();
@@ -99,6 +130,42 @@ CanvasLayout Renderer::fitCanvas(SurfaceSize canvas, SurfaceSize surface) {
     const float h = static_cast<float>(canvas.height) * scale;
     return {{(static_cast<float>(surface.width) - w) * 0.5f, (static_cast<float>(surface.height) - h) * 0.5f, w, h}, scale};
 }
+
+// --- Ebenen --------------------------------------------------------------------
+
+void Renderer::markCachesDirty() {
+    std::fill(belowDirty_.begin(), belowDirty_.end(), true);
+    std::fill(aboveDirty_.begin(), aboveDirty_.end(), true);
+}
+
+size_t Renderer::addLayer() {
+    const size_t index = active_ + 1;
+    layers_.insert(layers_.begin() + static_cast<std::ptrdiff_t>(index), TileLayer(grid_.tileCount()));
+    active_ = index;
+    markCachesDirty();  // die bisher aktive Ebene gehört jetzt zum unteren Cache
+    fullRedraw_ = true;
+    return index;
+}
+
+void Renderer::setActiveLayer(size_t index) {
+    if (index >= layers_.size() || index == active_) return;
+    active_ = index;
+    markCachesDirty();
+    fullRedraw_ = true;
+}
+
+void Renderer::setLayerVisible(size_t index, bool visible) {
+    if (index >= layers_.size() || layers_[index].visible == visible) return;
+    layers_[index].visible = visible;
+    // Tile-genau: nur die belegten Tiles dieser Ebene ändern sich im zuständigen Cache.
+    if (index != active_) {
+        std::vector<bool>& dirty = index < active_ ? belowDirty_ : aboveDirty_;
+        for (size_t tile : layers_[index].allocatedTiles()) dirty[tile] = true;
+    }
+    fullRedraw_ = true;
+}
+
+// --- Eingabe -------------------------------------------------------------------
 
 void Renderer::appendDabs(size_t firstNewDab) {
     const size_t added = dabs_.size() - firstNewDab;
@@ -136,8 +203,9 @@ void Renderer::applyInput(const InputSample* samples, size_t count, SurfaceSize 
         const size_t before = dabs_.size();
         switch (s.phase) {
             case InputPhase::Down:
-                // Ein weiterer Finger während eines Strichs malt nicht mit (Gesten folgen in M1-IN-02).
-                if (stroke_.active() || !paints(s.tool)) break;
+                // Ein weiterer Finger während eines Strichs malt nicht mit (Gesten folgen in M1-IN-02);
+                // auf eine ausgeblendete Ebene wird nicht gemalt.
+                if (stroke_.active() || !paints(s.tool) || !layers_[active_].visible) break;
                 strokePointer_ = s.pointerId;
                 ops_.push_back({OpType::BeginStroke});
                 stroke_.begin(point, dabs_);
@@ -174,12 +242,45 @@ void Renderer::applyInput(const InputSample* samples, size_t count, SurfaceSize 
     }
 }
 
-void Renderer::executeOps(rhi::Device& device) {
-    if (layerNeedsClear_) {
-        device.setRenderTarget(layerTexture_.get());
-        device.clear(kTransparent);
-        layerNeedsClear_ = false;
+// --- GPU-Arbeit ----------------------------------------------------------------
+
+TileSlot Renderer::allocateSlot(rhi::Device& device, TileAtlas& atlas, Pages& pages) {
+    const TileSlot slot = atlas.allocate();
+    while (pages.size() <= static_cast<size_t>(slot.page)) {
+        pages.push_back(device.createTexture(kPageDesc, nullptr));
     }
+    // Ein neuer oder wiederverwendeter Platz enthält Altlasten: vor der Nutzung leeren.
+    const rhi::Rect rect = TileAtlas::slotRect(slot);
+    device.setRenderTarget(pages[static_cast<size_t>(slot.page)].get());
+    device.setScissor(&rect);
+    device.clear(kTransparent);
+    device.setScissor(nullptr);
+    return slot;
+}
+
+void Renderer::commitStroke(rhi::Device& device) {
+    // Nur die Tiles unter dem Strich werden angelegt und beschrieben; der Rest der Ebene bleibt unberührt.
+    TileLayer& layer = layers_[active_];
+    for (size_t tile : grid_.tilesIn(strokeBounds_)) {
+        if (!layer.has(tile)) {
+            layer.set(tile, allocateSlot(device, layerAtlas_, layerPages_));
+        }
+        rhi::Texture* target = pageOf(layerPages_, layer.slot(tile));
+        if (target == nullptr) continue;
+        device.setRenderTarget(target);
+        device.drawTexturedQuad(*strokeTexture_, slotRegion(layer.slot(tile), tile), grid_.tileRect(tile));
+    }
+}
+
+void Renderer::executeOps(rhi::Device& device) {
+    for (size_t page : pagesToClear_) {
+        if (page < layerPages_.size() && layerPages_[page]) {
+            device.setRenderTarget(layerPages_[page].get());
+            device.clear(kTransparent);
+        }
+    }
+    pagesToClear_.clear();
+
     const BrushParams& brush = stroke_.brush();
     for (const Op& op : ops_) {
         switch (op.type) {
@@ -199,8 +300,7 @@ void Renderer::executeOps(rhi::Device& device) {
                 }
                 break;
             case OpType::CommitStroke:
-                device.setRenderTarget(layerTexture_.get());
-                device.drawTexturedQuad(*strokeTexture_, canvasBounds());
+                commitStroke(device);
                 strokeVisible_ = false;
                 // Sieht fast gleich aus, aber Filterung von „Ebene + Puffer" und „übernommener Ebene" kann abweichen.
                 dirtyCanvas_ = rhi::unite(dirtyCanvas_, strokeBounds_);
@@ -215,6 +315,55 @@ void Renderer::executeOps(rhi::Device& device) {
     dabs_.clear();
     device.setRenderTarget(nullptr);
 }
+
+void Renderer::rebuildCacheTile(rhi::Device& device, TileLayer& cache, size_t tile, size_t firstLayer, size_t endLayer) {
+    bool any = false;
+    for (size_t l = firstLayer; l < endLayer && !any; ++l) {
+        any = layers_[l].visible && layers_[l].has(tile);
+    }
+    if (!any) {
+        if (cache.has(tile)) {
+            cacheAtlas_.release(cache.take(tile));  // war belegt: zählt als Neuaufbau
+            ++cacheTilesRebuilt_;
+        }
+        return;
+    }
+    if (cache.has(tile)) {
+        const rhi::Rect rect = TileAtlas::slotRect(cache.slot(tile));
+        device.setRenderTarget(pageOf(cachePages_, cache.slot(tile)));
+        device.setScissor(&rect);
+        device.clear(kTransparent);
+        device.setScissor(nullptr);
+    } else {
+        cache.set(tile, allocateSlot(device, cacheAtlas_, cachePages_));
+        device.setRenderTarget(pageOf(cachePages_, cache.slot(tile)));
+    }
+    const rhi::Rect destination = slotRegion(cache.slot(tile), tile);
+    for (size_t l = firstLayer; l < endLayer; ++l) {
+        const TileLayer& layer = layers_[l];
+        rhi::Texture* source = layer.visible ? pageOf(layerPages_, layer.slot(tile)) : nullptr;
+        if (source != nullptr) {
+            device.drawTexturedQuad(*source, destination, slotRegion(layer.slot(tile), tile));
+        }
+    }
+    ++cacheTilesRebuilt_;
+}
+
+void Renderer::rebuildCaches(rhi::Device& device) {
+    for (size_t tile = 0; tile < grid_.tileCount(); ++tile) {
+        if (belowDirty_[tile]) {
+            rebuildCacheTile(device, below_, tile, 0, active_);
+            belowDirty_[tile] = false;
+        }
+        if (aboveDirty_[tile]) {
+            rebuildCacheTile(device, above_, tile, active_ + 1, layers_.size());
+            aboveDirty_[tile] = false;
+        }
+    }
+    device.setRenderTarget(nullptr);
+}
+
+// --- Anzeige -------------------------------------------------------------------
 
 float Renderer::hoverRadius(const CanvasLayout& layout) const {
     return stroke_.diameterFor(1.0f) * 0.5f * layout.scale;
@@ -232,17 +381,34 @@ rhi::Rect Renderer::overlayBounds(const CanvasLayout& layout) const {
     return screen;
 }
 
+void Renderer::drawTiles(rhi::Device& device, const TileLayer& tiles, Pages& pages, const CanvasLayout& layout) {
+    // Kanten aus den Tile-Ecken berechnen: benachbarte Tiles teilen exakt dieselbe Kante, ohne Spalt.
+    const auto sx = [&](float x) { return layout.screenRect.x + x * layout.scale; };
+    const auto sy = [&](float y) { return layout.screenRect.y + y * layout.scale; };
+    for (size_t tile = 0; tile < tiles.tileCount(); ++tile) {
+        rhi::Texture* page = tiles.has(tile) ? pageOf(pages, tiles.slot(tile)) : nullptr;
+        if (page == nullptr) continue;
+        const rhi::Rect r = grid_.tileRect(tile);
+        const float left = sx(r.x);
+        const float top = sy(r.y);
+        device.drawTexturedQuad(*page, {left, top, sx(r.x + r.width) - left, sy(r.y + r.height) - top},
+                                slotRegion(tiles.slot(tile), tile));
+    }
+}
+
 void Renderer::drawScene(rhi::Device& device, const CanvasLayout& layout) {
     device.clear(kWorkspaceColor);
     if (paperTexture_) {
         device.drawTexturedQuad(*paperTexture_, layout.screenRect);
     }
-    if (layerTexture_) {
-        device.drawTexturedQuad(*layerTexture_, layout.screenRect);
+    drawTiles(device, below_, cachePages_, layout);
+    if (layers_[active_].visible) {
+        drawTiles(device, layers_[active_], layerPages_, layout);
+        if (strokeVisible_ && strokeTexture_) {
+            device.drawTexturedQuad(*strokeTexture_, layout.screenRect);
+        }
     }
-    if (strokeVisible_ && strokeTexture_) {
-        device.drawTexturedQuad(*strokeTexture_, layout.screenRect);
-    }
+    drawTiles(device, above_, cachePages_, layout);
     if (!predictionDabs_.empty()) {
         screenDabs_.clear();
         for (const auto& dab : predictionDabs_) {
@@ -266,8 +432,9 @@ SurfaceSize Renderer::renderFrame(rhi::Device& device, SurfaceSize requested) {
     if (size.isEmpty()) {
         return {};
     }
-    if (layerTexture_ && strokeTexture_) {
+    if (strokeTexture_) {
         executeOps(device);
+        rebuildCaches(device);
     }
 
     const CanvasLayout layout = layoutFor(size);

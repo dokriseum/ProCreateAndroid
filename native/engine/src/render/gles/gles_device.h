@@ -30,7 +30,8 @@ public:
     void setScissor(const rhi::Rect* rect) override;
     void setRenderTarget(rhi::Texture* target) override;
     void clear(rhi::Color color) override;
-    void drawTexturedQuad(const rhi::Texture& texture, rhi::Rect destination) override;
+    using rhi::Device::drawTexturedQuad;
+    void drawTexturedQuad(const rhi::Texture& texture, rhi::Rect destination, rhi::Rect source) override;
     void drawDabs(const rhi::DabInstance* dabs, size_t count, rhi::Color color, float hardness) override;
     void endFrame() override;
     bool readTexture(const rhi::Texture& texture, void* out) override;
@@ -56,6 +57,8 @@ private:
     GLint quadViewport_ = -1;
     GLint quadYSign_ = -1;
     GLint quadTexture_ = -1;
+    GLint quadSource_ = -1;
+    GLint quadClamp_ = -1;
 
     // Runde Dabs, instanziert
     GLuint dabProgram_ = 0;

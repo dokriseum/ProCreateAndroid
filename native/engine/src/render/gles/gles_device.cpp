@@ -18,27 +18,32 @@ namespace {
 // Pixel in normierte Gerätekoordinaten; uYSign wählt die Zeilenrichtung des Ziels (siehe GlesDevice).
 #define ATELIER_TO_NDC "vec4(p.x / uViewport.x * 2.0 - 1.0, (p.y / uViewport.y * 2.0 - 1.0) * uYSign, 0.0, 1.0)"
 
-// aCorner läuft über die Ecken des Einheitsquadrats; uRect positioniert in Pixeln (Ursprung oben links).
+// aCorner läuft über die Ecken des Einheitsquadrats; uRect positioniert in Pixeln (Ursprung oben links),
+// uSource wählt den Texturausschnitt (UV: Ursprung, Größe).
 constexpr const char* kQuadVertexShader = R"(#version 300 es
 layout(location = 0) in vec2 aCorner;
 uniform vec4 uRect;
+uniform vec4 uSource;
 uniform vec2 uViewport;
 uniform float uYSign;
 out vec2 vUv;
 void main() {
     vec2 p = uRect.xy + aCorner * uRect.zw;
     gl_Position = )" ATELIER_TO_NDC R"(;
-    vUv = aCorner;
+    vUv = uSource.xy + aCorner * uSource.zw;
 }
 )";
 
+// uClamp (UV min, max) liegt einen halben Texel innerhalb des Ausschnitts: die lineare Filterung greift
+// so nie auf benachbarte Atlasplätze zu.
 constexpr const char* kQuadFragmentShader = R"(#version 300 es
-precision mediump float;
+precision highp float;
 in vec2 vUv;
 uniform sampler2D uTexture;
+uniform vec4 uClamp;
 out vec4 outColor;
 void main() {
-    outColor = texture(uTexture, vUv);
+    outColor = texture(uTexture, clamp(vUv, uClamp.xy, uClamp.zw));
 }
 )";
 
@@ -286,6 +291,8 @@ bool GlesDevice::initPipelines() {
     quadViewport_ = glGetUniformLocation(quadProgram_, "uViewport");
     quadYSign_ = glGetUniformLocation(quadProgram_, "uYSign");
     quadTexture_ = glGetUniformLocation(quadProgram_, "uTexture");
+    quadSource_ = glGetUniformLocation(quadProgram_, "uSource");
+    quadClamp_ = glGetUniformLocation(quadProgram_, "uClamp");
     dabViewport_ = glGetUniformLocation(dabProgram_, "uViewport");
     dabYSign_ = glGetUniformLocation(dabProgram_, "uYSign");
     dabColor_ = glGetUniformLocation(dabProgram_, "uColor");
@@ -441,10 +448,17 @@ void GlesDevice::clear(rhi::Color color) {
     glClear(GL_COLOR_BUFFER_BIT);
 }
 
-void GlesDevice::drawTexturedQuad(const rhi::Texture& texture, rhi::Rect destination) {
+void GlesDevice::drawTexturedQuad(const rhi::Texture& texture, rhi::Rect destination, rhi::Rect source) {
     const auto& glTexture = static_cast<const GlesTexture&>(texture);
+    const float tw = static_cast<float>(glTexture.desc().width);
+    const float th = static_cast<float>(glTexture.desc().height);
     glUseProgram(quadProgram_);
     glUniform4f(quadRect_, destination.x, destination.y, destination.width, destination.height);
+    glUniform4f(quadSource_, source.x / tw, source.y / th, source.width / tw, source.height / th);
+    const float halfU = 0.5f / tw;
+    const float halfV = 0.5f / th;
+    glUniform4f(quadClamp_, source.x / tw + halfU, source.y / th + halfV, (source.x + source.width) / tw - halfU,
+                (source.y + source.height) / th - halfV);
     glUniform2f(quadViewport_, static_cast<float>(targetSize_.width), static_cast<float>(targetSize_.height));
     glUniform1f(quadYSign_, targetYSign_);
     glActiveTexture(GL_TEXTURE0);

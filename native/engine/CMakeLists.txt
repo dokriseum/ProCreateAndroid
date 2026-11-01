@@ -10,6 +10,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 add_library(atelier_core STATIC
     src/core/brush.cpp
     src/core/latency.cpp
+    src/core/tiles.cpp
     src/core/engine.cpp
     src/core/renderer.cpp
     src/core/version.cpp
@@ -62,6 +63,7 @@ if(ATELIER_BUILD_TESTS)
         tests/latency_test.cpp
         tests/renderer_test.cpp
         tests/spsc_ring_buffer_test.cpp
+        tests/tiles_test.cpp
         tests/version_test.cpp
     )
     target_link_libraries(atelier_core_tests PRIVATE atelier_core GTest::gtest_main)

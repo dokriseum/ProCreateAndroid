@@ -24,7 +24,7 @@ Bereiche: `SET` Setup · `IN` Eingabe · `RD` Rendering · `BR` Pinsel · `LY` E
 
 | ID | Aufgabe | Abh. | Spec |
 |---|---|---|---|
-| M1-RD-01 | Tile-System (256², sparse), Ebenen-Compositing mit Caches | M0 | 11 §4.3–4.4 |
+| M1-RD-01 ✅ | Tile-System (256², sparse), Ebenen-Compositing mit Caches | M0 | 11 §4.3–4.4 |
 | M1-RD-02 | Vulkan-Backend (Parität zu GLES), Backend-Auswahl | RD-01 | 11 §4.1 |
 | M1-LY-01 | Dokumentmodell + Ebenen (Raster, Hintergrund), Sichtbarkeit, Deckkraft | RD-01 | 04, 11 §5 |
 | M1-LY-02 | Füllmethoden alle 27 (GPU + CPU-Referenz + Golden-Tests) | LY-01 | 04 §5 |

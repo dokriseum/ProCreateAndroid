@@ -1,0 +1,93 @@
+#pragma once
+
+// Tile-System (Architektur §4.3–4.4): Leinwand in 256²-Tiles, Pixel in einem GPU-Atlas aus Seiten.
+// Reine Buchführung ohne GPU-Aufrufe; der Renderer legt die Seiten-Texturen an und zeichnet.
+
+#include <cstdint>
+#include <vector>
+
+#include "atelier/rhi/rhi.h"
+#include "atelier/types.h"
+
+namespace atelier {
+
+/// Zerlegung der Leinwand in Tiles. Randtiles werden auf die Leinwand zugeschnitten.
+class TileGrid {
+public:
+    static constexpr int32_t kTileSize = 256;
+
+    explicit TileGrid(SurfaceSize canvas);
+
+    SurfaceSize canvasSize() const { return canvas_; }
+    int32_t columns() const { return columns_; }
+    int32_t rows() const { return rows_; }
+    size_t tileCount() const { return static_cast<size_t>(columns_) * static_cast<size_t>(rows_); }
+
+    /// Fläche des Tiles in Leinwandpixeln, auf die Leinwand zugeschnitten.
+    rhi::Rect tileRect(size_t tile) const;
+
+    /// Alle Tiles, die das Rechteck (Leinwandpixel) berühren, zeilenweise aufsteigend.
+    std::vector<size_t> tilesIn(const rhi::Rect& rect) const;
+
+private:
+    SurfaceSize canvas_;
+    int32_t columns_;
+    int32_t rows_;
+};
+
+/// Platz für ein Tile in einer Atlasseite.
+struct TileSlot {
+    int32_t page = -1;
+    int32_t index = 0;  ///< Platz innerhalb der Seite, zeilenweise
+
+    bool valid() const { return page >= 0; }
+    bool operator==(const TileSlot&) const = default;
+};
+
+/// Verwaltet Plätze in Atlasseiten (je 2048² mit 8 × 8 Tiles). Freigegebene Plätze werden wiederverwendet,
+/// neue Seiten nur angelegt, wenn alle voll sind. 2048 ist die von GLES 3 garantierte Texturgröße.
+class TileAtlas {
+public:
+    static constexpr int32_t kPageSize = 2048;
+    static constexpr int32_t kSlotsPerRow = kPageSize / TileGrid::kTileSize;
+    static constexpr int32_t kSlotsPerPage = kSlotsPerRow * kSlotsPerRow;
+
+    TileSlot allocate();
+    void release(TileSlot slot);
+
+    int32_t pageCount() const { return pageCount_; }
+    size_t usedSlots() const { return used_; }
+
+    /// Lage des Platzes in seiner Seite (Pixel, Ursprung oben links).
+    static rhi::Rect slotRect(TileSlot slot);
+
+private:
+    std::vector<TileSlot> free_;
+    int32_t pageCount_ = 0;
+    size_t used_ = 0;
+};
+
+/// Dünn besetzte Zuordnung Tile → Atlasplatz für eine Ebene (oder einen Komposit-Cache).
+/// Tiles ohne Platz sind vollständig transparent.
+class TileLayer {
+public:
+    explicit TileLayer(size_t tileCount) : slots_(tileCount) {}
+
+    size_t tileCount() const { return slots_.size(); }
+    TileSlot slot(size_t tile) const { return slots_[tile]; }
+    bool has(size_t tile) const { return slots_[tile].valid(); }
+    void set(size_t tile, TileSlot slot) { slots_[tile] = slot; }
+
+    /// Entfernt die Zuordnung und gibt den Platz zurück (ungültig, wenn keiner belegt war).
+    TileSlot take(size_t tile);
+
+    std::vector<size_t> allocatedTiles() const;
+    size_t allocatedCount() const;
+
+    bool visible = true;
+
+private:
+    std::vector<TileSlot> slots_;
+};
+
+}  // namespace atelier

@@ -111,8 +111,15 @@ public:
 
     /// Füllt das aktuelle Ziel vollständig (ohne Mischen). Farbe premultiplied.
     virtual void clear(Color color) = 0;
-    /// Zeichnet die Textur ins Rechteck des aktuellen Ziels (premultiplied „über").
-    virtual void drawTexturedQuad(const Texture& texture, Rect destination) = 0;
+    /// Zeichnet den Ausschnitt source (Texturpixel) ins Rechteck destination des aktuellen Ziels
+    /// (premultiplied „über"). Gefiltert wird nur innerhalb von source: Nachbarn im Atlas bluten nicht ein.
+    virtual void drawTexturedQuad(const Texture& texture, Rect destination, Rect source) = 0;
+
+    /// Wie oben mit der ganzen Textur als Quelle.
+    void drawTexturedQuad(const Texture& texture, Rect destination) {
+        const TextureDesc& d = texture.desc();
+        drawTexturedQuad(texture, destination, {0.0f, 0.0f, static_cast<float>(d.width), static_cast<float>(d.height)});
+    }
     /// Runde Dabs als instanzierte Quads in einem Aufruf (premultiplied „über").
     /// color ist nicht premultiplied; ab hardness (0..1 des Radius) fällt der Rand weich ab.
     virtual void drawDabs(const DabInstance* dabs, size_t count, Color color, float hardness) = 0;
