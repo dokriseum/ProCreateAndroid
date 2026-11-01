@@ -1,5 +1,7 @@
 #include "atelier/engine.h"
 
+#include <iterator>
+
 #include "atelier/renderer.h"
 
 namespace atelier {
@@ -119,6 +121,35 @@ uint64_t Engine::framesRendered() const {
     return frames_;
 }
 
+size_t Engine::pushInput(const InputSample* samples, size_t count) {
+    const size_t accepted = input_->push(samples, count);
+    if (accepted < count) {
+        inputDropped_.fetch_add(count - accepted, std::memory_order_relaxed);
+    }
+    if (accepted > 0) {
+        {
+            // Kurz sperren, sonst kann das Wecken zwischen Prüfung und Einschlafen des Render-Threads verloren gehen.
+            std::lock_guard lock(mutex_);
+            inputPending_ = true;
+        }
+        wake_.notify_all();
+    }
+    return accepted;
+}
+
+InputStats Engine::inputStats() const {
+    return {inputReceived_.load(std::memory_order_relaxed), inputDropped_.load(std::memory_order_relaxed)};
+}
+
+void Engine::drainInput(Renderer& renderer) {
+    InputSample batch[256];
+    size_t n = 0;
+    while ((n = input_->pop(batch, std::size(batch))) > 0) {
+        renderer.applyInput(batch, n);
+        inputReceived_.fetch_add(n, std::memory_order_relaxed);
+    }
+}
+
 void Engine::renderLoop() {
     std::unique_ptr<rhi::Device> device;
     Renderer renderer;
@@ -137,7 +168,7 @@ void Engine::renderLoop() {
             if (quit_) return true;
             // Während eines Oberflächenwechsels nur die Freigabe bestätigen, nichts erzeugen.
             if (surfaceChanging_) return !deviceReleased_;
-            return surface_ && (renderRequested_ || generation_ != deviceGeneration);
+            return inputPending_ || (surface_ && (renderRequested_ || generation_ != deviceGeneration));
         });
 
         if (quit_ || surfaceChanging_) {
@@ -149,6 +180,18 @@ void Engine::renderLoop() {
                 return;
             }
             continue;
+        }
+
+        if (inputPending_) {
+            // Eingabe auch ohne Oberfläche abholen, damit die Warteschlange nicht volläuft.
+            inputPending_ = false;
+            lock.unlock();
+            drainInput(renderer);
+            lock.lock();
+            if (surface_) {
+                renderRequested_ = true;
+            }
+            continue;  // Zustand kann sich ohne Sperre geändert haben: Bedingungen neu prüfen
         }
 
         if (generation_ != deviceGeneration) {

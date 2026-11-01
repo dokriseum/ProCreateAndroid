@@ -2,16 +2,23 @@ package app.atelier.engine
 
 import android.graphics.SurfaceTexture
 import android.view.Surface
+import app.atelier.core.input.InputPhase
+import app.atelier.core.input.InputSampleBatch
+import app.atelier.core.input.ToolType
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.nio.ByteBuffer
 import java.util.concurrent.Executors
 
 class EngineFacadeTest {
 
-    private class FakeNative(private val attachSucceeds: Boolean = true) : EngineNative {
+    private class FakeNative(
+        private val attachSucceeds: Boolean = true,
+        private val acceptInput: (Int) -> Int = { it },
+    ) : EngineNative {
         val calls = mutableListOf<String>()
         var live = 0
 
@@ -34,6 +41,16 @@ class EngineFacadeTest {
         override fun requestRender(handle: Long) {
             calls += "render"
         }
+        var lastInputBuffer: ByteBuffer? = null
+        override fun pushInput(handle: Long, buffer: ByteBuffer, count: Int): Int {
+            calls += "input($count)"
+            lastInputBuffer = buffer
+            return acceptInput(count)
+        }
+    }
+
+    private fun batch(count: Int) = InputSampleBatch(8).apply {
+        repeat(count) { add(0L, it.toFloat(), 0f, 1f, 0f, 0f, 0, ToolType.Stylus, InputPhase.Move, 0) }
     }
 
     // Unit-Tests laufen gegen die android.jar-Attrappen (isReturnDefaultValues = true).
@@ -119,5 +136,41 @@ class EngineFacadeTest {
             override fun create(): Long = 0L
         }
         assertThrows<IllegalStateException> { EngineFacade(native) }
+    }
+
+    @Test
+    fun `pushInput uebergibt Puffer und Anzahl`() {
+        val native = FakeNative()
+        val engine = EngineFacade(native)
+        val samples = batch(3)
+        assertEquals(3, engine.pushInput(samples))
+        assertEquals(listOf("create", "input(3)"), native.calls)
+        assertTrue(native.lastInputBuffer === samples.buffer)
+    }
+
+    @Test
+    fun `leerer Stapel ruft Native nicht auf`() {
+        val native = FakeNative()
+        assertEquals(0, EngineFacade(native).pushInput(batch(0)))
+        assertEquals(listOf("create"), native.calls)
+    }
+
+    @Test
+    fun `volle Native-Warteschlange meldet weniger angenommene Samples`() {
+        val engine = EngineFacade(FakeNative(acceptInput = { it - 1 }))
+        assertEquals(2, engine.pushInput(batch(3)))
+    }
+
+    @Test
+    fun `abgelehnter Puffer wirft`() {
+        val engine = EngineFacade(FakeNative(acceptInput = { -1 }))
+        assertThrows<IllegalStateException> { engine.pushInput(batch(1)) }
+    }
+
+    @Test
+    fun `pushInput nach close wirft`() {
+        val engine = EngineFacade(FakeNative())
+        engine.close()
+        assertThrows<IllegalStateException> { engine.pushInput(batch(1)) }
     }
 }

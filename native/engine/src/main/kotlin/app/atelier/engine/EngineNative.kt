@@ -1,6 +1,7 @@
 package app.atelier.engine
 
 import android.view.Surface
+import java.nio.ByteBuffer
 
 /**
  * Rohe Native-Aufrufe. Getrennt von [EngineFacade], damit deren Logik
@@ -14,6 +15,9 @@ internal interface EngineNative {
     fun detachSurface(handle: Long)
     fun resize(handle: Long, width: Int, height: Int): Boolean
     fun requestRender(handle: Long)
+
+    /** buffer: Direct-ByteBuffer mit count Samples im Layout von InputSampleLayout. -1 bei ungültigem Puffer. */
+    fun pushInput(handle: Long, buffer: ByteBuffer, count: Int): Int
 }
 
 internal object JniEngineNative : EngineNative {
@@ -29,6 +33,7 @@ internal object JniEngineNative : EngineNative {
     override fun detachSurface(handle: Long) = nativeDetachSurface(handle)
     override fun resize(handle: Long, width: Int, height: Int): Boolean = nativeResize(handle, width, height)
     override fun requestRender(handle: Long) = nativeRequestRender(handle)
+    override fun pushInput(handle: Long, buffer: ByteBuffer, count: Int): Int = nativePushInput(handle, buffer, count)
 
     private external fun nativeVersion(): String
     private external fun nativeCreate(): Long
@@ -37,4 +42,5 @@ internal object JniEngineNative : EngineNative {
     private external fun nativeDetachSurface(handle: Long)
     private external fun nativeResize(handle: Long, width: Int, height: Int): Boolean
     private external fun nativeRequestRender(handle: Long)
+    private external fun nativePushInput(handle: Long, buffer: ByteBuffer, count: Int): Int
 }

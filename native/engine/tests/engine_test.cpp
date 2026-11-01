@@ -266,3 +266,66 @@ TEST(EngineRendering, DestruktorGibtGeraetVorOberflaecheFrei) {
     EXPECT_EQ(log.count("surface-released"), 1u);
     EXPECT_TRUE(keinGeraetUeberlebtSeineOberflaeche(log.entries()));
 }
+
+// --- Eingabe ---------------------------------------------------------------
+
+namespace {
+
+std::vector<atelier::InputSample> moves(size_t count) {
+    std::vector<atelier::InputSample> samples(count);
+    for (size_t i = 0; i < count; ++i) {
+        samples[i].phase = atelier::InputPhase::Move;
+        samples[i].x = static_cast<float>(i);
+        samples[i].timestampNanos = static_cast<int64_t>(i);
+    }
+    return samples;
+}
+
+}  // namespace
+
+TEST(EngineInput, RenderThreadHoltSamplesAbUndZeichnet) {
+    RenderingEngine r;
+    r.engine.attachSurface(std::make_unique<LoggingSurface>(&r.log));
+    ASSERT_TRUE(waitUntil([&] { return r.engine.framesRendered() >= 1; }));
+    const auto before = r.engine.framesRendered();
+
+    const auto samples = moves(100);
+    EXPECT_EQ(r.engine.pushInput(samples.data(), samples.size()), 100u);
+
+    ASSERT_TRUE(waitUntil([&] { return r.engine.inputStats().received == 100; }));
+    ASSERT_TRUE(waitUntil([&] { return r.engine.framesRendered() > before; }));
+    EXPECT_EQ(r.engine.inputStats().dropped, 0u);
+}
+
+TEST(EngineInput, OhneOberflaecheWirdEingabeTrotzdemAbgeholt) {
+    RenderingEngine r;
+    const auto samples = moves(10);
+    r.engine.pushInput(samples.data(), samples.size());
+    ASSERT_TRUE(waitUntil([&] { return r.engine.inputStats().received == 10; }));
+    EXPECT_EQ(r.engine.framesRendered(), 0u);
+    EXPECT_EQ(r.log.count("device-created"), 0u);
+}
+
+TEST(EngineInput, VolleWarteschlangeZaehltVerworfeneSamples) {
+    atelier::Engine engine;  // ohne Render-Thread: niemand leert die Warteschlange
+    const auto samples = moves(atelier::Engine::kInputCapacity + 5);
+    EXPECT_EQ(engine.pushInput(samples.data(), samples.size()), atelier::Engine::kInputCapacity);
+    EXPECT_EQ(engine.pushInput(samples.data(), 3), 0u);
+    EXPECT_EQ(engine.inputStats().dropped, 8u);
+    EXPECT_EQ(engine.inputStats().received, 0u);
+}
+
+TEST(EngineInput, DauerfeuerWaehrendOberflaechenwechselnVerliertNichts) {
+    RenderingEngine r;
+    const auto samples = moves(16);
+    uint64_t pushed = 0;
+    for (int i = 0; i < 300; ++i) {
+        if (i % 50 == 0) r.engine.attachSurface(std::make_unique<LoggingSurface>(&r.log));
+        if (i % 75 == 0) r.engine.detachSurface();
+        pushed += r.engine.pushInput(samples.data(), samples.size());
+    }
+    ASSERT_TRUE(waitUntil([&] { return r.engine.inputStats().received == pushed; }));
+    EXPECT_EQ(pushed + r.engine.inputStats().dropped, 300u * 16u);
+    r.engine.detachSurface();
+    EXPECT_TRUE(keinGeraetUeberlebtSeineOberflaeche(r.log.entries()));
+}

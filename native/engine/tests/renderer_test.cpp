@@ -5,6 +5,8 @@
 #include "atelier/renderer.h"
 #include "fake_device.h"
 
+using atelier::InputPhase;
+using atelier::InputSample;
 using atelier::Renderer;
 using atelier::SurfaceSize;
 using atelier::rhi::Rect;
@@ -29,11 +31,11 @@ TEST(Renderer, InitLegtTesttexturAn) {
     FakeDevice device(&log);
     Renderer renderer;
     renderer.init(device);
-    EXPECT_EQ(log.count("createTexture"), 1u);
-    EXPECT_EQ(device.lastTextureDesc.width, Renderer::kTestTextureSize);
-    EXPECT_EQ(device.lastTextureDesc.filter, atelier::rhi::TextureFilter::Nearest);
+    ASSERT_EQ(log.count("createTexture"), 3u);  // Leinwand + Kontakt- und Hover-Markierung
+    EXPECT_EQ(device.textureDescs[0].width, Renderer::kTestTextureSize);
+    EXPECT_EQ(device.textureDescs[0].filter, atelier::rhi::TextureFilter::Nearest);
     renderer.release();
-    EXPECT_EQ(log.count("texture-destroyed"), 1u);
+    EXPECT_EQ(log.count("texture-destroyed"), 3u);
 }
 
 TEST(Renderer, FrameLoeschtUndZeichnetLeinwandZentriert) {
@@ -43,7 +45,8 @@ TEST(Renderer, FrameLoeschtUndZeichnetLeinwandZentriert) {
     renderer.init(device);
     renderer.renderFrame(device, {1000, 600});
 
-    const std::vector<std::string> expected{"device-created", "createTexture", "begin", "clear", "quad", "end"};
+    const std::vector<std::string> expected{"device-created", "createTexture", "createTexture", "createTexture",
+                                            "begin",          "clear",         "quad",          "end"};
     EXPECT_EQ(log.entries(), expected);
     EXPECT_EQ(device.lastClear, atelier::kWorkspaceColor);
     EXPECT_EQ(device.lastQuad, (Rect{350.0f, 150.0f, 300.0f, 300.0f}));
@@ -84,4 +87,78 @@ TEST(Renderer, LeereGroesseStartetKeinenFrame) {
     Renderer renderer;
     renderer.renderFrame(device, {0, 100});
     EXPECT_EQ(log.count("begin"), 0u);
+}
+
+namespace {
+
+InputSample sample(InputPhase phase, float x, float y, float pressure = 0.5f) {
+    InputSample s;
+    s.phase = phase;
+    s.x = x;
+    s.y = y;
+    s.pressure = pressure;
+    s.tool = atelier::ToolType::Stylus;
+    return s;
+}
+
+}  // namespace
+
+TEST(RendererInput, KontaktZeichnetMarkierungAnDerStiftspitze) {
+    CallLog log;
+    FakeDevice device(&log);
+    Renderer renderer;
+    renderer.init(device);
+
+    const InputSample samples[] = {sample(InputPhase::Down, 100, 200, 0.0f), sample(InputPhase::Move, 300, 400, 1.0f)};
+    renderer.applyInput(samples, 2);
+    renderer.renderFrame(device, {1000, 600});
+
+    ASSERT_EQ(device.quads.size(), 2u);  // Leinwand + Markierung
+    EXPECT_EQ(device.quads[1], Renderer::markerRect(300, 400, Renderer::kMarkerMaxSize));
+    renderer.release();
+}
+
+TEST(RendererInput, UpUndCancelEntfernenDieMarkierung) {
+    for (const InputPhase end : {InputPhase::Up, InputPhase::Cancel}) {
+        CallLog log;
+        FakeDevice device(&log);
+        Renderer renderer;
+        renderer.init(device);
+        const InputSample samples[] = {sample(InputPhase::Down, 10, 10), sample(end, 10, 10)};
+        renderer.applyInput(samples, 2);
+        renderer.renderFrame(device, {100, 100});
+        EXPECT_EQ(device.quads.size(), 1u);
+        renderer.release();
+    }
+}
+
+TEST(RendererInput, HoverZeigtEigeneMarkierungBisZumKontakt) {
+    CallLog log;
+    FakeDevice device(&log);
+    Renderer renderer;
+    renderer.init(device);
+
+    const InputSample hover[] = {sample(InputPhase::Hover, 50, 60)};
+    renderer.applyInput(hover, 1);
+    renderer.renderFrame(device, {100, 100});
+    ASSERT_EQ(device.quads.size(), 2u);
+    EXPECT_EQ(device.quads[1], Renderer::markerRect(50, 60, Renderer::kHoverMarkerSize));
+
+    const InputSample down[] = {sample(InputPhase::Down, 50, 60, 0.5f)};
+    renderer.applyInput(down, 1);
+    renderer.renderFrame(device, {100, 100});
+    ASSERT_EQ(device.quads.size(), 4u);  // nur Leinwand + Kontakt, Hover ist aus
+    EXPECT_EQ(device.quads[3], Renderer::markerRect(50, 60, Renderer::markerSize(0.5f)));
+
+    const InputSample exit[] = {sample(InputPhase::Up, 50, 60), sample(InputPhase::HoverExit, 50, 60)};
+    renderer.applyInput(exit, 2);
+    renderer.renderFrame(device, {100, 100});
+    EXPECT_EQ(device.quads.size(), 5u);
+    renderer.release();
+}
+
+TEST(RendererInput, DruckWirdAufGueltigenBereichBegrenzt) {
+    EXPECT_FLOAT_EQ(Renderer::markerSize(-1.0f), Renderer::kMarkerMinSize);
+    EXPECT_FLOAT_EQ(Renderer::markerSize(5.0f), Renderer::kMarkerMaxSize);
+    EXPECT_FLOAT_EQ(Renderer::markerSize(0.5f), (Renderer::kMarkerMinSize + Renderer::kMarkerMaxSize) / 2);
 }

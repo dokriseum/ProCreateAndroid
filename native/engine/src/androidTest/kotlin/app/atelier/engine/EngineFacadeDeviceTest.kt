@@ -3,6 +3,9 @@ package app.atelier.engine
 import android.graphics.SurfaceTexture
 import android.view.Surface
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.atelier.core.input.InputPhase
+import app.atelier.core.input.InputSampleBatch
+import app.atelier.core.input.ToolType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -35,5 +38,16 @@ class EngineFacadeDeviceTest {
             texture.release()
         }
         assertTrue(engine.isClosed)
+    }
+
+    @Test
+    fun eingabeGehtDurchDieEchteJniBruecke() {
+        val batch = InputSampleBatch(16)
+        repeat(16) { batch.add(it.toLong(), it.toFloat(), 1f, 0.5f, 0f, 0f, 0, ToolType.Stylus, InputPhase.Move, 0) }
+        EngineFacade().use { engine ->
+            assertEquals(16, engine.pushInput(batch))
+            batch.clear()
+            assertEquals(0, engine.pushInput(batch))
+        }
     }
 }

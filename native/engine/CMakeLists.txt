@@ -57,6 +57,7 @@ if(ATELIER_BUILD_TESTS)
     add_executable(atelier_core_tests
         tests/engine_test.cpp
         tests/renderer_test.cpp
+        tests/spsc_ring_buffer_test.cpp
         tests/version_test.cpp
     )
     target_link_libraries(atelier_core_tests PRIVATE atelier_core GTest::gtest_main)

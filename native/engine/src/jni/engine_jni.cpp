@@ -4,6 +4,10 @@
 #include <android/native_window_jni.h>
 #include <jni.h>
 
+#include <algorithm>
+#include <cstdint>
+#include <cstring>
+#include <iterator>
 #include <memory>
 
 #include "android_window_surface.h"
@@ -67,6 +71,34 @@ Java_app_atelier_engine_JniEngineNative_nativeResize(
 JNIEXPORT void JNICALL
 Java_app_atelier_engine_JniEngineNative_nativeRequestRender(JNIEnv* /* env */, jobject /* this */, jlong handle) {
     fromHandle(handle)->requestRender();
+}
+
+// Ein Aufruf pro MotionEvent: buffer ist ein Direct-ByteBuffer aus InputSampleBatch mit count Samples.
+// Gibt die Anzahl angenommener Samples zurück (weniger bei voller Warteschlange, -1 bei ungültigem Puffer).
+JNIEXPORT jint JNICALL
+Java_app_atelier_engine_JniEngineNative_nativePushInput(
+    JNIEnv* env, jobject /* this */, jlong handle, jobject buffer, jint count) {
+    auto* data = static_cast<const uint8_t*>(env->GetDirectBufferAddress(buffer));
+    const jlong capacity = env->GetDirectBufferCapacity(buffer);
+    if (data == nullptr || count < 0 ||
+        static_cast<jlong>(count) * static_cast<jlong>(sizeof(atelier::InputSample)) > capacity) {
+        return -1;
+    }
+    atelier::Engine* engine = fromHandle(handle);
+    if (reinterpret_cast<uintptr_t>(data) % alignof(atelier::InputSample) == 0) {
+        return static_cast<jint>(
+            engine->pushInput(reinterpret_cast<const atelier::InputSample*>(data), static_cast<size_t>(count)));
+    }
+    // Direct-Buffer ohne passende Ausrichtung: stückweise über einen ausgerichteten Zwischenpuffer.
+    atelier::InputSample chunk[64];
+    size_t accepted = 0;
+    for (size_t done = 0; done < static_cast<size_t>(count);) {
+        const size_t n = std::min(std::size(chunk), static_cast<size_t>(count) - done);
+        std::memcpy(chunk, data + done * sizeof(atelier::InputSample), n * sizeof(atelier::InputSample));
+        accepted += engine->pushInput(chunk, n);  // zählt Verworfenes selbst
+        done += n;
+    }
+    return static_cast<jint>(accepted);
 }
 
 }  // extern "C"

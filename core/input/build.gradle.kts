@@ -4,4 +4,7 @@ plugins {
 
 dependencies {
     implementation(project(":core:document"))
+
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.junit)
 }

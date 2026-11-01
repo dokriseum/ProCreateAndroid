@@ -30,6 +30,9 @@ android {
 }
 
 dependencies {
+    // InputSampleBatch ist Teil der öffentlichen API von EngineFacade.
+    api(project(":core:input"))
+
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.junit)
 }

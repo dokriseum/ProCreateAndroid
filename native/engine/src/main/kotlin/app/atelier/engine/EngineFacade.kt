@@ -1,6 +1,7 @@
 package app.atelier.engine
 
 import android.view.Surface
+import app.atelier.core.input.InputSampleBatch
 
 /**
  * Typisierte Hülle um eine Native-Engine-Instanz (eine pro geöffneter Leinwand).
@@ -55,6 +56,19 @@ class EngineFacade internal constructor(private val native: EngineNative) : Auto
     fun requestRender() {
         checkUsable()
         native.requestRender(handle)
+    }
+
+    /**
+     * Übergibt die Samples an den Render-Thread, ohne auf ihn zu warten. Der Stapel kann danach sofort
+     * wiederverwendet werden. Gibt die Anzahl angenommener Samples zurück; weniger als [InputSampleBatch.count]
+     * bedeutet, dass die Native-Warteschlange voll war.
+     */
+    fun pushInput(batch: InputSampleBatch): Int {
+        checkUsable()
+        if (batch.isEmpty) return 0
+        val accepted = native.pushInput(handle, batch.buffer, batch.count)
+        check(accepted >= 0) { "Native-Kern hat den Eingabepuffer abgelehnt" }
+        return accepted
     }
 
     override fun close() {

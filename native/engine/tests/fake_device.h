@@ -60,6 +60,7 @@ public:
     std::unique_ptr<rhi::Texture> createTexture(const rhi::TextureDesc& desc, const void* pixels) override {
         log_->add(pixels ? "createTexture" : "createTexture(empty)");
         lastTextureDesc = desc;
+        textureDescs.push_back(desc);
         return std::make_unique<FakeTexture>(desc, log_);
     }
     SurfaceSize beginFrame(SurfaceSize requested) override {
@@ -80,10 +81,13 @@ public:
     void drawTexturedQuad(const rhi::Texture&, rhi::Rect destination) override {
         log_->add("quad");
         lastQuad = destination;
+        quads.push_back(destination);
     }
     void endFrame() override { log_->add("end"); }
 
     rhi::TextureDesc lastTextureDesc;
+    std::vector<rhi::TextureDesc> textureDescs;
+    std::vector<rhi::Rect> quads;  ///< alle gezeichneten Rechtecke seit Erzeugung
     SurfaceSize lastFrameSize;
     rhi::Color lastClear;
     rhi::Rect lastQuad;

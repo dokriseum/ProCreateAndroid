@@ -25,10 +25,50 @@ void Renderer::init(rhi::Device& device) {
     canvasTexture_ = device.createTexture(
         {kTestTextureSize, kTestTextureSize, rhi::TextureFormat::RGBA8, rhi::TextureFilter::Nearest},
         pixels.data());
+
+    // Einfarbige 1×1-Texturen, premultiplied: Akzentblau für Kontakt, halbtransparentes Grau für Hover.
+    const uint8_t contact[4] = {0x3D, 0x8B, 0xFF, 0xFF};
+    const uint8_t hover[4] = {0x60, 0x60, 0x60, 0x80};
+    const rhi::TextureDesc pixel{1, 1, rhi::TextureFormat::RGBA8, rhi::TextureFilter::Nearest};
+    contactTexture_ = device.createTexture(pixel, contact);
+    hoverTexture_ = device.createTexture(pixel, hover);
 }
 
 void Renderer::release() {
     canvasTexture_.reset();
+    contactTexture_.reset();
+    hoverTexture_.reset();
+}
+
+void Renderer::applyInput(const InputSample* samples, size_t count) {
+    for (size_t i = 0; i < count; ++i) {
+        const InputSample& s = samples[i];
+        switch (s.phase) {
+            case InputPhase::Down:
+            case InputPhase::Move:
+                contact_ = {true, s.x, s.y, s.pressure};
+                hover_.visible = false;
+                break;
+            case InputPhase::Up:
+            case InputPhase::Cancel:
+                contact_.visible = false;
+                break;
+            case InputPhase::Hover:
+                hover_ = {true, s.x, s.y, s.pressure};
+                break;
+            case InputPhase::HoverExit:
+                hover_.visible = false;
+                break;
+        }
+    }
+}
+
+rhi::Rect Renderer::markerRect(float x, float y, float size) {
+    return {x - size * 0.5f, y - size * 0.5f, size, size};
+}
+
+float Renderer::markerSize(float pressure) {
+    return kMarkerMinSize + std::clamp(pressure, 0.0f, 1.0f) * (kMarkerMaxSize - kMarkerMinSize);
 }
 
 rhi::Rect Renderer::canvasRect(SurfaceSize size) {
@@ -47,6 +87,12 @@ SurfaceSize Renderer::renderFrame(rhi::Device& device, SurfaceSize requested) {
     device.clear(kWorkspaceColor);
     if (canvasTexture_) {
         device.drawTexturedQuad(*canvasTexture_, canvasRect(size));
+    }
+    if (hover_.visible && hoverTexture_) {
+        device.drawTexturedQuad(*hoverTexture_, markerRect(hover_.x, hover_.y, kHoverMarkerSize));
+    }
+    if (contact_.visible && contactTexture_) {
+        device.drawTexturedQuad(*contactTexture_, markerRect(contact_.x, contact_.y, markerSize(contact_.pressure)));
     }
     device.endFrame();
     return size;

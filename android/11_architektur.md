@@ -45,7 +45,7 @@
 | IO (Dispatchers.IO) | Speichern/Laden, Import/Export |
 | Encoder | Zeitraffer (MediaCodec-Surface-Input) |
 
-Kommunikation Main → Render: lock-freier SPSC-Ringbuffer mit Eingabe-Samples (x, y, pressure, tiltX, tiltY, azimuth, timestamp, toolType, flags).
+Kommunikation Main → Render: lock-freier SPSC-Ringbuffer mit Eingabe-Samples (timestamp, x, y, pressure, tilt, azimuth, pointerId, toolType, phase, flags; 48-Byte-Layout in `atelier/input.h`, gespiegelt in `InputSampleLayout`). Pro MotionEvent ein JNI-Aufruf mit Direct-ByteBuffer, keine Allokation pro Event.
 
 ## 4. Rendering
 

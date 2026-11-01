@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <condition_variable>
 #include <cstdint>
 #include <functional>
@@ -7,10 +8,14 @@
 #include <mutex>
 #include <thread>
 
+#include "atelier/input.h"
 #include "atelier/rhi/rhi.h"
+#include "atelier/spsc_ring_buffer.h"
 #include "atelier/types.h"
 
 namespace atelier {
+
+class Renderer;
 
 /// Zeichenfläche, auf die der Kern rendert. Android: ANativeWindow; Tests: Attrappe.
 class RenderSurface {
@@ -32,7 +37,7 @@ using DeviceFactory = std::function<std::unique_ptr<rhi::Device>(RenderSurface&)
 ///
 /// Mit DeviceFactory läuft ein eigener Render-Thread (Architektur §3), der das Gerät besitzt
 /// und Frames zeichnet. Ohne Factory wird nur der Oberflächenzustand verwaltet (Host-Tests).
-/// Alle öffentlichen Methoden sind thread-sicher.
+/// Alle öffentlichen Methoden sind thread-sicher; pushInput darf nur von einem Thread aus aufgerufen werden.
 class Engine {
 public:
     explicit Engine(DeviceFactory deviceFactory = nullptr);
@@ -64,6 +69,16 @@ public:
     /// Anzahl gezeichneter Frames (Diagnose und Tests).
     uint64_t framesRendered() const;
 
+    /// Übergibt Eingabe-Samples an den Render-Thread, ohne auf ihn zu warten (lock-freier Ringpuffer).
+    /// Nur von genau einem Thread aufrufen (Main-Thread). Gibt die Anzahl angenommener Samples zurück;
+    /// ist die Warteschlange voll, wird der Rest verworfen und in inputStats().dropped gezählt.
+    size_t pushInput(const InputSample* samples, size_t count);
+
+    InputStats inputStats() const;
+
+    /// Plätze der Eingabe-Warteschlange: rund 16 s Stifteingabe bei 500 Hz.
+    static constexpr size_t kInputCapacity = 8192;
+
     /// Höchstzahl direkt nachgezeichneter Frames, solange der Puffer nicht die gemeldete Größe hat.
     static constexpr int kMaxMismatchedFrames = 3;
 
@@ -73,6 +88,8 @@ private:
     /// Bis endSurfaceChangeLocked erzeugt der Render-Thread kein neues Gerät.
     void beginSurfaceChangeLocked(std::unique_lock<std::mutex>& lock);
     void endSurfaceChangeLocked();
+    /// Render-Thread: leert die Eingabe-Warteschlange in den Renderer.
+    void drainInput(Renderer& renderer);
 
     DeviceFactory deviceFactory_;
 
@@ -86,6 +103,13 @@ private:
     bool surfaceChanging_ = false;
     bool deviceReleased_ = false;
     bool quit_ = false;
+    bool inputPending_ = false;
+
+    // Auf dem Heap: 8192 Samples sind zu groß für Engine-Instanzen auf dem Stack (Tests).
+    std::unique_ptr<SpscRingBuffer<InputSample, kInputCapacity>> input_ =
+        std::make_unique<SpscRingBuffer<InputSample, kInputCapacity>>();
+    std::atomic<uint64_t> inputReceived_{0};
+    std::atomic<uint64_t> inputDropped_{0};
 
     std::thread renderThread_;
 };
