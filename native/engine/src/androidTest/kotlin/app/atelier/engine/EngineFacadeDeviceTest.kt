@@ -3,6 +3,9 @@ package app.atelier.engine
 import android.graphics.SurfaceTexture
 import android.view.Surface
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.atelier.core.document.Document
+import app.atelier.core.document.DocumentId
+import app.atelier.core.document.LayerId
 import app.atelier.core.input.InputPhase
 import app.atelier.core.input.InputSampleBatch
 import app.atelier.core.input.ToolType
@@ -58,6 +61,19 @@ class EngineFacadeDeviceTest {
             assertEquals(0, stats.toSwap.count)  // ohne Oberfläche wurde noch kein Frame gezeichnet
             assertEquals(0L, stats.droppedSamples)
             assertFalse(stats.frontBuffer)
+        }
+    }
+
+    @Test
+    fun ebenenstapelGehtDurchDieEchteJniBruecke() {
+        val document = Document.create(DocumentId.random(), 2048, 2048, "Ebene 1")
+            .addLayer("Ebene 2")
+            .setOpacity(LayerId(2), 0.3f)
+            .setBackgroundColor(0xFF204060.toInt())
+            .setBackgroundVisible(false)
+        EngineFacade().use { engine ->
+            engine.setDocument(document)  // würde bei abgelehntem Stapel werfen
+            engine.setDocument(document.selectLayer(LayerId(1)))
         }
     }
 }

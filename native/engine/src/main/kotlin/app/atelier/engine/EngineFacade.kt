@@ -1,6 +1,7 @@
 package app.atelier.engine
 
 import android.view.Surface
+import app.atelier.core.document.Document
 import app.atelier.core.input.InputSampleBatch
 
 /**
@@ -69,6 +70,25 @@ class EngineFacade internal constructor(private val native: EngineNative) : Auto
         val accepted = native.pushInput(handle, batch.buffer, batch.count)
         check(accepted >= 0) { "Native-Kern hat den Eingabepuffer abgelehnt" }
         return accepted
+    }
+
+    /**
+     * Übergibt Ebenenstapel und Hintergrund des Dokuments an den Native-Kern. Nach jeder Änderung am Dokument
+     * aufrufen; der Kern gleicht über die LayerIds ab und zeichnet asynchron neu (Architektur §5).
+     */
+    fun setDocument(document: Document) {
+        checkUsable()
+        val layers = document.layers
+        val accepted = native.setLayers(
+            handle,
+            LongArray(layers.size) { layers[it].id.value },
+            BooleanArray(layers.size) { layers[it].visible },
+            FloatArray(layers.size) { layers[it].opacity },
+            document.activeLayerId.value,
+            document.background.color,
+            document.background.visible,
+        )
+        check(accepted) { "Native-Kern hat den Ebenenstapel abgelehnt" }
     }
 
     private val latencyBuffer = DoubleArray(LatencyStats.FIELD_COUNT)

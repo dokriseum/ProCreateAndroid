@@ -102,8 +102,9 @@ public:
         lastClear = color;
     }
     using rhi::Device::drawTexturedQuad;
-    void drawTexturedQuad(const rhi::Texture& texture, rhi::Rect destination, rhi::Rect source) override {
+    void drawTexturedQuad(const rhi::Texture& texture, rhi::Rect destination, rhi::Rect source, float opacity) override {
         log_->add("quad");
+        quadOpacities.push_back(opacity);
         lastQuad = destination;
         quads.push_back(destination);
         quadSourceRects.push_back(source);
@@ -147,6 +148,7 @@ public:
     std::vector<rhi::Rect> quads;          ///< alle gezeichneten Rechtecke seit Erzeugung
     std::vector<int> quadSources;          ///< Quelltextur je Rechteck
     std::vector<rhi::Rect> quadSourceRects;  ///< Quellausschnitt je Rechteck (Texturpixel)
+    std::vector<float> quadOpacities;        ///< Deckkraft je Rechteck
     std::vector<std::string> quadTargets;  ///< Ziel je Rechteck
     std::vector<rhi::DabInstance> drawnDabs;
     std::vector<std::string> dabTargets;

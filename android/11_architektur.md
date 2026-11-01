@@ -106,6 +106,12 @@ class Document(
 ```
 - Pixel-Daten liegen ausschließlich im Native-Kern, referenziert über `LayerId` → `TileGrid` (nativ)
 - Kotlin hält nur Metadaten; Vorschaubilder über Native-Callback als `HardwareBuffer`
+- Stand M1-LY-01:
+  - `Document` ist unveränderlich: Rasterebenen von unten nach oben, aktive Ebene, Hintergrund (Farbe, sichtbar), fortlaufende LayerIds, die nie wiederverwendet werden.
+  - Nach jeder Änderung übergibt `EngineFacade.setDocument` den ganzen Stapel. Der Native-Kern gleicht über die LayerIds ab: neue Ebenen entstehen leer, entfernte geben ihre Tiles frei.
+  - Ändern sich Reihenfolge oder aktive Ebene, werden die Caches neu aufgebaut; geänderte Eigenschaften einer Ebene betreffen nur deren Tiles.
+  - Die übrigen Felder oben folgen mit ihren Paketen.
+- Bekannte Vereinfachung bis M1-BR-03: Auf einer Ebene unter 100 % Deckkraft wird der laufende Strich getrennt von der Ebene abgeschwächt und wirkt bis zum Absetzen etwas kräftiger.
 
 ## 6. Commands & Undo
 

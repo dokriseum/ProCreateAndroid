@@ -22,6 +22,8 @@ namespace {
 // Texturindizes in der Erzeugungsreihenfolge von Renderer::init; Atlasseiten folgen bei Bedarf.
 constexpr int kPaper = 0;
 constexpr int kStroke = 1;
+constexpr int kChecker = 2;
+constexpr size_t kInitTextures = 3;
 const std::string kStrokeTarget = std::to_string(kStroke);
 
 constexpr SurfaceSize kSurface{1000, 600};
@@ -76,10 +78,12 @@ struct Fixture {
     /// Quelltexturen der Rechtecke im zuletzt gezeichneten Frame auf dem Bildschirm.
     std::vector<int> lastScreenSources() const {
         std::vector<int> sources;
-        for (size_t i = 0; i < device.quadTargets.size(); ++i) {
-            if (device.quadTargets[i] != "surface") continue;
-            if (device.quadSources[i] == kPaper) sources.clear();  // jeder Frame beginnt mit dem Papier
-            sources.push_back(device.quadSources[i]);
+        size_t quad = 0;
+        for (const auto& e : log.entries()) {
+            if (e == "begin") sources.clear();  // neuer Frame
+            if (e != "quad") continue;
+            if (device.quadTargets[quad] == "surface") sources.push_back(device.quadSources[quad]);
+            ++quad;
         }
         return sources;
     }
@@ -89,8 +93,9 @@ struct Fixture {
 
 TEST(Renderer, InitLegtPapierUndStrichPufferAnAberKeineTiles) {
     Fixture f;
-    ASSERT_EQ(f.device.textureDescs.size(), 2u);
+    ASSERT_EQ(f.device.textureDescs.size(), kInitTextures);
     EXPECT_EQ(f.device.textureDescs[kPaper].width, 1);
+    EXPECT_TRUE(f.device.textureDescs[kChecker].repeat);
     EXPECT_EQ(f.device.textureDescs[kStroke].width, atelier::kDefaultCanvasSize.width);
     EXPECT_TRUE(f.device.textureDescs[kStroke].renderTarget);
     EXPECT_EQ(f.renderer.layerCount(), 1u);
@@ -302,11 +307,11 @@ TEST(Renderer, TilesUeberstehenGeraetewechsel) {
     }
     FakeDevice second(&log);
     renderer.init(second);
-    ASSERT_EQ(second.textureDescs.size(), 3u);  // Papier, Strich-Puffer, wiederhergestellte Seite
-    EXPECT_EQ(second.firstBytes[2], 0x42u);
+    ASSERT_EQ(second.textureDescs.size(), kInitTextures + 1);  // dazu die wiederhergestellte Seite
+    EXPECT_EQ(second.firstBytes[kInitTextures], 0x42u);
     EXPECT_EQ(renderer.layer(0).allocatedCount(), 1u);  // die Zuordnung bleibt erhalten
     renderer.renderFrame(second, kSurface);
-    EXPECT_EQ(second.quadSources.back(), 2);  // das Tile wird wieder angezeigt
+    EXPECT_EQ(second.quadSources.back(), static_cast<int>(kInitTextures));  // das Tile wird wieder angezeigt
     renderer.release(nullptr);
 }
 
@@ -353,20 +358,72 @@ TEST(Renderer, LayoutFolgtDemTatsaechlichenPuffer) {
 
 // --- Ebenen und Komposit-Caches -------------------------------------------------
 
-TEST(RendererLayers, NeueEbeneLiegtUeberDerAktivenUndWirdAktiv) {
+namespace {
+
+using atelier::LayerDesc;
+using atelier::LayerStack;
+
+/// Stapel mit den angegebenen Ids (unten nach oben), alle sichtbar und deckend.
+LayerStack stackOf(std::vector<int64_t> ids, int64_t active) {
+    LayerStack stack;
+    for (int64_t id : ids) stack.layers.push_back({id, true, 1.0f});
+    stack.activeId = active;
+    return stack;
+}
+
+}  // namespace
+
+TEST(RendererLayers, StartetMitEinerEbeneAufWeissemPapier) {
     Fixture f;
-    EXPECT_EQ(f.renderer.addLayer(), 1u);
-    EXPECT_EQ(f.renderer.addLayer(), 2u);
-    f.renderer.setActiveLayer(0);
-    EXPECT_EQ(f.renderer.addLayer(), 1u);  // direkt über der aktiven
-    EXPECT_EQ(f.renderer.layerCount(), 4u);
+    EXPECT_EQ(f.renderer.layerCount(), 1u);
+    EXPECT_EQ(f.renderer.activeLayerId(), LayerStack::initial().activeId);
+    EXPECT_TRUE(f.renderer.backgroundVisible());
+}
+
+TEST(RendererLayers, AbgleichErkenntEbenenAnIhrerId) {
+    Fixture f;
+    f.stroke(100, 100, 150, 100);  // Ebene 1 bekommt ein Tile
+    f.renderer.syncLayers(stackOf({1, 2}, 2));
+    EXPECT_EQ(f.renderer.layerCount(), 2u);
+    EXPECT_EQ(f.renderer.activeLayerId(), 2);
+    EXPECT_EQ(f.renderer.layer(0).id, 1);
+    EXPECT_EQ(f.renderer.layer(0).allocatedCount(), 1u);  // Inhalt bleibt bei seiner Id
+    EXPECT_EQ(f.renderer.layer(1).allocatedCount(), 0u);
+
+    f.renderer.syncLayers(stackOf({2, 1}, 1));  // umsortiert
+    EXPECT_EQ(f.renderer.layer(1).id, 1);
+    EXPECT_EQ(f.renderer.layer(1).allocatedCount(), 1u);
     EXPECT_EQ(f.renderer.activeLayer(), 1u);
+}
+
+TEST(RendererLayers, EntfernteEbeneGibtIhreTilesFrei) {
+    Fixture f;
+    f.stroke(100, 100, 600, 100);  // drei Tiles auf Ebene 1
+    f.renderer.syncLayers(stackOf({1, 2}, 2));
+    f.renderer.syncLayers(stackOf({2}, 2));
+    EXPECT_EQ(f.renderer.layerCount(), 1u);
+    // Die frei gewordenen Plätze werden wiederverwendet: neue Striche brauchen keine neue Seite.
+    f.stroke(100, 100, 600, 100);
+    EXPECT_EQ(f.renderer.layerPageCount(), 1);
+    EXPECT_EQ(f.renderer.layer(0).allocatedCount(), 3u);
+}
+
+TEST(RendererLayers, UnbekannteAktiveIdFaelltAufDieOberste) {
+    Fixture f;
+    f.renderer.syncLayers(stackOf({1, 2, 3}, 99));
+    EXPECT_EQ(f.renderer.activeLayerId(), 3);
+}
+
+TEST(RendererLayers, LeererStapelWirdIgnoriert) {
+    Fixture f;
+    f.renderer.syncLayers(LayerStack{});
+    EXPECT_EQ(f.renderer.layerCount(), 1u);
 }
 
 TEST(RendererLayers, UntererCacheFasstEbenenUnterDerAktivenZusammen) {
     Fixture f;
-    f.stroke(100, 100, 150, 100);  // Ebene 0, Tile 0
-    f.renderer.addLayer();
+    f.stroke(100, 100, 150, 100);  // Ebene 1, Tile 0
+    f.renderer.syncLayers(stackOf({1, 2}, 2));
     f.renderer.renderFrame(f.device, kSurface);
     EXPECT_EQ(f.renderer.belowCache().allocatedTiles(), (std::vector<size_t>{0}));
     EXPECT_EQ(f.renderer.aboveCache().allocatedCount(), 0u);
@@ -376,11 +433,11 @@ TEST(RendererLayers, UntererCacheFasstEbenenUnterDerAktivenZusammen) {
 TEST(RendererLayers, MalenAufDerAktivenEbeneBautKeinenCacheNeu) {
     Fixture f;
     f.stroke(100, 100, 150, 100);
-    f.renderer.addLayer();
+    f.renderer.syncLayers(stackOf({1, 2}, 2));
     f.renderer.renderFrame(f.device, kSurface);
     const size_t rebuilt = f.renderer.cacheTilesRebuilt();
 
-    f.stroke(100, 300, 600, 300);  // aktive Ebene 1
+    f.stroke(100, 300, 600, 300);
     f.stroke(700, 700, 900, 900);
     EXPECT_EQ(f.renderer.cacheTilesRebuilt(), rebuilt);
     EXPECT_GT(f.renderer.layer(1).allocatedCount(), 0u);
@@ -389,53 +446,132 @@ TEST(RendererLayers, MalenAufDerAktivenEbeneBautKeinenCacheNeu) {
 
 TEST(RendererLayers, WechselDerAktivenEbeneVerschiebtInhalteZwischenDenCaches) {
     Fixture f;
-    f.stroke(100, 100, 150, 100);  // Ebene 0: Tile 0
-    f.renderer.addLayer();
-    f.stroke(600, 100, 650, 100);  // Ebene 1: Tile 2
-    f.renderer.setActiveLayer(0);
+    f.stroke(100, 100, 150, 100);  // Ebene 1: Tile 0
+    f.renderer.syncLayers(stackOf({1, 2}, 2));
+    f.stroke(600, 100, 650, 100);  // Ebene 2: Tile 2
+    f.renderer.syncLayers(stackOf({1, 2}, 1));
     f.renderer.renderFrame(f.device, kSurface);
     EXPECT_EQ(f.renderer.belowCache().allocatedCount(), 0u);
     EXPECT_EQ(f.renderer.aboveCache().allocatedTiles(), (std::vector<size_t>{2}));
 }
 
-TEST(RendererLayers, AusblendenBautNurDieTilesDieserEbeneNeu) {
+TEST(RendererLayers, EigenschaftsaenderungBautNurDieTilesDieserEbeneNeu) {
     Fixture f;
-    f.stroke(100, 100, 150, 100);  // Ebene 0: Tile 0
-    f.renderer.addLayer();
-    f.stroke(600, 100, 650, 100);  // Ebene 1: Tile 2
-    f.renderer.addLayer();         // Ebene 2 aktiv, beide darunter im Cache
+    f.stroke(100, 100, 150, 100);  // Ebene 1: Tile 0
+    f.renderer.syncLayers(stackOf({1, 2}, 2));
+    f.stroke(600, 100, 650, 100);  // Ebene 2: Tile 2
+    f.renderer.syncLayers(stackOf({1, 2, 3}, 3));
     f.renderer.renderFrame(f.device, kSurface);
     EXPECT_EQ(f.renderer.belowCache().allocatedTiles(), (std::vector<size_t>{0, 2}));
     const size_t rebuilt = f.renderer.cacheTilesRebuilt();
 
-    f.renderer.setLayerVisible(0, false);
+    LayerStack hidden = stackOf({1, 2, 3}, 3);
+    hidden.layers[0].visible = false;
+    f.renderer.syncLayers(hidden);
     f.renderer.renderFrame(f.device, kSurface);
     EXPECT_EQ(f.renderer.cacheTilesRebuilt(), rebuilt + 1);  // nur Tile 0
     EXPECT_EQ(f.renderer.belowCache().allocatedTiles(), (std::vector<size_t>{2}));
 
-    f.renderer.setLayerVisible(0, true);
+    LayerStack faded = stackOf({1, 2, 3}, 3);
+    faded.layers[1].opacity = 0.5f;
+    f.renderer.syncLayers(faded);  // Ebene 1 wieder sichtbar, Ebene 2 halb deckend
     f.renderer.renderFrame(f.device, kSurface);
+    EXPECT_EQ(f.renderer.cacheTilesRebuilt(), rebuilt + 3);  // Tile 0 und Tile 2
     EXPECT_EQ(f.renderer.belowCache().allocatedTiles(), (std::vector<size_t>{0, 2}));
+}
+
+TEST(RendererLayers, DeckkraftWirktImCacheUndAufDerAktivenEbene) {
+    Fixture f;
+    f.stroke(100, 100, 150, 100);
+    LayerStack stack = stackOf({1, 2}, 2);
+    stack.layers[0].opacity = 0.25f;
+    stack.layers[1].opacity = 0.5f;
+    f.renderer.syncLayers(stack);
+    f.stroke(600, 100, 650, 100);  // aktive Ebene 2
+    f.renderer.renderFrame(f.device, kSurface);
+
+    // Beim Aufbau des unteren Caches: Ebene 1 mit 25 %.
+    bool cacheDrawn = false;
+    for (size_t i = 0; i < f.device.quadOpacities.size(); ++i) {
+        if (f.device.quadTargets[i] != "surface" && f.device.quadSources[i] != kStroke) {
+            EXPECT_FLOAT_EQ(f.device.quadOpacities[i], 0.25f);
+            cacheDrawn = true;
+        }
+    }
+    EXPECT_TRUE(cacheDrawn);
+    // Auf dem Bildschirm: Cache mit 100 % (enthält die Deckkraft schon), aktive Ebene mit 50 %.
+    const size_t n = f.device.quadOpacities.size();
+    EXPECT_FLOAT_EQ(f.device.quadOpacities[n - 1], 0.5f);  // Tile der aktiven Ebene
+    EXPECT_FLOAT_EQ(f.device.quadOpacities[n - 2], 1.0f);  // Cache-Tile
+}
+
+TEST(RendererLayers, UnsichtbareOderTransparenteEbenenFehlenImCache) {
+    Fixture f;
+    f.stroke(100, 100, 150, 100);
+    LayerStack stack = stackOf({1, 2}, 2);
+    stack.layers[0].opacity = 0.0f;
+    f.renderer.syncLayers(stack);
+    f.renderer.renderFrame(f.device, kSurface);
+    EXPECT_EQ(f.renderer.belowCache().allocatedCount(), 0u);
 }
 
 TEST(RendererLayers, AusgeblendeteAktiveEbeneWirdWederGezeigtNochBemalt) {
     Fixture f;
     f.stroke(100, 100, 150, 100);
-    f.renderer.setLayerVisible(0, false);
+    LayerStack stack = stackOf({1}, 1);
+    stack.layers[0].visible = false;
+    f.renderer.syncLayers(stack);
     f.renderer.renderFrame(f.device, kSurface);
     EXPECT_EQ(f.lastScreenSources(), (std::vector<int>{kPaper}));
     f.input({sample(InputPhase::Down, f.sx(500), f.sy(500))});
     EXPECT_FALSE(f.renderer.strokeActive());
 }
 
+TEST(RendererLayers, EbenenwechselVerwirftDenLaufendenStrich) {
+    Fixture f;
+    f.input({sample(InputPhase::Down, f.sx(100), f.sy(100)), sample(InputPhase::Move, f.sx(200), f.sy(100))});
+    f.renderer.syncLayers(stackOf({1, 2}, 2));
+    EXPECT_FALSE(f.renderer.strokeActive());
+    f.input({sample(InputPhase::Up, f.sx(200), f.sy(100))});
+    f.renderer.renderFrame(f.device, kSurface);
+    EXPECT_EQ(f.commitQuads(), 0u);  // nichts wurde übernommen, auf keiner Ebene
+}
+
+TEST(RendererLayers, HintergrundfarbeUndTransparenz) {
+    Fixture f;
+    f.renderer.renderFrame(f.device, kSurface);
+    EXPECT_EQ(f.device.firstBytes[kPaper], 0xFFu);  // weiß
+
+    LayerStack colored = stackOf({1}, 1);
+    colored.background = {0.0f, 0.5f, 1.0f, 1.0f};
+    f.renderer.syncLayers(colored);
+    f.renderer.renderFrame(f.device, kSurface);
+    const size_t paper = f.device.textureDescs.size() - 1;  // neu angelegte Papier-Textur
+    EXPECT_EQ(f.device.firstBytes[paper], 0x00u);  // Rot-Kanal
+    EXPECT_EQ(f.lastScreenSources().front(), static_cast<int>(paper));
+
+    LayerStack transparent = colored;
+    transparent.backgroundVisible = false;
+    f.renderer.syncLayers(transparent);
+    f.renderer.renderFrame(f.device, kSurface);
+    // Schachbrett statt Papier: wiederholte Textur über die ganze Leinwand.
+    size_t checker = 0;
+    for (size_t i = 0; i < f.device.textureDescs.size(); ++i) {
+        if (f.device.textureDescs[i].repeat) checker = i;
+    }
+    ASSERT_NE(checker, 0u);
+    EXPECT_EQ(f.device.quadSources.back(), static_cast<int>(checker));
+    EXPECT_GT(f.device.quadSourceRects.back().width, 2.0f);  // größer als die 2×2-Textur: wiederholt
+}
+
 TEST(RendererLayers, KeinRechteckLiestAusDerTexturInDieEsZeichnet) {
     Fixture f;
     f.stroke(100, 100, 400, 100);
-    f.renderer.addLayer();
+    f.renderer.syncLayers(stackOf({1, 2}, 2));
     f.stroke(100, 120, 400, 120);
-    f.renderer.addLayer();
+    f.renderer.syncLayers(stackOf({1, 2, 3}, 3));
     f.stroke(100, 140, 400, 140);
-    f.renderer.setActiveLayer(1);  // Caches oben und unten
+    f.renderer.syncLayers(stackOf({1, 2, 3}, 2));  // Caches oben und unten
     f.renderer.renderFrame(f.device, kSurface);
     ASSERT_GT(f.renderer.cacheTilesRebuilt(), 0u);
     for (size_t i = 0; i < f.device.quadSources.size(); ++i) {

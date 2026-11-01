@@ -2,6 +2,9 @@ package app.atelier.engine
 
 import android.graphics.SurfaceTexture
 import android.view.Surface
+import app.atelier.core.document.Document
+import app.atelier.core.document.DocumentId
+import app.atelier.core.document.LayerId
 import app.atelier.core.input.InputPhase
 import app.atelier.core.input.InputSampleBatch
 import app.atelier.core.input.ToolType
@@ -42,6 +45,24 @@ class EngineFacadeTest {
             calls += "render"
         }
         var lastInputBuffer: ByteBuffer? = null
+        var layers: Triple<List<Long>, List<Boolean>, List<Float>>? = null
+        var activeLayer = 0L
+        var background = 0 to false
+        override fun setLayers(
+            handle: Long,
+            ids: LongArray,
+            visible: BooleanArray,
+            opacity: FloatArray,
+            activeId: Long,
+            backgroundArgb: Int,
+            backgroundVisible: Boolean,
+        ): Boolean {
+            calls += "layers"
+            layers = Triple(ids.toList(), visible.toList(), opacity.toList())
+            activeLayer = activeId
+            background = backgroundArgb to backgroundVisible
+            return true
+        }
         var latency = DoubleArray(LatencyStats.FIELD_COUNT)
         override fun latencyStats(handle: Long, out: DoubleArray): Boolean {
             calls += "latency"
@@ -195,5 +216,28 @@ class EngineFacadeTest {
         val engine = EngineFacade(FakeNative())
         engine.close()
         assertThrows<IllegalStateException> { engine.latencyStats() }
+    }
+
+    @Test
+    fun `setDocument uebergibt den Ebenenstapel von unten nach oben`() {
+        val native = FakeNative()
+        val document = Document.create(DocumentId.random(), 2048, 2048, "Ebene 1")
+            .addLayer("Ebene 2")
+            .setOpacity(LayerId(2), 0.5f)
+            .setVisible(LayerId(1), false)
+            .setBackgroundVisible(false)
+        EngineFacade(native).setDocument(document)
+        assertEquals(Triple(listOf(1L, 2L), listOf(false, true), listOf(1f, 0.5f)), native.layers)
+        assertEquals(2L, native.activeLayer)
+        assertEquals(document.background.color to false, native.background)
+    }
+
+    @Test
+    fun `setDocument nach close wirft`() {
+        val engine = EngineFacade(FakeNative())
+        engine.close()
+        assertThrows<IllegalStateException> {
+            engine.setDocument(Document.create(DocumentId.random(), 64, 64, "Ebene 1"))
+        }
     }
 }

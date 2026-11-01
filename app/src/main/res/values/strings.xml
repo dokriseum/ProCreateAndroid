@@ -2,6 +2,13 @@
 <resources>
     <string name="app_name" translatable="false">Atelier</string>
 
+    <!-- Layers (simple panel until M1-LY-03) -->
+    <string name="layer_default_name">Layer %1$d</string>
+    <string name="layers_title">Layers</string>
+    <string name="layers_add">+ New layer</string>
+    <string name="layers_background">Background colour</string>
+    <string name="layers_opacity">Opacity of %1$s: %2$d %%</string>
+
     <!-- Latency overlay (debug builds only) -->
     <string name="latency_title">Atelier · Engine %1$s</string>
     <string name="latency_to_swap">Input → submit</string>

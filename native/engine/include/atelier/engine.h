@@ -10,6 +10,7 @@
 
 #include "atelier/input.h"
 #include "atelier/latency.h"
+#include "atelier/layer_stack.h"
 #include "atelier/rhi/rhi.h"
 #include "atelier/spsc_ring_buffer.h"
 #include "atelier/types.h"
@@ -77,6 +78,13 @@ public:
 
     InputStats inputStats() const;
 
+    /// Übergibt den Ebenenstapel des Dokuments an den Render-Thread (asynchron, der jeweils jüngste gilt).
+    /// Wird vor danach eintreffender Eingabe angewendet: ein Strich nach dem Ebenenwechsel landet auf der neuen.
+    void setLayers(LayerStack stack);
+
+    /// Anzahl der Ebenen nach dem letzten angewendeten Abgleich (Diagnose und Tests).
+    size_t appliedLayerCount() const { return appliedLayers_.load(std::memory_order_relaxed); }
+
     /// Latenz vom jüngsten gezeichneten Eingabe-Sample bis Übergabe bzw. Anzeige (Latenz-Overlay, M0-QA-01).
     LatencyStats latencyStats() const { return latency_.stats(); }
 
@@ -113,6 +121,8 @@ private:
     bool deviceReleased_ = false;
     bool quit_ = false;
     bool inputPending_ = false;
+    bool layersPending_ = false;
+    LayerStack pendingLayers_;
 
     // Auf dem Heap: 8192 Samples sind zu groß für Engine-Instanzen auf dem Stack (Tests).
     std::unique_ptr<SpscRingBuffer<InputSample, kInputCapacity>> input_ =
@@ -122,6 +132,7 @@ private:
 
     LatencyTracker latency_;
     std::atomic<bool> frontBufferActive_{false};
+    std::atomic<size_t> appliedLayers_{1};
 
     std::thread renderThread_;
 };

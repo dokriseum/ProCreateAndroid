@@ -41,9 +41,10 @@ precision highp float;
 in vec2 vUv;
 uniform sampler2D uTexture;
 uniform vec4 uClamp;
+uniform float uOpacity;
 out vec4 outColor;
 void main() {
-    outColor = texture(uTexture, clamp(vUv, uClamp.xy, uClamp.zw));
+    outColor = texture(uTexture, clamp(vUv, uClamp.xy, uClamp.zw)) * uOpacity;
 }
 )";
 
@@ -293,6 +294,7 @@ bool GlesDevice::initPipelines() {
     quadTexture_ = glGetUniformLocation(quadProgram_, "uTexture");
     quadSource_ = glGetUniformLocation(quadProgram_, "uSource");
     quadClamp_ = glGetUniformLocation(quadProgram_, "uClamp");
+    quadOpacity_ = glGetUniformLocation(quadProgram_, "uOpacity");
     dabViewport_ = glGetUniformLocation(dabProgram_, "uViewport");
     dabYSign_ = glGetUniformLocation(dabProgram_, "uYSign");
     dabColor_ = glGetUniformLocation(dabProgram_, "uColor");
@@ -356,8 +358,9 @@ std::unique_ptr<rhi::Texture> GlesDevice::createTexture(const rhi::TextureDesc& 
     const GLint filter = desc.filter == rhi::TextureFilter::Nearest ? GL_NEAREST : GL_LINEAR;
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    const GLint wrap = desc.repeat ? GL_REPEAT : GL_CLAMP_TO_EDGE;
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrap);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrap);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, desc.width, desc.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
     glBindTexture(GL_TEXTURE_2D, 0);
@@ -448,17 +451,22 @@ void GlesDevice::clear(rhi::Color color) {
     glClear(GL_COLOR_BUFFER_BIT);
 }
 
-void GlesDevice::drawTexturedQuad(const rhi::Texture& texture, rhi::Rect destination, rhi::Rect source) {
+void GlesDevice::drawTexturedQuad(const rhi::Texture& texture, rhi::Rect destination, rhi::Rect source, float opacity) {
     const auto& glTexture = static_cast<const GlesTexture&>(texture);
     const float tw = static_cast<float>(glTexture.desc().width);
     const float th = static_cast<float>(glTexture.desc().height);
     glUseProgram(quadProgram_);
     glUniform4f(quadRect_, destination.x, destination.y, destination.width, destination.height);
     glUniform4f(quadSource_, source.x / tw, source.y / th, source.width / tw, source.height / th);
-    const float halfU = 0.5f / tw;
-    const float halfV = 0.5f / th;
-    glUniform4f(quadClamp_, source.x / tw + halfU, source.y / th + halfV, (source.x + source.width) / tw - halfU,
-                (source.y + source.height) / th - halfV);
+    if (glTexture.desc().repeat) {
+        glUniform4f(quadClamp_, -1e6f, -1e6f, 1e6f, 1e6f);  // Wiederholung übernimmt GL_REPEAT
+    } else {
+        const float halfU = 0.5f / tw;
+        const float halfV = 0.5f / th;
+        glUniform4f(quadClamp_, source.x / tw + halfU, source.y / th + halfV, (source.x + source.width) / tw - halfU,
+                    (source.y + source.height) / th - halfV);
+    }
+    glUniform1f(quadOpacity_, opacity);
     glUniform2f(quadViewport_, static_cast<float>(targetSize_.width), static_cast<float>(targetSize_.height));
     glUniform1f(quadYSign_, targetYSign_);
     glActiveTexture(GL_TEXTURE0);

@@ -332,3 +332,25 @@ TEST(EngineInput, DauerfeuerWaehrendOberflaechenwechselnVerliertNichts) {
     r.engine.detachSurface();
     EXPECT_TRUE(keinGeraetUeberlebtSeineOberflaeche(r.log.entries()));
 }
+
+// --- Ebenen ---------------------------------------------------------------------
+
+TEST(EngineLayers, StapelWirdAufDemRenderThreadAngewendet) {
+    RenderingEngine r;
+    atelier::LayerStack stack;
+    stack.layers = {{1, true, 1.0f}, {2, true, 0.5f}, {3, false, 1.0f}};
+    stack.activeId = 2;
+    r.engine.setLayers(stack);
+    ASSERT_TRUE(waitUntil([&] { return r.engine.appliedLayerCount() == 3; }));
+}
+
+TEST(EngineLayers, NurDerJuengsteStapelZaehlt) {
+    RenderingEngine r;
+    for (int n = 1; n <= 20; ++n) {
+        atelier::LayerStack stack;
+        for (int i = 1; i <= n; ++i) stack.layers.push_back({i, true, 1.0f});
+        stack.activeId = n;
+        r.engine.setLayers(stack);
+    }
+    ASSERT_TRUE(waitUntil([&] { return r.engine.appliedLayerCount() == 20; }));
+}

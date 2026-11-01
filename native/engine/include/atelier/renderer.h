@@ -6,6 +6,7 @@
 
 #include "atelier/brush.h"
 #include "atelier/input.h"
+#include "atelier/layer_stack.h"
 #include "atelier/rhi/rhi.h"
 #include "atelier/tiles.h"
 #include "atelier/types.h"
@@ -64,15 +65,21 @@ public:
     CanvasLayout layoutFor(SurfaceSize surface) const { return fitCanvas(canvasSize(), surface); }
     static CanvasLayout fitCanvas(SurfaceSize canvas, SurfaceSize surface);
 
-    // --- Ebenen (Grundlage für das Dokumentmodell in M1-LY-01) ---
+    // --- Ebenen ---
+
+    /// Gleicht Ebenen und Hintergrund mit dem Dokumentmodell ab (Architektur §5). Ebenen werden über ihre Id
+    /// wiedererkannt: neue entstehen leer, entfernte geben ihre Tiles frei. Ändern sich Reihenfolge oder aktive
+    /// Ebene, werden die Caches neu aufgebaut, sonst nur die Tiles der Ebenen mit geänderten Eigenschaften.
+    /// Ein laufender Strich wird bei einer Änderung von Reihenfolge oder aktiver Ebene verworfen.
+    void syncLayers(const LayerStack& stack);
 
     size_t layerCount() const { return layers_.size(); }
     size_t activeLayer() const { return active_; }
-    /// Neue, leere Ebene über der aktiven; sie wird aktiv. Gibt ihren Index zurück.
-    size_t addLayer();
-    void setActiveLayer(size_t index);
-    void setLayerVisible(size_t index, bool visible);
+    int64_t activeLayerId() const { return layers_[active_].id; }
     const TileLayer& layer(size_t index) const { return layers_[index]; }
+    /// Index der Ebene mit dieser Id, layerCount() ohne Treffer.
+    size_t layerIndex(int64_t id) const;
+    bool backgroundVisible() const { return backgroundVisible_; }
 
     const TileGrid& grid() const { return grid_; }
     const BrushParams& brush() const { return stroke_.brush(); }
@@ -110,7 +117,8 @@ private:
     TileSlot allocateSlot(rhi::Device& device, TileAtlas& atlas, Pages& pages);
     /// Genutzter Teil des Atlasplatzes für ein (evtl. zugeschnittenes) Randtile.
     rhi::Rect slotRegion(TileSlot slot, size_t tile) const;
-    void drawTiles(rhi::Device& device, const TileLayer& tiles, Pages& pages, const CanvasLayout& layout);
+    void drawTiles(rhi::Device& device, const TileLayer& tiles, Pages& pages, const CanvasLayout& layout, float opacity);
+    void cancelStroke();
     void drawScene(rhi::Device& device, const CanvasLayout& layout);
     rhi::Rect overlayBounds(const CanvasLayout& layout) const;
     float hoverRadius(const CanvasLayout& layout) const;
@@ -143,7 +151,12 @@ private:
     std::vector<bool> aboveDirty_;
     size_t cacheTilesRebuilt_ = 0;
 
+    rhi::Color background_{1.0f, 1.0f, 1.0f, 1.0f};
+    bool backgroundVisible_ = true;
+    bool paperDirty_ = false;  ///< Hintergrundfarbe geändert: Papier-Textur beim nächsten Frame neu anlegen
+
     std::unique_ptr<rhi::Texture> paperTexture_;
+    std::unique_ptr<rhi::Texture> checkerTexture_;  ///< Schachbrett für den ausgeblendeten Hintergrund
     std::unique_ptr<rhi::Texture> strokeTexture_;
     Pages layerPages_;
     Pages cachePages_;

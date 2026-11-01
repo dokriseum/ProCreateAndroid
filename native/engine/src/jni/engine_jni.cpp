@@ -9,6 +9,7 @@
 #include <cstring>
 #include <iterator>
 #include <memory>
+#include <vector>
 
 #include "android_window_surface.h"
 #include "atelier/engine.h"
@@ -99,6 +100,36 @@ Java_app_atelier_engine_JniEngineNative_nativePushInput(
         done += n;
     }
     return static_cast<jint>(accepted);
+}
+
+// Ebenenstapel von unten nach oben als parallele Arrays gleicher Länge; Farbe ARGB, nicht premultiplied.
+JNIEXPORT jboolean JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeSetLayers(JNIEnv* env, jobject /* this */, jlong handle, jlongArray ids,
+                                                        jbooleanArray visible, jfloatArray opacity, jlong activeId,
+                                                        jint backgroundArgb, jboolean backgroundVisible) {
+    const jsize count = env->GetArrayLength(ids);
+    if (count == 0 || env->GetArrayLength(visible) != count || env->GetArrayLength(opacity) != count) {
+        return JNI_FALSE;
+    }
+    std::vector<jlong> idValues(static_cast<size_t>(count));
+    std::vector<jboolean> visibleValues(static_cast<size_t>(count));
+    std::vector<jfloat> opacityValues(static_cast<size_t>(count));
+    env->GetLongArrayRegion(ids, 0, count, idValues.data());
+    env->GetBooleanArrayRegion(visible, 0, count, visibleValues.data());
+    env->GetFloatArrayRegion(opacity, 0, count, opacityValues.data());
+
+    atelier::LayerStack stack;
+    for (jsize i = 0; i < count; ++i) {
+        stack.layers.push_back({idValues[static_cast<size_t>(i)], visibleValues[static_cast<size_t>(i)] == JNI_TRUE,
+                                opacityValues[static_cast<size_t>(i)]});
+    }
+    stack.activeId = activeId;
+    const auto argb = static_cast<uint32_t>(backgroundArgb);
+    const auto channel = [argb](int shift) { return static_cast<float>((argb >> shift) & 0xFFu) / 255.0f; };
+    stack.background = {channel(16), channel(8), channel(0), channel(24)};
+    stack.backgroundVisible = backgroundVisible == JNI_TRUE;
+    fromHandle(handle)->setLayers(std::move(stack));
+    return JNI_TRUE;
 }
 
 // Füllt out (Länge kLatencyFields, Reihenfolge wie LatencyStats.fromArray in Kotlin):

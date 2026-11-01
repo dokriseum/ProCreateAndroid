@@ -140,6 +140,15 @@ size_t Engine::pushInput(const InputSample* samples, size_t count) {
     return accepted;
 }
 
+void Engine::setLayers(LayerStack stack) {
+    {
+        std::lock_guard lock(mutex_);
+        pendingLayers_ = std::move(stack);
+        layersPending_ = true;
+    }
+    wake_.notify_all();
+}
+
 InputStats Engine::inputStats() const {
     return {inputReceived_.load(std::memory_order_relaxed), inputDropped_.load(std::memory_order_relaxed)};
 }
@@ -191,7 +200,8 @@ void Engine::renderLoop() {
             if (quit_) return true;
             // Während eines Oberflächenwechsels nur die Freigabe bestätigen, nichts erzeugen.
             if (surfaceChanging_) return !deviceReleased_;
-            return inputPending_ || (surface_ && (renderRequested_ || generation_ != deviceGeneration));
+            return layersPending_ || inputPending_ ||
+                   (surface_ && (renderRequested_ || generation_ != deviceGeneration));
         });
 
         if (quit_ || surfaceChanging_) {
@@ -201,6 +211,20 @@ void Engine::renderLoop() {
             wake_.notify_all();
             if (quit_) {
                 return;
+            }
+            continue;
+        }
+
+        if (layersPending_) {
+            // Vor der Eingabe: Samples nach einem Ebenenwechsel gehören schon zur neuen Ebene.
+            LayerStack stack = std::move(pendingLayers_);
+            layersPending_ = false;
+            lock.unlock();
+            renderer.syncLayers(stack);
+            appliedLayers_.store(renderer.layerCount(), std::memory_order_relaxed);
+            lock.lock();
+            if (surface_) {
+                renderRequested_ = true;
             }
             continue;
         }

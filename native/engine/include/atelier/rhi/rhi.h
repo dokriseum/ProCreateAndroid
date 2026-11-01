@@ -57,6 +57,7 @@ struct TextureDesc {
     TextureFormat format = TextureFormat::RGBA8;
     TextureFilter filter = TextureFilter::Linear;
     bool renderTarget = false;  ///< kann mit Device::setRenderTarget als Zeichenziel dienen
+    bool repeat = false;        ///< Quellausschnitte über die Textur hinaus wiederholen sie (z. B. Schachbrett)
 
     bool operator==(const TextureDesc&) const = default;
 };
@@ -112,10 +113,15 @@ public:
     /// Füllt das aktuelle Ziel vollständig (ohne Mischen). Farbe premultiplied.
     virtual void clear(Color color) = 0;
     /// Zeichnet den Ausschnitt source (Texturpixel) ins Rechteck destination des aktuellen Ziels
-    /// (premultiplied „über"). Gefiltert wird nur innerhalb von source: Nachbarn im Atlas bluten nicht ein.
-    virtual void drawTexturedQuad(const Texture& texture, Rect destination, Rect source) = 0;
+    /// (premultiplied „über", mit opacity 0..1 abgeschwächt). Gefiltert wird nur innerhalb von source: Nachbarn
+    /// im Atlas bluten nicht ein – außer bei Texturen mit repeat, deren Ausschnitt größer sein darf.
+    virtual void drawTexturedQuad(const Texture& texture, Rect destination, Rect source, float opacity) = 0;
 
-    /// Wie oben mit der ganzen Textur als Quelle.
+    void drawTexturedQuad(const Texture& texture, Rect destination, Rect source) {
+        drawTexturedQuad(texture, destination, source, 1.0f);
+    }
+
+    /// Ganze Textur als Quelle, volle Deckkraft.
     void drawTexturedQuad(const Texture& texture, Rect destination) {
         const TextureDesc& d = texture.desc();
         drawTexturedQuad(texture, destination, {0.0f, 0.0f, static_cast<float>(d.width), static_cast<float>(d.height)});

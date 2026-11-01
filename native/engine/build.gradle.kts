@@ -32,6 +32,8 @@ android {
 dependencies {
     // InputSampleBatch ist Teil der öffentlichen API von EngineFacade.
     api(project(":core:input"))
+    // Document ist Teil der öffentlichen API von EngineFacade (setDocument).
+    api(project(":core:document"))
     // Vorhersage des Stiftpfads für EngineInputListener (Spec 10 §3).
     implementation(libs.androidx.input.motionprediction)
 

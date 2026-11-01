@@ -16,6 +16,9 @@ constexpr float kDabPadding = 2.0f;
 /// Zuschlag auf dem Bildschirm für die lineare Filterung beim Skalieren der Leinwand.
 constexpr float kScreenPadding = 2.0f;
 
+/// Schachbrett bei ausgeblendetem Hintergrund (Transparenz): Kantenlänge eines Felds in Leinwandpixeln.
+constexpr float kCheckerCell = 32.0f;
+
 constexpr rhi::TextureDesc kPageDesc{TileAtlas::kPageSize, TileAtlas::kPageSize, rhi::TextureFormat::RGBA8,
                                      rhi::TextureFilter::Linear, /* renderTarget = */ true};
 constexpr size_t kPageBytes = static_cast<size_t>(TileAtlas::kPageSize) * TileAtlas::kPageSize * 4;
@@ -23,6 +26,13 @@ constexpr size_t kPageBytes = static_cast<size_t>(TileAtlas::kPageSize) * TileAt
 rhi::Rect inflate(const rhi::Rect& r, float by) {
     if (r.isEmpty()) return r;
     return {r.x - by, r.y - by, r.width + 2 * by, r.height + 2 * by};
+}
+
+std::unique_ptr<rhi::Texture> createPaper(rhi::Device& device, const rhi::Color& c) {
+    const auto channel = [](float v) { return static_cast<uint8_t>(std::clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f); };
+    // Premultiplied ablegen wie alle Farben im Kern.
+    const uint8_t pixel[4] = {channel(c.r * c.a), channel(c.g * c.a), channel(c.b * c.a), channel(c.a)};
+    return device.createTexture({1, 1, rhi::TextureFormat::RGBA8, rhi::TextureFilter::Nearest}, pixel);
 }
 
 rhi::Texture* pageOf(std::vector<std::unique_ptr<rhi::Texture>>& pages, TileSlot slot) {
@@ -34,11 +44,12 @@ rhi::Texture* pageOf(std::vector<std::unique_ptr<rhi::Texture>>& pages, TileSlot
 
 Renderer::Renderer(SurfaceSize canvasSize)
     : grid_(canvasSize),
-      layers_{TileLayer(grid_.tileCount())},
       below_(grid_.tileCount()),
       above_(grid_.tileCount()),
       belowDirty_(grid_.tileCount(), false),
-      aboveDirty_(grid_.tileCount(), false) {}
+      aboveDirty_(grid_.tileCount(), false) {
+    syncLayers(LayerStack::initial());
+}
 
 rhi::Rect Renderer::dabBounds(const rhi::DabInstance& dab) {
     const float extent = dab.radius + kDabPadding;
@@ -59,13 +70,18 @@ rhi::Rect Renderer::slotRegion(TileSlot slot, size_t tile) const {
 }
 
 void Renderer::init(rhi::Device& device) {
-    const uint8_t white[4] = {0xFF, 0xFF, 0xFF, 0xFF};
-    paperTexture_ = device.createTexture({1, 1, rhi::TextureFormat::RGBA8, rhi::TextureFilter::Nearest}, white);
+    paperTexture_ = createPaper(device, background_);
+    paperDirty_ = false;
     const SurfaceSize canvas = canvasSize();
     strokeTexture_ = device.createTexture(
         {canvas.width, canvas.height, rhi::TextureFormat::RGBA8, rhi::TextureFilter::Linear, /* renderTarget = */ true},
         nullptr);  // wird zu Strichbeginn geleert
     strokeVisible_ = false;
+    const uint8_t checker[16] = {0xFF, 0xFF, 0xFF, 0xFF, 0xD9, 0xD9, 0xD9, 0xFF,
+                                 0xD9, 0xD9, 0xD9, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+    checkerTexture_ = device.createTexture(
+        {2, 2, rhi::TextureFormat::RGBA8, rhi::TextureFilter::Nearest, /* renderTarget = */ false, /* repeat = */ true},
+        checker);
 
     // Ebenen-Seiten mit gesichertem Inhalt wiederherstellen; ohne Sicherung ist der Inhalt verloren und wird geleert.
     layerPages_.clear();
@@ -100,6 +116,7 @@ void Renderer::release(rhi::Device* device) {
         }
     }
     paperTexture_.reset();
+    checkerTexture_.reset();
     strokeTexture_.reset();
     layerPages_.clear();
     cachePages_.clear();
@@ -138,31 +155,83 @@ void Renderer::markCachesDirty() {
     std::fill(aboveDirty_.begin(), aboveDirty_.end(), true);
 }
 
-size_t Renderer::addLayer() {
-    const size_t index = active_ + 1;
-    layers_.insert(layers_.begin() + static_cast<std::ptrdiff_t>(index), TileLayer(grid_.tileCount()));
-    active_ = index;
-    markCachesDirty();  // die bisher aktive Ebene gehört jetzt zum unteren Cache
-    fullRedraw_ = true;
-    return index;
-}
-
-void Renderer::setActiveLayer(size_t index) {
-    if (index >= layers_.size() || index == active_) return;
-    active_ = index;
-    markCachesDirty();
-    fullRedraw_ = true;
-}
-
-void Renderer::setLayerVisible(size_t index, bool visible) {
-    if (index >= layers_.size() || layers_[index].visible == visible) return;
-    layers_[index].visible = visible;
-    // Tile-genau: nur die belegten Tiles dieser Ebene ändern sich im zuständigen Cache.
-    if (index != active_) {
-        std::vector<bool>& dirty = index < active_ ? belowDirty_ : aboveDirty_;
-        for (size_t tile : layers_[index].allocatedTiles()) dirty[tile] = true;
+size_t Renderer::layerIndex(int64_t id) const {
+    for (size_t i = 0; i < layers_.size(); ++i) {
+        if (layers_[i].id == id) return i;
     }
-    fullRedraw_ = true;
+    return layers_.size();
+}
+
+void Renderer::cancelStroke() {
+    if (!stroke_.active()) return;
+    stroke_.end();
+    strokePointer_ = -1;
+    predictionDabs_.clear();
+    ops_.push_back({OpType::CancelStroke});
+}
+
+void Renderer::syncLayers(const LayerStack& stack) {
+    if (stack.layers.empty()) return;
+
+    if (stack.background != background_) {
+        background_ = stack.background;
+        paperDirty_ = true;
+        fullRedraw_ = true;
+    }
+    if (stack.backgroundVisible != backgroundVisible_) {
+        backgroundVisible_ = stack.backgroundVisible;
+        fullRedraw_ = true;
+    }
+
+    const int64_t oldActiveId = layers_.empty() ? 0 : layers_[active_].id;
+    std::vector<int64_t> oldOrder;
+    for (const auto& layer : layers_) oldOrder.push_back(layer.id);
+
+    // Neue Reihenfolge aus den vorhandenen Ebenen (per Id) und neuen, leeren aufbauen.
+    std::vector<TileLayer> next;
+    std::vector<bool> taken(layers_.size(), false);
+    std::vector<size_t> changed;  // Ebenen (neuer Index), deren Sichtbarkeit oder Deckkraft sich änderte
+    for (const LayerDesc& desc : stack.layers) {
+        const size_t old = layerIndex(desc.id);
+        if (old < layers_.size() && !taken[old]) {
+            taken[old] = true;
+            next.push_back(std::move(layers_[old]));
+            if (next.back().visible != desc.visible || next.back().opacity != desc.opacity) {
+                changed.push_back(next.size() - 1);
+            }
+        } else {
+            next.emplace_back(grid_.tileCount());
+            next.back().id = desc.id;
+        }
+        next.back().visible = desc.visible;
+        next.back().opacity = std::clamp(desc.opacity, 0.0f, 1.0f);
+    }
+    // Entfernte Ebenen geben ihre Atlasplätze frei.
+    for (size_t i = 0; i < layers_.size(); ++i) {
+        if (taken[i]) continue;
+        for (size_t tile : layers_[i].allocatedTiles()) layerAtlas_.release(layers_[i].take(tile));
+    }
+
+    layers_ = std::move(next);
+    active_ = layerIndex(stack.activeId);
+    if (active_ >= layers_.size()) active_ = layers_.size() - 1;
+
+    std::vector<int64_t> newOrder;
+    for (const auto& layer : layers_) newOrder.push_back(layer.id);
+    if (newOrder != oldOrder || layers_[active_].id != oldActiveId) {
+        cancelStroke();  // der Strich gehört zu einer Ebene, die nicht mehr aktiv oder nicht mehr da ist
+        markCachesDirty();
+        fullRedraw_ = true;
+        return;
+    }
+    // Tile-genau: nur die belegten Tiles geänderter Ebenen im zuständigen Cache neu aufbauen.
+    for (size_t index : changed) {
+        if (index != active_) {
+            std::vector<bool>& dirty = index < active_ ? belowDirty_ : aboveDirty_;
+            for (size_t tile : layers_[index].allocatedTiles()) dirty[tile] = true;
+        }
+        fullRedraw_ = true;
+    }
 }
 
 // --- Eingabe -------------------------------------------------------------------
@@ -317,9 +386,12 @@ void Renderer::executeOps(rhi::Device& device) {
 }
 
 void Renderer::rebuildCacheTile(rhi::Device& device, TileLayer& cache, size_t tile, size_t firstLayer, size_t endLayer) {
+    const auto contributes = [&](const TileLayer& layer) {
+        return layer.visible && layer.opacity > 0.0f && layer.has(tile);
+    };
     bool any = false;
     for (size_t l = firstLayer; l < endLayer && !any; ++l) {
-        any = layers_[l].visible && layers_[l].has(tile);
+        any = contributes(layers_[l]);
     }
     if (!any) {
         if (cache.has(tile)) {
@@ -341,9 +413,9 @@ void Renderer::rebuildCacheTile(rhi::Device& device, TileLayer& cache, size_t ti
     const rhi::Rect destination = slotRegion(cache.slot(tile), tile);
     for (size_t l = firstLayer; l < endLayer; ++l) {
         const TileLayer& layer = layers_[l];
-        rhi::Texture* source = layer.visible ? pageOf(layerPages_, layer.slot(tile)) : nullptr;
+        rhi::Texture* source = contributes(layer) ? pageOf(layerPages_, layer.slot(tile)) : nullptr;
         if (source != nullptr) {
-            device.drawTexturedQuad(*source, destination, slotRegion(layer.slot(tile), tile));
+            device.drawTexturedQuad(*source, destination, slotRegion(layer.slot(tile), tile), layer.opacity);
         }
     }
     ++cacheTilesRebuilt_;
@@ -381,7 +453,8 @@ rhi::Rect Renderer::overlayBounds(const CanvasLayout& layout) const {
     return screen;
 }
 
-void Renderer::drawTiles(rhi::Device& device, const TileLayer& tiles, Pages& pages, const CanvasLayout& layout) {
+void Renderer::drawTiles(rhi::Device& device, const TileLayer& tiles, Pages& pages, const CanvasLayout& layout,
+                         float opacity) {
     // Kanten aus den Tile-Ecken berechnen: benachbarte Tiles teilen exakt dieselbe Kante, ohne Spalt.
     const auto sx = [&](float x) { return layout.screenRect.x + x * layout.scale; };
     const auto sy = [&](float y) { return layout.screenRect.y + y * layout.scale; };
@@ -392,23 +465,34 @@ void Renderer::drawTiles(rhi::Device& device, const TileLayer& tiles, Pages& pag
         const float left = sx(r.x);
         const float top = sy(r.y);
         device.drawTexturedQuad(*page, {left, top, sx(r.x + r.width) - left, sy(r.y + r.height) - top},
-                                slotRegion(tiles.slot(tile), tile));
+                                slotRegion(tiles.slot(tile), tile), opacity);
     }
 }
 
 void Renderer::drawScene(rhi::Device& device, const CanvasLayout& layout) {
     device.clear(kWorkspaceColor);
-    if (paperTexture_) {
+    if (backgroundVisible_ && paperTexture_) {
         device.drawTexturedQuad(*paperTexture_, layout.screenRect);
+    } else if (!backgroundVisible_ && checkerTexture_) {
+        const SurfaceSize canvas = canvasSize();
+        device.drawTexturedQuad(*checkerTexture_, layout.screenRect,
+                                {0.0f, 0.0f, static_cast<float>(canvas.width) / kCheckerCell,
+                                 static_cast<float>(canvas.height) / kCheckerCell});
     }
-    drawTiles(device, below_, cachePages_, layout);
-    if (layers_[active_].visible) {
-        drawTiles(device, layers_[active_], layerPages_, layout);
+    drawTiles(device, below_, cachePages_, layout, 1.0f);  // Deckkraft ist im Cache schon enthalten
+    const TileLayer& active = layers_[active_];
+    if (active.visible && active.opacity > 0.0f) {
+        drawTiles(device, active, layerPages_, layout, active.opacity);
+        // Vereinfachung bis M1-BR-03: Ebene und Strich werden einzeln abgeschwächt statt gemeinsam;
+        // bei Deckkraft unter 100 % wirkt der Strich bis zum Absetzen etwas kräftiger.
         if (strokeVisible_ && strokeTexture_) {
-            device.drawTexturedQuad(*strokeTexture_, layout.screenRect);
+            device.drawTexturedQuad(*strokeTexture_, layout.screenRect,
+                                    {0.0f, 0.0f, static_cast<float>(canvasSize().width),
+                                     static_cast<float>(canvasSize().height)},
+                                    active.opacity);
         }
     }
-    drawTiles(device, above_, cachePages_, layout);
+    drawTiles(device, above_, cachePages_, layout, 1.0f);
     if (!predictionDabs_.empty()) {
         screenDabs_.clear();
         for (const auto& dab : predictionDabs_) {
@@ -431,6 +515,10 @@ SurfaceSize Renderer::renderFrame(rhi::Device& device, SurfaceSize requested) {
     const SurfaceSize size = device.beginFrame(requested);
     if (size.isEmpty()) {
         return {};
+    }
+    if (paperDirty_) {
+        paperTexture_ = createPaper(device, background_);
+        paperDirty_ = false;
     }
     if (strokeTexture_) {
         executeOps(device);

@@ -21,6 +21,17 @@ internal interface EngineNative {
 
     /** Füllt out mit [LatencyStats.FIELD_COUNT] Werten (Reihenfolge siehe [LatencyStats.fromArray]). */
     fun latencyStats(handle: Long, out: DoubleArray): Boolean
+
+    /** Ebenenstapel von unten nach oben als parallele Arrays; false bei ungültigen Längen. */
+    fun setLayers(
+        handle: Long,
+        ids: LongArray,
+        visible: BooleanArray,
+        opacity: FloatArray,
+        activeId: Long,
+        backgroundArgb: Int,
+        backgroundVisible: Boolean,
+    ): Boolean
 }
 
 internal object JniEngineNative : EngineNative {
@@ -38,6 +49,15 @@ internal object JniEngineNative : EngineNative {
     override fun requestRender(handle: Long) = nativeRequestRender(handle)
     override fun pushInput(handle: Long, buffer: ByteBuffer, count: Int): Int = nativePushInput(handle, buffer, count)
     override fun latencyStats(handle: Long, out: DoubleArray): Boolean = nativeLatencyStats(handle, out)
+    override fun setLayers(
+        handle: Long,
+        ids: LongArray,
+        visible: BooleanArray,
+        opacity: FloatArray,
+        activeId: Long,
+        backgroundArgb: Int,
+        backgroundVisible: Boolean,
+    ): Boolean = nativeSetLayers(handle, ids, visible, opacity, activeId, backgroundArgb, backgroundVisible)
 
     private external fun nativeVersion(): String
     private external fun nativeCreate(): Long
@@ -48,4 +68,13 @@ internal object JniEngineNative : EngineNative {
     private external fun nativeRequestRender(handle: Long)
     private external fun nativePushInput(handle: Long, buffer: ByteBuffer, count: Int): Int
     private external fun nativeLatencyStats(handle: Long, out: DoubleArray): Boolean
+    private external fun nativeSetLayers(
+        handle: Long,
+        ids: LongArray,
+        visible: BooleanArray,
+        opacity: FloatArray,
+        activeId: Long,
+        backgroundArgb: Int,
+        backgroundVisible: Boolean,
+    ): Boolean
 }
