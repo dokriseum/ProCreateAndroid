@@ -28,10 +28,16 @@ struct CanvasLayout {
 
 /// Zeichnet die Leinwand und setzt Eingabe in Pinselstriche um.
 ///
-/// Ebenen liegen dünn besetzt in 256²-Tiles eines GPU-Atlas (Architektur §4.3–4.4); leere Tiles kosten
-/// keinen Speicher. Angezeigt wird `Papier ⊕ Cache unten ⊕ (aktive Ebene ⊕ Strich) ⊕ Cache oben`. Die Caches
-/// fassen die Ebenen unter bzw. über der aktiven zusammen und werden tile-genau neu aufgebaut, nur wenn sich
-/// diese Ebenen ändern; Malen auf der aktiven Ebene berührt sie nicht.
+/// Ebenen liegen dünn besetzt in 256²-Tiles eines GPU-Atlas (Architektur §4.3–4.4). Zusammengesetzt wird pro
+/// Tile mit Füllmethoden (Spec 04 §5), die den tatsächlichen Hintergrund brauchen. Dafür gibt es drei
+/// Tile-Caches:
+/// - **unten** = Hintergrundfarbe ⊕ alle Ebenen unter der aktiven,
+/// - **oben** = alle Ebenen über der aktiven, nur solange sie alle „Normal" sind (nur dann ist das Zusammenfassen
+///   vorab erlaubt; sonst werden sie der Reihe nach über das aktuelle Bild gelegt),
+/// - **fertig** = unten ⊕ (aktive Ebene ⊕ Strich, mit ihrer Füllmethode und Deckkraft) ⊕ oben – das zeigt der
+///   Bildschirm. Während eines Strichs wird es für die Tiles unter neuen Dabs jedes Frame neu berechnet.
+/// Alles wird tile-genau nur neu aufgebaut, wenn sich etwas ändert; Malen auf der aktiven Ebene berührt die
+/// Caches unten und oben nicht.
 ///
 /// Ablauf pro Strich (Spec 03 §2): Dabs landen im Strich-Puffer; erst beim Absetzen werden die berührten
 /// Tiles der aktiven Ebene beschrieben. Ein verworfener Kontakt (InputPhase::Cancel) hinterlässt nichts.
@@ -69,7 +75,7 @@ public:
 
     /// Gleicht Ebenen und Hintergrund mit dem Dokumentmodell ab (Architektur §5). Ebenen werden über ihre Id
     /// wiedererkannt: neue entstehen leer, entfernte geben ihre Tiles frei. Ändern sich Reihenfolge oder aktive
-    /// Ebene, werden die Caches neu aufgebaut, sonst nur die Tiles der Ebenen mit geänderten Eigenschaften.
+    /// Ebene, wird alles neu zusammengesetzt, sonst nur die Tiles der Ebenen mit geänderten Eigenschaften.
     /// Ein laufender Strich wird bei einer Änderung von Reihenfolge oder aktiver Ebene verworfen.
     void syncLayers(const LayerStack& stack);
 
@@ -95,8 +101,11 @@ public:
     rhi::Rect lastDirty() const { return lastDirty_; }
     const TileLayer& belowCache() const { return below_; }
     const TileLayer& aboveCache() const { return above_; }
-    /// Seit Erzeugung neu aufgebaute Cache-Tiles.
+    const TileLayer& finalCache() const { return final_; }
+    /// Seit Erzeugung neu aufgebaute Tiles der Caches unten und oben.
     size_t cacheTilesRebuilt() const { return cacheTilesRebuilt_; }
+    /// Seit Erzeugung neu zusammengesetzte Tiles des fertigen Bilds.
+    size_t finalTilesComposed() const { return finalTilesComposed_; }
     int32_t layerPageCount() const { return layerAtlas_.pageCount(); }
 
 private:
@@ -107,18 +116,35 @@ private:
         size_t count = 0;
     };
     using Pages = std::vector<std::unique_ptr<rhi::Texture>>;
+    using Flags = std::vector<bool>;
 
     void appendDabs(size_t firstNewDab);
     void executeOps(rhi::Device& device);
     void commitStroke(rhi::Device& device);
-    void rebuildCaches(rhi::Device& device);
-    void rebuildCacheTile(rhi::Device& device, TileLayer& cache, size_t tile, size_t firstLayer, size_t endLayer);
-    void markCachesDirty();
+    void cancelStroke();
+
+    // Zusammensetzen
+    void markAll(Flags& flags);
+    void markTiles(Flags& flags, const rhi::Rect& canvasRect);
+    void markLayerTiles(Flags& flags, size_t layer);
+    bool contributes(const TileLayer& layer, size_t tile) const;
+    bool aboveAllNormal() const;
+    void compose(rhi::Device& device);
+    void rebuildBelow(rhi::Device& device, size_t tile);
+    void rebuildAbove(rhi::Device& device, size_t tile);
+    void composeFinal(rhi::Device& device, size_t tile);
+    /// Legt die Ebenen [first, end) des Tiles der Reihe nach mit ihren Füllmethoden über scratch_[current].
+    void composeLayers(rhi::Device& device, size_t tile, size_t first, size_t end, int& current);
+    /// Schreibt scratch_[current] in den Cache-Platz des Tiles (legt ihn an) oder gibt den Platz frei.
+    void storeScratch(rhi::Device& device, TileLayer& cache, size_t tile, int current, bool hasContent);
+    rhi::CompositeInput layerInput(const TileLayer& layer, Pages& pages, size_t tile);
+    rhi::Rect scratchRect(size_t tile) const;
+
     TileSlot allocateSlot(rhi::Device& device, TileAtlas& atlas, Pages& pages);
     /// Genutzter Teil des Atlasplatzes für ein (evtl. zugeschnittenes) Randtile.
     rhi::Rect slotRegion(TileSlot slot, size_t tile) const;
-    void drawTiles(rhi::Device& device, const TileLayer& tiles, Pages& pages, const CanvasLayout& layout, float opacity);
-    void cancelStroke();
+
+    // Anzeige
     void drawScene(rhi::Device& device, const CanvasLayout& layout);
     rhi::Rect overlayBounds(const CanvasLayout& layout) const;
     float hoverRadius(const CanvasLayout& layout) const;
@@ -140,24 +166,27 @@ private:
         float y = 0.0f;
     } hover_;
 
-    // Ebenen und Komposit-Caches; getrennte Atlanten, weil GL nicht aus einer Textur lesen darf, in die es zeichnet.
+    rhi::Color background_{1.0f, 1.0f, 1.0f, 1.0f};
+    bool backgroundVisible_ = true;
+
+    // Ebenen und Caches; getrennte Atlanten. Zusammengesetzt wird immer in scratch_, dann in den Cache kopiert:
+    // so liest kein Zeichenaufruf aus der Textur, in die er schreibt.
     TileAtlas layerAtlas_;
     TileAtlas cacheAtlas_;
     std::vector<TileLayer> layers_;
     size_t active_ = 0;
     TileLayer below_;
     TileLayer above_;
-    std::vector<bool> belowDirty_;
-    std::vector<bool> aboveDirty_;
+    TileLayer final_;
+    Flags belowDirty_;
+    Flags aboveDirty_;
+    Flags finalDirty_;
     size_t cacheTilesRebuilt_ = 0;
+    size_t finalTilesComposed_ = 0;
 
-    rhi::Color background_{1.0f, 1.0f, 1.0f, 1.0f};
-    bool backgroundVisible_ = true;
-    bool paperDirty_ = false;  ///< Hintergrundfarbe geändert: Papier-Textur beim nächsten Frame neu anlegen
-
-    std::unique_ptr<rhi::Texture> paperTexture_;
-    std::unique_ptr<rhi::Texture> checkerTexture_;  ///< Schachbrett für den ausgeblendeten Hintergrund
     std::unique_ptr<rhi::Texture> strokeTexture_;
+    std::unique_ptr<rhi::Texture> checkerTexture_;   ///< Schachbrett für den ausgeblendeten Hintergrund
+    std::unique_ptr<rhi::Texture> scratch_[2];       ///< 256²-Zwischenziele für das Zusammensetzen (Ping-Pong)
     Pages layerPages_;
     Pages cachePages_;
     std::vector<std::vector<uint8_t>> savedPages_;  ///< Ebenen-Atlasseiten zwischen release und init

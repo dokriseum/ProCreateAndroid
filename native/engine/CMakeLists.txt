@@ -8,6 +8,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 # Plattformunabhängiger Kern: wird für Android und für die Host-Tests gebaut.
 add_library(atelier_core STATIC
+    src/core/blend.cpp
     src/core/brush.cpp
     src/core/latency.cpp
     src/core/tiles.cpp
@@ -58,6 +59,7 @@ if(ATELIER_BUILD_TESTS)
 
     enable_testing()
     add_executable(atelier_core_tests
+        tests/blend_test.cpp
         tests/brush_test.cpp
         tests/engine_test.cpp
         tests/latency_test.cpp
@@ -70,5 +72,15 @@ if(ATELIER_BUILD_TESTS)
     if(NOT CMAKE_CROSSCOMPILING)
         include(GoogleTest)
         gtest_discover_tests(atelier_core_tests)
+    endif()
+
+    # GPU-Tests mit echtem GLES-Kontext, nur für Gerät oder Emulator.
+    if(ANDROID)
+        add_executable(atelier_gpu_tests
+            tests/gpu_blend_test.cpp
+            src/render/gles/gles_device.cpp
+        )
+        target_include_directories(atelier_gpu_tests PRIVATE src)
+        target_link_libraries(atelier_gpu_tests PRIVATE atelier_core GTest::gtest_main android log EGL GLESv3)
     endif()
 endif()

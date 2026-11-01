@@ -100,4 +100,20 @@ class DocumentTest {
         assertThrows<IllegalArgumentException> { RasterLayer(LayerId(1), "a", opacity = 1.5f) }
         assertThrows<IllegalArgumentException> { LayerId(0) }
     }
+
+    @Test
+    fun `Fuellmethode aendert nur die betroffene Ebene`() {
+        val doc = newDocument().addLayer("Ebene 2").setBlendMode(LayerId(2), BlendMode.Multiply)
+        assertEquals(BlendMode.Normal, doc.layer(LayerId(1))!!.blendMode)
+        assertEquals(BlendMode.Multiply, doc.layer(LayerId(2))!!.blendMode)
+    }
+
+    @Test
+    fun `Fuellmethoden-Codes stimmen mit dem Native-Kern ueberein`() {
+        assertEquals(27, BlendMode.entries.size)
+        assertEquals((0..26).toList(), BlendMode.entries.map { it.code })
+        assertEquals(BlendMode.Multiply, BlendMode.fromCode(1))
+        assertEquals(BlendMode.Luminosity, BlendMode.fromCode(26))
+        assertEquals(BlendMode.Normal, BlendMode.fromCode(99))
+    }
 }

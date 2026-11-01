@@ -12,7 +12,7 @@ value class LayerId(val value: Long) {
 
 /**
  * Rasterebene (Spec 04 §2). Kotlin hält nur die Metadaten; die Pixel liegen im Native-Kern (Architektur §5).
- * Gruppen, Text, Masken und Füllmethoden folgen mit M1-LY-02 und M2-LY-04.
+ * Gruppen, Text und Masken folgen mit M2-LY-04.
  */
 data class RasterLayer(
     val id: LayerId,
@@ -20,6 +20,7 @@ data class RasterLayer(
     val visible: Boolean = true,
     /** 0..1 */
     val opacity: Float = 1f,
+    val blendMode: BlendMode = BlendMode.Normal,
 ) {
     init {
         require(opacity in 0f..1f) { "Deckkraft muss in 0..1 liegen, war $opacity" }

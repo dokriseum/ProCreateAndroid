@@ -8,6 +8,68 @@
     <string name="layers_add">+ New layer</string>
     <string name="layers_background">Background colour</string>
     <string name="layers_opacity">Opacity of %1$s: %2$d %%</string>
+    <string name="layers_blend_mode">Blend mode: %1$s</string>
+    <string name="layers_blend_previous">Previous blend mode</string>
+    <string name="layers_blend_next">Next blend mode</string>
+    <!-- Order matches BlendMode.code (Spec 04 §5) -->
+    <string-array name="blend_mode_names">
+        <item>Normal</item>
+        <item>Multiply</item>
+        <item>Darken</item>
+        <item>Shade</item>
+        <item>Colour burn</item>
+        <item>Linear burn</item>
+        <item>Darker colour</item>
+        <item>Lighten</item>
+        <item>Screen</item>
+        <item>Colour dodge</item>
+        <item>Add</item>
+        <item>Lighter colour</item>
+        <item>Overlay</item>
+        <item>Soft light</item>
+        <item>Hard light</item>
+        <item>Vivid light</item>
+        <item>Linear light</item>
+        <item>Pin light</item>
+        <item>Hard mix</item>
+        <item>Difference</item>
+        <item>Exclusion</item>
+        <item>Subtract</item>
+        <item>Divide</item>
+        <item>Hue</item>
+        <item>Saturation</item>
+        <item>Colour</item>
+        <item>Luminosity</item>
+    </string-array>
+    <string-array name="blend_mode_short">
+        <item>N</item>
+        <item>M</item>
+        <item>Da</item>
+        <item>Sh</item>
+        <item>Cb</item>
+        <item>Lb</item>
+        <item>Dc</item>
+        <item>Li</item>
+        <item>S</item>
+        <item>Cd</item>
+        <item>Ad</item>
+        <item>Lc</item>
+        <item>O</item>
+        <item>Sl</item>
+        <item>Hl</item>
+        <item>Vl</item>
+        <item>Ll</item>
+        <item>Pl</item>
+        <item>Hm</item>
+        <item>Di</item>
+        <item>E</item>
+        <item>Su</item>
+        <item>Dv</item>
+        <item>H</item>
+        <item>Sa</item>
+        <item>C</item>
+        <item>L</item>
+    </string-array>
 
     <!-- Latency overlay (debug builds only) -->
     <string name="latency_title">Atelier · Engine %1$s</string>

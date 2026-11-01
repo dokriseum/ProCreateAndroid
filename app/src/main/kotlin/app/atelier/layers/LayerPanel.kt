@@ -18,17 +18,21 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import app.atelier.R
+import app.atelier.core.document.BlendMode
 import app.atelier.core.document.Document
 import app.atelier.core.document.LayerId
 import kotlin.math.roundToInt
 
 /**
- * Schlichtes Ebenen-Panel zum Ausprobieren des Dokumentmodells (M1-LY-01): Ebene hinzufügen, aktivieren,
- * ein-/ausblenden, Deckkraft der aktiven Ebene, Hintergrund ein-/ausblenden. Wird durch das vollständige
+ * Schlichtes Ebenen-Panel zum Ausprobieren des Dokumentmodells: Ebene hinzufügen, aktivieren, ein-/ausblenden,
+ * Deckkraft und Füllmethode der aktiven Ebene, Hintergrund ein-/ausblenden. Wird durch das vollständige
  * Panel mit Gesten aus Spec 04 §1 ersetzt (M1-LY-03).
  */
 @Composable
@@ -38,6 +42,7 @@ fun LayerPanel(
     onSelect: (LayerId) -> Unit,
     onVisibleChange: (LayerId, Boolean) -> Unit,
     onOpacityChange: (LayerId, Float) -> Unit,
+    onBlendModeChange: (LayerId, BlendMode) -> Unit,
     onBackgroundVisibleChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -47,6 +52,8 @@ fun LayerPanel(
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
         tonalElevation = 4.dp,
     ) {
+        val modeNames = stringArrayResource(R.array.blend_mode_names)
+        val modeShort = stringArrayResource(R.array.blend_mode_short)
         Column(modifier = Modifier.padding(8.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -72,7 +79,10 @@ fun LayerPanel(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(layer.name, modifier = Modifier.weight(1f))
-                    Text("${(layer.opacity * 100).roundToInt()} %", style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        "${modeShort[layer.blendMode.code]} · ${(layer.opacity * 100).roundToInt()} %",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                     Checkbox(checked = layer.visible, onCheckedChange = { onVisibleChange(layer.id, it) })
                 }
             }
@@ -94,6 +104,25 @@ fun LayerPanel(
                 onValueChange = { onOpacityChange(active.id, it) },
                 modifier = Modifier.padding(horizontal = 8.dp),
             )
+            val modes = BlendMode.entries
+            val index = modes.indexOf(active.blendMode)
+            val previous = stringResource(R.string.layers_blend_previous)
+            val next = stringResource(R.string.layers_blend_next)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(
+                    onClick = { onBlendModeChange(active.id, modes[(index - 1 + modes.size) % modes.size]) },
+                    modifier = Modifier.semantics { contentDescription = previous },
+                ) { Text("‹") }
+                Text(
+                    stringResource(R.string.layers_blend_mode, modeNames[active.blendMode.code]),
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    onClick = { onBlendModeChange(active.id, modes[(index + 1) % modes.size]) },
+                    modifier = Modifier.semantics { contentDescription = next },
+                ) { Text("›") }
+            }
         }
     }
 }

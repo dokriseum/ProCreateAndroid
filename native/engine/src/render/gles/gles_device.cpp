@@ -1,5 +1,7 @@
 #include "gles_device.h"
 
+#include "composite_shader.h"
+
 #include <EGL/eglext.h>
 #include <android/log.h>
 
@@ -171,6 +173,14 @@ private:
     GLuint framebuffer_;
 };
 
+std::unique_ptr<GlesDevice> GlesDevice::createOffscreen() {
+    std::unique_ptr<GlesDevice> device(new GlesDevice());
+    if (!device->initEgl(nullptr) || !device->initPipelines()) {
+        return nullptr;
+    }
+    return device;
+}
+
 std::unique_ptr<GlesDevice> GlesDevice::create(ANativeWindow* window) {
     std::unique_ptr<GlesDevice> device(new GlesDevice());
     if (!device->initEgl(window) || !device->initPipelines()) {
@@ -204,9 +214,10 @@ bool GlesDevice::initEgl(ANativeWindow* window) {
         return eglChooseConfig(display_, attribs, config, 1, &numConfigs) == EGL_TRUE && numConfigs > 0;
     };
     EGLConfig config = nullptr;
-    singleBufferRequested_ =
-        mutableSupported && chooseConfig(EGL_WINDOW_BIT | EGL_MUTABLE_RENDER_BUFFER_BIT_KHR, &config);
-    if (!singleBufferRequested_ && !chooseConfig(EGL_WINDOW_BIT, &config)) {
+    const EGLint surfaceBit = window != nullptr ? EGL_WINDOW_BIT : EGL_PBUFFER_BIT;
+    singleBufferRequested_ = window != nullptr && mutableSupported &&
+                             chooseConfig(EGL_WINDOW_BIT | EGL_MUTABLE_RENDER_BUFFER_BIT_KHR, &config);
+    if (!singleBufferRequested_ && !chooseConfig(surfaceBit, &config)) {
         LOGE("Keine passende EGL-Konfiguration: 0x%x", eglGetError());
         return false;
     }
@@ -218,7 +229,12 @@ bool GlesDevice::initEgl(ANativeWindow* window) {
         return false;
     }
 
-    surface_ = eglCreateWindowSurface(display_, config, window, nullptr);
+    if (window != nullptr) {
+        surface_ = eglCreateWindowSurface(display_, config, window, nullptr);
+    } else {
+        const EGLint pbuffer[] = {EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE};
+        surface_ = eglCreatePbufferSurface(display_, config, pbuffer);
+    }
     if (surface_ == EGL_NO_SURFACE) {
         LOGE("eglCreateWindowSurface fehlgeschlagen: 0x%x", eglGetError());
         return false;
@@ -285,9 +301,25 @@ rhi::PresentStatus GlesDevice::queryPresentTime(uint64_t frameId, int64_t& prese
 bool GlesDevice::initPipelines() {
     quadProgram_ = linkProgram(kQuadVertexShader, kQuadFragmentShader);
     dabProgram_ = linkProgram(kDabVertexShader, kDabFragmentShader);
-    if (quadProgram_ == 0 || dabProgram_ == 0) {
+    compositeProgram_ = linkProgram(kCompositeVertexShader, kCompositeFragmentShader);
+    if (quadProgram_ == 0 || dabProgram_ == 0 || compositeProgram_ == 0) {
         return false;
     }
+    compositeRect_ = glGetUniformLocation(compositeProgram_, "uRect");
+    compositeViewport_ = glGetUniformLocation(compositeProgram_, "uViewport");
+    compositeYSign_ = glGetUniformLocation(compositeProgram_, "uYSign");
+    const char* uvNames[3] = {"uSourceUv", "uBackdropUv", "uOverlayUv"};
+    const char* hasNames[3] = {"uHasSource", "uHasBackdrop", "uHasOverlay"};
+    const char* samplerNames[3] = {"uSource", "uBackdrop", "uOverlay"};
+    glUseProgram(compositeProgram_);
+    for (int i = 0; i < 3; ++i) {
+        compositeUv_[i] = glGetUniformLocation(compositeProgram_, uvNames[i]);
+        compositeHas_[i] = glGetUniformLocation(compositeProgram_, hasNames[i]);
+        glUniform1i(glGetUniformLocation(compositeProgram_, samplerNames[i]), i);  // Textureinheit i
+    }
+    compositeMode_ = glGetUniformLocation(compositeProgram_, "uMode");
+    compositeOpacity_ = glGetUniformLocation(compositeProgram_, "uOpacity");
+    glUseProgram(0);
     quadRect_ = glGetUniformLocation(quadProgram_, "uRect");
     quadViewport_ = glGetUniformLocation(quadProgram_, "uViewport");
     quadYSign_ = glGetUniformLocation(quadProgram_, "uYSign");
@@ -337,6 +369,7 @@ GlesDevice::~GlesDevice() {
         glDeleteBuffers(1, &quadCorners_);
         glDeleteVertexArrays(1, &dabVertexArray_);
         glDeleteVertexArrays(1, &quadVertexArray_);
+        glDeleteProgram(compositeProgram_);
         glDeleteProgram(dabProgram_);
         glDeleteProgram(quadProgram_);
     }
@@ -497,6 +530,39 @@ void GlesDevice::drawDabs(const rhi::DabInstance* dabs, size_t count, rhi::Color
     }
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     glBindVertexArray(0);
+}
+
+void GlesDevice::drawComposite(rhi::Rect destination, rhi::CompositeInput source, rhi::CompositeInput backdrop,
+                               rhi::CompositeInput overlay, BlendMode mode, float opacity) {
+    glUseProgram(compositeProgram_);
+    glUniform4f(compositeRect_, destination.x, destination.y, destination.width, destination.height);
+    glUniform2f(compositeViewport_, static_cast<float>(targetSize_.width), static_cast<float>(targetSize_.height));
+    glUniform1f(compositeYSign_, targetYSign_);
+    const rhi::CompositeInput inputs[3] = {source, backdrop, overlay};
+    for (int i = 0; i < 3; ++i) {
+        const auto* texture = static_cast<const GlesTexture*>(inputs[i].texture);
+        glUniform1i(compositeHas_[i], texture != nullptr ? 1 : 0);
+        glActiveTexture(GL_TEXTURE0 + static_cast<GLenum>(i));
+        if (texture == nullptr) {
+            glBindTexture(GL_TEXTURE_2D, 0);
+            glUniform4f(compositeUv_[i], 0.0f, 0.0f, 0.0f, 0.0f);
+            continue;
+        }
+        const float tw = static_cast<float>(texture->desc().width);
+        const float th = static_cast<float>(texture->desc().height);
+        const rhi::Rect& r = inputs[i].rect;
+        glBindTexture(GL_TEXTURE_2D, texture->id());
+        glUniform4f(compositeUv_[i], r.x / tw, r.y / th, r.width / tw, r.height / th);
+    }
+    glUniform1i(compositeMode_, static_cast<GLint>(mode));
+    glUniform1f(compositeOpacity_, opacity);
+    // Das Ergebnis enthält den Hintergrund schon: ersetzen statt mischen.
+    glDisable(GL_BLEND);
+    glBindVertexArray(quadVertexArray_);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    glBindVertexArray(0);
+    glEnable(GL_BLEND);
+    glActiveTexture(GL_TEXTURE0);
 }
 
 void GlesDevice::endFrame() {

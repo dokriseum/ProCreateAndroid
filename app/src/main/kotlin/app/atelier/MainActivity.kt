@@ -75,6 +75,7 @@ class MainActivity : ComponentActivity() {
                                 onSelect = { update(doc.selectLayer(it)) },
                                 onVisibleChange = { id, visible -> update(doc.setVisible(id, visible)) },
                                 onOpacityChange = { id, opacity -> update(doc.setOpacity(id, opacity)) },
+                                onBlendModeChange = { id, mode -> update(doc.setBlendMode(id, mode)) },
                                 onBackgroundVisibleChange = { update(doc.setBackgroundVisible(it)) },
                                 modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
                             )

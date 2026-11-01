@@ -47,18 +47,21 @@ class EngineFacadeTest {
         var lastInputBuffer: ByteBuffer? = null
         var layers: Triple<List<Long>, List<Boolean>, List<Float>>? = null
         var activeLayer = 0L
+        var modes: List<Int> = emptyList()
         var background = 0 to false
         override fun setLayers(
             handle: Long,
             ids: LongArray,
             visible: BooleanArray,
             opacity: FloatArray,
+            blendModes: IntArray,
             activeId: Long,
             backgroundArgb: Int,
             backgroundVisible: Boolean,
         ): Boolean {
             calls += "layers"
             layers = Triple(ids.toList(), visible.toList(), opacity.toList())
+            modes = blendModes.toList()
             activeLayer = activeId
             background = backgroundArgb to backgroundVisible
             return true
@@ -226,9 +229,11 @@ class EngineFacadeTest {
             .setOpacity(LayerId(2), 0.5f)
             .setVisible(LayerId(1), false)
             .setBackgroundVisible(false)
+            .setBlendMode(LayerId(2), app.atelier.core.document.BlendMode.Screen)
         EngineFacade(native).setDocument(document)
         assertEquals(Triple(listOf(1L, 2L), listOf(false, true), listOf(1f, 0.5f)), native.layers)
         assertEquals(2L, native.activeLayer)
+        assertEquals(listOf(0, 8), native.modes)
         assertEquals(document.background.color to false, native.background)
     }
 

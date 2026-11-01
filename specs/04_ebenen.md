@@ -78,7 +78,7 @@ data class TextLayer(…, val text: RichText, val transform: Matrix)
 ```
 
 ## 8. Akzeptanzkriterien
-- [ ] Alle 27 Füllmethoden: GPU = CPU-Referenz ± 1/255 (Golden-Tests)
+- [x] Alle 27 Füllmethoden: GPU = CPU-Referenz ± 1/255 (Golden-Tests: `native/engine/tests/gpu_blend_test.cpp`, auf Gerät/Emulator; Schattieren vorläufig wie Abdunkeln, siehe Offene Fragen)
 - [ ] Merge erzeugt pixelidentisches Ergebnis zur vorherigen Anzeige
 - [ ] Alle Panel-Gesten aus §1 umgesetzt, jede Aktion undo-fähig
 - [ ] 100 Ebenen bei 4K-Leinwand: Compositing ≥ 60 fps beim Pannen (Tile-Cache der Zusammenfassung unter/über aktiver Ebene)

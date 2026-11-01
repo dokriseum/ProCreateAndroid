@@ -91,7 +91,7 @@ public:
     bool frameContentsPreserved() const override { return preserveContents; }
     void setScissor(const rhi::Rect* rect) override {
         log_->add(rect ? "scissor" : "scissor:off");
-        if (rect) scissors.push_back(*rect);
+        if (rect && target_ == "surface") scissors.push_back(*rect);  // nur Bildschirm-Ausschnitte
     }
     void setRenderTarget(rhi::Texture* target) override {
         target_ = target ? std::to_string(static_cast<FakeTexture*>(target)->index()) : "surface";
@@ -117,6 +117,14 @@ public:
             drawnDabs.push_back(dabs[i]);
             dabTargets.push_back(target_);
         }
+    }
+    void drawComposite(rhi::Rect destination, rhi::CompositeInput source, rhi::CompositeInput backdrop,
+                       rhi::CompositeInput overlay, BlendMode mode, float opacity) override {
+        log_->add("composite");
+        const auto index = [](const rhi::CompositeInput& in) {
+            return in.texture ? static_cast<const FakeTexture*>(in.texture)->index() : -1;
+        };
+        composites.push_back({destination, index(source), index(backdrop), index(overlay), mode, opacity, target_});
     }
     void endFrame() override {
         log_->add("end");
@@ -150,13 +158,23 @@ public:
     std::vector<rhi::Rect> quadSourceRects;  ///< Quellausschnitt je Rechteck (Texturpixel)
     std::vector<float> quadOpacities;        ///< Deckkraft je Rechteck
     std::vector<std::string> quadTargets;  ///< Ziel je Rechteck
+    struct Composite {
+        rhi::Rect destination;
+        int source;    ///< Texturindex, -1 = transparent
+        int backdrop;
+        int overlay;
+        BlendMode mode;
+        float opacity;
+        std::string target;
+    };
+    std::vector<Composite> composites;
     std::vector<rhi::DabInstance> drawnDabs;
     std::vector<std::string> dabTargets;
     std::thread::id creatorThread;
     /// Simuliert einen Puffer, der seiner neuen Größe hinterherhinkt: so viele Frames liefern staleSize.
     int staleFrames = 0;
     SurfaceSize staleSize;
-    std::vector<rhi::Rect> scissors;  ///< alle gesetzten Scissor-Rechtecke
+    std::vector<rhi::Rect> scissors;  ///< Scissor-Rechtecke auf der Oberfläche (nicht in Texturzielen)
     bool preserveContents = false;    ///< simuliert Front-Buffer-Betrieb
     bool presentTimestamps = false;   ///< simuliert EGL_ANDROID_get_frame_timestamps
     std::map<uint64_t, int64_t> presentTimes;  ///< Anzeigezeitpunkt je Frame-Kennung; negativ = verworfen

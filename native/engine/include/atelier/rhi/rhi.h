@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <memory>
 
+#include "atelier/blend.h"
 #include "atelier/types.h"
 
 namespace atelier::rhi {
@@ -72,6 +73,14 @@ struct DabInstance {
     bool operator==(const DabInstance&) const = default;
 };
 
+class Texture;
+
+/// Eingang von Device::drawComposite: Ausschnitt einer Textur; ohne Textur vollständig transparent.
+struct CompositeInput {
+    const Texture* texture = nullptr;
+    Rect rect;  ///< Texturpixel, gleich groß wie das Ziel
+};
+
 /// Ergebnis von Device::queryPresentTime.
 enum class PresentStatus {
     Pending,      ///< noch nicht angezeigt oder Zeitstempel noch nicht bekannt
@@ -129,6 +138,13 @@ public:
     /// Runde Dabs als instanzierte Quads in einem Aufruf (premultiplied „über").
     /// color ist nicht premultiplied; ab hardness (0..1 des Radius) fällt der Rand weich ab.
     virtual void drawDabs(const DabInstance* dabs, size_t count, Color color, float hardness) = 0;
+
+    /// Legt source – vorher overlay normal darübergelegt, dann mit opacity abgeschwächt – per Füllmethode auf
+    /// backdrop und schreibt das Ergebnis ersetzend (ohne Mischen mit dem Ziel) nach destination im aktuellen
+    /// Ziel. Formeln wie atelier::composite (blend.h); Rechtecke 1:1 ohne Skalierung. Ziel darf keine der
+    /// Eingangstexturen sein.
+    virtual void drawComposite(Rect destination, CompositeInput source, CompositeInput backdrop, CompositeInput overlay,
+                               BlendMode mode, float opacity) = 0;
 
     /// Präsentiert den Frame.
     virtual void endFrame() = 0;

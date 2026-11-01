@@ -84,6 +84,7 @@ class EngineFacade internal constructor(private val native: EngineNative) : Auto
             LongArray(layers.size) { layers[it].id.value },
             BooleanArray(layers.size) { layers[it].visible },
             FloatArray(layers.size) { layers[it].opacity },
+            IntArray(layers.size) { layers[it].blendMode.code },
             document.activeLayerId.value,
             document.background.color,
             document.background.visible,

@@ -19,6 +19,10 @@ class GlesDevice final : public rhi::Device {
 public:
     /// nullptr, wenn EGL oder die Shader nicht eingerichtet werden konnten (Grund im Log).
     static std::unique_ptr<GlesDevice> create(ANativeWindow* window);
+
+    /// Gerät ohne Fenster (Pbuffer) zum Zeichnen in Texturen, z. B. für GPU-Tests. Frames auf der Oberfläche
+    /// sind damit nicht möglich.
+    static std::unique_ptr<GlesDevice> createOffscreen();
     ~GlesDevice() override;
 
     GlesDevice(const GlesDevice&) = delete;
@@ -33,6 +37,8 @@ public:
     using rhi::Device::drawTexturedQuad;
     void drawTexturedQuad(const rhi::Texture& texture, rhi::Rect destination, rhi::Rect source, float opacity) override;
     void drawDabs(const rhi::DabInstance* dabs, size_t count, rhi::Color color, float hardness) override;
+    void drawComposite(rhi::Rect destination, rhi::CompositeInput source, rhi::CompositeInput backdrop,
+                       rhi::CompositeInput overlay, BlendMode mode, float opacity) override;
     void endFrame() override;
     bool readTexture(const rhi::Texture& texture, void* out) override;
     uint64_t lastFrameId() const override { return lastFrameId_; }
@@ -40,7 +46,7 @@ public:
 
 private:
     GlesDevice() = default;
-    bool initEgl(ANativeWindow* window);
+    bool initEgl(ANativeWindow* window);  ///< ohne Fenster: Pbuffer-Oberfläche
     bool initPipelines();
     void initFrameTimestamps();
 
@@ -69,6 +75,16 @@ private:
     GLint dabYSign_ = -1;
     GLint dabColor_ = -1;
     GLint dabHardness_ = -1;
+
+    // Zusammensetzen mit Füllmethode
+    GLuint compositeProgram_ = 0;
+    GLint compositeRect_ = -1;
+    GLint compositeViewport_ = -1;
+    GLint compositeYSign_ = -1;
+    GLint compositeUv_[3] = {-1, -1, -1};
+    GLint compositeHas_[3] = {-1, -1, -1};
+    GLint compositeMode_ = -1;
+    GLint compositeOpacity_ = -1;
 
     /// EGL_KHR_mutable_render_buffer: Front-Buffer angefordert bzw. vom Treiber tatsächlich aktiv.
     bool singleBufferRequested_ = false;

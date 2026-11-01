@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "atelier/blend.h"
 #include "atelier/rhi/rhi.h"
 #include "atelier/types.h"
 
@@ -87,6 +88,7 @@ public:
     int64_t id = 0;        ///< LayerId aus dem Dokumentmodell
     bool visible = true;
     float opacity = 1.0f;  ///< 0..1
+    BlendMode blendMode = BlendMode::Normal;
 
 private:
     std::vector<TileSlot> slots_;

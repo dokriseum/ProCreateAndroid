@@ -59,6 +59,8 @@ data class Document(
     /** Deckkraft wird auf 0..1 begrenzt. */
     fun setOpacity(id: LayerId, opacity: Float): Document = update(id) { it.copy(opacity = opacity.coerceIn(0f, 1f)) }
 
+    fun setBlendMode(id: LayerId, mode: BlendMode): Document = update(id) { it.copy(blendMode = mode) }
+
     fun setBackgroundVisible(visible: Boolean): Document = copy(background = background.copy(visible = visible))
 
     fun setBackgroundColor(argb: Int): Document = copy(background = background.copy(color = argb))

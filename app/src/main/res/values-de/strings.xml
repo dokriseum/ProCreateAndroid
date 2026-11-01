@@ -6,6 +6,68 @@
     <string name="layers_add">+ Neue Ebene</string>
     <string name="layers_background">Hintergrundfarbe</string>
     <string name="layers_opacity">Deckkraft von %1$s: %2$d %%</string>
+    <string name="layers_blend_mode">Füllmethode: %1$s</string>
+    <string name="layers_blend_previous">Vorherige Füllmethode</string>
+    <string name="layers_blend_next">Nächste Füllmethode</string>
+    <!-- Reihenfolge wie BlendMode.code (Spec 04 §5) -->
+    <string-array name="blend_mode_names">
+        <item>Normal</item>
+        <item>Multiplizieren</item>
+        <item>Abdunkeln</item>
+        <item>Schattieren</item>
+        <item>Farbig nachbelichten</item>
+        <item>Linear nachbelichten</item>
+        <item>Dunklere Farbe</item>
+        <item>Aufhellen</item>
+        <item>Negativ multiplizieren</item>
+        <item>Farbig abwedeln</item>
+        <item>Hinzufügen</item>
+        <item>Hellere Farbe</item>
+        <item>Ineinanderkopieren</item>
+        <item>Weiches Licht</item>
+        <item>Hartes Licht</item>
+        <item>Strahlendes Licht</item>
+        <item>Lineares Licht</item>
+        <item>Lichtpunkt</item>
+        <item>Harte Mischung</item>
+        <item>Differenz</item>
+        <item>Ausschluss</item>
+        <item>Subtrahieren</item>
+        <item>Dividieren</item>
+        <item>Farbton</item>
+        <item>Sättigung</item>
+        <item>Farbe</item>
+        <item>Luminanz</item>
+    </string-array>
+    <string-array name="blend_mode_short">
+        <item>N</item>
+        <item>M</item>
+        <item>Ab</item>
+        <item>Sc</item>
+        <item>Fn</item>
+        <item>Ln</item>
+        <item>Df</item>
+        <item>Ah</item>
+        <item>Nm</item>
+        <item>Fa</item>
+        <item>Hz</item>
+        <item>Hf</item>
+        <item>I</item>
+        <item>Wl</item>
+        <item>Hl</item>
+        <item>Sl</item>
+        <item>Ll</item>
+        <item>Lp</item>
+        <item>Hm</item>
+        <item>Di</item>
+        <item>As</item>
+        <item>Su</item>
+        <item>Dv</item>
+        <item>Ft</item>
+        <item>Sä</item>
+        <item>F</item>
+        <item>Lu</item>
+    </string-array>
 
     <!-- Latenz-Overlay (nur Debug-Builds) -->
     <string name="latency_title">Atelier · Engine %1$s</string>

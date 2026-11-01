@@ -67,8 +67,13 @@ Dünne Abstraktion mit zwei Backends:
 1. Eingabe-Samples aus Ringbuffer holen, Prediction anhängen
 2. Dabs für neuen Pfadabschnitt erzeugen → Instanced Draw in Strich-Puffer
 3. Front-Buffer: nur Dirty-Rect aktualisieren
-4. Bei Strich-Ende / Pan/Zoom: Multi-Buffer-Komposit: `below_cache ⊕ (active_layer ⊕ stroke) ⊕ above_cache` → Display mit View-Transform
-5. Caches werden nur bei Änderungen nicht-aktiver Ebenen invalidiert (Tile-genau)
+4. Komposit pro Tile mit Füllmethoden (seit M1-LY-02): `final = below ⊕ (active_layer ⊕ stroke) ⊕ above` → Display mit View-Transform
+   - **below** = Hintergrundfarbe ⊕ Ebenen unter der aktiven.
+   - **above** = Ebenen über der aktiven, nur solange alle „Normal" sind (nur „über" ist assoziativ). Sonst werden sie einzeln mit ihrer Füllmethode über das aktuelle Bild gelegt.
+   - Die aktive Ebene und der Strich werden erst vereint, dann gemeinsam mit Deckkraft und Füllmethode aufgetragen.
+   - Während eines Strichs wird `final` für die Tiles unter neuen Dabs jedes Frame neu berechnet.
+   - GLES kann den Framebuffer nicht als Hintergrund lesen. Deshalb wird jedes Komposit in zwei 256²-Zwischenzielen (Ping-Pong) gerechnet und dann in den Cache kopiert; kein Aufruf liest aus seinem Ziel.
+5. Caches werden tile-genau invalidiert: Inhalt oder Eigenschaften einer Ebene betreffen nur deren Tiles in below bzw. above und in final; der Hintergrund betrifft alle Tiles von below.
 
 ### 4.4 Texturformate
 - Ebenen-Tiles: `RGBA8_UNORM` (Standard) oder `RGBA16F` (16-Bit-Leinwand), premultiplied
@@ -111,7 +116,6 @@ class Document(
   - Nach jeder Änderung übergibt `EngineFacade.setDocument` den ganzen Stapel. Der Native-Kern gleicht über die LayerIds ab: neue Ebenen entstehen leer, entfernte geben ihre Tiles frei.
   - Ändern sich Reihenfolge oder aktive Ebene, werden die Caches neu aufgebaut; geänderte Eigenschaften einer Ebene betreffen nur deren Tiles.
   - Die übrigen Felder oben folgen mit ihren Paketen.
-- Bekannte Vereinfachung bis M1-BR-03: Auf einer Ebene unter 100 % Deckkraft wird der laufende Strich getrennt von der Ebene abgeschwächt und wirkt bis zum Absetzen etwas kräftiger.
 
 ## 6. Commands & Undo
 

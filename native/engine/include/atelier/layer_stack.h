@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "atelier/blend.h"
 #include "atelier/rhi/rhi.h"
 
 namespace atelier {
@@ -14,6 +15,7 @@ struct LayerDesc {
     int64_t id = 0;
     bool visible = true;
     float opacity = 1.0f;  ///< 0..1
+    BlendMode blendMode = BlendMode::Normal;
 
     bool operator==(const LayerDesc&) const = default;
 };
@@ -25,7 +27,7 @@ struct LayerStack {
     bool backgroundVisible = true;                  ///< aus: Transparenz (Schachbrett)
 
     /// Eine weiße Leinwand mit einer leeren Ebene – der Zustand vor dem ersten Abgleich.
-    static LayerStack initial() { return {{{1, true, 1.0f}}, 1, {1.0f, 1.0f, 1.0f, 1.0f}, true}; }
+    static LayerStack initial() { return {{{1, true, 1.0f, BlendMode::Normal}}, 1, {1.0f, 1.0f, 1.0f, 1.0f}, true}; }
 };
 
 }  // namespace atelier

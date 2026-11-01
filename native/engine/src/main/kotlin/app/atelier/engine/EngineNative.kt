@@ -28,6 +28,7 @@ internal interface EngineNative {
         ids: LongArray,
         visible: BooleanArray,
         opacity: FloatArray,
+        blendModes: IntArray,
         activeId: Long,
         backgroundArgb: Int,
         backgroundVisible: Boolean,
@@ -54,10 +55,11 @@ internal object JniEngineNative : EngineNative {
         ids: LongArray,
         visible: BooleanArray,
         opacity: FloatArray,
+        blendModes: IntArray,
         activeId: Long,
         backgroundArgb: Int,
         backgroundVisible: Boolean,
-    ): Boolean = nativeSetLayers(handle, ids, visible, opacity, activeId, backgroundArgb, backgroundVisible)
+    ): Boolean = nativeSetLayers(handle, ids, visible, opacity, blendModes, activeId, backgroundArgb, backgroundVisible)
 
     private external fun nativeVersion(): String
     private external fun nativeCreate(): Long
@@ -73,6 +75,7 @@ internal object JniEngineNative : EngineNative {
         ids: LongArray,
         visible: BooleanArray,
         opacity: FloatArray,
+        blendModes: IntArray,
         activeId: Long,
         backgroundArgb: Int,
         backgroundVisible: Boolean,

@@ -105,10 +105,11 @@ Java_app_atelier_engine_JniEngineNative_nativePushInput(
 // Ebenenstapel von unten nach oben als parallele Arrays gleicher Länge; Farbe ARGB, nicht premultiplied.
 JNIEXPORT jboolean JNICALL
 Java_app_atelier_engine_JniEngineNative_nativeSetLayers(JNIEnv* env, jobject /* this */, jlong handle, jlongArray ids,
-                                                        jbooleanArray visible, jfloatArray opacity, jlong activeId,
-                                                        jint backgroundArgb, jboolean backgroundVisible) {
+                                                        jbooleanArray visible, jfloatArray opacity, jintArray blendModes,
+                                                        jlong activeId, jint backgroundArgb, jboolean backgroundVisible) {
     const jsize count = env->GetArrayLength(ids);
-    if (count == 0 || env->GetArrayLength(visible) != count || env->GetArrayLength(opacity) != count) {
+    if (count == 0 || env->GetArrayLength(visible) != count || env->GetArrayLength(opacity) != count ||
+        env->GetArrayLength(blendModes) != count) {
         return JNI_FALSE;
     }
     std::vector<jlong> idValues(static_cast<size_t>(count));
@@ -117,11 +118,16 @@ Java_app_atelier_engine_JniEngineNative_nativeSetLayers(JNIEnv* env, jobject /* 
     env->GetLongArrayRegion(ids, 0, count, idValues.data());
     env->GetBooleanArrayRegion(visible, 0, count, visibleValues.data());
     env->GetFloatArrayRegion(opacity, 0, count, opacityValues.data());
+    std::vector<jint> modeValues(static_cast<size_t>(count));
+    env->GetIntArrayRegion(blendModes, 0, count, modeValues.data());
 
     atelier::LayerStack stack;
     for (jsize i = 0; i < count; ++i) {
+        const jint mode = modeValues[static_cast<size_t>(i)];
+        const auto blendMode = mode >= 0 && mode < atelier::kBlendModeCount ? static_cast<atelier::BlendMode>(mode)
+                                                                            : atelier::BlendMode::Normal;
         stack.layers.push_back({idValues[static_cast<size_t>(i)], visibleValues[static_cast<size_t>(i)] == JNI_TRUE,
-                                opacityValues[static_cast<size_t>(i)]});
+                                opacityValues[static_cast<size_t>(i)], blendMode});
     }
     stack.activeId = activeId;
     const auto argb = static_cast<uint32_t>(backgroundArgb);

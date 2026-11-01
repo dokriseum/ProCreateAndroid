@@ -27,7 +27,7 @@ ctest --test-dir native/engine/build-host --output-on-failure
 Tests auf Gerät oder Emulator (über adb; die C++-Tests brauchen keinen Host-Compiler):
 ```bash
 ./gradlew :native:engine:connectedDebugAndroidTest   # Instrumentierte Tests der JNI-Brücke
-tools/run-native-tests-on-device.sh                 # C++-Tests, mit dem NDK gebaut und per adb ausgeführt
+tools/run-native-tests-on-device.sh                 # C++-Kern- und GPU-Tests, mit dem NDK gebaut und per adb ausgeführt
 ```
 Für einen Emulator eignet sich ein Tablet-Profil mit x86_64-Image (API 36) und Hardwarebeschleunigung (unter Windows WHPX).
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Baut die C++-Unit-Tests der Engine für Android und führt sie per adb auf
-# einem angeschlossenen Gerät oder Emulator aus.
+# Baut die C++-Tests der Engine für Android und führt sie per adb auf einem
+# angeschlossenen Gerät oder Emulator aus: Kern-Tests und GPU-Tests (GLES).
 #
 # Aufruf:  tools/run-native-tests-on-device.sh [ABI]   (Standard: ABI des Geräts)
 # Benötigt: ANDROID_HOME (oder ANDROID_SDK_ROOT) mit NDK und CMake laut libs.versions.toml.
@@ -17,17 +17,21 @@ adb() { MSYS_NO_PATHCONV=1 "$ADB_BIN" "$@"; }
 
 ABI="${1:-$(adb shell getprop ro.product.cpu.abi | tr -d '\r')}"
 BUILD="$ROOT/native/engine/build-android-tests/$ABI"
-REMOTE=/data/local/tmp/atelier_core_tests
 
 "$CMAKE_BIN/cmake" -S "$ROOT/native/engine" -B "$BUILD" -G Ninja \
     -DCMAKE_MAKE_PROGRAM="$CMAKE_BIN/ninja" \
     -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
     -DANDROID_ABI="$ABI" -DANDROID_PLATFORM=android-29 -DANDROID_STL=c++_static \
     -DCMAKE_BUILD_TYPE=Debug -DATELIER_BUILD_TESTS=ON
-"$CMAKE_BIN/cmake" --build "$BUILD" --target atelier_core_tests
+"$CMAKE_BIN/cmake" --build "$BUILD" --target atelier_core_tests atelier_gpu_tests
 
-LOCAL="$BUILD/atelier_core_tests"
-command -v cygpath >/dev/null && LOCAL="$(cygpath -m "$LOCAL")"
-adb push "$LOCAL" "$REMOTE" >/dev/null
-adb shell chmod 755 "$REMOTE"
-adb shell "$REMOTE" --gtest_color=no
+# Kern-Tests (plattformunabhängig) und GPU-Tests (echter GLES-Kontext) nacheinander.
+status=0
+for test in atelier_core_tests atelier_gpu_tests; do
+    LOCAL="$BUILD/$test"
+    command -v cygpath >/dev/null && LOCAL="$(cygpath -m "$LOCAL")"
+    adb push "$LOCAL" "/data/local/tmp/$test" >/dev/null
+    adb shell chmod 755 "/data/local/tmp/$test"
+    adb shell "/data/local/tmp/$test" --gtest_color=no || status=1
+done
+exit $status
