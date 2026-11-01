@@ -32,7 +32,8 @@ std::unique_ptr<atelier::rhi::Device> createDevice(atelier::RenderSurface& surfa
 enum BrushFloat {
     kSpacing, kHardness, kFlow, kMinDiameterRatio, kSpacingJitter, kJitterLateral, kJitterLinear, kRotation,
     kScatter, kCountJitter, kRoundness, kGrainScale, kGrainMovement, kGrainRotation, kGrainDepth, kGrainDepthMin,
-    kGrainDepthJitter, kGrainOffsetJitter, kBrushFloatCount
+    kGrainDepthJitter, kGrainOffsetJitter, kStreamLine, kStreamLinePressure, kStabilization, kMotionFilter,
+    kMotionExpression, kPressureTaper, kTouchTaper = kPressureTaper + 5, kBrushFloatCount = kTouchTaper + 5
 };
 enum BrushInt { kShape, kGrain, kShapeInput, kGrainMode, kCount, kFlags, kRenderMode, kBrushIntCount };
 enum BrushFlag { kInvertShape = 1, kRandomized = 2, kFlipX = 4, kFlipY = 8 };
@@ -221,6 +222,14 @@ Java_app_atelier_engine_JniEngineNative_nativeSetBrush(JNIEnv* env, jobject /* t
         brush.grainDepthMin = f[kGrainDepthMin];
         brush.grainDepthJitter = f[kGrainDepthJitter];
         brush.grainOffsetJitter = f[kGrainOffsetJitter];
+        brush.smoothing = {f[kStreamLine], f[kStreamLinePressure], f[kStabilization], f[kMotionFilter],
+                           f[kMotionExpression]};
+        // Je Verjüngung: Anfang, Ende, Größe, Deckkraft, Spitze.
+        const auto taper = [&f](int first) {
+            return atelier::TaperParams{f[first], f[first + 1], f[first + 2], f[first + 3], f[first + 4]};
+        };
+        brush.pressureTaper = taper(kPressureTaper);
+        brush.touchTaper = taper(kTouchTaper);
         brush.shape = i[kShape];
         brush.grain = i[kGrain];
         brush.shapeInput = i[kShapeInput] == 1 ? atelier::ShapeInput::Azimuth : atelier::ShapeInput::Touch;

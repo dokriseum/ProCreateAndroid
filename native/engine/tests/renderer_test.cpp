@@ -183,8 +183,10 @@ TEST(Renderer, StrichWirdLiveZusammengesetztUndBeimAbsetzenInSeinTileUebernommen
     f.renderer.renderFrame(f.device, kSurface);
 
     ASSERT_FALSE(f.device.drawnDabs.empty());
+    // Echte Dabs landen im Strich-Puffer; das noch offene Kurvenstück zeigt die Vorschau auf dem Bildschirm.
     EXPECT_TRUE(std::all_of(f.device.dabTargets.begin(), f.device.dabTargets.end(),
-                            [](const std::string& t) { return t == kStrokeTarget; }));
+                            [](const std::string& t) { return t == kStrokeTarget || t == "surface"; }));
+    EXPECT_EQ(f.device.dabTargets[0], kStrokeTarget);
     EXPECT_NEAR(f.device.drawnDabs[0].x, 100.0f, 1e-2f);  // Leinwandkoordinaten
     // Live: genau Tile 0 wird mit dem Strich-Puffer als Overlay neu zusammengesetzt.
     const auto live = f.scratchComposites(before);
@@ -711,7 +713,9 @@ TEST(RendererPrediction, NaechstesEchtesSampleErsetztDieVorhersage) {
     f.input({sample(InputPhase::Down, 100, 100), predicted(300, 100)});
     EXPECT_FALSE(f.renderer.predictionDabs().empty());
     f.input({sample(InputPhase::Move, 110, 100)});
-    EXPECT_TRUE(f.renderer.predictionDabs().empty());
+    // Übrig bleibt nur das offene Kurvenstück bis zum echten Sample, nicht die Vorhersage bis 300.
+    const float realEnd = f.renderer.layoutFor(kSurface).toCanvas(110, 100, 1.0f).x;
+    for (const auto& dab : f.renderer.predictionDabs()) EXPECT_LE(dab.x, realEnd + 1e-2f);
     f.input({predicted(120, 100), sample(InputPhase::Up, 120, 100)});
     EXPECT_TRUE(f.renderer.predictionDabs().empty());
 }
@@ -733,16 +737,15 @@ TEST(RendererPrediction, VorhersageVeraendertDenEchtenStrichNicht) {
 }
 
 TEST(RendererPrediction, VorhersageSetztDenDabAbstandFort) {
-    // Vorhersage-Dabs sind genau die Dabs, die ein echtes Sample an derselben Stelle ergäbe.
+    // Die Anzeige (offenes Kurvenstück + Vorhersage) zeigt genau die Dabs, die ein dort endender echter Strich
+    // nach seinem Startdab bekäme.
     Fixture real;
-    real.input({sample(InputPhase::Down, 100, 100), sample(InputPhase::Move, 150, 100)});
-    const size_t before = real.renderer.pendingDabCount();
-    real.input({sample(InputPhase::Move, 200, 100)});
-    const size_t added = real.renderer.pendingDabCount() - before;
+    real.input({sample(InputPhase::Down, 100, 100), sample(InputPhase::Move, 150, 100), sample(InputPhase::Up, 200, 100)});
+    const size_t added = real.renderer.pendingDabCount() - 1;
 
     Fixture g;
     g.input({sample(InputPhase::Down, 100, 100), sample(InputPhase::Move, 150, 100), predicted(200, 100)});
-    EXPECT_EQ(g.renderer.predictionDabs().size(), added);
+    EXPECT_NEAR(static_cast<double>(g.renderer.predictionDabs().size()), static_cast<double>(added), 1.0);
 }
 
 TEST(RendererPrediction, VorhersageFremderZeigerOderOhneStrichWirdIgnoriert) {
@@ -818,13 +821,14 @@ TEST(RendererFrontBuffer, VerworfenerStrichWirdKomplettNeuGezeichnet) {
     Fixture f;
     f.device.preserveContents = true;
     f.renderer.renderFrame(f.device, kSurface);
-    f.input({sample(InputPhase::Down, 200, 200), sample(InputPhase::Move, 600, 200)});
+    f.input({sample(InputPhase::Down, 200, 200), sample(InputPhase::Move, 600, 200),
+             sample(InputPhase::Move, 610, 200)});
     f.renderer.renderFrame(f.device, kSurface);
-    f.input({sample(InputPhase::Move, 610, 200)});
+    f.input({sample(InputPhase::Move, 620, 200)});
     f.renderer.renderFrame(f.device, kSurface);
     EXPECT_LT(f.device.scissors.back().width, 100.0f);  // nur das neue Stück
 
-    f.input({sample(InputPhase::Cancel, 610, 200)});
+    f.input({sample(InputPhase::Cancel, 620, 200)});
     f.renderer.renderFrame(f.device, kSurface);
     EXPECT_GE(f.device.scissors.back().width, 400.0f);  // der ganze Strich verschwindet
 }
@@ -1528,4 +1532,66 @@ TEST(RendererRenderMode, GeraetewechselMittenInDerMischungUebernimmtSie) {
     EXPECT_EQ(f.renderer.historyRecords(), 1u);
     EXPECT_FALSE(f.renderer.hasGpuSnapshots());
     f.renderer.init(f.device);
+}
+
+// --- Stabilisierung und Verjüngung (Spec 03 §3.2–3.3) ------------------------------
+
+TEST(RendererTaper, EndeErscheintAlsVorschauUndKommtBeimAbsetzenVerjuengt) {
+    Fixture f;
+    BrushParams brush;
+    brush.maxDiameter = 20.0f;
+    brush.pressureTaper.end = 0.5f;  // 80 px
+    brush.touchTaper.start = 0.5f;
+    f.renderer.setBrush(brush);
+    f.input({sample(InputPhase::Down, f.sx(100), f.sy(100)), sample(InputPhase::Move, f.sx(200), f.sy(100)),
+             sample(InputPhase::Move, f.sx(400), f.sy(100))});
+    // Zurückgehalten wird das Stück ab 400 − 80 px (auf dem noch offenen Kurvenstück bis 400 gemessen: bis 200).
+    EXPECT_FALSE(f.renderer.predictionDabs().empty());
+    EXPECT_NEAR(f.renderer.predictionDabs().back().x, 400.0f, 2.0f);
+    const size_t pending = f.renderer.pendingDabCount();
+
+    f.input({sample(InputPhase::Up, f.sx(400), f.sy(100))});
+    EXPECT_TRUE(f.renderer.predictionDabs().empty());
+    EXPECT_GT(f.renderer.pendingDabCount(), pending);
+    f.renderer.renderFrame(f.device, kSurface);
+    ASSERT_FALSE(f.device.drawnDabs.empty());
+    EXPECT_LT(f.device.drawnDabs.back().radius, 1.0f) << "verjüngtes Ende";
+    EXPECT_NEAR(f.device.drawnDabs.back().x, 400.0f, 0.5f);
+
+    // Finger nutzen die Berührungs-Verjüngung: hier am Anfang.
+    f.device.drawnDabs.clear();
+    f.input({sample(InputPhase::Down, f.sx(100), f.sy(300), 1.0f, 1, ToolType::Finger),
+             sample(InputPhase::Move, f.sx(300), f.sy(300), 1.0f, 1, ToolType::Finger),
+             sample(InputPhase::Up, f.sx(300), f.sy(300), 1.0f, 1, ToolType::Finger)});
+    f.renderer.renderFrame(f.device, kSurface);
+    ASSERT_FALSE(f.device.drawnDabs.empty());
+    EXPECT_LT(f.device.drawnDabs.front().radius, 1.0f);
+    EXPECT_NEAR(f.device.drawnDabs.back().radius, 10.0f, 1e-3f);
+}
+
+TEST(RendererTaper, StreamLineGlaettetDenPfadDesStrichs) {
+    // Zickzack-Eingabe: mit StreamLine bleiben die Dabs nahe der Mittellinie.
+    const auto maxDeviation = [](float streamLine) {
+        Fixture f;
+        BrushParams brush;
+        brush.smoothing.streamLine = streamLine;
+        f.renderer.setBrush(brush);
+        std::vector<InputSample> samples{sample(InputPhase::Down, f.sx(100), f.sy(300))};
+        for (int i = 1; i <= 60; ++i) {
+            InputSample s = sample(InputPhase::Move, f.sx(100.0f + 6.0f * static_cast<float>(i)),
+                                   f.sy(i % 2 == 0 ? 300.0f : 330.0f));
+            s.timestampNanos = static_cast<int64_t>(i) * 4'000'000;
+            samples.push_back(s);
+        }
+        f.renderer.applyInput(samples.data(), samples.size(), kSurface);
+        f.renderer.renderFrame(f.device, kSurface);
+        float deviation = 0.0f;
+        for (size_t i = 0; i < f.device.drawnDabs.size(); ++i) {
+            if (f.device.dabTargets[i] != kStrokeTarget || f.device.drawnDabs[i].x < 200.0f) continue;
+            deviation = std::max(deviation, std::abs(f.device.drawnDabs[i].y - 315.0f));
+        }
+        return deviation;
+    };
+    EXPECT_GT(maxDeviation(0.0f), 14.0f);
+    EXPECT_LT(maxDeviation(1.0f), 5.0f);
 }

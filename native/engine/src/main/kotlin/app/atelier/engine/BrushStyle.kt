@@ -9,6 +9,20 @@ enum class ShapeInput { Touch, Azimuth }
  */
 enum class RenderMode { LightGlaze, UniformGlaze, IntenseGlaze, HeavyGlaze, UniformBlending, IntenseBlending }
 
+/**
+ * Verjüngung an Anfang und Ende (Spec 03 §3.3), Anteile 0..1. Länge 1 = acht Pinseldurchmesser; [tip] 0 = feine,
+ * 1 = dicke Spitze. Entspricht `atelier::TaperParams`.
+ */
+data class Taper(
+    val start: Float = 0f,
+    val end: Float = 0f,
+    val size: Float = 1f,
+    val opacity: Float = 0f,
+    val tip: Float = 0f,
+) {
+    internal fun values() = listOf(start, end, size, opacity, tip).map { it.coerceIn(0f, 1f) }
+}
+
 /** Wie die Körnung auf der Leinwand liegt (Spec 03 §3.5): mit dem Strich wandernd oder fest wie Papier. */
 enum class GrainMode { Moving, Textured }
 
@@ -51,6 +65,15 @@ data class BrushStyle(
     val grainDepthMin: Float = 0f,
     val grainDepthJitter: Float = 0f,
     val grainOffsetJitter: Float = 0f,
+    // Stabilisierung (§3.2)
+    val streamLine: Float = 0f,
+    val streamLinePressure: Float = 0f,
+    val stabilization: Float = 0f,
+    val motionFilter: Float = 0f,
+    val motionExpression: Float = 0f,
+    // Verjüngung (§3.3): Stift und Finger getrennt
+    val pressureTaper: Taper = Taper(),
+    val touchTaper: Taper = Taper(),
 ) {
     init {
         require(shape >= 0 && grain >= 0) { "Bild-Ids sind nicht negativ" }
@@ -79,6 +102,13 @@ data class BrushStyle(
         grainDepthMin.coerceIn(0f, 1f),
         grainDepthJitter.coerceIn(0f, 1f),
         grainOffsetJitter.coerceIn(0f, 1f),
+        streamLine.coerceIn(0f, 1f),
+        streamLinePressure.coerceIn(0f, 1f),
+        stabilization.coerceIn(0f, 1f),
+        motionFilter.coerceIn(0f, 1f),
+        motionExpression.coerceIn(0f, 1f),
+        *pressureTaper.values().toFloatArray(),
+        *touchTaper.values().toFloatArray(),
     )
 
     internal fun ints(): IntArray {
@@ -92,7 +122,7 @@ data class BrushStyle(
 
     companion object {
         const val MAX_COUNT = 16
-        internal const val FLOAT_COUNT = 18
+        internal const val FLOAT_COUNT = 33
         internal const val INT_COUNT = 7
         private const val FLAG_INVERT_SHAPE = 1
         private const val FLAG_RANDOMIZED = 2

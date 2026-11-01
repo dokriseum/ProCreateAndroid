@@ -34,7 +34,7 @@ Bereiche: `SET` Setup · `IN` Eingabe · `RD` Rendering · `BR` Pinsel · `LY` E
 | M1-IN-02 ✅ | Gesten: Pinch/Pan/Rotate, 2-/3-Finger-Tipp, Fit-Flick, Palm Rejection; dazu 4-Finger-Vollbild und Pixel ohne Glättung über 400 %; Gesten-Einstellungen, Wischgesten und Mipmaps folgen | M0 | 02 §2–3 |
 | M1-BR-02 ✅ | Shape + Grain (Bewegend/Texturiert), Rotation, Streuung, Jitter, Fluss; dazu Anzahl, Spiegeln, Rundheit, Azimut, Körnungstiefe und Seed pro Strich. Bedienung folgt mit Bibliothek (BR-06) und Pinselstudio (M2-BR-07); Rundheits-Graph, Körnungs-Füllmethoden, Helligkeit/Kontrast und Filterstufen folgen | M0-BR-01 | 03 §3.4–3.5 |
 | M1-BR-03 ✅ | Rendering-Modi (Lasuren, Mischungen) mit Strich-Puffer (RGBA16F, sonst RGBA8); Mischungen malen direkt mit Undo-Snapshots pro Tile. Formeln vorläufig, Abgleich mit Golden-Images (M1-QA-01) und Künstler:innen-Panel folgt; übrige Blending-Parameter aus §3.6 folgen | BR-02 | 03 §4 |
-| M1-BR-04 | StreamLine / Stabilisierung / Bewegungsfilter, Verjüngung | BR-02 | 03 §3.2–3.3 |
+| M1-BR-04 ✅ | StreamLine / Stabilisierung / Bewegungsfilter, Verjüngung; dazu zentripetale Catmull-Rom-Interpolation. Verjüngungs-Druck, klassische Verjüngung, Spitzenanimation und die globalen Glättungs-Einstellungen (Spec 02 §4.2) folgen | BR-02 | 03 §3.2–3.3 |
 | M1-BR-05 | Radieren + Wischen | BR-03 | 03 §5–6 |
 | M1-BR-06 | Pinselbibliothek UI + 30 eigene Startpinsel (Assets selbst erstellt) | BR-03 | 03 §1 |
 | M1-BR-07 | Modulationssystem (`ModulatedParam`: Basis + Druck/Neigung/Drehung) als Grundlage aller Pinselparameter | BR-02 | 03 §3.0 |

@@ -35,6 +35,7 @@ add_library(atelier_core STATIC
     src/core/undo.cpp
     src/core/engine.cpp
     src/core/renderer.cpp
+    src/core/stroke_filter.cpp
     src/core/version.cpp
 )
 target_include_directories(atelier_core PUBLIC include)
@@ -77,6 +78,7 @@ if(ATELIER_BUILD_TESTS)
     add_executable(atelier_core_tests
         tests/blend_test.cpp
         tests/brush_test.cpp
+        tests/stroke_filter_test.cpp
         tests/engine_test.cpp
         tests/latency_test.cpp
         tests/renderer_test.cpp

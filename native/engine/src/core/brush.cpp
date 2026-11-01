@@ -39,15 +39,30 @@ float StrokeBuilder::spacingFor(float pressure) const {
     return std::max(kMinSpacingPx, brush_.spacing * diameterFor(pressure));
 }
 
-float StrokeBuilder::nextSpacing(float pressure) {
-    float spacing = spacingFor(pressure);
+float StrokeBuilder::nextSpacing(float diameter) {
+    float spacing = std::max(kMinSpacingPx, brush_.spacing * diameter);
     if (brush_.spacingJitter > 0.0f) spacing *= 1.0f + brush_.spacingJitter * random_.nextSigned();
     return std::max(kMinSpacingPx, spacing);
 }
 
-void StrokeBuilder::emit(StrokePoint point, float direction, std::vector<rhi::DabInstance>& out) {
+float StrokeBuilder::emit(StrokePoint point, float direction, float s, std::vector<rhi::DabInstance>& out) {
     const BrushParams& b = brush_;
-    const float diameter = diameterFor(point.pressure);
+    // Verjüngung: zur Spitze hin kleiner und durchsichtiger, mit sanftem Übergang (Viertelsinus).
+    float size = 1.0f;
+    float alpha = 1.0f;
+    const TaperParams& t = taper();
+    const auto applyTaper = [&](float progress) {
+        const float eased = std::sin(std::clamp(progress, 0.0f, 1.0f) * kPi * 0.5f);
+        const float tipSize = 1.0f - std::clamp(t.size, 0.0f, 1.0f) * (1.0f - std::clamp(t.tip, 0.0f, 1.0f));
+        size *= tipSize + (1.0f - tipSize) * eased;
+        alpha *= 1.0f - std::clamp(t.opacity, 0.0f, 1.0f) * (1.0f - eased);
+    };
+    if (!fullSize_) {
+        const float startLength = taperLength(t.start);
+        if (startLength > 0.0f && s < startLength) applyTaper(s / startLength);
+        if (ending_ && endLength_ > 0.0f && total_ - s < endLength_) applyTaper((total_ - s) / endLength_);
+    }
+    const float diameter = diameterFor(point.pressure) * size;
     int32_t count = std::clamp(b.count, 1, BrushParams::kMaxCount);
     if (count > 1 && b.countJitter > 0.0f) {
         count -= static_cast<int32_t>(std::lround(random_.next() * b.countJitter * static_cast<float>(count - 1)));
@@ -58,7 +73,7 @@ void StrokeBuilder::emit(StrokePoint point, float direction, std::vector<rhi::Da
     const float roundness = std::clamp(b.roundness, BrushParams::kMinRoundness, 1.0f);
 
     for (int32_t i = 0; i < count; ++i) {
-        rhi::DabInstance dab{point.x, point.y, diameter * 0.5f, b.flow};
+        rhi::DabInstance dab{point.x, point.y, diameter * 0.5f, b.flow * alpha};
         if (b.jitterLateral > 0.0f) {
             const float offset = random_.nextSigned() * b.jitterLateral * diameter;
             dab.x -= sinDir * offset;
@@ -91,11 +106,20 @@ void StrokeBuilder::emit(StrokePoint point, float direction, std::vector<rhi::Da
         }
         out.push_back(dab);
     }
+    return diameter;
 }
 
-void StrokeBuilder::begin(StrokePoint point, std::vector<rhi::DabInstance>& out, uint64_t seed) {
+void StrokeBuilder::begin(StrokePoint point, std::vector<rhi::DabInstance>& out, uint64_t seed, bool touch) {
     active_ = true;
+    touch_ = touch;
     last_ = point;
+    input_ = point;
+    held_.clear();
+    total_ = 0.0f;
+    head_ = 0.0f;
+    ending_ = false;
+    fullSize_ = false;
+    started_ = false;
     random_ = StrokeRandom(seed);
     direction_ = 0.0f;
     startAngle_ = brush_.randomized ? random_.next() * 2.0f * kPi : 0.0f;
@@ -105,14 +129,76 @@ void StrokeBuilder::begin(StrokePoint point, std::vector<rhi::DabInstance>& out,
         grainOffsetX_ = random_.next() * brush_.grainOffsetJitter * kGrainOffsetRange;
         grainOffsetY_ = random_.next() * brush_.grainOffsetJitter * kGrainOffsetRange;
     }
-    emit(point, direction_, out);
-    distanceToNext_ = nextSpacing(point.pressure);
+    if (!taper().active()) emitStart(out);
+}
+
+void StrokeBuilder::emitStart(std::vector<rhi::DabInstance>& out) {
+    started_ = true;
+    distanceToNext_ = nextSpacing(emit(last_, direction_, 0.0f, out));
 }
 
 void StrokeBuilder::moveTo(StrokePoint point, std::vector<rhi::DabInstance>& out) {
     if (!active_) {
         return;
     }
+    const float length = std::hypot(point.x - input_.x, point.y - input_.y);
+    if (length <= 0.0f) {
+        // Stillstand: nur Druck und Azimut übernehmen.
+        StrokePoint& target = held_.empty() ? last_ : held_.back().point;
+        target.pressure = point.pressure;
+        target.azimuth = point.azimuth;
+        input_.pressure = point.pressure;
+        input_.azimuth = point.azimuth;
+        return;
+    }
+    total_ += length;
+    input_ = point;
+    held_.push_back({point, total_});
+    release(total_ - taperLength(taper().end), false, out);
+}
+
+void StrokeBuilder::finish(std::vector<rhi::DabInstance>& out) {
+    if (!active_) return;
+    ending_ = true;
+    endLength_ = std::min(taperLength(taper().end), total_);
+    fullSize_ = !started_ && total_ <= 0.0f;  // ein Tipp: ein Punkt in voller Größe
+    release(total_, true, out);
+    ending_ = false;
+    active_ = false;
+}
+
+void StrokeBuilder::flushPreview(std::vector<rhi::DabInstance>& out) {
+    if (!active_) return;
+    fullSize_ = !started_ && total_ <= 0.0f;
+    release(total_, true, out);
+}
+
+void StrokeBuilder::release(float limit, bool unmovedStart, std::vector<rhi::DabInstance>& out) {
+    if (!started_) {
+        if (limit < 0.0f || (total_ <= 0.0f && !unmovedStart)) return;
+        emitStart(out);
+    }
+    while (!held_.empty()) {
+        const Held& next = held_.front();
+        if (next.length <= limit) {
+            walkTo(next.point, out);
+            held_.pop_front();
+            continue;
+        }
+        // Bis zur Grenze mitten im Stück laufen; der Rest bleibt zurück.
+        const float segment = next.length - head_;
+        if (limit > head_ && segment > 0.0f) {
+            const float u = (limit - head_) / segment;
+            walkTo({last_.x + (next.point.x - last_.x) * u, last_.y + (next.point.y - last_.y) * u,
+                    last_.pressure + (next.point.pressure - last_.pressure) * u,
+                    lerpAngle(last_.azimuth, next.point.azimuth, u)},
+                   out);
+        }
+        break;
+    }
+}
+
+void StrokeBuilder::walkTo(StrokePoint point, std::vector<rhi::DabInstance>& out) {
     const float dx = point.x - last_.x;
     const float dy = point.y - last_.y;
     const float length = std::hypot(dx, dy);
@@ -130,10 +216,10 @@ void StrokeBuilder::moveTo(StrokePoint point, std::vector<rhi::DabInstance>& out
         const StrokePoint dab{last_.x + dx * t, last_.y + dy * t,
                               last_.pressure + (point.pressure - last_.pressure) * t,
                               lerpAngle(last_.azimuth, point.azimuth, t)};
-        emit(dab, direction_, out);
-        distanceToNext_ = nextSpacing(dab.pressure);
+        distanceToNext_ = nextSpacing(emit(dab, direction_, head_ + travelled, out));
     }
     distanceToNext_ -= length - travelled;
+    head_ += length;
     last_ = point;
 }
 

@@ -325,6 +325,8 @@ class EngineFacadeTest {
                 spacing = 0.3f, rotation = -2f, scatter = 0.5f, roundness = 0.4f, shape = 3, grain = 7,
                 grainMode = GrainMode.Moving, shapeInput = ShapeInput.Azimuth, count = 5, grainDepth = 1.4f,
                 invertShape = true, flipY = true, renderMode = RenderMode.HeavyGlaze,
+                streamLine = 0.6f, motionExpression = 2f,
+                pressureTaper = Taper(start = 0.2f, end = 0.3f), touchTaper = Taper(tip = 0.7f),
             ),
         )
         val f = native.brushFloats
@@ -334,6 +336,10 @@ class EngineFacadeTest {
         assertEquals(0.5f, f[8])     // Streuung
         assertEquals(0.4f, f[10])    // Rundheit
         assertEquals(1f, f[14])      // Tiefe begrenzt
+        assertEquals(0.6f, f[18])    // StreamLine
+        assertEquals(1f, f[22])      // Ausdruck begrenzt
+        assertEquals(listOf(0.2f, 0.3f, 1f, 0f, 0f), f.slice(23..27))  // Stift-Verjüngung
+        assertEquals(0.7f, f[32])    // Finger: Spitze
         assertEquals(listOf(3, 7, 1, 0, 5, 1 or 8, 3), native.brushInts.toList())
         assertThrows<IllegalArgumentException> { BrushStyle(count = 17) }
         assertThrows<IllegalArgumentException> { BrushStyle(shape = -1) }

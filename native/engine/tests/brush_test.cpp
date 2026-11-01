@@ -387,3 +387,126 @@ TEST(StrokeBuilder, KoernungsTiefeMitJitterUndMinimum) {
     EXPECT_LE(maxDepth, 0.8f);
     EXPECT_FLOAT_EQ(minDepth, 0.3f) << "bei vollem Jitter greift das Minimum";
 }
+
+// --- Verjüngung (M1-BR-04) ----------------------------------------------------------
+
+namespace {
+
+/// testBrush mit Verjüngung; Länge 0,5 = 4 Durchmesser = 80 px.
+BrushParams taperBrush(float start, float end) {
+    BrushParams brush = testBrush();
+    brush.pressureTaper.start = start;
+    brush.pressureTaper.end = end;
+    return brush;
+}
+
+}  // namespace
+
+TEST(StrokeBuilderTaper, AnfangWaechstVonDerSpitzeZurVollenGroesse) {
+    StrokeBuilder stroke(taperBrush(0.5f, 0.0f));
+    std::vector<DabInstance> dabs;
+    stroke.begin({0, 0, 1.0f}, dabs);
+    EXPECT_TRUE(dabs.empty()) << "der erste Dab wartet auf die erste Bewegung";
+    stroke.moveTo({200, 0, 1.0f}, dabs);
+    ASSERT_GT(dabs.size(), 10u);
+    EXPECT_LT(dabs.front().radius, 0.5f);
+    for (size_t i = 1; i < dabs.size(); ++i) EXPECT_GE(dabs[i].radius, dabs[i - 1].radius - 1e-4f);
+    EXPECT_FLOAT_EQ(dabs.back().radius, 10.0f);
+    // Dünne Dabs liegen dichter: am Anfang mehr Dabs auf den ersten 20 px als ohne Verjüngung (10).
+    const auto early = std::count_if(dabs.begin(), dabs.end(), [](const DabInstance& d) { return d.x < 20.0f; });
+    EXPECT_GT(early, 15);
+}
+
+TEST(StrokeBuilderTaper, EndeWirdZurueckgehaltenUndBeimAbsetzenVerjuengt) {
+    StrokeBuilder stroke(taperBrush(0.0f, 0.5f));
+    std::vector<DabInstance> dabs;
+    stroke.begin({0, 0, 1.0f}, dabs);
+    stroke.moveTo({200, 0, 1.0f}, dabs);
+    ASSERT_FALSE(dabs.empty());
+    EXPECT_LE(dabs.back().x, 120.0f + 1e-3f) << "die letzten 80 px warten auf das Strichende";
+    for (const DabInstance& d : dabs) EXPECT_FLOAT_EQ(d.radius, 10.0f);
+    const size_t before = dabs.size();
+    stroke.finish(dabs);
+    ASSERT_GT(dabs.size(), before);
+    EXPECT_FALSE(stroke.active());
+    EXPECT_NEAR(dabs.back().x, 200.0f, 0.3f);
+    EXPECT_LT(dabs.back().radius, 0.5f);
+    for (size_t i = before + 1; i < dabs.size(); ++i) EXPECT_LE(dabs[i].radius, dabs[i - 1].radius + 1e-4f);
+}
+
+TEST(StrokeBuilderTaper, VorschauZeigtDasZurueckgehalteneEndeUnverjuengt) {
+    StrokeBuilder stroke(taperBrush(0.0f, 0.5f));
+    std::vector<DabInstance> dabs;
+    stroke.begin({0, 0, 1.0f}, dabs);
+    stroke.moveTo({200, 0, 1.0f}, dabs);
+    StrokeBuilder copy = stroke;
+    std::vector<DabInstance> preview;
+    copy.flushPreview(preview);
+    ASSERT_FALSE(preview.empty());
+    EXPECT_NEAR(preview.back().x, 200.0f, 2.0f);
+    for (const DabInstance& d : preview) EXPECT_FLOAT_EQ(d.radius, 10.0f);
+    // Das Original hält den Rest weiter zurück.
+    std::vector<DabInstance> more;
+    stroke.moveTo({200, 0, 1.0f}, more);
+    EXPECT_TRUE(more.empty());
+}
+
+TEST(StrokeBuilderTaper, TippOhneBewegungErgibtEinenVollenPunkt) {
+    StrokeBuilder stroke(taperBrush(0.5f, 0.5f));
+    std::vector<DabInstance> dabs;
+    stroke.begin({5, 7, 1.0f}, dabs);
+    stroke.finish(dabs);
+    ASSERT_EQ(dabs.size(), 1u);
+    EXPECT_FLOAT_EQ(dabs[0].radius, 10.0f);
+}
+
+TEST(StrokeBuilderTaper, KurzerStrichVerjuengtUeberDieGanzeLaenge) {
+    StrokeBuilder stroke(taperBrush(0.0f, 0.5f));
+    std::vector<DabInstance> dabs;
+    stroke.begin({0, 0, 1.0f}, dabs);
+    stroke.moveTo({20, 0, 1.0f}, dabs);
+    EXPECT_TRUE(dabs.empty()) << "kürzer als die End-Verjüngung";
+    stroke.finish(dabs);
+    ASSERT_GT(dabs.size(), 2u);
+    EXPECT_FLOAT_EQ(dabs.front().radius, 10.0f);
+    EXPECT_LT(dabs.back().radius, 0.5f);
+}
+
+TEST(StrokeBuilderTaper, SpitzeDeckkraftUndFingerVerjuengung) {
+    BrushParams brush = testBrush();
+    brush.touchTaper.start = 0.5f;
+    brush.touchTaper.tip = 0.5f;     // Spitze halb so dick
+    brush.touchTaper.opacity = 1.0f;  // Spitze durchsichtig
+    StrokeBuilder stroke(brush);
+    std::vector<DabInstance> pen;
+    stroke.begin({0, 0, 1.0f}, pen, 0, /* touch = */ false);
+    stroke.moveTo({100, 0, 1.0f}, pen);
+    EXPECT_FLOAT_EQ(pen.front().radius, 10.0f) << "Stift: keine Verjüngung eingestellt";
+
+    std::vector<DabInstance> finger;
+    stroke.begin({0, 0, 1.0f}, finger, 0, /* touch = */ true);
+    stroke.moveTo({100, 0, 1.0f}, finger);
+    EXPECT_NEAR(finger.front().radius, 5.0f, 0.1f);
+    EXPECT_LT(finger.front().opacity, 0.05f);
+    EXPECT_FLOAT_EQ(finger.back().opacity, 0.8f);
+}
+
+TEST(StrokeBuilderTaper, ZerlegungAendertDieVerjuengungNicht) {
+    const BrushParams brush = taperBrush(0.3f, 0.4f);
+    const auto draw = [&](float step) {
+        StrokeBuilder stroke(brush);
+        std::vector<DabInstance> dabs;
+        stroke.begin({0, 0, 1.0f}, dabs);
+        for (float x = step; x < 300.0f; x += step) stroke.moveTo({x, 0, 1.0f}, dabs);
+        stroke.moveTo({300, 0, 1.0f}, dabs);
+        stroke.finish(dabs);
+        return dabs;
+    };
+    const std::vector<DabInstance> coarse = draw(300.0f);
+    const std::vector<DabInstance> fine = draw(7.0f);
+    ASSERT_EQ(coarse.size(), fine.size());
+    for (size_t i = 0; i < coarse.size(); ++i) {
+        EXPECT_NEAR(coarse[i].x, fine[i].x, 0.01f) << i;
+        EXPECT_NEAR(coarse[i].radius, fine[i].radius, 0.01f) << i;
+    }
+}

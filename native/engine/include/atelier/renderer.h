@@ -14,6 +14,7 @@
 #include "atelier/input.h"
 #include "atelier/layer_stack.h"
 #include "atelier/rhi/rhi.h"
+#include "atelier/stroke_filter.h"
 #include "atelier/tiles.h"
 #include "atelier/types.h"
 #include "atelier/undo.h"
@@ -218,6 +219,8 @@ private:
     SurfaceSize thumbnailSize() const;
 
     void appendDabs(size_t firstNewDab);
+    /// Anzeige des noch offenen Strichendes: Kurvenstück, zurückgehaltene Verjüngungsstrecke und Vorhersage.
+    void updatePreview(const StrokePoint* predicted, int64_t timestampNanos);
     /// Mischungen: Dabs [first, first + count) direkt in die Tiles der Strich-Ebene, vorher je Tile ein Snapshot.
     void drawDirect(rhi::Device& device, size_t first, size_t count, const rhi::DabStyle& style);
     void commitDirect();
@@ -267,6 +270,8 @@ private:
 
     TileGrid grid_;
     StrokeBuilder stroke_;
+    StrokeFilter filter_;
+    std::vector<StrokePoint> filtered_;  ///< wiederverwendeter Zwischenspeicher
     std::optional<ViewTransform> view_;
     BrushParams brush_;        ///< zuletzt gesetzter Pinsel (für den nächsten Strich)
     BrushParams drawnBrush_;  ///< Pinsel des Strichs, dessen Ops gerade auf der GPU ausgeführt werden

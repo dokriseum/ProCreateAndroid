@@ -401,18 +401,11 @@ void Renderer::applyInput(const InputSample* samples, size_t count, SurfaceSize 
         const bool owner = stroke_.active() && s.pointerId == strokePointer_;
 
         // Vorhersage (Spec 10 §3): verlängert den Strich nur zur Anzeige, bis das nächste echte Sample sie ersetzt.
-        // Eine Kopie des StrokeBuilder führt den Dab-Abstand nahtlos fort, ohne den echten Strich zu verändern.
         if ((s.flags & InputFlags::Predicted) != 0) {
-            if (owner && s.phase == InputPhase::Move) {
-                predictionDabs_.clear();
-                StrokeBuilder preview = stroke_;
-                preview.moveTo(point, predictionDabs_);
-            }
+            if (owner && s.phase == InputPhase::Move) updatePreview(&point, s.timestampNanos);
             continue;
         }
-        if (owner || s.phase == InputPhase::Down) {
-            predictionDabs_.clear();
-        }
+        if (s.phase == InputPhase::Down) predictionDabs_.clear();
 
         const size_t before = dabs_.size();
         switch (s.phase) {
@@ -424,25 +417,38 @@ void Renderer::applyInput(const InputSample* samples, size_t count, SurfaceSize 
                 stroke_.setBrush(brush_);
                 ops_.push_back({OpType::BeginStroke, 0, 0, brush_});
                 strokeSeed_ = ++strokeCount_;
-                stroke_.begin(point, dabs_, strokeSeed_);
+                filter_.setParams(brush_.smoothing);
+                filtered_.clear();
+                filter_.begin(point, s.timestampNanos, filtered_);
+                stroke_.begin(filtered_.front(), dabs_, strokeSeed_, s.tool == ToolType::Finger);
+                updatePreview(nullptr, s.timestampNanos);
                 hover_.visible = false;
                 break;
             case InputPhase::Move:
-                if (owner) stroke_.moveTo(point, dabs_);
+                if (!owner) break;
+                filtered_.clear();
+                filter_.add(point, s.timestampNanos, filtered_);
+                for (const StrokePoint& p : filtered_) stroke_.moveTo(p, dabs_);
+                updatePreview(nullptr, s.timestampNanos);
                 break;
             case InputPhase::Up: {
                 if (!owner) break;
                 // Viele Geräte melden beim Abheben Druck 0; das würde das Strichende zu einer Spitze verjüngen.
-                // Verjüngung ist ein eigener Pinselparameter (M1-BR-04), daher hier der letzte Druck.
-                stroke_.moveTo({point.x, point.y, stroke_.lastPoint().pressure}, dabs_);
+                // Verjüngung ist ein eigener Pinselparameter (§3.3), daher hier der letzte Druck. Der Filter holt den
+                // Strich bis zum Endpunkt auf, dann kommt das zurückgehaltene Ende mit Verjüngung.
+                filtered_.clear();
+                filter_.finish({point.x, point.y, stroke_.lastPoint().pressure, point.azimuth}, filtered_);
+                for (const StrokePoint& p : filtered_) stroke_.moveTo(p, dabs_);
+                stroke_.finish(dabs_);
+                predictionDabs_.clear();
                 appendDabs(before);
-                stroke_.end();
                 strokePointer_ = -1;
                 ops_.push_back({OpType::CommitStroke});
                 continue;
             }
             case InputPhase::Cancel:
                 if (!owner) break;
+                predictionDabs_.clear();
                 stroke_.end();
                 strokePointer_ = -1;
                 ops_.push_back({OpType::CancelStroke});
@@ -456,6 +462,19 @@ void Renderer::applyInput(const InputSample* samples, size_t count, SurfaceSize 
         }
         appendDabs(before);
     }
+}
+
+void Renderer::updatePreview(const StrokePoint* predicted, int64_t timestampNanos) {
+    predictionDabs_.clear();
+    if (!stroke_.active()) return;
+    // Kopien von Filter und Builder führen Abstand und Zufall nahtlos fort, ohne den echten Strich zu verändern.
+    StrokeFilter filter = filter_;
+    StrokeBuilder preview = stroke_;
+    std::vector<StrokePoint> tail;
+    if (predicted != nullptr) filter.add(*predicted, timestampNanos, tail);
+    filter.previewTail(tail);
+    for (const StrokePoint& p : tail) preview.moveTo(p, predictionDabs_);
+    preview.flushPreview(predictionDabs_);
 }
 
 // --- GPU-Arbeit: Strich ---------------------------------------------------------

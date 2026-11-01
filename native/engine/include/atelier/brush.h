@@ -3,6 +3,7 @@
 // Pinsel und Dab-Resampling (Spec 03 §2, §3.1, §3.4–3.5). Reine CPU-Logik ohne GPU-Abhängigkeit.
 
 #include <cstdint>
+#include <deque>
 #include <vector>
 
 #include "atelier/rhi/rhi.h"
@@ -48,6 +49,26 @@ struct BrushImage {
     }
 };
 
+/// Glättung des Strichpfads (Spec 03 §3.2), Anteile 0..1; 0 = aus.
+struct SmoothingParams {
+    float streamLine = 0.0f;          ///< Nachzieh-Filter auf die Lage: der Strich „hängt" am Stift
+    float streamLinePressure = 0.0f;  ///< dasselbe für den Druck: Druck baut sich weicher auf
+    float stabilization = 0.0f;       ///< Mittel über ein Zeitfenster, wirkt bei schnellen Strichen stärker
+    float motionFilter = 0.0f;        ///< Tiefpass gegen Zittern, unabhängig von der Geschwindigkeit
+    float motionExpression = 0.0f;    ///< gibt einen Teil der gefilterten Bewegung zurück
+};
+
+/// Verjüngung an Anfang und Ende (Spec 03 §3.3), Anteile 0..1.
+struct TaperParams {
+    float start = 0.0f;    ///< Länge am Anfang; 1 = BrushParams::kTaperDiameters Pinseldurchmesser
+    float end = 0.0f;      ///< Länge am Ende, ebenso
+    float size = 1.0f;     ///< wie stark der Strich zur Spitze schmaler wird
+    float opacity = 0.0f;  ///< wie durchsichtig die Spitze wird
+    float tip = 0.0f;      ///< Dicke der Spitze: 0 = fein, 1 = so dick wie der Strich
+
+    bool active() const { return start > 0.0f || end > 0.0f; }
+};
+
 /// Parameter eines Pinsels; Größen in Leinwandpixeln, Anteile 0..1 sofern nicht anders angegeben.
 struct BrushParams {
     float maxDiameter = 24.0f;     ///< Durchmesser bei vollem Druck
@@ -58,6 +79,9 @@ struct BrushParams {
     float opacity = 1.0f;          ///< Deckkraft des ganzen Strichs (Seitenleiste); Dabs überdecken sich darin nicht
     rhi::Color color{0.08f, 0.08f, 0.10f, 1.0f};  ///< nicht premultiplied
     RenderMode renderMode = RenderMode::UniformGlaze;  ///< Rendering (§3.6, §4)
+    SmoothingParams smoothing;  ///< Stabilisierung (§3.2)
+    TaperParams pressureTaper;  ///< Verjüngung für Stifte (§3.3)
+    TaperParams touchTaper;     ///< Verjüngung für Finger
 
     // Strichpfad (§3.1)
     float spacingJitter = 0.0f;  ///< Abstand schwankt pro Dab um bis zu ± diesen Anteil
@@ -92,6 +116,8 @@ struct BrushParams {
     static constexpr int32_t kMaxCount = 16;
     /// Geringste Rundheit, damit die Form nicht zur Linie entartet.
     static constexpr float kMinRoundness = 0.01f;
+    /// Längste Verjüngung (TaperParams::start/end = 1) in Pinseldurchmessern.
+    static constexpr float kTaperDiameters = 8.0f;
 };
 
 /// Ein Abtastpunkt des Strichs in Leinwandpixeln.
@@ -115,12 +141,17 @@ private:
     uint64_t state_;
 };
 
-/// Zerlegt einen Strich in Dabs und wertet dabei Form, Körnung und Jitter aus.
+/// Zerlegt einen Strich in Dabs und wertet dabei Form, Körnung, Jitter und Verjüngung aus.
 ///
 /// Der Abstand wird entlang des Pfads gemessen und über Segmentgrenzen fortgeführt: wie die Eingabe in Events
 /// zerfällt, ändert die Dabs nicht – auch nicht die zufälligen Anteile, denn der Zufall wird nur pro Dab in fester
-/// Reihenfolge gezogen. Zwischen zwei Punkten wird linear interpoliert (Position, Druck, Azimut);
-/// Kurveninterpolation folgt mit der Glättung (M1-BR-04).
+/// Reihenfolge gezogen. Zwischen zwei Punkten wird linear interpoliert (Position, Druck, Azimut); Kurven liefert
+/// der vorgeschaltete StrokeFilter.
+///
+/// Verjüngung am Ende braucht das Strichende: so viel Pfad, wie die End-Verjüngung lang ist, hält der Builder
+/// zurück, bis finish aufgerufen wird. Bis dahin zeigt flushPreview (auf einer Kopie) den zurückgehaltenen Teil
+/// unverjüngt an. Mit Verjüngung am Anfang wartet der erste Dab auf die erste Bewegung; ein Tipp ohne Bewegung
+/// ergibt einen Punkt in voller Größe.
 class StrokeBuilder {
 public:
     /// Untergrenze des Dab-Abstands in Pixeln, damit winzige Pinsel nicht explodieren.
@@ -133,34 +164,65 @@ public:
     const BrushParams& brush() const { return brush_; }
     void setBrush(const BrushParams& brush) { brush_ = brush; }
 
-    /// Startet einen Strich und setzt die ersten Dabs auf den Startpunkt (ein Tipp ergibt einen Punkt).
-    void begin(StrokePoint point, std::vector<rhi::DabInstance>& out, uint64_t seed = 0);
+    /// Startet einen Strich (touch: Finger, dann gilt touchTaper). Ohne Verjüngung landet der erste Dab sofort.
+    void begin(StrokePoint point, std::vector<rhi::DabInstance>& out, uint64_t seed = 0, bool touch = false);
 
     /// Verlängert den Strich bis point und hängt alle fälligen Dabs an.
     void moveTo(StrokePoint point, std::vector<rhi::DabInstance>& out);
 
-    /// Zuletzt erreichter Punkt des Strichs.
-    const StrokePoint& lastPoint() const { return last_; }
+    /// Beendet den Strich: der zurückgehaltene Rest kommt mit End-Verjüngung.
+    void finish(std::vector<rhi::DabInstance>& out);
 
-    void end() { active_ = false; }
+    /// Gibt den zurückgehaltenen Rest ohne End-Verjüngung aus – zur Anzeige auf einer Kopie des Builders.
+    void flushPreview(std::vector<rhi::DabInstance>& out);
+
+    /// Zuletzt erhaltener Punkt des Strichs.
+    const StrokePoint& lastPoint() const { return input_; }
+
+    /// Bricht den Strich ab, ohne den Rest auszugeben.
+    void end() {
+        active_ = false;
+        held_.clear();
+    }
     bool active() const { return active_; }
 
     float diameterFor(float pressure) const;
     float spacingFor(float pressure) const;
+    /// Länge einer Verjüngung in Leinwandpixeln.
+    float taperLength(float amount) const { return amount * BrushParams::kTaperDiameters * brush_.maxDiameter; }
 
 private:
-    /// Hängt die Dabs einer Position an; direction = Strichrichtung (Bogenmaß).
-    void emit(StrokePoint point, float direction, std::vector<rhi::DabInstance>& out);
-    float nextSpacing(float pressure);
+    struct Held {
+        StrokePoint point;
+        float length;  ///< Pfadlänge vom Strichanfang bis hier
+    };
+    const TaperParams& taper() const { return touch_ ? brush_.touchTaper : brush_.pressureTaper; }
+    /// Gibt den zurückgehaltenen Pfad bis zur Pfadlänge limit aus.
+    void release(float limit, bool unmovedStart, std::vector<rhi::DabInstance>& out);
+    void emitStart(std::vector<rhi::DabInstance>& out);
+    /// Läuft von last_ geradlinig nach point und setzt die fälligen Dabs.
+    void walkTo(StrokePoint point, std::vector<rhi::DabInstance>& out);
+    /// Hängt die Dabs einer Position an (s = Pfadlänge); liefert den verwendeten Durchmesser.
+    float emit(StrokePoint point, float direction, float s, std::vector<rhi::DabInstance>& out);
+    float nextSpacing(float diameter);
 
     BrushParams brush_;
-    StrokePoint last_;
+    StrokePoint last_;   ///< Ende des ausgegebenen Pfads
+    StrokePoint input_;  ///< zuletzt erhaltener Punkt
+    std::deque<Held> held_;
     StrokeRandom random_;
     float direction_ = 0.0f;   ///< Richtung des letzten Segments; vor der ersten Bewegung 0 (nach rechts)
     float startAngle_ = 0.0f;  ///< zufällige Startdrehung (randomized)
     float grainOffsetX_ = 0.0f;
     float grainOffsetY_ = 0.0f;
     float distanceToNext_ = 0.0f;
+    float total_ = 0.0f;      ///< Pfadlänge bis input_
+    float head_ = 0.0f;       ///< Pfadlänge bis last_
+    float endLength_ = 0.0f;  ///< wirksame End-Verjüngung während finish
+    bool touch_ = false;
+    bool started_ = false;   ///< erster Dab gesetzt
+    bool ending_ = false;
+    bool fullSize_ = false;  ///< Tipp ohne Bewegung: ohne Verjüngung
     bool active_ = false;
 };
 

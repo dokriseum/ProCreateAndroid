@@ -299,6 +299,30 @@ TEST(GpuRenderMode, GleitkommaPufferSammeltAuchWinzigenFluss) {
     EXPECT_NEAR(centerAlpha(buildUp(atelier::RenderMode::IntenseGlaze, 0.002f)), 10, 2);
 }
 
+TEST(GpuTaper, StrichendenWerdenSchmaler) {
+    GpuRenderer g;
+    ASSERT_TRUE(g.device);
+    BrushParams brush;
+    brush.maxDiameter = 30.0f;
+    brush.minDiameterRatio = 1.0f;
+    brush.hardness = 1.0f;
+    brush.color = {0.0f, 0.0f, 0.0f, 1.0f};
+    brush.pressureTaper = {0.3f, 0.3f, 1.0f, 0.0f, 0.0f};  // je 72 px, feine Spitze
+    g.renderer.setBrush(brush);
+    g.stroke(20, 128, 236, 128);
+    const std::vector<uint8_t> tile = g.tile(0);
+    // Senkrechte Ausdehnung der Farbe in einer Spalte.
+    const auto thickness = [&](int x) {
+        int n = 0;
+        for (int y = 100; y < 156; ++y) n += alphaAt(tile, x, y) > 128 ? 1 : 0;
+        return n;
+    };
+    EXPECT_NEAR(thickness(128), 30, 2);
+    EXPECT_LT(thickness(30), 12);
+    EXPECT_LT(thickness(226), 12);
+    EXPECT_GT(thickness(60), thickness(30));
+}
+
 // --- Schaubild -------------------------------------------------------------------
 
 namespace {
@@ -449,6 +473,15 @@ TEST(GpuBrush, SchaubildFuerDieSichtpruefung) {
     brush.color = {0.6f, 0.1f, 0.1f, 1.0f};
     g.renderer.setBrush(brush);
     g.stroke(30, 400, 480, 470);
+    // 5: Tinte mit Verjüngung an beiden Enden
+    brush = BrushParams{};
+    brush.color = {0.0f, 0.0f, 0.0f, 1.0f};
+    brush.maxDiameter = 14.0f;
+    brush.minDiameterRatio = 1.0f;
+    brush.hardness = 0.9f;
+    brush.pressureTaper = {0.6f, 0.6f, 1.0f, 0.0f, 0.0f};
+    g.renderer.setBrush(brush);
+    g.stroke(60, 360, 450, 330);
 
     const char* path = std::getenv("ATELIER_BRUSH_PNG");
     if (path == nullptr) GTEST_SKIP() << "ATELIER_BRUSH_PNG nicht gesetzt";

@@ -60,6 +60,8 @@ Umsetzung: Jeder numerische Pinselparameter ist ein `ModulatedParam { base: Floa
 - **Berührungs-Verjüngung** (Finger): gleiche Parameter separat
 - „Klassische Verjüngung" an/aus (anderes Längenmodell)
 
+> **Stand M1-BR-04:** Glättung in der Reihenfolge aus §2: StreamLine als Tiefpass auf Lage (Zeitkonstante bis 120 ms) und getrennt auf Druck, Stabilisierung als Mittel über ein Zeitfenster bis 250 ms, Bewegungsfilterung als Tiefpass bis 60 ms, von dem „Ausdruck" einen Teil zurückgibt (umso weniger, je stärker gefiltert wird). Danach zentripetale Catmull-Rom-Kurve in 2-px-Stücken; das jeweils letzte Kurvenstück steht erst mit dem nächsten Sample fest und erscheint bis dahin als Vorschau. Beim Absetzen holt der Strich bis zum Endpunkt auf. Verjüngung für Stift und Finger getrennt: Anfang, Ende (Länge 1 = 8 Pinseldurchmesser), Größe, Deckkraft, Spitze; Übergang als Viertelsinus. Die End-Verjüngung hält ihre Länge an Pfad bis zum Absetzen zurück (als Vorschau sichtbar, unverjüngt); kürzere Striche verjüngen sich über die ganze Länge, ein Tipp ohne Bewegung ergibt einen vollen Punkt. „Größe verknüpfen" ist reine Bedienung (M2-BR-07). Druck-Verjüngung, klassische Verjüngung und Spitzenanimation folgen. Vorschau-Dabs werden einzeln über das Bild gelegt; überlappend wirken sie dort etwas dichter als im Strich.
+
 ### 3.4 Form (Shape)
 | Parameter | Beschreibung |
 |---|---|
