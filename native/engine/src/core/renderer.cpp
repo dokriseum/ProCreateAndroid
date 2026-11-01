@@ -11,6 +11,15 @@ constexpr rhi::Color kTransparent{0.0f, 0.0f, 0.0f, 0.0f};
 constexpr rhi::Color kHoverColor{0.5f, 0.5f, 0.5f, 1.0f};
 constexpr float kHoverOpacity = 0.35f;
 constexpr float kHoverHardness = 0.9f;
+/// Zuschlag um Dabs: 1 px Kantenglättung im Shader plus Rundung.
+constexpr float kDabPadding = 2.0f;
+/// Zuschlag auf dem Bildschirm für die lineare Filterung beim Skalieren der Leinwand.
+constexpr float kScreenPadding = 2.0f;
+
+rhi::Rect inflate(const rhi::Rect& r, float by) {
+    if (r.isEmpty()) return r;
+    return {r.x - by, r.y - by, r.width + 2 * by, r.height + 2 * by};
+}
 
 }  // namespace
 
@@ -20,6 +29,18 @@ size_t Renderer::canvasBytes() const {
 
 rhi::Rect Renderer::canvasBounds() const {
     return {0.0f, 0.0f, static_cast<float>(canvasSize_.width), static_cast<float>(canvasSize_.height)};
+}
+
+rhi::Rect Renderer::dabBounds(const rhi::DabInstance& dab) {
+    const float extent = dab.radius + kDabPadding;
+    return {dab.x - extent, dab.y - extent, 2 * extent, 2 * extent};
+}
+
+rhi::Rect Renderer::toScreen(const rhi::Rect& canvas, const CanvasLayout& layout) {
+    if (canvas.isEmpty()) return canvas;
+    return inflate({layout.screenRect.x + canvas.x * layout.scale, layout.screenRect.y + canvas.y * layout.scale,
+                    canvas.width * layout.scale, canvas.height * layout.scale},
+                   kScreenPadding);
 }
 
 void Renderer::init(rhi::Device& device) {
@@ -37,6 +58,7 @@ void Renderer::init(rhi::Device& device) {
 
     strokeTexture_ = device.createTexture(canvas, nullptr);  // wird zu Strichbeginn geleert
     strokeVisible_ = false;
+    fullRedraw_ = true;
 }
 
 void Renderer::release(rhi::Device* device) {
@@ -57,6 +79,10 @@ void Renderer::release(rhi::Device* device) {
     strokeVisible_ = false;
     dabs_.clear();
     ops_.clear();
+    predictionDabs_.clear();
+    dirtyCanvas_ = {};
+    strokeBounds_ = {};
+    fullRedraw_ = true;
 }
 
 bool Renderer::paints(ToolType tool) {
@@ -92,8 +118,22 @@ void Renderer::applyInput(const InputSample* samples, size_t count, SurfaceSize 
         const InputSample& s = samples[i];
         const StrokePoint point = layout.toCanvas(s.x, s.y, s.pressure);
         const bool owner = stroke_.active() && s.pointerId == strokePointer_;
-        const size_t before = dabs_.size();
 
+        // Vorhersage (Spec 10 §3): verlängert den Strich nur zur Anzeige, bis das nächste echte Sample sie ersetzt.
+        // Eine Kopie des StrokeBuilder führt den Dab-Abstand nahtlos fort, ohne den echten Strich zu verändern.
+        if ((s.flags & InputFlags::Predicted) != 0) {
+            if (owner && s.phase == InputPhase::Move) {
+                predictionDabs_.clear();
+                StrokeBuilder preview = stroke_;
+                preview.moveTo(point, predictionDabs_);
+            }
+            continue;
+        }
+        if (owner || s.phase == InputPhase::Down) {
+            predictionDabs_.clear();
+        }
+
+        const size_t before = dabs_.size();
         switch (s.phase) {
             case InputPhase::Down:
                 // Ein weiterer Finger während eines Strichs malt nicht mit (Gesten folgen in M1-IN-02).
@@ -147,24 +187,75 @@ void Renderer::executeOps(rhi::Device& device) {
                 device.setRenderTarget(strokeTexture_.get());
                 device.clear(kTransparent);
                 strokeVisible_ = true;
+                strokeBounds_ = {};
                 break;
             case OpType::Dabs:
                 device.setRenderTarget(strokeTexture_.get());
                 device.drawDabs(dabs_.data() + op.first, op.count, brush.color, brush.hardness);
+                for (size_t i = op.first; i < op.first + op.count; ++i) {
+                    const rhi::Rect bounds = dabBounds(dabs_[i]);
+                    dirtyCanvas_ = rhi::unite(dirtyCanvas_, bounds);
+                    strokeBounds_ = rhi::unite(strokeBounds_, bounds);
+                }
                 break;
             case OpType::CommitStroke:
                 device.setRenderTarget(layerTexture_.get());
                 device.drawTexturedQuad(*strokeTexture_, canvasBounds());
                 strokeVisible_ = false;
+                // Sieht fast gleich aus, aber Filterung von „Ebene + Puffer" und „übernommener Ebene" kann abweichen.
+                dirtyCanvas_ = rhi::unite(dirtyCanvas_, strokeBounds_);
                 break;
             case OpType::CancelStroke:
                 strokeVisible_ = false;
+                dirtyCanvas_ = rhi::unite(dirtyCanvas_, strokeBounds_);  // der verworfene Strich muss verschwinden
                 break;
         }
     }
     ops_.clear();
     dabs_.clear();
     device.setRenderTarget(nullptr);
+}
+
+float Renderer::hoverRadius(const CanvasLayout& layout) const {
+    return stroke_.diameterFor(1.0f) * 0.5f * layout.scale;
+}
+
+rhi::Rect Renderer::overlayBounds(const CanvasLayout& layout) const {
+    rhi::Rect canvas;
+    for (const auto& dab : predictionDabs_) {
+        canvas = rhi::unite(canvas, dabBounds(dab));
+    }
+    rhi::Rect screen = toScreen(canvas, layout);
+    if (hover_.visible) {
+        screen = rhi::unite(screen, dabBounds({hover_.x, hover_.y, hoverRadius(layout), kHoverOpacity}));
+    }
+    return screen;
+}
+
+void Renderer::drawScene(rhi::Device& device, const CanvasLayout& layout) {
+    device.clear(kWorkspaceColor);
+    if (paperTexture_) {
+        device.drawTexturedQuad(*paperTexture_, layout.screenRect);
+    }
+    if (layerTexture_) {
+        device.drawTexturedQuad(*layerTexture_, layout.screenRect);
+    }
+    if (strokeVisible_ && strokeTexture_) {
+        device.drawTexturedQuad(*strokeTexture_, layout.screenRect);
+    }
+    if (!predictionDabs_.empty()) {
+        screenDabs_.clear();
+        for (const auto& dab : predictionDabs_) {
+            screenDabs_.push_back({layout.screenRect.x + dab.x * layout.scale, layout.screenRect.y + dab.y * layout.scale,
+                                   dab.radius * layout.scale, dab.opacity});
+        }
+        const BrushParams& brush = stroke_.brush();
+        device.drawDabs(screenDabs_.data(), screenDabs_.size(), brush.color, brush.hardness);
+    }
+    if (hover_.visible) {
+        const rhi::DabInstance cursor{hover_.x, hover_.y, hoverRadius(layout), kHoverOpacity};
+        device.drawDabs(&cursor, 1, kHoverColor, kHoverHardness);
+    }
 }
 
 SurfaceSize Renderer::renderFrame(rhi::Device& device, SurfaceSize requested) {
@@ -180,20 +271,27 @@ SurfaceSize Renderer::renderFrame(rhi::Device& device, SurfaceSize requested) {
     }
 
     const CanvasLayout layout = layoutFor(size);
-    device.clear(kWorkspaceColor);
-    if (paperTexture_) {
-        device.drawTexturedQuad(*paperTexture_, layout.screenRect);
+    const rhi::Rect overlay = overlayBounds(layout);
+    // Teilweise neu zeichnen nur, wenn der Puffer den vorigen, vollständig gezeichneten Frame noch enthält.
+    const bool preserved = device.frameContentsPreserved();
+    const bool partial = preserved && lastFramePreserved_ && !fullRedraw_ && size == lastFrameSize_;
+    if (partial) {
+        const rhi::Rect dirty = rhi::unite(rhi::unite(toScreen(dirtyCanvas_, layout), lastOverlay_), overlay);
+        if (!dirty.isEmpty()) {
+            device.setScissor(&dirty);
+            drawScene(device, layout);
+            device.setScissor(nullptr);
+        }
+        lastDirty_ = dirty;
+    } else {
+        drawScene(device, layout);
+        lastDirty_ = {0.0f, 0.0f, static_cast<float>(size.width), static_cast<float>(size.height)};
     }
-    if (layerTexture_) {
-        device.drawTexturedQuad(*layerTexture_, layout.screenRect);
-    }
-    if (strokeVisible_ && strokeTexture_) {
-        device.drawTexturedQuad(*strokeTexture_, layout.screenRect);
-    }
-    if (hover_.visible) {
-        const rhi::DabInstance cursor{hover_.x, hover_.y, stroke_.diameterFor(1.0f) * 0.5f * layout.scale, kHoverOpacity};
-        device.drawDabs(&cursor, 1, kHoverColor, kHoverHardness);
-    }
+    dirtyCanvas_ = {};
+    lastOverlay_ = overlay;
+    lastFrameSize_ = size;
+    lastFramePreserved_ = preserved;
+    fullRedraw_ = false;
     device.endFrame();
     return size;
 }

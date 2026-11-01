@@ -31,6 +31,9 @@ object InputFlags {
     const val HISTORICAL = 1 shl 0
     const val STYLUS_PRIMARY = 1 shl 1
     const val STYLUS_SECONDARY = 1 shl 2
+
+    /** Vorhergesagt, nicht gemessen: nur zur Anzeige, vom nächsten echten Sample ersetzt. */
+    const val PREDICTED = 1 shl 3
 }
 
 /**

@@ -28,6 +28,8 @@ struct CanvasLayout {
 ///
 /// Ablauf pro Strich (Spec 03 §2): Dabs landen im Strich-Puffer; erst beim Absetzen wird er in die Ebene
 /// übernommen. Ein verworfener Kontakt (InputPhase::Cancel, z. B. Handballen) hinterlässt so nichts.
+/// Vorhergesagte Samples verlängern den Strich nur in der Anzeige und werden vom nächsten echten ersetzt.
+/// Hält das Gerät den Frame-Inhalt (Front-Buffer), wird nur der geänderte Bereich neu gezeichnet.
 /// Ebenen-Tiles und Compositing-Caches folgen in M1-RD-01. Alle Methoden nur auf dem Render-Thread.
 class Renderer {
 public:
@@ -61,6 +63,10 @@ public:
 
     /// Diagnose und Tests: noch nicht auf die GPU übertragene Dabs.
     size_t pendingDabCount() const { return dabs_.size(); }
+    /// Diagnose und Tests: Dabs der aktuellen Vorhersage (Leinwandkoordinaten).
+    const std::vector<rhi::DabInstance>& predictionDabs() const { return predictionDabs_; }
+    /// Diagnose und Tests: im letzten Frame neu gezeichneter Bildschirmbereich (ganzer Frame ohne Front-Buffer).
+    rhi::Rect lastDirty() const { return lastDirty_; }
 
 private:
     enum class OpType { BeginStroke, Dabs, CommitStroke, CancelStroke };
@@ -72,6 +78,11 @@ private:
 
     void appendDabs(size_t firstNewDab);
     void executeOps(rhi::Device& device);
+    void drawScene(rhi::Device& device, const CanvasLayout& layout);
+    rhi::Rect overlayBounds(const CanvasLayout& layout) const;
+    float hoverRadius(const CanvasLayout& layout) const;
+    static rhi::Rect dabBounds(const rhi::DabInstance& dab);
+    static rhi::Rect toScreen(const rhi::Rect& canvas, const CanvasLayout& layout);
     static bool paints(ToolType tool);
 
     size_t canvasBytes() const;
@@ -82,6 +93,17 @@ private:
     int32_t strokePointer_ = -1;
     std::vector<rhi::DabInstance> dabs_;
     std::vector<Op> ops_;
+    std::vector<rhi::DabInstance> predictionDabs_;
+    std::vector<rhi::DabInstance> screenDabs_;  ///< wiederverwendeter Zwischenspeicher
+
+    // Bereichsweises Neuzeichnen im Front-Buffer-Betrieb
+    rhi::Rect dirtyCanvas_;   ///< seit dem letzten Frame geänderte Leinwandfläche
+    rhi::Rect strokeBounds_;  ///< Fläche des laufenden Strichs (für Übernahme und Verwerfen)
+    rhi::Rect lastOverlay_;   ///< Vorhersage und Cursor im letzten Frame (Bildschirm)
+    rhi::Rect lastDirty_;
+    SurfaceSize lastFrameSize_;
+    bool lastFramePreserved_ = false;
+    bool fullRedraw_ = true;
 
     struct Hover {
         bool visible = false;

@@ -25,7 +25,7 @@
 | App-Größe (APK/AAB Download) | ≤ 60 MB | – |
 
 ## 3. Techniken (verbindlich)
-- **Front-Buffer-Rendering** über `androidx.graphics:graphics-core` (`GLFrontBufferedRenderer` / `CanvasFrontBufferedRenderer`) bzw. Vulkan-Äquivalent für den aktuellen Strich
+- **Front-Buffer-Rendering** für den aktuellen Strich (Umsetzung: nativ über `EGL_KHR_mutable_render_buffer` bzw. Vulkan-Äquivalent, siehe Architektur §4.2)
 - **Motion Prediction**: `androidx.input:input-motionprediction`
 - `View.requestUnbufferedDispatch()` für Stylus-Events
 - Tile-basiertes Ebenenmodell (256²), Dirty-Rect-Rendering, Komposit-Cache „unter aktiver Ebene" und „über aktiver Ebene"

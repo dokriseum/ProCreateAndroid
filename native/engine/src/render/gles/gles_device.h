@@ -25,6 +25,8 @@ public:
 
     std::unique_ptr<rhi::Texture> createTexture(const rhi::TextureDesc& desc, const void* pixels) override;
     SurfaceSize beginFrame(SurfaceSize requested) override;
+    bool frameContentsPreserved() const override { return singleBuffer_; }
+    void setScissor(const rhi::Rect* rect) override;
     void setRenderTarget(rhi::Texture* target) override;
     void clear(rhi::Color color) override;
     void drawTexturedQuad(const rhi::Texture& texture, rhi::Rect destination) override;
@@ -59,6 +61,10 @@ private:
     GLint dabYSign_ = -1;
     GLint dabColor_ = -1;
     GLint dabHardness_ = -1;
+
+    /// EGL_KHR_mutable_render_buffer: Front-Buffer angefordert bzw. vom Treiber tatsächlich aktiv.
+    bool singleBufferRequested_ = false;
+    bool singleBuffer_ = false;
 
     SurfaceSize frameSize_;
     SurfaceSize targetSize_;

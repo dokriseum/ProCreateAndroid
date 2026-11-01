@@ -14,6 +14,7 @@ fun interface InputSink {
  * - Historische Samples (`getHistorical*`) werden immer übernommen, vor dem aktuellen Wert.
  * - Druck, Neigung (`AXIS_TILT`) und Azimut (`AXIS_ORIENTATION`) pro Sample, Seitentasten als Flags.
  * - Hover wird als eigene Phase gemeldet, `ACTION_CANCEL` und `FLAG_CANCELED` als [InputPhase.Cancel].
+ * - Ein vorhergesagtes Event (Spec 10 §3) wird mit [InputFlags.PREDICTED] im selben Stapel angehängt.
  *
  * Klassifizierung (Stift, Finger, Handballen) und Gesten folgen in M1-IN-02; hier werden alle Zeiger
  * mit ihrem Werkzeug weitergereicht. Pro Event wird nichts allokiert. Nur auf dem Main-Thread benutzen.
@@ -24,8 +25,11 @@ class MotionEventSampler(
 ) {
     private val batch = InputSampleBatch(capacity)
 
-    /** Verarbeitet ein Event und gibt alle entstandenen Samples an den [sink] weiter. false = Event ignoriert. */
-    fun process(event: MotionEvent): Boolean {
+    /**
+     * Verarbeitet ein Event und gibt alle entstandenen Samples an den [sink] weiter. false = Event ignoriert.
+     * [predicted] (z. B. von MotionEventPredictor) wird nur bei Down und Move übernommen; danach ist es frei.
+     */
+    fun process(event: MotionEvent, predicted: MotionEvent? = null): Boolean {
         val buttons = buttonFlags(event.buttonState)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN ->
@@ -48,8 +52,18 @@ class MotionEventSampler(
 
             else -> return false
         }
+        if (predicted != null && event.actionMasked.let { it == MotionEvent.ACTION_DOWN || it == MotionEvent.ACTION_MOVE }) {
+            addPredicted(predicted, buttons)
+        }
         flush()
         return true
+    }
+
+    /** Nur der jüngste Punkt jedes Zeigers: die Vorhersage ersetzt sich bei jedem Event vollständig. */
+    private fun addPredicted(predicted: MotionEvent, buttons: Int) {
+        for (i in 0 until predicted.pointerCount) {
+            addCurrent(predicted, i, InputPhase.Move, buttons or InputFlags.PREDICTED)
+        }
     }
 
     private fun addAllWithHistory(event: MotionEvent, phase: InputPhase, buttons: Int) {

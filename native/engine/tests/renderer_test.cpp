@@ -300,3 +300,190 @@ TEST(Renderer, LayoutFolgtDemTatsaechlichenPuffer) {
     EXPECT_EQ(f.renderer.renderFrame(f.device, {600, 1000}), (SurfaceSize{600, 1000}));
     EXPECT_EQ(f.device.quads.back(), Renderer::fitCanvas(atelier::kDefaultCanvasSize, {600, 1000}).screenRect);
 }
+
+// --- Vorhersage ---------------------------------------------------------------
+
+namespace {
+
+InputSample predicted(float x, float y, int pointer = 0) {
+    InputSample s = sample(InputPhase::Move, x, y, 1.0f, pointer);
+    s.flags = atelier::InputFlags::Predicted;
+    return s;
+}
+
+}  // namespace
+
+TEST(RendererPrediction, VorhersageWirdNurAngezeigtNichtGemalt) {
+    Fixture f;
+    f.input({sample(InputPhase::Down, 100, 100), predicted(200, 100)});
+    EXPECT_EQ(f.renderer.pendingDabCount(), 1u);  // nur der echte Startdab
+    ASSERT_FALSE(f.renderer.predictionDabs().empty());
+
+    f.renderer.renderFrame(f.device, kSurface);
+    const auto inStroke = std::count(f.device.dabTargets.begin(), f.device.dabTargets.end(), kStrokeTarget);
+    const auto onScreen = std::count(f.device.dabTargets.begin(), f.device.dabTargets.end(), std::string("surface"));
+    EXPECT_EQ(inStroke, 1);
+    EXPECT_EQ(static_cast<size_t>(onScreen), f.renderer.predictionDabs().size());
+}
+
+TEST(RendererPrediction, NaechstesEchtesSampleErsetztDieVorhersage) {
+    Fixture f;
+    f.input({sample(InputPhase::Down, 100, 100), predicted(300, 100)});
+    EXPECT_FALSE(f.renderer.predictionDabs().empty());
+    f.input({sample(InputPhase::Move, 110, 100)});
+    EXPECT_TRUE(f.renderer.predictionDabs().empty());
+    f.input({predicted(120, 100), sample(InputPhase::Up, 120, 100)});
+    EXPECT_TRUE(f.renderer.predictionDabs().empty());
+}
+
+TEST(RendererPrediction, VorhersageVeraendertDenEchtenStrichNicht) {
+    auto realDabs = [](bool withPrediction) {
+        Fixture f;
+        f.input({sample(InputPhase::Down, 100, 100)});
+        if (withPrediction) f.input({predicted(400, 250)});
+        f.input({sample(InputPhase::Move, 180, 120), sample(InputPhase::Up, 260, 140)});
+        f.renderer.renderFrame(f.device, kSurface);
+        std::vector<atelier::rhi::DabInstance> dabs;
+        for (size_t i = 0; i < f.device.drawnDabs.size(); ++i) {
+            if (f.device.dabTargets[i] == kStrokeTarget) dabs.push_back(f.device.drawnDabs[i]);
+        }
+        return dabs;
+    };
+    EXPECT_EQ(realDabs(true), realDabs(false));
+}
+
+TEST(RendererPrediction, VorhersageSetztDenDabAbstandFort) {
+    // Vorhersage-Dabs sind genau die Dabs, die ein echtes Sample an derselben Stelle ergäbe.
+    Fixture real;
+    real.input({sample(InputPhase::Down, 100, 100), sample(InputPhase::Move, 150, 100)});
+    const size_t before = real.renderer.pendingDabCount();
+    real.input({sample(InputPhase::Move, 200, 100)});
+    const size_t added = real.renderer.pendingDabCount() - before;
+
+    Fixture g;
+    g.input({sample(InputPhase::Down, 100, 100), sample(InputPhase::Move, 150, 100), predicted(200, 100)});
+    EXPECT_EQ(g.renderer.predictionDabs().size(), added);
+}
+
+TEST(RendererPrediction, VorhersageFremderZeigerOderOhneStrichWirdIgnoriert) {
+    Fixture f;
+    f.input({predicted(200, 100)});  // kein Strich aktiv
+    EXPECT_TRUE(f.renderer.predictionDabs().empty());
+    f.input({sample(InputPhase::Down, 100, 100, 1.0f, 0), predicted(200, 100, /* pointer = */ 5)});
+    EXPECT_TRUE(f.renderer.predictionDabs().empty());
+}
+
+// --- Front-Buffer: bereichsweises Neuzeichnen ---------------------------------
+
+namespace {
+
+bool contains(const Rect& outer, const Rect& inner) {
+    return inner.x >= outer.x && inner.y >= outer.y && inner.x + inner.width <= outer.x + outer.width &&
+           inner.y + inner.height <= outer.y + outer.height;
+}
+
+}  // namespace
+
+TEST(RendererFrontBuffer, OhneErhaltenenInhaltWirdImmerAllesGezeichnet) {
+    Fixture f;  // preserveContents = false: Doppelpufferung
+    f.renderer.renderFrame(f.device, kSurface);
+    f.input({sample(InputPhase::Down, 300, 300)});
+    f.renderer.renderFrame(f.device, kSurface);
+    EXPECT_TRUE(f.device.scissors.empty());
+    EXPECT_EQ(f.renderer.lastDirty(), (Rect{0, 0, 1000, 600}));
+}
+
+TEST(RendererFrontBuffer, NeueDabsZeichnenNurIhrenBereich) {
+    Fixture f;
+    f.device.preserveContents = true;
+    f.renderer.renderFrame(f.device, kSurface);  // erster Frame: vollständig
+    EXPECT_TRUE(f.device.scissors.empty());
+
+    f.input({sample(InputPhase::Down, 300, 300), sample(InputPhase::Move, 340, 300)});
+    f.renderer.renderFrame(f.device, kSurface);
+    ASSERT_EQ(f.device.scissors.size(), 1u);
+    const Rect dirty = f.device.scissors[0];
+    EXPECT_LT(dirty.width * dirty.height, 1000.0f * 600.0f / 20);  // kleiner Ausschnitt
+    // Der Bereich umfasst Start- und Endpunkt samt Pinselradius auf dem Bildschirm.
+    const float r = f.renderer.brush().maxDiameter / 2 * f.renderer.layoutFor(kSurface).scale;
+    EXPECT_TRUE(contains(dirty, {300 - r, 300 - r, 40 + 2 * r, 2 * r}));
+    EXPECT_EQ(f.log.entries().back(), "end");
+}
+
+TEST(RendererFrontBuffer, OhneAenderungWirdNichtsGezeichnet) {
+    Fixture f;
+    f.device.preserveContents = true;
+    f.renderer.renderFrame(f.device, kSurface);
+    const size_t quads = f.device.quads.size();
+    f.renderer.renderFrame(f.device, kSurface);
+    EXPECT_EQ(f.device.quads.size(), quads);
+    EXPECT_TRUE(f.renderer.lastDirty().isEmpty());
+}
+
+TEST(RendererFrontBuffer, AlteVorhersageWirdWiederUebermalt) {
+    Fixture f;
+    f.device.preserveContents = true;
+    f.renderer.renderFrame(f.device, kSurface);
+    f.input({sample(InputPhase::Down, 300, 300), predicted(500, 300)});
+    f.renderer.renderFrame(f.device, kSurface);
+
+    f.input({sample(InputPhase::Move, 310, 300)});  // Vorhersage verfällt
+    f.renderer.renderFrame(f.device, kSurface);
+    // Der Bereich muss die alte Vorhersage bis etwa x = 500 abdecken, obwohl der Strich nur bis 310 reicht.
+    const Rect dirty = f.device.scissors.back();
+    EXPECT_GE(dirty.x + dirty.width, 500.0f);
+}
+
+TEST(RendererFrontBuffer, VerworfenerStrichWirdKomplettNeuGezeichnet) {
+    Fixture f;
+    f.device.preserveContents = true;
+    f.renderer.renderFrame(f.device, kSurface);
+    f.input({sample(InputPhase::Down, 200, 200), sample(InputPhase::Move, 600, 200)});
+    f.renderer.renderFrame(f.device, kSurface);
+    f.input({sample(InputPhase::Move, 610, 200)});
+    f.renderer.renderFrame(f.device, kSurface);
+    EXPECT_LT(f.device.scissors.back().width, 100.0f);  // nur das neue Stück
+
+    f.input({sample(InputPhase::Cancel, 610, 200)});
+    f.renderer.renderFrame(f.device, kSurface);
+    EXPECT_GE(f.device.scissors.back().width, 400.0f);  // der ganze Strich verschwindet
+}
+
+TEST(RendererFrontBuffer, GroessenaenderungUndGeraetewechselZeichnenAlles) {
+    Fixture f;
+    f.device.preserveContents = true;
+    f.renderer.renderFrame(f.device, kSurface);
+    f.renderer.renderFrame(f.device, {900, 600});
+    EXPECT_TRUE(f.device.scissors.empty());
+    EXPECT_EQ(f.renderer.lastDirty(), (Rect{0, 0, 900, 600}));
+
+    f.renderer.release(&f.device);
+    f.renderer.init(f.device);
+    f.renderer.renderFrame(f.device, {900, 600});
+    EXPECT_TRUE(f.device.scissors.empty());
+}
+
+TEST(RendererFrontBuffer, ErsterFrameMitErhaltenemInhaltZeichnetAlles) {
+    Fixture f;
+    f.renderer.renderFrame(f.device, kSurface);  // noch doppelt gepuffert
+    f.device.preserveContents = true;             // Front-Buffer wird erst jetzt aktiv
+    f.input({sample(InputPhase::Down, 300, 300)});
+    f.renderer.renderFrame(f.device, kSurface);
+    EXPECT_TRUE(f.device.scissors.empty());
+    f.input({sample(InputPhase::Move, 320, 300)});
+    f.renderer.renderFrame(f.device, kSurface);
+    EXPECT_EQ(f.device.scissors.size(), 1u);
+}
+
+TEST(RendererFrontBuffer, HoverCursorHinterlaesstKeineSpur) {
+    Fixture f;
+    f.device.preserveContents = true;
+    f.renderer.renderFrame(f.device, kSurface);
+    f.input({sample(InputPhase::Hover, 100, 100, 0.0f)});
+    f.renderer.renderFrame(f.device, kSurface);
+    f.input({sample(InputPhase::Hover, 400, 100, 0.0f)});
+    f.renderer.renderFrame(f.device, kSurface);
+    const Rect dirty = f.device.scissors.back();
+    EXPECT_LE(dirty.x, 100.0f);  // alte Position wird übermalt
+    EXPECT_GE(dirty.x + dirty.width, 400.0f);
+}

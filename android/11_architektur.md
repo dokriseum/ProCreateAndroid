@@ -57,7 +57,10 @@ Dünne Abstraktion mit zwei Backends:
 
 ### 4.2 Oberflächen
 - `SurfaceView` für die Leinwand (nicht `TextureView` – geringere Latenz)
-- Front-Buffered Layer für aktiven Strich (`androidx.graphics` `GLFrontBufferedRenderer` im GLES-Pfad; Vulkan: eigener Front-Buffer via `SurfaceControl` + `VK_KHR_shared_presentable_image` sofern verfügbar, sonst Mailbox-Präsentation)
+- Front-Buffer für den aktiven Strich, nativ im Render-Thread (seit M0-RD-02):
+  - **GLES:** `EGL_KHR_mutable_render_buffer` (Single-Buffer-Modus). Der Renderer zeichnet dann nur geänderte Bereiche (neue Dabs, alte/neue Vorhersage, Cursor) per Scissor neu; ohne Erweiterung bleibt es bei Doppelpufferung mit vollständigen Frames.
+  - **Vulkan:** `VK_KHR_shared_presentable_image` sofern verfügbar, sonst Mailbox-Präsentation.
+  - **Warum nicht `androidx.graphics` `GLFrontBufferedRenderer`:** Die Bibliothek bringt einen eigenen GL-Thread mit eigenem EGL-Kontext und ruft die App zurück. Das widerspricht dem Grundsatz, dass der native Render-Thread das GPU-Gerät besitzt (§3), und hätte für Vulkan ohnehin nicht gegolten.
 - Compose-UI liegt als Overlay darüber (normales View-Hierarchie-Fenster)
 
 ### 4.3 Frame-Ablauf

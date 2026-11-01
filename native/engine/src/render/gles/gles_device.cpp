@@ -1,8 +1,11 @@
 #include "gles_device.h"
 
+#include <EGL/eglext.h>
 #include <android/log.h>
 
 #include <algorithm>
+#include <cmath>
+#include <cstring>
 
 #define LOG_TAG "AtelierGles"
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
@@ -77,6 +80,21 @@ void main() {
 )";
 
 #undef ATELIER_TO_NDC
+
+#ifndef EGL_MUTABLE_RENDER_BUFFER_BIT_KHR
+#define EGL_MUTABLE_RENDER_BUFFER_BIT_KHR 0x1000
+#endif
+
+bool hasExtension(const char* extensions, const char* name) {
+    if (extensions == nullptr) return false;
+    const size_t length = std::strlen(name);
+    for (const char* p = std::strstr(extensions, name); p != nullptr; p = std::strstr(p + length, name)) {
+        const bool startOk = p == extensions || p[-1] == ' ';
+        const bool endOk = p[length] == ' ' || p[length] == '\0';
+        if (startOk && endOk) return true;
+    }
+    return false;
+}
 
 constexpr GLfloat kQuadCorners[] = {0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f};
 /// Dabs pro Draw-Aufruf; größere Mengen werden in Abschnitten gezeichnet.
@@ -162,18 +180,26 @@ bool GlesDevice::initEgl(ANativeWindow* window) {
         return false;
     }
 
-    const EGLint configAttribs[] = {
-        EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT,
-        EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
-        EGL_RED_SIZE, 8,
-        EGL_GREEN_SIZE, 8,
-        EGL_BLUE_SIZE, 8,
-        EGL_ALPHA_SIZE, 8,
-        EGL_NONE,
+    // Front-Buffer (Spec 10 §3) über EGL_KHR_mutable_render_buffer, sofern Treiber und Konfiguration es erlauben.
+    const bool mutableSupported =
+        hasExtension(eglQueryString(display_, EGL_EXTENSIONS), "EGL_KHR_mutable_render_buffer");
+    auto chooseConfig = [this](EGLint surfaceType, EGLConfig* config) {
+        const EGLint attribs[] = {
+            EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT,
+            EGL_SURFACE_TYPE, surfaceType,
+            EGL_RED_SIZE, 8,
+            EGL_GREEN_SIZE, 8,
+            EGL_BLUE_SIZE, 8,
+            EGL_ALPHA_SIZE, 8,
+            EGL_NONE,
+        };
+        EGLint numConfigs = 0;
+        return eglChooseConfig(display_, attribs, config, 1, &numConfigs) == EGL_TRUE && numConfigs > 0;
     };
     EGLConfig config = nullptr;
-    EGLint numConfigs = 0;
-    if (eglChooseConfig(display_, configAttribs, &config, 1, &numConfigs) != EGL_TRUE || numConfigs < 1) {
+    singleBufferRequested_ =
+        mutableSupported && chooseConfig(EGL_WINDOW_BIT | EGL_MUTABLE_RENDER_BUFFER_BIT_KHR, &config);
+    if (!singleBufferRequested_ && !chooseConfig(EGL_WINDOW_BIT, &config)) {
         LOGE("Keine passende EGL-Konfiguration: 0x%x", eglGetError());
         return false;
     }
@@ -196,7 +222,14 @@ bool GlesDevice::initEgl(ANativeWindow* window) {
         return false;
     }
 
-    LOGI("GLES bereit: %s / %s", glGetString(GL_RENDERER), glGetString(GL_VERSION));
+    // Wirkt erst ab dem nächsten eglSwapBuffers; ob der Treiber folgt, prüft beginFrame.
+    if (singleBufferRequested_ && eglSurfaceAttrib(display_, surface_, EGL_RENDER_BUFFER, EGL_SINGLE_BUFFER) != EGL_TRUE) {
+        LOGE("Front-Buffer abgelehnt: 0x%x", eglGetError());
+        singleBufferRequested_ = false;
+    }
+
+    LOGI("GLES bereit: %s / %s, Front-Buffer %s", glGetString(GL_RENDERER), glGetString(GL_VERSION),
+         singleBufferRequested_ ? "angefordert" : "nicht verfügbar (Doppelpufferung)");
     return true;
 }
 
@@ -312,11 +345,41 @@ SurfaceSize GlesDevice::beginFrame(SurfaceSize requested) {
     }
     frameSize_ = size;
     inFrame_ = true;
+
+    if (singleBufferRequested_) {
+        EGLint renderBuffer = EGL_BACK_BUFFER;
+        eglQueryContext(display_, context_, EGL_RENDER_BUFFER, &renderBuffer);
+        const bool active = renderBuffer == EGL_SINGLE_BUFFER;
+        if (active != singleBuffer_) {
+            LOGI("Front-Buffer %s", active ? "aktiv" : "inaktiv");
+        }
+        singleBuffer_ = active;
+    }
+
     setRenderTarget(nullptr);
     return size;
 }
 
+void GlesDevice::setScissor(const rhi::Rect* rect) {
+    if (rect == nullptr) {
+        glDisable(GL_SCISSOR_TEST);
+        return;
+    }
+    // Nach außen auf ganze Pixel runden und auf das Ziel begrenzen.
+    const GLint left = std::max(0, static_cast<GLint>(std::floor(rect->x)));
+    const GLint top = std::max(0, static_cast<GLint>(std::floor(rect->y)));
+    const GLint right = std::min(targetSize_.width, static_cast<GLint>(std::ceil(rect->x + rect->width)));
+    const GLint bottom = std::min(targetSize_.height, static_cast<GLint>(std::ceil(rect->y + rect->height)));
+    const GLint width = std::max(0, right - left);
+    const GLint height = std::max(0, bottom - top);
+    // GL zählt Zeilen von unten; auf der Oberfläche liegt Pixelzeile 0 oben (siehe targetYSign_).
+    const GLint y = targetYSign_ < 0.0f ? targetSize_.height - bottom : top;
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(left, y, width, height);
+}
+
 void GlesDevice::setRenderTarget(rhi::Texture* target) {
+    glDisable(GL_SCISSOR_TEST);
     if (target == nullptr) {
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         targetSize_ = frameSize_;

@@ -32,6 +32,8 @@ android {
 dependencies {
     // InputSampleBatch ist Teil der öffentlichen API von EngineFacade.
     api(project(":core:input"))
+    // Vorhersage des Stiftpfads für EngineInputListener (Spec 10 §3).
+    implementation(libs.androidx.input.motionprediction)
 
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.junit)

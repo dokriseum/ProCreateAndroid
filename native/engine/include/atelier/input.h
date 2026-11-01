@@ -31,6 +31,7 @@ namespace InputFlags {
 inline constexpr int32_t Historical = 1 << 0;        ///< aus getHistorical*: zwischen zwei Events gebündelt
 inline constexpr int32_t StylusPrimary = 1 << 1;     ///< erste Seitentaste gedrückt
 inline constexpr int32_t StylusSecondary = 1 << 2;   ///< zweite Seitentaste gedrückt
+inline constexpr int32_t Predicted = 1 << 3;         ///< vorhergesagt, nicht gemessen: nur zur Anzeige (Spec 10 §3)
 }  // namespace InputFlags
 
 /// Ein Abtastwert eines Zeigers. Koordinaten in Pixeln der Leinwand-Oberfläche, Ursprung oben links.

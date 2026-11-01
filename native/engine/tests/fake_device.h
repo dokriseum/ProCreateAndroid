@@ -87,6 +87,11 @@ public:
         lastFrameSize = size;
         return size;
     }
+    bool frameContentsPreserved() const override { return preserveContents; }
+    void setScissor(const rhi::Rect* rect) override {
+        log_->add(rect ? "scissor" : "scissor:off");
+        if (rect) scissors.push_back(*rect);
+    }
     void setRenderTarget(rhi::Texture* target) override {
         target_ = target ? std::to_string(static_cast<FakeTexture*>(target)->index()) : "surface";
         log_->add("target:" + target_);
@@ -135,6 +140,8 @@ public:
     /// Simuliert einen Puffer, der seiner neuen Größe hinterherhinkt: so viele Frames liefern staleSize.
     int staleFrames = 0;
     SurfaceSize staleSize;
+    std::vector<rhi::Rect> scissors;  ///< alle gesetzten Scissor-Rechtecke
+    bool preserveContents = false;    ///< simuliert Front-Buffer-Betrieb
     uint8_t readValue = 0x7F;  ///< Inhalt, den readTexture liefert
     bool readSucceeds = true;
 

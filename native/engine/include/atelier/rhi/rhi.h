@@ -27,8 +27,20 @@ struct Rect {
     float width = 0.0f;
     float height = 0.0f;
 
+    bool isEmpty() const { return width <= 0.0f || height <= 0.0f; }
     bool operator==(const Rect&) const = default;
 };
+
+/// Kleinstes Rechteck, das beide umfasst; leere Rechtecke zählen nicht.
+inline Rect unite(const Rect& a, const Rect& b) {
+    if (a.isEmpty()) return b;
+    if (b.isEmpty()) return a;
+    const float left = a.x < b.x ? a.x : b.x;
+    const float top = a.y < b.y ? a.y : b.y;
+    const float right = (a.x + a.width) > (b.x + b.width) ? (a.x + a.width) : (b.x + b.width);
+    const float bottom = (a.y + a.height) > (b.y + b.height) ? (a.y + a.height) : (b.y + b.height);
+    return {left, top, right - left, bottom - top};
+}
 
 enum class TextureFormat {
     RGBA8,  ///< 8 Bit pro Kanal, premultiplied
@@ -76,6 +88,14 @@ public:
     /// Gibt die tatsächliche Größe des Zeichenpuffers zurück; leer = Frame überspringen (z. B. Oberfläche verloren).
     /// Nach einer Größenänderung kann der Puffer bis zum nächsten Präsentieren noch die alte Größe haben.
     virtual SurfaceSize beginFrame(SurfaceSize requested) = 0;
+
+    /// true, wenn der Zeichenpuffer nach beginFrame noch den Inhalt des vorigen Frames enthält
+    /// (Front-Buffer-Betrieb). Dann genügt es, geänderte Bereiche neu zu zeichnen; sonst ist der Inhalt undefiniert.
+    virtual bool frameContentsPreserved() const = 0;
+
+    /// Beschränkt clear und alle Zeichenbefehle auf ein Rechteck des aktuellen Ziels (Pixel, Ursprung oben links);
+    /// nullptr hebt die Beschränkung auf. setRenderTarget und endFrame heben sie ebenfalls auf.
+    virtual void setScissor(const Rect* rect) = 0;
 
     /// Ziel der folgenden Zeichenbefehle: eine Textur mit renderTarget = true oder nullptr für die Oberfläche.
     /// Nur innerhalb eines Frames; beginFrame und endFrame setzen auf die Oberfläche zurück.

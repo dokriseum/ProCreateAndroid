@@ -174,4 +174,31 @@ class MotionEventSamplerTest {
         assertFalse(sampler().process(stylus(MotionEvent.ACTION_SCROLL, 0, 1f, 1f)))
         assertTrue(samples.isEmpty())
     }
+
+    @Test
+    fun vorhersageWirdNachDenEchtenSamplesImSelbenStapelAngehaengt() {
+        val move = stylus(MotionEvent.ACTION_MOVE, 10, 5f, 5f)
+        move.addBatch(12, arrayOf(coords(6f, 6f)), 0)
+        val prediction = stylus(MotionEvent.ACTION_MOVE, 30, 9f, 9f)
+
+        sampler().process(move, prediction)
+
+        assertEquals(listOf(3), batches)  // weiterhin ein Aufruf pro Event
+        assertEquals(listOf(5f, 6f, 9f), samples.map { it.x })
+        assertEquals(listOf(false, false, true), samples.map { it.flags and InputFlags.PREDICTED != 0 })
+        assertEquals(InputPhase.Move, samples.last().phase)
+    }
+
+    @Test
+    fun vorhersageNurBeiDownUndMove() {
+        val s = sampler()
+        val prediction = stylus(MotionEvent.ACTION_MOVE, 30, 9f, 9f)
+        s.process(stylus(MotionEvent.ACTION_DOWN, 0, 1f, 1f), prediction)
+        s.process(stylus(MotionEvent.ACTION_UP, 8, 2f, 2f), prediction)
+        s.process(stylus(MotionEvent.ACTION_HOVER_MOVE, 9, 3f, 3f), prediction)
+        assertEquals(
+            listOf(InputPhase.Down to false, InputPhase.Move to true, InputPhase.Up to false, InputPhase.Hover to false),
+            samples.map { it.phase to (it.flags and InputFlags.PREDICTED != 0) },
+        )
+    }
 }
