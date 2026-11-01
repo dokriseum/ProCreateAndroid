@@ -67,6 +67,9 @@ class EngineFacadeTest {
             background = backgroundArgb to backgroundVisible
             return true
         }
+        override fun setBrush(handle: Long, diameter: Float, opacity: Float, argb: Int) {
+            calls += "brush($diameter,$opacity,${Integer.toHexString(argb)})"
+        }
         override fun copyLayer(handle: Long, from: Long, to: Long) {
             calls += "copy($from,$to)"
         }
@@ -281,6 +284,15 @@ class EngineFacadeTest {
         assertThrows<IllegalStateException> {
             engine.setDocument(Document.create(DocumentId.random(), 64, 64, "Ebene 1"))
         }
+    }
+
+    @Test
+    fun `Pinsel wird mit begrenzter Deckkraft weitergereicht`() {
+        val native = FakeNative()
+        val engine = EngineFacade(native)
+        engine.setBrush(40f, 1.5f, 0xFF102030.toInt())
+        assertEquals("brush(40.0,1.0,ff102030)", native.calls.last())
+        assertThrows<IllegalArgumentException> { engine.setBrush(0f, 1f, 0) }
     }
 
     @Test

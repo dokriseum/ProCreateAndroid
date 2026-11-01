@@ -336,7 +336,8 @@ void Renderer::applyInput(const InputSample* samples, size_t count, SurfaceSize 
                 // auf eine ausgeblendete Ebene wird nicht gemalt.
                 if (stroke_.active() || !paints(s.tool) || !layers_[active_].visible || layers_[active_].locked) break;
                 strokePointer_ = s.pointerId;
-                ops_.push_back({OpType::BeginStroke});
+                stroke_.setBrush(brush_);
+                ops_.push_back({OpType::BeginStroke, 0, 0, brush_});
                 stroke_.begin(point, dabs_);
                 hover_.visible = false;
                 break;
@@ -401,7 +402,8 @@ void Renderer::commitStroke(rhi::Device& device) {
         rhi::Texture* target = pageOf(layerPages_, layer.slot(tile));
         if (target == nullptr) continue;
         device.setRenderTarget(target);
-        device.drawTexturedQuad(*strokeTexture_, slotRegion(layer.slot(tile), tile), grid_.tileRect(tile));
+        device.drawTexturedQuad(*strokeTexture_, slotRegion(layer.slot(tile), tile), grid_.tileRect(tile),
+                                drawnBrush_.opacity);
     }
     markTiles(finalDirty_, strokeBounds_);  // jetzt ohne Strich-Puffer, dafür mit der beschriebenen Ebene
     thumbnailsDirty_.insert(layer.id);
@@ -421,10 +423,11 @@ void Renderer::executeOps(rhi::Device& device) {
     }
     pagesToClear_.clear();
 
-    const BrushParams& brush = stroke_.brush();
     for (const Op& op : ops_) {
+        const BrushParams& brush = drawnBrush_;
         switch (op.type) {
             case OpType::BeginStroke:
+                drawnBrush_ = op.brush;
                 device.setRenderTarget(strokeTexture_.get());
                 device.clear(kTransparent);
                 strokeVisible_ = true;
@@ -570,7 +573,8 @@ void Renderer::composeFinal(rhi::Device& device, size_t tile) {
     // Aktive Ebene (mit Strich darüber) per Füllmethode auf den Cache unten.
     device.setRenderTarget(scratch_[current].get());
     const rhi::CompositeInput stroke =
-        withStroke ? rhi::CompositeInput{strokeTexture_.get(), grid_.tileRect(tile)} : rhi::CompositeInput{};
+        withStroke ? rhi::CompositeInput{strokeTexture_.get(), grid_.tileRect(tile), drawnBrush_.opacity}
+                   : rhi::CompositeInput{};
     device.drawComposite(area, activeShown ? layerInput(active, layerPages_, tile) : rhi::CompositeInput{},
                          layerInput(below_, cachePages_, tile), stroke, active.blendMode, active.opacity);
     // Darüber: zusammengefasster Cache, solange alle Ebenen oben „Normal" sind, sonst Ebene für Ebene.
@@ -914,6 +918,14 @@ void Renderer::renderThumbnails(rhi::Device& device) {
 
 // --- Anzeige -------------------------------------------------------------------
 
+void Renderer::setBrush(const BrushParams& brush) {
+    brush_ = brush;
+    if (!stroke_.active()) {
+        stroke_.setBrush(brush);
+        if (hover_.visible) fullRedraw_ = true;  // Cursor in neuer Größe
+    }
+}
+
 float Renderer::hoverRadius(const CanvasLayout& layout) const {
     return stroke_.diameterFor(1.0f) * 0.5f * layout.scale;
 }
@@ -953,8 +965,9 @@ void Renderer::drawScene(rhi::Device& device, const CanvasLayout& layout) {
     if (!predictionDabs_.empty()) {
         screenDabs_.clear();
         for (const auto& dab : predictionDabs_) {
+            // Überlappende Vorhersage-Dabs summieren sich etwas auf; als kurzlebige Vorschau unauffällig.
             screenDabs_.push_back({layout.screenRect.x + dab.x * layout.scale, layout.screenRect.y + dab.y * layout.scale,
-                                   dab.radius * layout.scale, dab.opacity});
+                                   dab.radius * layout.scale, dab.opacity * stroke_.brush().opacity});
         }
         const BrushParams& brush = stroke_.brush();
         device.drawDabs(screenDabs_.data(), screenDabs_.size(), brush.color, brush.hardness);

@@ -124,7 +124,8 @@ public:
         const auto index = [](const rhi::CompositeInput& in) {
             return in.texture ? static_cast<const FakeTexture*>(in.texture)->index() : -1;
         };
-        composites.push_back({destination, index(source), index(backdrop), index(overlay), mode, opacity, target_});
+        composites.push_back(
+            {destination, index(source), index(backdrop), index(overlay), mode, opacity, target_, overlay.opacity});
     }
     void endFrame() override {
         log_->add("end");
@@ -177,6 +178,7 @@ public:
         BlendMode mode;
         float opacity;
         std::string target;
+        float overlayOpacity = 1.0f;
     };
     std::vector<Composite> composites;
     struct RegionWrite {

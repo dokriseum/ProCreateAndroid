@@ -114,6 +114,16 @@ class EngineFacade internal constructor(private val native: EngineNative) : Auto
         native.clearLayer(handle, id.value, record)
     }
 
+    /**
+     * Pinsel für folgende Striche: Durchmesser bei vollem Druck in Leinwandpixeln, Strich-Deckkraft 0..1 und
+     * Farbe (ARGB, Alpha wird ignoriert).
+     */
+    fun setBrush(diameter: Float, opacity: Float, argb: Int) {
+        checkUsable()
+        require(diameter > 0f) { "Durchmesser muss positiv sein" }
+        native.setBrush(handle, diameter, opacity.coerceIn(0f, 1f), argb)
+    }
+
     override fun swapPixels(record: Long) {
         checkUsable()
         native.swapPixels(handle, record)

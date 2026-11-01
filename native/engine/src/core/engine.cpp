@@ -148,6 +148,15 @@ void Engine::submit(DocumentCommand command) {
     wake_.notify_all();
 }
 
+void Engine::setBrush(const BrushParams& brush) {
+    {
+        std::lock_guard lock(mutex_);
+        brush_ = brush;
+        brushPending_ = true;
+    }
+    wake_.notify_all();
+}
+
 std::vector<Engine::StrokeEvent> Engine::takeStrokeEvents(size_t maxCount) {
     std::lock_guard lock(eventMutex_);
     const size_t count = std::min(maxCount, strokeEvents_.size());
@@ -235,7 +244,7 @@ void Engine::renderLoop() {
             if (quit_) return true;
             // Während eines Oberflächenwechsels nur die Freigabe bestätigen, nichts erzeugen.
             if (surfaceChanging_) return !deviceReleased_;
-            return !commands_.empty() || inputPending_ ||
+            return !commands_.empty() || inputPending_ || brushPending_ ||
                    (surface_ && (renderRequested_ || generation_ != deviceGeneration));
         };
         if (device && renderer.hasGpuSnapshots()) {
@@ -262,6 +271,13 @@ void Engine::renderLoop() {
                 return;
             }
             continue;
+        }
+
+        if (brushPending_) {
+            // Vor der Eingabe: ein Strich nach dem Ändern malt schon mit dem neuen Pinsel.
+            renderer.setBrush(brush_);
+            brushPending_ = false;
+            if (surface_) renderRequested_ = true;
         }
 
         if (!commands_.empty()) {

@@ -132,7 +132,9 @@ public:
     bool backgroundVisible() const { return backgroundVisible_; }
 
     const TileGrid& grid() const { return grid_; }
-    const BrushParams& brush() const { return stroke_.brush(); }
+    const BrushParams& brush() const { return brush_; }
+    /// Pinsel für den nächsten Strich (ein laufender Strich behält seinen); Cursor-Größe gilt sofort.
+    void setBrush(const BrushParams& brush);
     bool strokeActive() const { return stroke_.active(); }
 
     // --- Diagnose und Tests ---
@@ -158,6 +160,7 @@ private:
         OpType type;
         size_t first = 0;  ///< nur Dabs: Bereich in dabs_
         size_t count = 0;
+        BrushParams brush;  ///< nur BeginStroke: Pinsel des Strichs
     };
     using Pages = std::vector<std::unique_ptr<rhi::Texture>>;
     using Flags = std::vector<bool>;
@@ -221,6 +224,8 @@ private:
 
     TileGrid grid_;
     StrokeBuilder stroke_;
+    BrushParams brush_;        ///< zuletzt gesetzter Pinsel (für den nächsten Strich)
+    BrushParams drawnBrush_;  ///< Pinsel des Strichs, dessen Ops gerade auf der GPU ausgeführt werden
     int32_t strokePointer_ = -1;
     std::vector<rhi::DabInstance> dabs_;
     std::vector<Op> ops_;

@@ -7,6 +7,7 @@
 #include "atelier/renderer.h"
 #include "fake_device.h"
 
+using atelier::BrushParams;
 using atelier::BlendMode;
 using atelier::InputPhase;
 using atelier::InputSample;
@@ -1147,4 +1148,56 @@ TEST(RendererUndo, TauschenOhneGeraetWartetBisZumFrame) {
     Renderer renderer;
     renderer.submit(DocumentCommand::swap(5), nullptr);
     EXPECT_EQ(renderer.pendingCommandCount(), 1u);
+}
+
+// --- Pinsel aus der Seitenleiste ------------------------------------------------
+
+TEST(RendererBrush, StrichDeckkraftGiltFuerAnzeigeUndUebernahme) {
+    Fixture f;
+    BrushParams brush;
+    brush.opacity = 0.4f;
+    f.renderer.setBrush(brush);
+    f.input({sample(InputPhase::Down, f.sx(100), f.sy(100)), sample(InputPhase::Move, f.sx(150), f.sy(100))});
+    f.renderer.renderFrame(f.device, kSurface);
+    // Während des Strichs liegt der Strich-Puffer mit seiner Deckkraft über der Ebene.
+    const auto withStroke = std::find_if(f.device.composites.begin(), f.device.composites.end(),
+                                         [](const auto& c) { return c.overlay == kStroke; });
+    ASSERT_NE(withStroke, f.device.composites.end());
+    EXPECT_FLOAT_EQ(withStroke->overlayOpacity, 0.4f);
+
+    f.input({sample(InputPhase::Up, f.sx(150), f.sy(100))});
+    f.renderer.renderFrame(f.device, kSurface);
+    ASSERT_EQ(f.commitQuads(), 1u);
+    for (size_t i = 0; i < f.device.quadSources.size(); ++i) {
+        if (f.device.quadSources[i] == kStroke && f.device.quadTargets[i] != "surface") {
+            EXPECT_FLOAT_EQ(f.device.quadOpacities[i], 0.4f);  // einmal mit Deckkraft, Dabs überdecken sich nicht
+        }
+    }
+}
+
+TEST(RendererBrush, PinselwechselWirktErstAbDemNaechstenStrich) {
+    Fixture f;
+    BrushParams small;
+    small.maxDiameter = 10.0f;
+    f.renderer.setBrush(small);
+    f.input({sample(InputPhase::Down, f.sx(100), f.sy(100))});
+    BrushParams big = small;
+    big.maxDiameter = 80.0f;
+    big.opacity = 0.5f;
+    f.renderer.setBrush(big);  // mitten im Strich
+    f.input({sample(InputPhase::Move, f.sx(200), f.sy(100)), sample(InputPhase::Up, f.sx(200), f.sy(100))});
+    f.renderer.renderFrame(f.device, kSurface);
+    ASSERT_FALSE(f.device.drawnDabs.empty());
+    for (const auto& dab : f.device.drawnDabs) EXPECT_LE(dab.radius, 5.0f + 1e-3f);
+    for (size_t i = 0; i < f.device.quadSources.size(); ++i) {
+        if (f.device.quadSources[i] == kStroke && f.device.quadTargets[i] != "surface") {
+            EXPECT_FLOAT_EQ(f.device.quadOpacities[i], 1.0f);  // Deckkraft des alten Pinsels
+        }
+    }
+
+    f.device.drawnDabs.clear();
+    f.stroke(100, 300, 200, 300);
+    ASSERT_FALSE(f.device.drawnDabs.empty());
+    EXPECT_GT(f.device.drawnDabs.front().radius, 30.0f);
+    EXPECT_FLOAT_EQ(f.renderer.brush().maxDiameter, 80.0f);
 }

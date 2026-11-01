@@ -167,6 +167,19 @@ Java_app_atelier_engine_JniEngineNative_nativeClearLayer(JNIEnv* /* env */, jobj
 }
 
 JNIEXPORT void JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeSetBrush(JNIEnv* /* env */, jobject /* this */, jlong handle,
+                                                       jfloat diameter, jfloat opacity, jint argb) {
+    const auto channel = [argb](int shift) {
+        return static_cast<float>((static_cast<uint32_t>(argb) >> shift) & 0xFFu) / 255.0f;
+    };
+    atelier::BrushParams brush;
+    brush.maxDiameter = diameter;
+    brush.opacity = opacity;
+    brush.color = {channel(16), channel(8), channel(0), 1.0f};  // Farbe deckend; die Deckkraft regelt opacity
+    fromHandle(handle)->setBrush(brush);
+}
+
+JNIEXPORT void JNICALL
 Java_app_atelier_engine_JniEngineNative_nativeSwapPixels(JNIEnv* /* env */, jobject /* this */, jlong handle,
                                                          jlong record) {
     fromHandle(handle)->submit(atelier::DocumentCommand::swap(static_cast<uint64_t>(record)));

@@ -40,6 +40,7 @@ uniform int uHasBackdrop;
 uniform int uHasOverlay;
 uniform int uMode;
 uniform float uOpacity;
+uniform float uOverlayOpacity;
 out vec4 outColor;
 
 float colorBurn(float cb, float cs) {
@@ -125,7 +126,7 @@ vec3 blendColors(int mode, vec3 cb, vec3 cs) {
 void main() {
     vec4 s = uHasSource != 0 ? texture(uSource, vSource) : vec4(0.0);
     if (uHasOverlay != 0) {
-        vec4 o = texture(uOverlay, vOverlay);
+        vec4 o = texture(uOverlay, vOverlay) * clamp(uOverlayOpacity, 0.0, 1.0);
         s = o + s * (1.0 - o.a);
     }
     s *= clamp(uOpacity, 0.0, 1.0);

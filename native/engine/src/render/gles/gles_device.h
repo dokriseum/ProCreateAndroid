@@ -87,6 +87,7 @@ private:
     GLint compositeHas_[3] = {-1, -1, -1};
     GLint compositeMode_ = -1;
     GLint compositeOpacity_ = -1;
+    GLint compositeOverlayOpacity_ = -1;
 
     /// EGL_KHR_mutable_render_buffer: Front-Buffer angefordert bzw. vom Treiber tatsächlich aktiv.
     bool singleBufferRequested_ = false;

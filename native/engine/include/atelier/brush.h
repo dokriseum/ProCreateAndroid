@@ -15,6 +15,7 @@ struct BrushParams {
     float spacing = 0.1f;          ///< Abstand zwischen Dabs als Anteil des aktuellen Durchmessers
     float hardness = 0.8f;         ///< 0 = ganz weich, 1 = harte Kante (Kantenglättung bleibt)
     float flow = 1.0f;             ///< Deckkraft pro Dab
+    float opacity = 1.0f;          ///< Deckkraft des ganzen Strichs (Seitenleiste); Dabs überdecken sich darin nicht
     rhi::Color color{0.08f, 0.08f, 0.10f, 1.0f};  ///< nicht premultiplied
 };
 

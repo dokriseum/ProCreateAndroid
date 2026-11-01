@@ -319,6 +319,7 @@ bool GlesDevice::initPipelines() {
     }
     compositeMode_ = glGetUniformLocation(compositeProgram_, "uMode");
     compositeOpacity_ = glGetUniformLocation(compositeProgram_, "uOpacity");
+    compositeOverlayOpacity_ = glGetUniformLocation(compositeProgram_, "uOverlayOpacity");
     glUseProgram(0);
     quadRect_ = glGetUniformLocation(quadProgram_, "uRect");
     quadViewport_ = glGetUniformLocation(quadProgram_, "uViewport");
@@ -556,6 +557,7 @@ void GlesDevice::drawComposite(rhi::Rect destination, rhi::CompositeInput source
     }
     glUniform1i(compositeMode_, static_cast<GLint>(mode));
     glUniform1f(compositeOpacity_, opacity);
+    glUniform1f(compositeOverlayOpacity_, overlay.opacity);
     // Das Ergebnis enthält den Hintergrund schon: ersetzen statt mischen.
     glDisable(GL_BLEND);
     glBindVertexArray(quadVertexArray_);

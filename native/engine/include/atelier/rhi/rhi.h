@@ -78,7 +78,8 @@ class Texture;
 /// Eingang von Device::drawComposite: Ausschnitt einer Textur; ohne Textur vollständig transparent.
 struct CompositeInput {
     const Texture* texture = nullptr;
-    Rect rect;  ///< Texturpixel, gleich groß wie das Ziel
+    Rect rect;              ///< Texturpixel, gleich groß wie das Ziel
+    float opacity = 1.0f;  ///< nur overlay: Deckkraft, mit der es über source liegt (Strich-Deckkraft)
 };
 
 /// Ergebnis von Device::queryPresentTime.

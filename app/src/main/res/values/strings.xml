@@ -101,6 +101,25 @@
     <string name="history_redo">Redo</string>
     <string name="history_undone">Undo: %1$s</string>
     <string name="history_redone">Redo: %1$s</string>
+
+    <!-- Canvas screen: top bar and sidebar (Spec 02 §1) -->
+    <string name="canvas_description">Canvas</string>
+    <string name="toolbar_gallery">Gallery</string>
+    <string name="toolbar_actions">Actions</string>
+    <string name="toolbar_adjustments">Adjustments</string>
+    <string name="toolbar_selection">Selection</string>
+    <string name="toolbar_transform">Transform</string>
+    <string name="tool_paint">Paint</string>
+    <string name="tool_smudge">Smudge</string>
+    <string name="tool_erase">Erase</string>
+    <string name="tool_color">Colour</string>
+    <string name="sidebar_size">Brush size</string>
+    <string name="sidebar_opacity">Opacity</string>
+    <string name="sidebar_modify">Modify</string>
+    <string name="sidebar_handle">Move sidebar</string>
+    <string name="sidebar_percent">%1$d %%</string>
+    <string name="sidebar_mark_add">Save as mark</string>
+    <string name="sidebar_mark_remove">Remove mark</string>
     <string name="history_stroke">Brush stroke</string>
     <string name="history_add_layer">New layer</string>
     <string name="history_delete_layer">Delete layer</string>

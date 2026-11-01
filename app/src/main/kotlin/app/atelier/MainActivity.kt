@@ -3,43 +3,43 @@ package app.atelier
 import android.annotation.SuppressLint
 import android.content.pm.ApplicationInfo
 import android.os.Bundle
+import android.view.MotionEvent
 import android.view.SurfaceView
+import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.graphics.createBitmap
 import app.atelier.canvas.CanvasController
+import app.atelier.canvas.CanvasSidebar
+import app.atelier.canvas.CanvasTopBar
 import app.atelier.canvas.HistoryBanner
-import app.atelier.canvas.RepeatingButton
+import app.atelier.canvas.ToolState
 import app.atelier.canvas.historyBannerText
-import app.atelier.core.document.HistoryStep
 import app.atelier.core.document.Document
 import app.atelier.core.document.DocumentId
+import app.atelier.core.document.HistoryStep
 import app.atelier.core.document.LayerId
 import app.atelier.core.ui.theme.AtelierTheme
 import app.atelier.debug.LatencyOverlay
@@ -67,6 +67,11 @@ class MainActivity : ComponentActivity() {
     private var bannerStep by mutableStateOf<Pair<HistoryStep, Boolean>?>(null)
     private var bannerToken by mutableIntStateOf(0)
 
+    /** Werkzeug, Größe, Deckkraft und Farbe aus oberer Leiste und Seitenleiste. */
+    private var tools by mutableStateOf(ToolState())
+    private var layersOpen by mutableStateOf(false)
+    private var sidebarOffset by mutableFloatStateOf(0f)
+
     private val thumbnails = mutableStateMapOf<LayerId, ImageBitmap>()
     private val thumbnailVersions = mutableMapOf<LayerId, Long>()
 
@@ -87,8 +92,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    // Die Leinwand hat keine Klick-Semantik; Barrierefreiheit der Malfläche folgt mit der echten Oberfläche (M1-UI-02).
-    @SuppressLint("ClickableViewAccessibility")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -107,20 +110,20 @@ class MainActivity : ComponentActivity() {
         setContent {
             AtelierTheme {
                 Scaffold { padding ->
-                    Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+                    BoxWithConstraints(modifier = Modifier.fillMaxSize().padding(padding)) {
+                        val canvasDescription = stringResource(R.string.canvas_description)
                         // Leinwand-Oberfläche des Native-Kerns: zeichnet und nimmt Stift-/Touch-Eingabe an.
                         AndroidView(
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier.fillMaxSize().semantics { contentDescription = canvasDescription },
                             factory = { context ->
                                 SurfaceView(context).apply {
                                     holder.addCallback(EngineSurfaceCallback(engine))
                                     val input = EngineInputListener(engine)
-                                    setOnTouchListener(input)
+                                    setOnTouchListener(CanvasTouchListener(input))
                                     setOnHoverListener(input)
                                 }
                             },
                         )
-                        var panelOpen by remember { mutableStateOf(true) }
                         LaunchedEffect(Unit) {
                             while (true) {
                                 refreshThumbnails()
@@ -147,60 +150,80 @@ class MainActivity : ComponentActivity() {
                                 bannerStep = null
                             }
                         }
-                        // Bis zur oberen Werkzeugleiste (M1-UI-02) öffnet ein einzelner Knopf das Ebenen-Panel.
-                        Column(
-                            modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
-                            horizontalAlignment = Alignment.End,
-                        ) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                historyVersion  // liest den Zähler: Pfeile nach jeder Änderung neu bewerten
-                                RepeatingButton(
-                                    symbol = "↶",
-                                    description = stringResource(R.string.history_undo),
-                                    enabled = controller.canUndo,
-                                    onAction = { controller.undo()?.let { showBanner(it, undone = true) } },
-                                    modifier = Modifier.testTag("history-undo"),
-                                )
-                                RepeatingButton(
-                                    symbol = "↷",
-                                    description = stringResource(R.string.history_redo),
-                                    enabled = controller.canRedo,
-                                    onAction = { controller.redo()?.let { showBanner(it, undone = false) } },
-                                    modifier = Modifier.testTag("history-redo"),
-                                )
-                                FilledTonalButton(onClick = { panelOpen = !panelOpen }) {
-                                    Text(stringResource(R.string.layers_toggle))
-                                }
+                        // Größe, Deckkraft und Farbe gelten ab dem nächsten Strich.
+                        LaunchedEffect(tools) {
+                            if (!engine.isClosed) {
+                                engine.setBrush(tools.brushDiameter, tools.current.opacity, tools.colorArgb)
                             }
-                            val doc = document
-                            if (panelOpen && doc != null) {
-                                LayerPanel(
-                                    document = doc,
-                                    thumbnails = thumbnails,
-                                    actions = controller,
-                                    modifier = Modifier.padding(top = 8.dp),
-                                )
-                            }
+                        }
+
+                        historyVersion  // liest den Zähler: Pfeile nach jeder Änderung neu bewerten
+                        val sidebarRange = ((maxHeight - SIDEBAR_HEIGHT) / 2).coerceAtLeast(0.dp)
+                        val sidebarLimit = with(LocalDensity.current) { sidebarRange.toPx() }
+                        CanvasSidebar(
+                            tools = tools,
+                            onSize = { tools = tools.withSize(it) },
+                            onOpacity = { tools = tools.withOpacity(it) },
+                            onToggleSizeMark = { tools = tools.toggleSizeMark(it) },
+                            onToggleOpacityMark = { tools = tools.toggleOpacityMark(it) },
+                            canUndo = controller.canUndo,
+                            canRedo = controller.canRedo,
+                            onUndo = { controller.undo()?.let { showBanner(it, undone = true) } },
+                            onRedo = { controller.redo()?.let { showBanner(it, undone = false) } },
+                            offsetY = sidebarOffset,
+                            onMove = { sidebarOffset = (sidebarOffset + it).coerceIn(-sidebarLimit, sidebarLimit) },
+                            modifier = Modifier.align(Alignment.CenterStart),
+                        )
+                        CanvasTopBar(
+                            tools = tools,
+                            layersOpen = layersOpen,
+                            onSelectTool = { tools = tools.select(it) },
+                            onToggleLayers = { layersOpen = !layersOpen },
+                            modifier = Modifier.align(Alignment.TopCenter),
+                        )
+                        val doc = document
+                        if (layersOpen && doc != null) {
+                            LayerPanel(
+                                document = doc,
+                                thumbnails = thumbnails,
+                                actions = controller,
+                                modifier = Modifier.align(Alignment.TopEnd).padding(top = BAR_HEIGHT + 8.dp, end = 12.dp),
+                            )
                         }
                         bannerStep?.let { (step, undone) ->
                             HistoryBanner(
                                 text = historyBannerText(step.label, undone),
-                                modifier = Modifier.align(Alignment.TopCenter).padding(top = 16.dp),
+                                modifier = Modifier.align(Alignment.TopCenter).padding(top = BAR_HEIGHT + 16.dp),
                             )
                         }
                         if (showLatency) {
                             LatencyOverlay(
                                 engineVersion = engineVersion,
                                 stats = { if (engine.isClosed) null else engine.latencyStats() },
-                                modifier = Modifier.align(Alignment.TopStart).padding(12.dp),
+                                modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp),
                             )
                         }
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * Ein Tipp auf die Leinwand schließt offene Panels (Spec 02 §8) und malt dabei nicht; die übrige Eingabe geht
+     * an den Native-Kern.
+     */
+    private inner class CanvasTouchListener(private val input: EngineInputListener) : View.OnTouchListener {
+        private var closingPanel = false
+
+        // Striche sind keine Klicks (siehe EngineInputListener).
+        @SuppressLint("ClickableViewAccessibility")
+        override fun onTouch(view: View, event: MotionEvent): Boolean {
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                closingPanel = layersOpen
+                layersOpen = false
+            }
+            return if (closingPanel) true else input.onTouch(view, event)
         }
     }
 
@@ -224,6 +247,12 @@ class MainActivity : ComponentActivity() {
 
         /** Anzeigedauer des Banners (Spec 02 §7). */
         const val BANNER_MS = 1200L
+
+        /** Höhe der oberen Leiste; Panels und Banner beginnen darunter. */
+        val BAR_HEIGHT = 52.dp
+
+        /** Ungefähre Höhe der Seitenleiste, begrenzt ihr Verschieben. */
+        val SIDEBAR_HEIGHT = 560.dp
     }
 
     override fun onDestroy() {

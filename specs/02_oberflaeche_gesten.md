@@ -46,6 +46,8 @@ Lange drücken auf Wischen/Radieren → „Mit aktuellem Pinsel" übernehmen.
 - Seitenleiste vertikal verschiebbar (Ziehen am Griff)
 - **Pinselgrößen-Favoriten:** Tipp auf Slider-Bubble → `+` speichert Größe als Markierung
 
+> **Stand M1-UI-02:** Obere Leiste und Seitenleiste umgesetzt. Slider: Tippen springt, Ziehen relativ, Feinjustierung ab 48 px seitlichem Abstand bis auf ein Zehntel; Blase mit Vorschau, Prozent und Marken-Knopf (bis 4 Marken je Werkzeug, rasten ein). Größe quadratisch 1–500 px, Deckkraft gilt für den ganzen Strich (überlappende Dabs addieren sich nicht). Ein Tipp auf die Leinwand schließt das Ebenen-Panel. Deaktiviert bis zu ihren Paketen: Galerie, Aktionen, Anpassungen, Auswahl, Transformieren, Wischen, Radieren, Farbpanel, Modify-Pipette.
+
 ### 1.4 Vollbild
 - Vier-Finger-Tipp oder Button in Aktionen → alle UI-Elemente ausblenden
 - Erneut Vier-Finger-Tipp → einblenden

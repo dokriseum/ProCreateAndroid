@@ -99,6 +99,25 @@
     <string name="history_redo">Wiederholen</string>
     <string name="history_undone">Rückgängig: %1$s</string>
     <string name="history_redone">Wiederholen: %1$s</string>
+
+    <!-- Leinwand: obere Leiste und Seitenleiste (Spec 02 §1) -->
+    <string name="canvas_description">Leinwand</string>
+    <string name="toolbar_gallery">Galerie</string>
+    <string name="toolbar_actions">Aktionen</string>
+    <string name="toolbar_adjustments">Anpassungen</string>
+    <string name="toolbar_selection">Auswahl</string>
+    <string name="toolbar_transform">Transformieren</string>
+    <string name="tool_paint">Malen</string>
+    <string name="tool_smudge">Wischen</string>
+    <string name="tool_erase">Radieren</string>
+    <string name="tool_color">Farbe</string>
+    <string name="sidebar_size">Pinselgröße</string>
+    <string name="sidebar_opacity">Deckkraft</string>
+    <string name="sidebar_modify">Modifizieren</string>
+    <string name="sidebar_handle">Seitenleiste verschieben</string>
+    <string name="sidebar_percent">%1$d %%</string>
+    <string name="sidebar_mark_add">Als Marke speichern</string>
+    <string name="sidebar_mark_remove">Marke entfernen</string>
     <string name="history_stroke">Pinselstrich</string>
     <string name="history_add_layer">Neue Ebene</string>
     <string name="history_delete_layer">Ebene löschen</string>

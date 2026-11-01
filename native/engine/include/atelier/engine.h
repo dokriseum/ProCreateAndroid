@@ -12,6 +12,7 @@
 #include <mutex>
 #include <thread>
 
+#include "atelier/brush.h"
 #include "atelier/input.h"
 #include "atelier/latency.h"
 #include "atelier/layer_stack.h"
@@ -90,6 +91,9 @@ public:
     /// vor danach eintreffender Eingabe.
     void submit(DocumentCommand command);
 
+    /// Pinsel für folgende Striche (Größe, Deckkraft, Farbe aus Seitenleiste und Farbpanel); der jüngste gilt.
+    void setBrush(const BrushParams& brush);
+
     /// Vorschaubild einer Ebene (RGBA8 premultiplied, Zeile 0 oben). Liefert false, wenn es keins gibt oder seine
     /// Version nicht neuer als knownVersion ist; sonst werden die Ausgabeparameter gefüllt.
     bool thumbnail(int64_t layerId, uint64_t knownVersion, std::vector<uint8_t>& rgba, int32_t& width,
@@ -147,6 +151,8 @@ private:
     bool quit_ = false;
     bool inputPending_ = false;
     std::deque<DocumentCommand> commands_;
+    BrushParams brush_;
+    bool brushPending_ = false;
 
     struct Thumbnail {
         uint64_t version = 0;

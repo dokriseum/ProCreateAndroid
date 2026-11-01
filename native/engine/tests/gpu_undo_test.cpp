@@ -9,6 +9,7 @@
 #include "atelier/renderer.h"
 #include "render/gles/gles_device.h"
 
+using atelier::BrushParams;
 using atelier::DocumentCommand;
 using atelier::InputPhase;
 using atelier::InputSample;
@@ -154,4 +155,17 @@ TEST(GpuUndo, GeraetewechselLiestDieGpuKopienVorherZurueck) {
     g.renderer.renderFrame(*g.device, kSurface);
     g.submit(DocumentCommand::swap(g.strokes[1]));
     EXPECT_EQ(g.tile(0), first);
+}
+
+TEST(GpuBrush, StrichDeckkraftBegrenztDasErgebnisAuchBeiUeberlappendenDabs) {
+    GpuRenderer g;
+    ASSERT_TRUE(g.device);
+    BrushParams brush;
+    brush.opacity = 0.5f;
+    g.renderer.setBrush(brush);
+    g.stroke(40, 40, 200, 60);  // dicht gesetzte Dabs überlappen stark
+    const std::vector<uint8_t> tile = g.tile(0);
+    uint8_t maxAlpha = 0;
+    for (size_t i = 3; i < tile.size(); i += 4) maxAlpha = std::max(maxAlpha, tile[i]);
+    EXPECT_NEAR(maxAlpha, 128, 1);
 }
