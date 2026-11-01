@@ -29,7 +29,7 @@ Bereiche: `SET` Setup · `IN` Eingabe · `RD` Rendering · `BR` Pinsel · `LY` E
 | M1-LY-01 ✅ | Dokumentmodell + Ebenen (Raster, Hintergrund), Sichtbarkeit, Deckkraft | RD-01 | 04, 11 §5 |
 | M1-LY-02 ✅ | Füllmethoden alle 27 (GPU + CPU-Referenz + Golden-Tests) | LY-01 | 04 §5 |
 | M1-LY-03 ✅ | Ebenen-Panel UI mit Gesten (Wischen, Drag, Merge-Pinch); Gruppen und Alpha-Sperre folgen mit M2-LY-04, die 2-Finger-Gesten mit M1-IN-02 bzw. M2-SEL-01 | LY-01 | 04 §1 |
-| M1-UI-01 | Command-System + Undo/Redo (Tile-Snapshots) | LY-01 | 11 §6 |
+| M1-UI-01 ✅ | Command-System + Undo/Redo (Tile-Snapshots); 2-Finger-Tipp folgt mit M1-IN-02, Auslagern auf Disk später | LY-01 | 11 §6 |
 | M1-UI-02 | Canvas-Screen: obere Leisten, Seitenleiste (Größe/Deckkraft/Undo/Redo) | UI-01 | 02 §1 |
 | M1-IN-02 | Gesten: Pinch/Pan/Rotate, 2-/3-Finger-Tipp, Fit-Flick, Palm Rejection | M0 | 02 §2–3 |
 | M1-BR-02 | Shape + Grain (Bewegend/Texturiert), Rotation, Streuung, Jitter, Fluss | M0-BR-01 | 03 §3.4–3.5 |

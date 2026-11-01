@@ -1,10 +1,30 @@
 cmake_minimum_required(VERSION 3.22.1)
 
-project(atelier_engine VERSION 0.1.0 LANGUAGES CXX)
+project(atelier_engine VERSION 0.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+
+# LZ4 (BSD-2) für komprimierte Undo-Snapshots; gebraucht wird nur lib/lz4.c.
+include(FetchContent)
+set(atelier_timestamp_option)
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.24)
+    set(atelier_timestamp_option DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+endif()
+FetchContent_Declare(
+    lz4
+    URL https://github.com/lz4/lz4/archive/refs/tags/v1.10.0.tar.gz
+    URL_HASH SHA256=537512904744b35e232912055ccf8ec66d768639ff3abe5788d90d792ec5f48b
+    ${atelier_timestamp_option}
+)
+FetchContent_GetProperties(lz4)
+if(NOT lz4_POPULATED)
+    FetchContent_Populate(lz4)
+endif()
+add_library(atelier_lz4 STATIC ${lz4_SOURCE_DIR}/lib/lz4.c)
+target_include_directories(atelier_lz4 PUBLIC ${lz4_SOURCE_DIR}/lib)
+set_target_properties(atelier_lz4 PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # Plattformunabhängiger Kern: wird für Android und für die Host-Tests gebaut.
 add_library(atelier_core STATIC
@@ -12,13 +32,14 @@ add_library(atelier_core STATIC
     src/core/brush.cpp
     src/core/latency.cpp
     src/core/tiles.cpp
+    src/core/undo.cpp
     src/core/engine.cpp
     src/core/renderer.cpp
     src/core/version.cpp
 )
 target_include_directories(atelier_core PUBLIC include)
 find_package(Threads REQUIRED)
-target_link_libraries(atelier_core PUBLIC Threads::Threads)
+target_link_libraries(atelier_core PUBLIC Threads::Threads PRIVATE atelier_lz4)
 target_compile_definitions(atelier_core PRIVATE ATELIER_ENGINE_VERSION="${PROJECT_VERSION}")
 if(MSVC)
     target_compile_options(atelier_core PRIVATE /W4)
@@ -43,16 +64,11 @@ endif()
 # Für Gerät oder Emulator siehe tools/run-native-tests-on-device.sh.
 option(ATELIER_BUILD_TESTS "Unit-Tests bauen" OFF)
 if(ATELIER_BUILD_TESTS)
-    include(FetchContent)
     # DOWNLOAD_EXTRACT_TIMESTAMP gibt es erst ab CMake 3.24 (SDK-CMake ist 3.22).
-    set(gtest_timestamp_option)
-    if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.24)
-        set(gtest_timestamp_option DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
-    endif()
     FetchContent_Declare(
         googletest
         URL https://github.com/google/googletest/archive/refs/tags/v1.17.0.tar.gz
-        ${gtest_timestamp_option}
+        ${atelier_timestamp_option}
     )
     set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
     FetchContent_MakeAvailable(googletest)
@@ -66,6 +82,7 @@ if(ATELIER_BUILD_TESTS)
         tests/renderer_test.cpp
         tests/spsc_ring_buffer_test.cpp
         tests/tiles_test.cpp
+        tests/undo_test.cpp
         tests/version_test.cpp
     )
     target_link_libraries(atelier_core_tests PRIVATE atelier_core GTest::gtest_main)
@@ -78,6 +95,7 @@ if(ATELIER_BUILD_TESTS)
     if(ANDROID)
         add_executable(atelier_gpu_tests
             tests/gpu_blend_test.cpp
+            tests/gpu_undo_test.cpp
             src/render/gles/gles_device.cpp
         )
         target_include_directories(atelier_gpu_tests PRIVATE src)

@@ -70,13 +70,31 @@ class EngineFacadeTest {
         override fun copyLayer(handle: Long, from: Long, to: Long) {
             calls += "copy($from,$to)"
         }
-        override fun mergeLayers(handle: Long, sources: LongArray, target: Long): Boolean {
-            calls += "merge(${sources.joinToString()}->$target)"
+        override fun mergeLayers(handle: Long, sources: LongArray, target: Long, record: Long): Boolean {
+            calls += "merge(${sources.joinToString()}->$target#$record)"
             return sources.size >= 2
         }
-        override fun clearLayer(handle: Long, layer: Long) {
-            calls += "clear($layer)"
+        override fun clearLayer(handle: Long, layer: Long, record: Long) {
+            calls += "clear($layer#$record)"
         }
+        override fun swapPixels(handle: Long, record: Long) {
+            calls += "swap($record)"
+        }
+        override fun retainHistory(handle: Long, layers: LongArray, records: LongArray) {
+            calls += "retain(${layers.joinToString()}|${records.joinToString()})"
+        }
+        val pendingStrokes = ArrayDeque<Pair<Long, Long>>()
+        override fun takeStrokeEvents(handle: Long, out: LongArray): Int {
+            var n = 0
+            while (n < out.size / 2 && pendingStrokes.isNotEmpty()) {
+                val (record, layer) = pendingStrokes.removeFirst()
+                out[n * 2] = record
+                out[n * 2 + 1] = layer
+                n++
+            }
+            return n
+        }
+        override fun historyBytes(handle: Long): Long = 1234
         var thumbnailVersion = 0L
         override fun thumbnail(handle: Long, layer: Long, knownVersion: Long, buffer: ByteBuffer, size: IntArray): Long {
             calls += "thumbnail($layer)"
@@ -270,10 +288,15 @@ class EngineFacadeTest {
         val native = FakeNative()
         val engine = EngineFacade(native)
         engine.copyLayerPixels(LayerId(1), LayerId(2))
-        engine.mergeLayerPixels(listOf(LayerId(1), LayerId(2)), LayerId(1))
-        engine.clearLayerPixels(LayerId(3))
-        assertEquals(listOf("create", "copy(1,2)", "merge(1, 2->1)", "clear(3)"), native.calls)
-        assertThrows<IllegalStateException> { engine.mergeLayerPixels(listOf(LayerId(1)), LayerId(1)) }
+        engine.mergeLayerPixels(listOf(LayerId(1), LayerId(2)), LayerId(1), 7)
+        engine.clearLayerPixels(LayerId(3), 8)
+        engine.swapPixels(8)
+        engine.retainHistory(setOf(LayerId(1)), setOf(7L, 8L))
+        assertEquals(
+            listOf("create", "copy(1,2)", "merge(1, 2->1#7)", "clear(3#8)", "swap(8)", "retain(1|7, 8)"),
+            native.calls,
+        )
+        assertThrows<IllegalStateException> { engine.mergeLayerPixels(listOf(LayerId(1)), LayerId(1), 9) }
     }
 
     @Test
@@ -284,5 +307,19 @@ class EngineFacadeTest {
         native.thumbnailVersion = 4
         assertEquals(EngineFacade.ThumbnailInfo(4, 2, 3), engine.thumbnail(LayerId(1), 0))
         assertEquals(null, engine.thumbnail(LayerId(1), 4))
+    }
+
+    @Test
+    fun `Strich-Ereignisse werden vollstaendig und in Reihenfolge abgeholt`() {
+        val native = FakeNative()
+        repeat(70) { native.pendingStrokes += (it + 1L) to 1L }  // mehr als eine Abholrunde
+        val seen = mutableListOf<Long>()
+        val engine = EngineFacade(native)
+        engine.drainStrokeEvents { record, layer ->
+            assertEquals(LayerId(1), layer)
+            seen += record
+        }
+        assertEquals((1L..70L).toList(), seen)
+        assertEquals(1234L, engine.historyBytes())
     }
 }

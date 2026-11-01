@@ -1,0 +1,131 @@
+package app.atelier.canvas
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import app.atelier.R
+import app.atelier.core.document.HistoryLabel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+/** Verzögerung bis zum schnellen Wiederholen beim Halten. */
+private const val REPEAT_DELAY_MS = 400L
+private const val REPEAT_START_MS = 150L
+private const val REPEAT_MIN_MS = 40L
+
+/**
+ * Rund-Knopf, der beim Tippen einmal auslöst und beim Halten beschleunigt wiederholt
+ * (Spec 02 §1.3: „Halten = schnelles Wiederholen").
+ */
+@Composable
+fun RepeatingButton(
+    symbol: String,
+    description: String,
+    enabled: Boolean,
+    onAction: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scope = rememberCoroutineScope()
+    val action by rememberUpdatedState(onAction)
+    val alpha = if (enabled) 1f else 0.38f
+    Box(
+        modifier = modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = alpha))
+            .semantics {
+                role = Role.Button
+                contentDescription = description
+                if (enabled) onClick { action(); true } else disabled()
+            }
+            .pointerInput(enabled) {
+                if (!enabled) return@pointerInput
+                awaitEachGesture {
+                    awaitFirstDown()
+                    action()
+                    val repeat = scope.launch {
+                        delay(REPEAT_DELAY_MS)
+                        var interval = REPEAT_START_MS
+                        while (isActive) {
+                            action()
+                            delay(interval)
+                            interval = (interval * 0.85f).toLong().coerceAtLeast(REPEAT_MIN_MS)
+                        }
+                    }
+                    waitForUpOrCancellation()
+                    repeat.cancel()
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(symbol, style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = alpha))
+    }
+}
+
+/** Kurzer Hinweis oben mittig (Spec 02 §7), z. B. „Rückgängig: Pinselstrich". */
+@Composable
+fun HistoryBanner(text: String, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier.testTag("history-banner"),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.9f),
+    ) {
+        Text(
+            text,
+            color = MaterialTheme.colorScheme.inverseOnSurface,
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        )
+    }
+}
+
+/** Banner-Text zu einem Rückgängig- oder Wiederholen-Schritt. */
+@Composable
+fun historyBannerText(label: HistoryLabel, undone: Boolean): String {
+    val action = stringResource(
+        when (label) {
+            HistoryLabel.Stroke -> R.string.history_stroke
+            HistoryLabel.AddLayer -> R.string.history_add_layer
+            HistoryLabel.DeleteLayer -> R.string.history_delete_layer
+            HistoryLabel.DuplicateLayer -> R.string.history_duplicate_layer
+            HistoryLabel.MoveLayer -> R.string.history_move_layer
+            HistoryLabel.MergeLayers -> R.string.history_merge_layers
+            HistoryLabel.ClearLayer -> R.string.history_clear_layer
+            HistoryLabel.Visibility -> R.string.history_visibility
+            HistoryLabel.Opacity -> R.string.history_opacity
+            HistoryLabel.BlendMode -> R.string.history_blend_mode
+            HistoryLabel.Lock -> R.string.history_lock
+            HistoryLabel.Rename -> R.string.history_rename
+            HistoryLabel.Background -> R.string.history_background
+        },
+    )
+    return stringResource(if (undone) R.string.history_undone else R.string.history_redone, action)
+}

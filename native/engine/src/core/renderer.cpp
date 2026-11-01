@@ -1,6 +1,7 @@
 #include "atelier/renderer.h"
 
 #include <algorithm>
+#include <chrono>
 
 namespace atelier {
 
@@ -33,6 +34,11 @@ rhi::Rect inflate(const rhi::Rect& r, float by) {
 bool intersects(const rhi::Rect& a, const rhi::Rect& b) {
     return !a.isEmpty() && !b.isEmpty() && a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height &&
            b.y < a.y + a.height;
+}
+
+int64_t nowMillis() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+        .count();
 }
 
 rhi::Color premultiplied(const rhi::Color& c) { return {c.r * c.a, c.g * c.a, c.b * c.a, c.a}; }
@@ -121,6 +127,22 @@ void Renderer::init(rhi::Device& device) {
 }
 
 void Renderer::release(rhi::Device* device) {
+    // Undo-Kopien auf der GPU gingen mit dem Gerät verloren: vorher zurücklesen (einmaliges Warten beim App-Wechsel).
+    if (device != nullptr) {
+        spillSnapshots(*device, SIZE_MAX);
+    } else if (gpuSnapshots_ > 0) {
+        std::set<uint64_t> all, lost;
+        records_.forEach([&](uint64_t id, TileSnapshot& t) {
+            all.insert(id);
+            if (t.onGpu()) lost.insert(id);
+            return true;
+        });
+        for (uint64_t id : lost) all.erase(id);
+        records_.retainOnly(all);  // ohne Gerät nicht zu retten: betroffene Einträge verwerfen
+        gpuSnapshots_ = 0;
+    }
+    undoPages_.clear();
+    undoAtlas_ = TileAtlas();
     if (device != nullptr && pagesToClear_.empty()) {
         savedPages_.assign(layerPages_.size(), {});
         for (size_t p = 0; p < layerPages_.size(); ++p) {
@@ -222,6 +244,11 @@ void Renderer::syncLayers(const LayerStack& stack) {
             if (l.visible != desc.visible || l.opacity != desc.opacity || l.blendMode != desc.blendMode) {
                 changed.push_back(next.size() - 1);
             }
+        } else if (auto revived = removed_.find(desc.id); revived != removed_.end()) {
+            // Rückgängig/Wiederholen bringt eine entfernte Ebene samt Pixeln zurück (Ids werden nie neu vergeben).
+            next.push_back(std::move(revived->second));
+            removed_.erase(revived);
+            thumbnailsDirty_.insert(desc.id);
         } else {
             next.emplace_back(grid_.tileCount());
             next.back().id = desc.id;
@@ -232,10 +259,10 @@ void Renderer::syncLayers(const LayerStack& stack) {
         next.back().opacity = std::clamp(desc.opacity, 0.0f, 1.0f);
         next.back().blendMode = desc.blendMode;
     }
-    // Entfernte Ebenen geben ihre Atlasplätze frei.
+    // Entfernte Ebenen behalten ihre Pixel, bis die Historie sie nicht mehr braucht (retainHistory).
     for (size_t i = 0; i < layers_.size(); ++i) {
         if (taken[i]) continue;
-        for (size_t tile : layers_[i].allocatedTiles()) layerAtlas_.release(layers_[i].take(tile));
+        removed_.insert_or_assign(layers_[i].id, std::move(layers_[i]));
     }
 
     layers_ = std::move(next);
@@ -281,6 +308,7 @@ void Renderer::appendDabs(size_t firstNewDab) {
 }
 
 void Renderer::applyInput(const InputSample* samples, size_t count, SurfaceSize surface) {
+    if (count > 0) lastInputMillis_ = nowMillis();
     const CanvasLayout layout = layoutFor(surface);
     for (size_t i = 0; i < count; ++i) {
         const InputSample& s = samples[i];
@@ -362,7 +390,11 @@ TileSlot Renderer::allocateSlot(rhi::Device& device, TileAtlas& atlas, Pages& pa
 void Renderer::commitStroke(rhi::Device& device) {
     // Nur die Tiles unter dem Strich werden angelegt und beschrieben; der Rest der Ebene bleibt unberührt.
     TileLayer& layer = layers_[active_];
-    for (size_t tile : grid_.tilesIn(strokeBounds_)) {
+    const std::vector<size_t> touched = grid_.tilesIn(strokeBounds_);
+    std::vector<TileSnapshot> before;
+    before.reserve(touched.size());
+    for (size_t tile : touched) before.push_back(snapshotTile(device, layer, tile));
+    for (size_t tile : touched) {
         if (!layer.has(tile)) {
             layer.set(tile, allocateSlot(device, layerAtlas_, layerPages_));
         }
@@ -373,6 +405,11 @@ void Renderer::commitStroke(rhi::Device& device) {
     }
     markTiles(finalDirty_, strokeBounds_);  // jetzt ohne Strich-Puffer, dafür mit der beschriebenen Ebene
     thumbnailsDirty_.insert(layer.id);
+    if (!touched.empty()) {
+        const uint64_t record = nextStrokeRecord_++;
+        records_.put(record, std::move(before));
+        if (strokeSink_) strokeSink_(record, layer.id);
+    }
 }
 
 void Renderer::executeOps(rhi::Device& device) {
@@ -577,7 +614,16 @@ void Renderer::compose(rhi::Device& device) {
 // --- Dokument-Befehle -----------------------------------------------------------
 
 bool Renderer::needsDevice(const DocumentCommand& command) const {
-    return command.type == DocumentCommand::Type::CopyLayer || command.type == DocumentCommand::Type::MergeLayers;
+    switch (command.type) {
+        case DocumentCommand::Type::CopyLayer:
+        case DocumentCommand::Type::MergeLayers:
+        case DocumentCommand::Type::SwapPixels:
+            return true;
+        case DocumentCommand::Type::ClearLayer:
+            return command.record != 0;  // Sichern liest die Tiles zurück
+        default:
+            return false;
+    }
 }
 
 void Renderer::submit(DocumentCommand command, rhi::Device* device) {
@@ -605,10 +651,16 @@ void Renderer::execute(const DocumentCommand& command, rhi::Device* device) {
             if (device != nullptr && !command.sources.empty()) copyLayer(*device, command.sources[0], command.target);
             break;
         case DocumentCommand::Type::MergeLayers:
-            if (device != nullptr) mergeLayers(*device, command.sources, command.target);
+            if (device != nullptr) mergeLayers(*device, command.sources, command.target, command.record);
             break;
         case DocumentCommand::Type::ClearLayer:
-            clearLayer(command.target);
+            clearLayer(device, command.target, command.record);
+            break;
+        case DocumentCommand::Type::SwapPixels:
+            if (device != nullptr) swapRecord(*device, command.record);
+            break;
+        case DocumentCommand::Type::RetainHistory:
+            retainHistory(command.sources, command.records);
             break;
     }
 }
@@ -617,7 +669,7 @@ void Renderer::copyLayer(rhi::Device& device, int64_t from, int64_t to) {
     const size_t src = layerIndex(from);
     const size_t dst = layerIndex(to);
     if (src >= layers_.size() || dst >= layers_.size() || src == dst) return;
-    clearLayer(to);
+    clearLayer(&device, to, 0);
     for (size_t tile : layers_[src].allocatedTiles()) {
         // Über ein Zwischenziel: Quelle und Ziel können auf derselben Atlasseite liegen.
         device.setRenderTarget(scratch_[0].get());
@@ -633,7 +685,7 @@ void Renderer::copyLayer(rhi::Device& device, int64_t from, int64_t to) {
     device.setRenderTarget(nullptr);
 }
 
-void Renderer::mergeLayers(rhi::Device& device, const std::vector<int64_t>& sources, int64_t target) {
+void Renderer::mergeLayers(rhi::Device& device, const std::vector<int64_t>& sources, int64_t target, uint64_t record) {
     const size_t dst = layerIndex(target);
     if (dst >= layers_.size()) return;
     std::vector<size_t> indices;
@@ -643,6 +695,12 @@ void Renderer::mergeLayers(rhi::Device& device, const std::vector<int64_t>& sour
         if (index >= layers_.size()) continue;
         indices.push_back(index);
         for (size_t tile : layers_[index].allocatedTiles()) tiles.insert(tile);
+    }
+    // Vorigen Inhalt des Ziels sichern; die oberen Ebenen bewahrt der Abgleich danach ohnehin auf.
+    if (record != 0) {
+        std::vector<TileSnapshot> before;
+        for (size_t tile : tiles) before.push_back(snapshotTile(device, layers_[dst], tile));
+        records_.put(record, std::move(before));
     }
     // Isoliert zusammensetzen (auf transparentem Grund) und als neuen Inhalt des Ziels speichern; die Eigenschaften
     // der Ebenen sind damit eingebacken (Spec 04 §6).
@@ -661,9 +719,14 @@ void Renderer::mergeLayers(rhi::Device& device, const std::vector<int64_t>& sour
     device.setRenderTarget(nullptr);
 }
 
-void Renderer::clearLayer(int64_t layer) {
+void Renderer::clearLayer(rhi::Device* device, int64_t layer, uint64_t record) {
     const size_t index = layerIndex(layer);
     if (index >= layers_.size()) return;
+    if (record != 0 && device != nullptr) {
+        std::vector<TileSnapshot> before;
+        for (size_t tile : layers_[index].allocatedTiles()) before.push_back(snapshotTile(*device, layers_[index], tile));
+        records_.put(record, std::move(before));
+    }
     for (size_t tile : layers_[index].allocatedTiles()) {
         layerAtlas_.release(layers_[index].take(tile));
         finalDirty_[tile] = true;
@@ -672,6 +735,133 @@ void Renderer::clearLayer(int64_t layer) {
     }
     thumbnailsDirty_.insert(layer);
     fullRedraw_ = true;
+}
+
+// --- Rückgängig/Wiederholen -------------------------------------------------------
+
+TileLayer* Renderer::findLayer(int64_t id, size_t& index) {
+    index = layerIndex(id);
+    if (index < layers_.size()) return &layers_[index];
+    auto it = removed_.find(id);
+    return it == removed_.end() ? nullptr : &it->second;
+}
+
+TileSnapshot Renderer::snapshotTile(rhi::Device& device, TileLayer& layer, size_t tile) {
+    TileSnapshot snapshot;
+    snapshot.layerId = layer.id;
+    snapshot.tile = tile;
+    rhi::Texture* page = layer.has(tile) ? pageOf(layerPages_, layer.slot(tile)) : nullptr;
+    if (page == nullptr) return snapshot;  // leer
+    // Nur auf der GPU kopieren: kein Warten auf die GPU beim Absetzen. Zurückgelesen wird später (spillSnapshots).
+    const TileSlot slot = allocateSlot(device, undoAtlas_, undoPages_);
+    device.setRenderTarget(pageOf(undoPages_, slot));
+    device.drawComposite(slotRegion(slot, tile), {page, slotRegion(layer.slot(tile), tile)}, {}, {}, BlendMode::Normal,
+                         1.0f);
+    snapshot.empty = false;
+    snapshot.gpuPage = slot.page;
+    snapshot.gpuIndex = slot.index;
+    ++gpuSnapshots_;
+    return snapshot;
+}
+
+void Renderer::releaseGpuSnapshot(TileSnapshot& snapshot) {
+    if (!snapshot.onGpu()) return;
+    undoAtlas_.release({snapshot.gpuPage, snapshot.gpuIndex});
+    snapshot.gpuPage = -1;
+    --gpuSnapshots_;
+}
+
+bool Renderer::idleForSpill() const {
+    return !stroke_.active() && nowMillis() - lastInputMillis_ >= kSpillIdleMillis;
+}
+
+size_t Renderer::spillSnapshots(rhi::Device& device, size_t maxTiles) {
+    size_t done = 0;
+    records_.forEach([&](uint64_t, TileSnapshot& t) {
+        if (done >= maxTiles) return false;
+        if (!t.onGpu()) return true;
+        const TileSlot slot{t.gpuPage, t.gpuIndex};
+        const rhi::Rect region = slotRegion(slot, t.tile);
+        tilePixels_.resize(static_cast<size_t>(region.width) * static_cast<size_t>(region.height) * 4);
+        if (device.readRegion(*pageOf(undoPages_, slot), region, tilePixels_.data())) {
+            t.data = PixelRecords::compress(tilePixels_.data(), tilePixels_.size());
+        }
+        releaseGpuSnapshot(t);
+        ++done;
+        return true;
+    });
+    return gpuSnapshots_;
+}
+
+void Renderer::restoreTile(rhi::Device& device, TileLayer& layer, size_t tile, const TileSnapshot& snapshot) {
+    if (snapshot.empty) {
+        layerAtlas_.release(layer.take(tile));
+        return;
+    }
+    if (!layer.has(tile)) layer.set(tile, allocateSlot(device, layerAtlas_, layerPages_));
+    const rhi::Rect region = slotRegion(layer.slot(tile), tile);
+    if (snapshot.onGpu()) {
+        const TileSlot slot{snapshot.gpuPage, snapshot.gpuIndex};
+        device.setRenderTarget(pageOf(layerPages_, layer.slot(tile)));
+        device.drawComposite(region, {pageOf(undoPages_, slot), slotRegion(slot, tile)}, {}, {}, BlendMode::Normal, 1.0f);
+        return;
+    }
+    tilePixels_.resize(static_cast<size_t>(region.width) * static_cast<size_t>(region.height) * 4);
+    if (PixelRecords::decompress(snapshot.data, tilePixels_.data(), tilePixels_.size())) {
+        device.writeRegion(*pageOf(layerPages_, layer.slot(tile)), region, tilePixels_.data());
+    }
+}
+
+void Renderer::markLayerChanged(size_t index, size_t tile) {
+    if (index >= layers_.size()) return;  // entfernte Ebene: nicht sichtbar
+    finalDirty_[tile] = true;
+    if (index < active_) belowDirty_[tile] = true;
+    if (index > active_) aboveDirty_[tile] = true;
+    dirtyCanvas_ = rhi::unite(dirtyCanvas_, grid_.tileRect(tile));
+}
+
+void Renderer::swapRecord(rhi::Device& device, uint64_t record) {
+    std::vector<TileSnapshot>* tiles = records_.find(record);
+    if (tiles == nullptr) return;
+    for (TileSnapshot& stored : *tiles) {
+        size_t index = 0;
+        TileLayer* layer = findLayer(stored.layerId, index);
+        if (layer == nullptr) continue;
+        TileSnapshot current = snapshotTile(device, *layer, stored.tile);
+        restoreTile(device, *layer, stored.tile, stored);
+        releaseGpuSnapshot(stored);
+        stored = std::move(current);  // jetzt liegt der vorige Inhalt im Eintrag: nochmal tauschen = zurück
+        markLayerChanged(index, stored.tile);
+        if (index < layers_.size()) thumbnailsDirty_.insert(stored.layerId);
+    }
+    records_.recount(record);
+    fullRedraw_ = true;
+    device.setRenderTarget(nullptr);
+}
+
+void Renderer::retainHistory(const std::vector<int64_t>& layers, const std::vector<uint64_t>& records) {
+    const std::set<int64_t> keepLayers(layers.begin(), layers.end());
+    for (auto it = removed_.begin(); it != removed_.end();) {
+        if (keepLayers.count(it->first) == 0) {
+            for (size_t tile : it->second.allocatedTiles()) layerAtlas_.release(it->second.take(tile));
+            it = removed_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    for (TileSnapshot& dropped : records_.retainOnly(std::set<uint64_t>(records.begin(), records.end()))) {
+        releaseGpuSnapshot(dropped);
+    }
+}
+
+std::vector<uint8_t> Renderer::readLayerTile(rhi::Device& device, int64_t layerId, size_t tile) {
+    size_t index = 0;
+    TileLayer* layer = findLayer(layerId, index);
+    if (layer == nullptr || !layer->has(tile)) return {};
+    const rhi::Rect region = slotRegion(layer->slot(tile), tile);
+    std::vector<uint8_t> pixels(static_cast<size_t>(region.width) * static_cast<size_t>(region.height) * 4);
+    device.readRegion(*pageOf(layerPages_, layer->slot(tile)), region, pixels.data());
+    return pixels;
 }
 
 // --- Vorschaubilder --------------------------------------------------------------

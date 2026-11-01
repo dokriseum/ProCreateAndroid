@@ -42,12 +42,16 @@ class LayerPanelTest {
         override fun copyLayerPixels(from: LayerId, to: LayerId) {
             calls += "copy($from>$to)"
         }
-        override fun mergeLayerPixels(sources: List<LayerId>, target: LayerId) {
+        override fun mergeLayerPixels(sources: List<LayerId>, target: LayerId, record: Long) {
             calls += "merge(${sources.joinToString(",")}>$target)"
         }
-        override fun clearLayerPixels(id: LayerId) {
+        override fun clearLayerPixels(id: LayerId, record: Long) {
             calls += "clear($id)"
         }
+        override fun swapPixels(record: Long) {
+            calls += "swap"
+        }
+        override fun retainHistory(layers: Set<LayerId>, records: Set<Long>) {}
     }
 
     private val renderer = RecordingRenderer()

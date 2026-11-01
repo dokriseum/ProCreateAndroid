@@ -102,16 +102,44 @@ class EngineFacade internal constructor(private val native: EngineNative) : Auto
         native.copyLayer(handle, from.value, to.value)
     }
 
-    override fun mergeLayerPixels(sources: List<LayerId>, target: LayerId) {
+    override fun mergeLayerPixels(sources: List<LayerId>, target: LayerId, record: Long) {
         checkUsable()
-        check(native.mergeLayers(handle, LongArray(sources.size) { sources[it].value }, target.value)) {
+        check(native.mergeLayers(handle, LongArray(sources.size) { sources[it].value }, target.value, record)) {
             "Zusammenführen braucht mindestens zwei Ebenen"
         }
     }
 
-    override fun clearLayerPixels(id: LayerId) {
+    override fun clearLayerPixels(id: LayerId, record: Long) {
         checkUsable()
-        native.clearLayer(handle, id.value)
+        native.clearLayer(handle, id.value, record)
+    }
+
+    override fun swapPixels(record: Long) {
+        checkUsable()
+        native.swapPixels(handle, record)
+    }
+
+    override fun retainHistory(layers: Set<LayerId>, records: Set<Long>) {
+        checkUsable()
+        native.retainHistory(handle, layers.map { it.value }.toLongArray(), records.toLongArray())
+    }
+
+    private val strokeEvents = LongArray(STROKE_EVENT_BATCH * 2)
+
+    /** Übernimmt alle seit dem letzten Aufruf übernommenen Striche, älteste zuerst. */
+    fun drainStrokeEvents(consumer: (record: Long, layer: LayerId) -> Unit) {
+        checkUsable()
+        while (true) {
+            val count = native.takeStrokeEvents(handle, strokeEvents)
+            for (i in 0 until count) consumer(strokeEvents[i * 2], LayerId(strokeEvents[i * 2 + 1]))
+            if (count < STROKE_EVENT_BATCH) return
+        }
+    }
+
+    /** Speicher der Undo-Snapshots im Native-Kern in Bytes (für das Budget der Historie). */
+    fun historyBytes(): Long {
+        checkUsable()
+        return native.historyBytes(handle)
     }
 
     /** Puffer für Vorschaubilder; der Inhalt gilt bis zum nächsten Aufruf von [thumbnail]. */
@@ -167,6 +195,9 @@ class EngineFacade internal constructor(private val native: EngineNative) : Auto
     companion object {
         /** Größtes Vorschaubild: 128 × 128 RGBA8 (Renderer::kThumbnailSize). */
         const val THUMBNAIL_BYTES = 128 * 128 * 4
+
+        /** Striche je Abholung; mehr werden in weiteren Runden geholt. */
+        private const val STROKE_EVENT_BATCH = 32
 
         /** Versionsstring des Native-Kerns. */
         fun engineVersion(): String = JniEngineNative.version()

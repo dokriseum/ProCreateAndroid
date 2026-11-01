@@ -139,6 +139,13 @@ sealed interface Command {
 - Gruppierung: Mehrschritt-Operationen (Transformationssitzung) = ein Undo-Eintrag
 - Jeder Commit triggert: Autosave-Dirty-Flag, Zeitraffer-Frame, Vorschau-Invalidierung
 
+**Stand M1-UI-01 (umgesetzt):**
+- Statt Command-Objekten mit apply/revert hält `History` (`:core:document`) unveränderliche Dokumentzustände: `DocumentStep(before, after, record?)` für Ebenen-Änderungen, `StrokeStep(record, layerId)` für Striche. Deckkraft-Änderungen werden zu einem Schritt zusammengefasst. Kapazität 250 Schritte.
+- Pixel liegen nativ in **Swap-Records** (`undo.h`): je berührtem Tile der Inhalt *vor* der Änderung. Rückgängig und Wiederholen sind dieselbe Operation (gespeicherten mit aktuellem Inhalt tauschen), es gibt pro Änderung nur eine Kopie. Striche werden nativ ab 1 nummeriert und per Ereignis an Kotlin gemeldet, Dokument-Befehle (Leeren, Zusammenführen) nummeriert Kotlin ab 2⁴⁰.
+- Gelöschte Ebenen wandern in einen Friedhof und behalten ihre Pixel, bis `RetainHistory` meldet, dass die Historie sie nicht mehr erreicht; erst dann werden Ebenen, Tiles und Records freigegeben.
+- **Zwei Stufen:** beim Übernehmen wird das alte Tile nur per Zeichenaufruf in einen Undo-Atlas kopiert (kein Warten auf die GPU). Ruht der Stift ≥ 300 ms, liest der Render-Thread je 100 ms bis zu 4 Kopien zurück und legt sie LZ4-komprimiert ab. Vor dem Freigeben des Geräts (App-Wechsel) wird alles zurückgelesen.
+- Speicherbudget 256 MB (GPU-Kopien zählen unkomprimiert): darüber verwirft die App die ältesten Schritte. Auslagern auf Disk folgt später, der 2-Finger-Tipp mit M1-IN-02.
+
 ## 7. Eingabe (`:core:input`)
 
 ```

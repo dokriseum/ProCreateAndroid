@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <condition_variable>
+#include <cstdint>
 #include <deque>
 #include <unordered_map>
 #include <vector>
@@ -94,6 +95,18 @@ public:
     bool thumbnail(int64_t layerId, uint64_t knownVersion, std::vector<uint8_t>& rgba, int32_t& width,
                    int32_t& height, uint64_t& version) const;
 
+    /// Übernommener Strich: Pixel-Eintrag für Rückgängig und betroffene Ebene.
+    struct StrokeEvent {
+        uint64_t record = 0;
+        int64_t layerId = 0;
+    };
+    /// Holt bis zu maxCount übernommene Striche (älteste zuerst, Reihenfolge wie auf dem Render-Thread);
+    /// der Rest bleibt für den nächsten Aufruf.
+    std::vector<StrokeEvent> takeStrokeEvents(size_t maxCount = SIZE_MAX);
+
+    /// Speicher der Undo-Snapshots in Bytes, Stand nach dem letzten Frame bzw. Befehl.
+    size_t historyBytes() const { return historyBytes_.load(std::memory_order_relaxed); }
+
     /// Anzahl der Ebenen nach dem letzten angewendeten Abgleich (Diagnose und Tests).
     size_t appliedLayerCount() const { return appliedLayers_.load(std::memory_order_relaxed); }
 
@@ -154,6 +167,9 @@ private:
     LatencyTracker latency_;
     std::atomic<bool> frontBufferActive_{false};
     std::atomic<size_t> appliedLayers_{1};
+    std::atomic<size_t> historyBytes_{0};
+    mutable std::mutex eventMutex_;
+    std::vector<StrokeEvent> strokeEvents_;
 
     std::thread renderThread_;
 };

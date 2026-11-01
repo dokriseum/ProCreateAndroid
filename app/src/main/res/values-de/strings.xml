@@ -93,4 +93,23 @@
     <string name="latency_front_buffer_off">Front-Buffer: aus (Doppelpufferung)</string>
     <string name="latency_dropped">Verworfene Samples: %1$d</string>
     <string name="latency_unavailable">Keine Werte verfügbar</string>
+
+    <!-- Rückgängig/Wiederholen (Spec 02 §1.3, §7) -->
+    <string name="history_undo">Rückgängig</string>
+    <string name="history_redo">Wiederholen</string>
+    <string name="history_undone">Rückgängig: %1$s</string>
+    <string name="history_redone">Wiederholen: %1$s</string>
+    <string name="history_stroke">Pinselstrich</string>
+    <string name="history_add_layer">Neue Ebene</string>
+    <string name="history_delete_layer">Ebene löschen</string>
+    <string name="history_duplicate_layer">Ebene duplizieren</string>
+    <string name="history_move_layer">Ebene verschieben</string>
+    <string name="history_merge_layers">Ebenen zusammenführen</string>
+    <string name="history_clear_layer">Ebene leeren</string>
+    <string name="history_visibility">Ebenensichtbarkeit</string>
+    <string name="history_opacity">Ebenendeckkraft</string>
+    <string name="history_blend_mode">Füllmethode</string>
+    <string name="history_lock">Ebene sperren</string>
+    <string name="history_rename">Ebene umbenennen</string>
+    <string name="history_background">Hintergrundfarbe</string>
 </resources>

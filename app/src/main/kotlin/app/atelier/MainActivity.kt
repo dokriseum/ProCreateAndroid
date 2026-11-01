@@ -8,7 +8,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.padding
@@ -17,6 +19,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -27,9 +30,14 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.graphics.createBitmap
 import app.atelier.canvas.CanvasController
+import app.atelier.canvas.HistoryBanner
+import app.atelier.canvas.RepeatingButton
+import app.atelier.canvas.historyBannerText
+import app.atelier.core.document.HistoryStep
 import app.atelier.core.document.Document
 import app.atelier.core.document.DocumentId
 import app.atelier.core.document.LayerId
@@ -51,6 +59,13 @@ class MainActivity : ComponentActivity() {
 
     // Bis Galerie und Dateiformat (M1-IO-01/02) gibt es genau eine Leinwand, die nur im Speicher lebt.
     private var document by mutableStateOf<Document?>(null)
+
+    /** Zählt Änderungen der Historie, damit Compose die Pfeile neu bewertet. */
+    private var historyVersion by mutableIntStateOf(0)
+
+    /** Zuletzt zurückgenommener bzw. wiederholter Schritt für den Banner. */
+    private var bannerStep by mutableStateOf<Pair<HistoryStep, Boolean>?>(null)
+    private var bannerToken by mutableIntStateOf(0)
 
     private val thumbnails = mutableStateMapOf<LayerId, ImageBitmap>()
     private val thumbnailVersions = mutableMapOf<LayerId, Long>()
@@ -83,6 +98,7 @@ class MainActivity : ComponentActivity() {
             engine,
             layerName = { getString(R.string.layer_default_name, it) },
             onChange = { document = it },
+            onHistoryChange = { historyVersion++ },
         )
         document = controller.document
         val engineVersion = EngineFacade.engineVersion()
@@ -111,13 +127,53 @@ class MainActivity : ComponentActivity() {
                                 delay(THUMBNAIL_POLL_MS)
                             }
                         }
+                        // Übernommene Striche werden zu Rückgängig-Schritten; zeitnah abholen, damit ein Rückgängig
+                        // direkt nach dem Absetzen den richtigen Schritt trifft.
+                        LaunchedEffect(Unit) {
+                            var tick = 0
+                            while (true) {
+                                if (!engine.isClosed) {
+                                    engine.drainStrokeEvents(controller::onStrokeCommitted)
+                                    if (++tick % BUDGET_CHECK_TICKS == 0) {
+                                        controller.enforceBudget(engine.historyBytes(), HISTORY_BUDGET_BYTES)
+                                    }
+                                }
+                                delay(STROKE_POLL_MS)
+                            }
+                        }
+                        LaunchedEffect(bannerToken) {
+                            if (bannerStep != null) {
+                                delay(BANNER_MS)
+                                bannerStep = null
+                            }
+                        }
                         // Bis zur oberen Werkzeugleiste (M1-UI-02) öffnet ein einzelner Knopf das Ebenen-Panel.
                         Column(
                             modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
                             horizontalAlignment = Alignment.End,
                         ) {
-                            FilledTonalButton(onClick = { panelOpen = !panelOpen }) {
-                                Text(stringResource(R.string.layers_toggle))
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                historyVersion  // liest den Zähler: Pfeile nach jeder Änderung neu bewerten
+                                RepeatingButton(
+                                    symbol = "↶",
+                                    description = stringResource(R.string.history_undo),
+                                    enabled = controller.canUndo,
+                                    onAction = { controller.undo()?.let { showBanner(it, undone = true) } },
+                                    modifier = Modifier.testTag("history-undo"),
+                                )
+                                RepeatingButton(
+                                    symbol = "↷",
+                                    description = stringResource(R.string.history_redo),
+                                    enabled = controller.canRedo,
+                                    onAction = { controller.redo()?.let { showBanner(it, undone = false) } },
+                                    modifier = Modifier.testTag("history-redo"),
+                                )
+                                FilledTonalButton(onClick = { panelOpen = !panelOpen }) {
+                                    Text(stringResource(R.string.layers_toggle))
+                                }
                             }
                             val doc = document
                             if (panelOpen && doc != null) {
@@ -128,6 +184,12 @@ class MainActivity : ComponentActivity() {
                                     modifier = Modifier.padding(top = 8.dp),
                                 )
                             }
+                        }
+                        bannerStep?.let { (step, undone) ->
+                            HistoryBanner(
+                                text = historyBannerText(step.label, undone),
+                                modifier = Modifier.align(Alignment.TopCenter).padding(top = 16.dp),
+                            )
                         }
                         if (showLatency) {
                             LatencyOverlay(
@@ -142,9 +204,26 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun showBanner(step: HistoryStep, undone: Boolean) {
+        bannerStep = step to undone
+        bannerToken++
+    }
+
     private companion object {
         /** Vorschaubilder entstehen nach Strichen; viermal pro Sekunde nachsehen reicht. */
         const val THUMBNAIL_POLL_MS = 250L
+
+        /** Strich-Ereignisse etwa jeden Frame abholen. */
+        const val STROKE_POLL_MS = 16L
+
+        /** Speicherbudget prüfen etwa einmal pro Sekunde. */
+        const val BUDGET_CHECK_TICKS = 60
+
+        /** Undo-Snapshots im Native-Kern (Spec 10 §3: Speicherbudget; Auslagerung auf Disk folgt). */
+        const val HISTORY_BUDGET_BYTES = 256L * 1024 * 1024
+
+        /** Anzeigedauer des Banners (Spec 02 §7). */
+        const val BANNER_MS = 1200L
     }
 
     override fun onDestroy() {

@@ -23,8 +23,14 @@ internal interface EngineNative {
     fun latencyStats(handle: Long, out: DoubleArray): Boolean
 
     fun copyLayer(handle: Long, from: Long, to: Long)
-    fun mergeLayers(handle: Long, sources: LongArray, target: Long): Boolean
-    fun clearLayer(handle: Long, layer: Long)
+    fun mergeLayers(handle: Long, sources: LongArray, target: Long, record: Long): Boolean
+    fun clearLayer(handle: Long, layer: Long, record: Long)
+    fun swapPixels(handle: Long, record: Long)
+    fun retainHistory(handle: Long, layers: LongArray, records: LongArray)
+
+    /** Übernommene Striche als Paare (Pixel-Eintrag, Ebene) nach out; Rückgabe: Anzahl der Paare. */
+    fun takeStrokeEvents(handle: Long, out: LongArray): Int
+    fun historyBytes(handle: Long): Long
 
     /** Neueres Vorschaubild nach buffer (RGBA8), Breite/Höhe nach size; Rückgabe Version, 0 = keins/kein neueres. */
     fun thumbnail(handle: Long, layer: Long, knownVersion: Long, buffer: ByteBuffer, size: IntArray): Long
@@ -59,9 +65,14 @@ internal object JniEngineNative : EngineNative {
     override fun pushInput(handle: Long, buffer: ByteBuffer, count: Int): Int = nativePushInput(handle, buffer, count)
     override fun latencyStats(handle: Long, out: DoubleArray): Boolean = nativeLatencyStats(handle, out)
     override fun copyLayer(handle: Long, from: Long, to: Long) = nativeCopyLayer(handle, from, to)
-    override fun mergeLayers(handle: Long, sources: LongArray, target: Long): Boolean =
-        nativeMergeLayers(handle, sources, target)
-    override fun clearLayer(handle: Long, layer: Long) = nativeClearLayer(handle, layer)
+    override fun mergeLayers(handle: Long, sources: LongArray, target: Long, record: Long): Boolean =
+        nativeMergeLayers(handle, sources, target, record)
+    override fun clearLayer(handle: Long, layer: Long, record: Long) = nativeClearLayer(handle, layer, record)
+    override fun swapPixels(handle: Long, record: Long) = nativeSwapPixels(handle, record)
+    override fun retainHistory(handle: Long, layers: LongArray, records: LongArray) =
+        nativeRetainHistory(handle, layers, records)
+    override fun takeStrokeEvents(handle: Long, out: LongArray): Int = nativeTakeStrokeEvents(handle, out)
+    override fun historyBytes(handle: Long): Long = nativeHistoryBytes(handle)
     override fun thumbnail(handle: Long, layer: Long, knownVersion: Long, buffer: ByteBuffer, size: IntArray): Long =
         nativeThumbnail(handle, layer, knownVersion, buffer, size)
     override fun setLayers(
@@ -86,8 +97,12 @@ internal object JniEngineNative : EngineNative {
     private external fun nativePushInput(handle: Long, buffer: ByteBuffer, count: Int): Int
     private external fun nativeLatencyStats(handle: Long, out: DoubleArray): Boolean
     private external fun nativeCopyLayer(handle: Long, from: Long, to: Long)
-    private external fun nativeMergeLayers(handle: Long, sources: LongArray, target: Long): Boolean
-    private external fun nativeClearLayer(handle: Long, layer: Long)
+    private external fun nativeMergeLayers(handle: Long, sources: LongArray, target: Long, record: Long): Boolean
+    private external fun nativeClearLayer(handle: Long, layer: Long, record: Long)
+    private external fun nativeSwapPixels(handle: Long, record: Long)
+    private external fun nativeRetainHistory(handle: Long, layers: LongArray, records: LongArray)
+    private external fun nativeTakeStrokeEvents(handle: Long, out: LongArray): Int
+    private external fun nativeHistoryBytes(handle: Long): Long
     private external fun nativeThumbnail(
         handle: Long,
         layer: Long,

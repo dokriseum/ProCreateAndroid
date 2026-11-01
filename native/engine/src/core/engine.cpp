@@ -148,6 +148,14 @@ void Engine::submit(DocumentCommand command) {
     wake_.notify_all();
 }
 
+std::vector<Engine::StrokeEvent> Engine::takeStrokeEvents(size_t maxCount) {
+    std::lock_guard lock(eventMutex_);
+    const size_t count = std::min(maxCount, strokeEvents_.size());
+    std::vector<StrokeEvent> events(strokeEvents_.begin(), strokeEvents_.begin() + static_cast<std::ptrdiff_t>(count));
+    strokeEvents_.erase(strokeEvents_.begin(), strokeEvents_.begin() + static_cast<std::ptrdiff_t>(count));
+    return events;
+}
+
 bool Engine::thumbnail(int64_t layerId, uint64_t knownVersion, std::vector<uint8_t>& rgba, int32_t& width,
                        int32_t& height, uint64_t& version) const {
     std::lock_guard lock(thumbnailMutex_);
@@ -182,6 +190,10 @@ int64_t Engine::drainInput(Renderer& renderer, SurfaceSize surface) {
 
 namespace {
 
+/// Abstand der Prüfungen, ob Undo-Kopien zurückgelesen werden können, und Tiles je Schritt (kurze Pausen).
+constexpr std::chrono::milliseconds kSpillPoll{100};
+constexpr size_t kSpillTilesPerStep = 4;
+
 /// CLOCK_MONOTONIC in ns: dieselbe Zeitbasis wie MotionEvent und EGL-Frame-Zeitstempel.
 int64_t monotonicNanos() {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
@@ -201,6 +213,10 @@ void Engine::renderLoop() {
         t.height = height;
         t.rgba.assign(rgba, rgba + static_cast<size_t>(width) * static_cast<size_t>(height) * 4);
     });
+    renderer.setStrokeSink([this](uint64_t record, int64_t layerId) {
+        std::lock_guard lock(eventMutex_);
+        strokeEvents_.push_back({record, layerId});
+    });
     uint64_t deviceGeneration = 0;
     int mismatchedFrames = 0;
     int64_t frameInputNanos = 0;  // jüngstes Sample, das der nächste Frame zeigt
@@ -215,13 +231,27 @@ void Engine::renderLoop() {
 
     std::unique_lock lock(mutex_);
     while (true) {
-        wake_.wait(lock, [&] {
+        const auto ready = [&] {
             if (quit_) return true;
             // Während eines Oberflächenwechsels nur die Freigabe bestätigen, nichts erzeugen.
             if (surfaceChanging_) return !deviceReleased_;
             return !commands_.empty() || inputPending_ ||
                    (surface_ && (renderRequested_ || generation_ != deviceGeneration));
-        });
+        };
+        if (device && renderer.hasGpuSnapshots()) {
+            // Undo-Kopien zurücklesen, sobald der Stift ruht – nie während eines Strichs.
+            if (!wake_.wait_for(lock, kSpillPoll, ready)) {
+                if (renderer.idleForSpill()) {
+                    lock.unlock();
+                    renderer.spillSnapshots(*device, kSpillTilesPerStep);
+                    historyBytes_.store(renderer.historyBytes(), std::memory_order_relaxed);
+                    lock.lock();
+                }
+                continue;
+            }
+        } else {
+            wake_.wait(lock, ready);
+        }
 
         if (quit_ || surfaceChanging_) {
             // Das Gerät hält Referenzen auf die Oberfläche; es muss vor ihr verschwinden.
@@ -241,6 +271,7 @@ void Engine::renderLoop() {
             lock.unlock();
             for (auto& command : commands) renderer.submit(std::move(command), device.get());
             appliedLayers_.store(renderer.layerCount(), std::memory_order_relaxed);
+            historyBytes_.store(renderer.historyBytes(), std::memory_order_relaxed);
             lock.lock();
             if (surface_) {
                 renderRequested_ = true;
@@ -278,6 +309,7 @@ void Engine::renderLoop() {
             // Ohne Sperre zeichnen; ein Oberflächenwechsel wartet über deviceReleased_ auf das Frame-Ende.
             lock.unlock();
             const SurfaceSize drawn = renderer.renderFrame(*device, size);
+            historyBytes_.store(renderer.historyBytes(), std::memory_order_relaxed);
             if (!drawn.isEmpty()) {
                 latency_.frameSubmitted(device->lastFrameId(), frameInputNanos, monotonicNanos());
                 frameInputNanos = 0;

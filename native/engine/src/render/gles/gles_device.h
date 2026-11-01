@@ -41,6 +41,8 @@ public:
                        rhi::CompositeInput overlay, BlendMode mode, float opacity) override;
     void endFrame() override;
     bool readTexture(const rhi::Texture& texture, void* out) override;
+    bool readRegion(const rhi::Texture& texture, rhi::Rect region, void* out) override;
+    void writeRegion(rhi::Texture& texture, rhi::Rect region, const void* pixels) override;
     uint64_t lastFrameId() const override { return lastFrameId_; }
     rhi::PresentStatus queryPresentTime(uint64_t frameId, int64_t& presentNanos) override;
 

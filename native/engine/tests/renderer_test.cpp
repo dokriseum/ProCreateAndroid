@@ -1002,3 +1002,149 @@ TEST(RendererCommands, ZusammenfuehrenVerliertAuchAusgeblendeteInhalteNicht) {
     });
     EXPECT_TRUE(hiddenComposed);
 }
+
+// --- Rückgängig/Wiederholen -----------------------------------------------------
+
+namespace {
+
+/// Fixture, die übernommene Striche mitschreibt.
+struct UndoFixture : Fixture {
+    std::vector<std::pair<uint64_t, int64_t>> strokes;
+    UndoFixture() {
+        renderer.setStrokeSink([this](uint64_t record, int64_t layer) { strokes.emplace_back(record, layer); });
+    }
+    void submit(DocumentCommand c) { renderer.submit(std::move(c), &device); }
+};
+
+}  // namespace
+
+TEST(RendererUndo, JederUebernommeneStrichMeldetEinenPixelEintrag) {
+    UndoFixture f;
+    f.stroke(100, 100, 150, 100);
+    f.stroke(600, 100, 650, 100);
+    ASSERT_EQ(f.strokes.size(), 2u);
+    EXPECT_EQ(f.strokes[0], (std::pair<uint64_t, int64_t>{1, 1}));
+    EXPECT_EQ(f.strokes[1].first, 2u);
+    EXPECT_EQ(f.renderer.historyRecords(), 2u);
+
+    // Verworfene Striche erzeugen nichts.
+    f.input({sample(InputPhase::Down, f.sx(100), f.sy(300)), sample(InputPhase::Cancel, f.sx(100), f.sy(300))});
+    f.renderer.renderFrame(f.device, kSurface);
+    EXPECT_EQ(f.strokes.size(), 2u);
+}
+
+TEST(RendererUndo, TauschenNimmtDenStrichZurueckUndWiederholtIhn) {
+    UndoFixture f;
+    f.stroke(100, 100, 150, 100);  // neues Tile 0: vorher leer
+    ASSERT_EQ(f.renderer.layer(0).allocatedTiles(), (std::vector<size_t>{0}));
+
+    f.device.readValue = 0x42;  // Inhalt des Tiles nach dem Strich (wird beim Rückgängig gesichert)
+    f.submit(DocumentCommand::swap(f.strokes[0].first));  // Rückgängig
+    EXPECT_EQ(f.renderer.layer(0).allocatedCount(), 0u);  // Tile wieder leer, Platz frei
+    EXPECT_EQ(f.renderer.spillSnapshots(f.device, SIZE_MAX), 0u);  // gesicherte GPU-Kopie in den Arbeitsspeicher
+
+    f.submit(DocumentCommand::swap(f.strokes[0].first));  // Wiederholen
+    EXPECT_EQ(f.renderer.layer(0).allocatedTiles(), (std::vector<size_t>{0}));
+    ASSERT_FALSE(f.device.regionWrites.empty());
+    EXPECT_EQ(f.device.regionWrites.back().region, (Rect{0, 0, 256, 256}));  // Inhalt hochgeladen
+    EXPECT_EQ(f.device.regionWrites.back().firstByte, 0x42);  // genau der beim Rückgängig gesicherte
+}
+
+TEST(RendererUndo, StrichAufVorhandenemTileSichertDessenInhalt) {
+    UndoFixture f;
+    f.stroke(100, 100, 150, 100);
+    f.device.readValue = 0x11;  // so sah das Tile vor dem zweiten Strich aus
+    f.stroke(120, 120, 160, 120);
+    f.renderer.spillSnapshots(f.device, SIZE_MAX);  // liest die GPU-Kopie von vor dem Strich zurück
+    f.device.readValue = 0x22;  // und so danach
+    f.submit(DocumentCommand::swap(f.strokes[1].first));
+    ASSERT_FALSE(f.device.regionWrites.empty());
+    EXPECT_EQ(f.device.regionWrites.back().firstByte, 0x11);
+    EXPECT_EQ(f.renderer.layer(0).allocatedCount(), 1u);
+}
+
+TEST(RendererUndo, SicherungBleibtBisZumZuruecklesenAufDerGpu) {
+    UndoFixture f;
+    f.stroke(100, 100, 150, 100);
+    EXPECT_FALSE(f.renderer.hasGpuSnapshots());  // Tile war leer: nichts zu kopieren
+    f.stroke(120, 120, 160, 120);                 // vorhandenes Tile: GPU-Kopie statt Zurücklesen
+    EXPECT_TRUE(f.renderer.hasGpuSnapshots());
+    EXPECT_TRUE(f.device.regionWrites.empty());
+    const size_t onGpu = f.renderer.historyBytes();
+
+    // Rückgängig aus der GPU-Kopie: per Zeichenaufruf in die Ebene, ohne Hochladen.
+    const size_t composites = f.device.composites.size();
+    f.submit(DocumentCommand::swap(f.strokes[1].first));
+    EXPECT_GT(f.device.composites.size(), composites);
+    EXPECT_TRUE(f.device.regionWrites.empty());
+
+    // Zurücklesen leert die GPU-Stufe; komprimiert ist der Eintrag kleiner.
+    EXPECT_EQ(f.renderer.spillSnapshots(f.device, 0), 1u);  // nichts getan, noch eine Kopie übrig
+    EXPECT_EQ(f.renderer.spillSnapshots(f.device, SIZE_MAX), 0u);
+    EXPECT_FALSE(f.renderer.hasGpuSnapshots());
+    EXPECT_LT(f.renderer.historyBytes(), onGpu);
+
+    // Wiederholen jetzt aus dem Arbeitsspeicher.
+    f.submit(DocumentCommand::swap(f.strokes[1].first));
+    EXPECT_FALSE(f.device.regionWrites.empty());
+}
+
+TEST(RendererUndo, EntfernteEbenenBehaltenIhrePixelBisZurFreigabe) {
+    UndoFixture f;
+    f.stroke(100, 100, 600, 100);  // Ebene 1: drei Tiles
+    f.submit(DocumentCommand::sync(stackOf({1, 2}, 2)));
+    f.submit(DocumentCommand::sync(stackOf({2}, 2)));  // Ebene 1 gelöscht
+    EXPECT_EQ(f.renderer.removedLayerCount(), 1u);
+
+    f.submit(DocumentCommand::sync(stackOf({1, 2}, 2)));  // Rückgängig: wiederbelebt
+    EXPECT_EQ(f.renderer.removedLayerCount(), 0u);
+    EXPECT_EQ(f.renderer.layer(0).allocatedCount(), 3u);
+
+    f.submit(DocumentCommand::sync(stackOf({2}, 2)));
+    f.submit(DocumentCommand::retain({2}, {}));  // Historie erreicht Ebene 1 nicht mehr
+    EXPECT_EQ(f.renderer.removedLayerCount(), 0u);
+    f.stroke(100, 100, 600, 100);  // die freien Plätze werden wiederverwendet
+    EXPECT_EQ(f.renderer.layerPageCount(), 1);
+}
+
+TEST(RendererUndo, LeerenUndZusammenfuehrenSichernUnterIhrerNummer) {
+    UndoFixture f;
+    f.stroke(100, 100, 600, 100);
+    const uint64_t clearRecord = Renderer::kFirstDocumentRecord;
+    f.submit(DocumentCommand::clear(1, clearRecord));
+    EXPECT_EQ(f.renderer.layer(0).allocatedCount(), 0u);
+    f.submit(DocumentCommand::swap(clearRecord));  // Rückgängig
+    EXPECT_EQ(f.renderer.layer(0).allocatedCount(), 3u);
+
+    f.submit(DocumentCommand::sync(stackOf({1, 2}, 2)));
+    f.stroke(100, 300, 150, 300);  // Ebene 2: Tile 8
+    const uint64_t mergeRecord = clearRecord + 1;
+    f.submit(DocumentCommand::merge({1, 2}, 1, mergeRecord));
+    f.submit(DocumentCommand::sync(stackOf({1}, 1)));
+    EXPECT_EQ(f.renderer.layer(0).allocatedCount(), 4u);
+
+    // Rückgängig: Stapel mit Ebene 2 (wiederbelebt), dann Ziel tauschen.
+    f.submit(DocumentCommand::sync(stackOf({1, 2}, 2)));
+    f.submit(DocumentCommand::swap(mergeRecord));
+    EXPECT_EQ(f.renderer.layer(0).allocatedCount(), 3u);  // Tile 8 war vorher leer
+    EXPECT_EQ(f.renderer.layer(1).allocatedCount(), 1u);
+}
+
+TEST(RendererUndo, FreigabeVerwirftNichtMehrErreichbareEintraege) {
+    UndoFixture f;
+    f.stroke(100, 100, 150, 100);
+    f.stroke(600, 100, 650, 100);
+    const size_t bytes = f.renderer.historyBytes();
+    EXPECT_GT(bytes, 0u);
+    f.submit(DocumentCommand::retain({1}, {f.strokes[1].first}));
+    EXPECT_EQ(f.renderer.historyRecords(), 1u);
+    EXPECT_LT(f.renderer.historyBytes(), bytes);
+    f.submit(DocumentCommand::swap(f.strokes[0].first));  // verworfen: wirkungslos
+    EXPECT_EQ(f.renderer.layer(0).allocatedCount(), 2u);
+}
+
+TEST(RendererUndo, TauschenOhneGeraetWartetBisZumFrame) {
+    Renderer renderer;
+    renderer.submit(DocumentCommand::swap(5), nullptr);
+    EXPECT_EQ(renderer.pendingCommandCount(), 1u);
+}

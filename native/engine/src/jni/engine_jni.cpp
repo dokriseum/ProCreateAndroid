@@ -150,19 +150,61 @@ Java_app_atelier_engine_JniEngineNative_nativeCopyLayer(JNIEnv* /* env */, jobje
 
 JNIEXPORT jboolean JNICALL
 Java_app_atelier_engine_JniEngineNative_nativeMergeLayers(JNIEnv* env, jobject /* this */, jlong handle,
-                                                          jlongArray sources, jlong target) {
+                                                          jlongArray sources, jlong target, jlong record) {
     const jsize count = env->GetArrayLength(sources);
     if (count < 2) return JNI_FALSE;
     std::vector<jlong> ids(static_cast<size_t>(count));
     env->GetLongArrayRegion(sources, 0, count, ids.data());
-    fromHandle(handle)->submit(atelier::DocumentCommand::merge({ids.begin(), ids.end()}, target));
+    fromHandle(handle)->submit(
+        atelier::DocumentCommand::merge({ids.begin(), ids.end()}, target, static_cast<uint64_t>(record)));
     return JNI_TRUE;
 }
 
 JNIEXPORT void JNICALL
 Java_app_atelier_engine_JniEngineNative_nativeClearLayer(JNIEnv* /* env */, jobject /* this */, jlong handle,
-                                                         jlong layer) {
-    fromHandle(handle)->submit(atelier::DocumentCommand::clear(layer));
+                                                         jlong layer, jlong record) {
+    fromHandle(handle)->submit(atelier::DocumentCommand::clear(layer, static_cast<uint64_t>(record)));
+}
+
+JNIEXPORT void JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeSwapPixels(JNIEnv* /* env */, jobject /* this */, jlong handle,
+                                                         jlong record) {
+    fromHandle(handle)->submit(atelier::DocumentCommand::swap(static_cast<uint64_t>(record)));
+}
+
+JNIEXPORT void JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeRetainHistory(JNIEnv* env, jobject /* this */, jlong handle,
+                                                            jlongArray layers, jlongArray records) {
+    const jsize layerCount = env->GetArrayLength(layers);
+    const jsize recordCount = env->GetArrayLength(records);
+    std::vector<jlong> layerIds(static_cast<size_t>(layerCount));
+    std::vector<jlong> recordIds(static_cast<size_t>(recordCount));
+    env->GetLongArrayRegion(layers, 0, layerCount, layerIds.data());
+    env->GetLongArrayRegion(records, 0, recordCount, recordIds.data());
+    fromHandle(handle)->submit(atelier::DocumentCommand::retain(
+        {layerIds.begin(), layerIds.end()}, {recordIds.begin(), recordIds.end()}));
+}
+
+// Schreibt übernommene Striche als Paare (Pixel-Eintrag, Ebene) nach out; Rückgabe: Anzahl der Paare.
+// Was nicht hineinpasst, bleibt in Reihenfolge für den nächsten Aufruf.
+JNIEXPORT jint JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeTakeStrokeEvents(JNIEnv* env, jobject /* this */, jlong handle,
+                                                               jlongArray out) {
+    const size_t capacity = static_cast<size_t>(env->GetArrayLength(out)) / 2;
+    const auto events = fromHandle(handle)->takeStrokeEvents(capacity);
+    const size_t count = events.size();
+    std::vector<jlong> values(count * 2);
+    for (size_t i = 0; i < count; ++i) {
+        values[i * 2] = static_cast<jlong>(events[i].record);
+        values[i * 2 + 1] = static_cast<jlong>(events[i].layerId);
+    }
+    env->SetLongArrayRegion(out, 0, static_cast<jsize>(values.size()), values.data());
+    return static_cast<jint>(count);
+}
+
+JNIEXPORT jlong JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeHistoryBytes(JNIEnv* /* env */, jobject /* this */, jlong handle) {
+    return static_cast<jlong>(fromHandle(handle)->historyBytes());
 }
 
 // Kopiert ein neueres Vorschaubild als RGBA8 (premultiplied, Zeile 0 oben) nach buffer und Breite/Höhe nach size.

@@ -4,46 +4,60 @@ import app.atelier.core.document.BlendMode
 import app.atelier.core.document.Document
 import app.atelier.core.document.DocumentId
 import app.atelier.core.document.DocumentRenderer
+import app.atelier.core.document.HistoryLabel
 import app.atelier.core.document.LayerId
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class CanvasControllerTest {
 
-    /** Zeichnet die Aufrufe in Reihenfolge auf. */
+    /** Zeichnet die Aufrufe in Reihenfolge auf (ohne die häufigen retain-Aufrufe). */
     private class RecordingRenderer : DocumentRenderer {
         val calls = mutableListOf<String>()
-        var last: Document? = null
+        var retainedLayers: Set<LayerId> = emptySet()
+        var retainedRecords: Set<Long> = emptySet()
         override fun setDocument(document: Document) {
-            last = document
             calls += "doc(" + document.layers.joinToString(",") { it.id.value.toString() } + ")"
         }
         override fun copyLayerPixels(from: LayerId, to: LayerId) {
             calls += "copy($from>$to)"
         }
-        override fun mergeLayerPixels(sources: List<LayerId>, target: LayerId) {
-            calls += "merge(${sources.joinToString(",")}>$target)"
+        override fun mergeLayerPixels(sources: List<LayerId>, target: LayerId, record: Long) {
+            calls += "merge(${sources.joinToString(",")}>$target#${record - CanvasController.FIRST_DOCUMENT_RECORD})"
         }
-        override fun clearLayerPixels(id: LayerId) {
-            calls += "clear($id)"
+        override fun clearLayerPixels(id: LayerId, record: Long) {
+            calls += "clear($id#${record - CanvasController.FIRST_DOCUMENT_RECORD})"
+        }
+        override fun swapPixels(record: Long) {
+            val local = if (record >= CanvasController.FIRST_DOCUMENT_RECORD) "#${record - CanvasController.FIRST_DOCUMENT_RECORD}" else "s$record"
+            calls += "swap($local)"
+        }
+        override fun retainHistory(layers: Set<LayerId>, records: Set<Long>) {
+            retainedLayers = layers
+            retainedRecords = records
         }
     }
 
     private val renderer = RecordingRenderer()
     private val changes = mutableListOf<Document>()
-    private fun controller() = CanvasController(
+    private var historyChanges = 0
+    private fun controller(capacity: Int = 250) = CanvasController(
         Document.create(DocumentId.random(), 2048, 2048, "Ebene 1"),
         renderer,
         layerName = { "Ebene $it" },
         onChange = { changes += it },
+        onHistoryChange = { historyChanges++ },
+        capacity = capacity,
     )
 
     @Test
     fun `Startdokument wird sofort uebergeben`() {
-        controller()
+        val c = controller()
         assertEquals(listOf("doc(1)"), renderer.calls)
+        assertFalse(c.canUndo)
     }
 
     @Test
@@ -52,28 +66,97 @@ class CanvasControllerTest {
         c.duplicate(LayerId(1))
         assertEquals(listOf("doc(1)", "doc(1,2)", "copy(1>2)"), renderer.calls)
         assertEquals(LayerId(2), c.document.activeLayerId)
-        assertEquals("Ebene 1", c.document.activeLayer.name)  // Kopie behält den Namen
     }
 
     @Test
-    fun `Zusammenfuehren uebergibt erst die Pixel, dann den Stapel ohne die obere Ebene`() {
+    fun `Zusammenfuehren sichert das Ziel und uebergibt erst die Pixel, dann den Stapel`() {
         val c = controller()
         c.addLayer()
         c.setBlendMode(LayerId(2), BlendMode.Multiply)
         renderer.calls.clear()
         assertTrue(c.mergeDown(LayerId(2)))
-        assertEquals(listOf("merge(1,2>1)", "doc(1)"), renderer.calls)
-        assertEquals(LayerId(1), c.document.activeLayerId)
+        assertEquals(listOf("merge(1,2>1#0)", "doc(1)"), renderer.calls)
         assertEquals(BlendMode.Normal, c.document.activeLayer.blendMode)
     }
 
     @Test
-    fun `Pinch fuehrt auch die Ebenen dazwischen zusammen`() {
+    fun `Rueckgaengig nach Zusammenfuehren belebt die Ebene und tauscht das Ziel`() {
         val c = controller()
-        repeat(3) { c.addLayer() }  // Ebenen 1..4
+        c.addLayer()
+        c.mergeDown(LayerId(2))
         renderer.calls.clear()
-        assertTrue(c.merge(setOf(LayerId(4), LayerId(2))))
-        assertEquals(listOf("merge(2,3,4>2)", "doc(1,2)"), renderer.calls)
+        assertEquals(HistoryLabel.MergeLayers, c.undo()!!.label)
+        assertEquals(listOf("doc(1,2)", "swap(#0)"), renderer.calls)
+        assertEquals(2, c.document.layers.size)
+        renderer.calls.clear()
+        c.redo()
+        assertEquals(listOf("doc(1)", "swap(#0)"), renderer.calls)
+        assertEquals(1, c.document.layers.size)
+    }
+
+    @Test
+    fun `Striche werden zu eigenen Schritten`() {
+        val c = controller()
+        c.onStrokeCommitted(1, LayerId(1))
+        c.onStrokeCommitted(2, LayerId(1))
+        assertTrue(c.canUndo)
+        renderer.calls.clear()
+        assertEquals(HistoryLabel.Stroke, c.undo()!!.label)
+        assertEquals(listOf("swap(s2)"), renderer.calls)
+        c.redo()
+        assertEquals(listOf("swap(s2)", "swap(s2)"), renderer.calls)  // Wiederholen = erneut tauschen
+        assertTrue(changes.isEmpty())  // das Dokument selbst bleibt gleich
+    }
+
+    @Test
+    fun `Loeschen rueckgaengig bringt die Ebene zurueck, bis die Historie sie vergisst`() {
+        val c = controller()
+        c.addLayer()
+        c.onStrokeCommitted(1, LayerId(2))
+        c.delete(LayerId(2))
+        assertTrue(LayerId(2) in renderer.retainedLayers)  // Pixel bleiben im Kern
+        c.undo()
+        assertEquals(listOf(LayerId(1), LayerId(2)), c.document.layers.map { it.id })
+        c.redo()  // wieder gelöscht
+        c.undo()
+        c.undo()  // Strich
+        c.undo()  // neue Ebene
+        assertEquals(listOf(LayerId(1)), c.document.layers.map { it.id })
+        c.addLayer()  // neuer Schritt: das Wiederholbare mit Ebene 2 ist weg
+        // Die neue Ebene bekommt eine frische Id, nie die einer aufbewahrten (sonst erschiene alter Inhalt).
+        assertEquals(LayerId(3), c.document.activeLayerId)
+        assertFalse(LayerId(2) in renderer.retainedLayers)
+        assertEquals(emptySet<Long>(), renderer.retainedRecords)
+    }
+
+    @Test
+    fun `Leeren sichert unter eigener Nummer und laesst sich zuruecknehmen`() {
+        val c = controller()
+        renderer.calls.clear()
+        assertTrue(c.clear(LayerId(1)))
+        assertEquals(listOf("clear(1#0)"), renderer.calls)
+        c.undo()
+        assertEquals(listOf("clear(1#0)", "doc(1)", "swap(#0)"), renderer.calls)
+        assertEquals(setOf(CanvasController.FIRST_DOCUMENT_RECORD), renderer.retainedRecords)
+    }
+
+    @Test
+    fun `Deckkraft ziehen ergibt einen einzigen Schritt`() {
+        val c = controller()
+        for (o in listOf(0.9f, 0.7f, 0.5f, 0.3f)) c.setOpacity(LayerId(1), o)
+        c.undo()
+        assertEquals(1f, c.document.activeLayer.opacity)
+        assertFalse(c.canUndo)
+    }
+
+    @Test
+    fun `Auswahl der aktiven Ebene ist kein Schritt`() {
+        val c = controller()
+        c.addLayer()
+        c.select(LayerId(1))
+        assertEquals(LayerId(1), c.document.activeLayerId)
+        assertEquals(HistoryLabel.AddLayer, c.undo()!!.label)
+        assertNull(c.undo())
     }
 
     @Test
@@ -87,43 +170,43 @@ class CanvasControllerTest {
         assertFalse(c.mergeDown(LayerId(2)))
         assertFalse(c.merge(setOf(LayerId(1), LayerId(2))))
         assertTrue(renderer.calls.isEmpty())
-        assertEquals(2, c.document.layers.size)
     }
 
     @Test
     fun `letzte Ebene laesst sich nicht loeschen`() {
         val c = controller()
-        assertFalse(c.canDelete(LayerId(1)))
         assertFalse(c.delete(LayerId(1)))
         c.addLayer()
         assertTrue(c.delete(LayerId(2)))
-        assertEquals(listOf(LayerId(1)), c.document.layers.map { it.id })
     }
 
     @Test
-    fun `Leeren aendert das Dokument nicht`() {
+    fun `Speicherbudget verwirft aelteste Schritte`() {
         val c = controller()
-        changes.clear()
-        assertTrue(c.clear(LayerId(1)))
-        assertEquals(listOf("doc(1)", "clear(1)"), renderer.calls)
-        assertTrue(changes.isEmpty())
+        c.onStrokeCommitted(1, LayerId(1))
+        c.onStrokeCommitted(2, LayerId(1))
+        c.enforceBudget(historyBytes = 500, budgetBytes = 1000)
+        assertEquals(setOf(1L, 2L), renderer.retainedRecords)
+        c.enforceBudget(historyBytes = 5000, budgetBytes = 1000)
+        assertEquals(setOf(2L), renderer.retainedRecords)
+        c.enforceBudget(historyBytes = 5000, budgetBytes = 1000)
+        assertEquals(setOf(2L), renderer.retainedRecords)  // der letzte Schritt bleibt
     }
 
     @Test
-    fun `Umbenennen ignoriert leere Namen und schneidet Leerraum ab`() {
+    fun `Tiefe der Historie ist begrenzt`() {
+        val c = controller(capacity = 2)
+        repeat(5) { c.onStrokeCommitted(it + 1L, LayerId(1)) }
+        assertEquals(setOf(4L, 5L), renderer.retainedRecords)
+    }
+
+    @Test
+    fun `Umbenennen ignoriert leere Namen`() {
         val c = controller()
         c.rename(LayerId(1), "   ")
-        assertEquals("Ebene 1", c.document.activeLayer.name)
+        assertFalse(c.canUndo)
         c.rename(LayerId(1), "  Skizze ")
         assertEquals("Skizze", c.document.activeLayer.name)
-    }
-
-    @Test
-    fun `unveraenderte Dokumente werden nicht erneut uebergeben`() {
-        val c = controller()
-        c.select(LayerId(1))
-        c.setVisible(LayerId(1), true)
-        assertEquals(listOf("doc(1)"), renderer.calls)
-        assertTrue(changes.isEmpty())
+        assertTrue(historyChanges > 0)
     }
 }

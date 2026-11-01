@@ -5,6 +5,7 @@
 #include <functional>
 #include <memory>
 #include <set>
+#include <unordered_map>
 #include <vector>
 
 #include "atelier/brush.h"
@@ -13,6 +14,7 @@
 #include "atelier/rhi/rhi.h"
 #include "atelier/tiles.h"
 #include "atelier/types.h"
+#include "atelier/undo.h"
 
 namespace atelier {
 
@@ -96,6 +98,31 @@ public:
     /// Vorschaubilder pro Frame höchstens neu rechnen (jedes kostet ein Zurücklesen).
     static constexpr size_t kThumbnailsPerFrame = 2;
 
+    /// Wird auf dem Render-Thread nach jedem übernommenen Strich aufgerufen: Pixel-Eintrag und Ebene.
+    /// Die Historie in Kotlin macht daraus einen Rückgängig-Schritt.
+    using StrokeSink = std::function<void(uint64_t record, int64_t layerId)>;
+    void setStrokeSink(StrokeSink sink) { strokeSink_ = std::move(sink); }
+    /// Striche nummerieren ihre Pixel-Einträge ab 1; Kotlin vergibt eigene Nummern ab kFirstDocumentRecord.
+    static constexpr uint64_t kFirstDocumentRecord = 1ull << 40;
+
+    /// Speicher der Undo-Snapshots in Bytes (für das Budget der Historie).
+    size_t historyBytes() const { return records_.bytes(); }
+    size_t historyRecords() const { return records_.count(); }
+    /// Ebenen, die entfernt wurden, deren Pixel die Historie aber noch wiederbeleben kann.
+    size_t removedLayerCount() const { return removed_.size(); }
+
+    /// Liegen noch Undo-Kopien auf der GPU, die zurückgelesen werden sollten?
+    bool hasGpuSnapshots() const { return gpuSnapshots_ > 0; }
+    /// Der Stift ruht lange genug, um Undo-Kopien ohne spürbares Hängen zurückzulesen.
+    bool idleForSpill() const;
+    /// Ruhezeit nach der letzten Eingabe, bevor zurückgelesen wird.
+    static constexpr int64_t kSpillIdleMillis = 300;
+    /// Liest bis zu maxTiles Undo-Kopien von der GPU zurück und komprimiert sie; liefert, wie viele übrig sind.
+    size_t spillSnapshots(rhi::Device& device, size_t maxTiles);
+
+    /// Diagnose und Tests: RGBA8 des Tiles einer Ebene (leer, wenn nicht belegt).
+    std::vector<uint8_t> readLayerTile(rhi::Device& device, int64_t layerId, size_t tile);
+
     size_t layerCount() const { return layers_.size(); }
     size_t activeLayer() const { return active_; }
     int64_t activeLayerId() const { return layers_[active_].id; }
@@ -139,8 +166,16 @@ private:
     void execute(const DocumentCommand& command, rhi::Device* device);
     void flushCommands(rhi::Device& device);
     void copyLayer(rhi::Device& device, int64_t from, int64_t to);
-    void mergeLayers(rhi::Device& device, const std::vector<int64_t>& sources, int64_t target);
-    void clearLayer(int64_t layer);
+    void mergeLayers(rhi::Device& device, const std::vector<int64_t>& sources, int64_t target, uint64_t record);
+    void clearLayer(rhi::Device* device, int64_t layer, uint64_t record);
+    void swapRecord(rhi::Device& device, uint64_t record);
+    void retainHistory(const std::vector<int64_t>& layers, const std::vector<uint64_t>& records);
+    /// Ebene per Id, auch unter den entfernten; nullptr ohne Treffer. index = layerCount() bei entfernten.
+    TileLayer* findLayer(int64_t id, size_t& index);
+    TileSnapshot snapshotTile(rhi::Device& device, TileLayer& layer, size_t tile);
+    void restoreTile(rhi::Device& device, TileLayer& layer, size_t tile, const TileSnapshot& snapshot);
+    void markLayerChanged(size_t index, size_t tile);
+    void releaseGpuSnapshot(TileSnapshot& snapshot);
     void renderThumbnails(rhi::Device& device);
     SurfaceSize thumbnailSize() const;
 
@@ -224,6 +259,17 @@ private:
     std::set<int64_t> thumbnailsDirty_;
     ThumbnailSink thumbnailSink_;
     std::deque<DocumentCommand> pendingCommands_;
+
+    // Rückgängig/Wiederholen
+    PixelRecords records_;
+    std::unordered_map<int64_t, TileLayer> removed_;  ///< entfernte Ebenen mit Pixeln, solange die Historie sie braucht
+    uint64_t nextStrokeRecord_ = 1;
+    StrokeSink strokeSink_;
+    std::vector<uint8_t> tilePixels_;  ///< Zwischenspeicher für ein Tile (RGBA8)
+    TileAtlas undoAtlas_;              ///< GPU-Kopien von Tiles für Rückgängig, bis sie zurückgelesen sind
+    Pages undoPages_;
+    size_t gpuSnapshots_ = 0;
+    int64_t lastInputMillis_ = 0;
     Pages layerPages_;
     Pages cachePages_;
     std::vector<std::vector<uint8_t>> savedPages_;  ///< Ebenen-Atlasseiten zwischen release und init

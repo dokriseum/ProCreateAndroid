@@ -583,6 +583,38 @@ void GlesDevice::endFrame() {
     lastFrameId_ = frameId;
 }
 
+bool GlesDevice::readRegion(const rhi::Texture& texture, rhi::Rect region, void* out) {
+    const auto& glTexture = static_cast<const GlesTexture&>(texture);
+    if (glTexture.framebuffer() == 0) {
+        LOGE("readRegion: Textur ist kein Render-Target");
+        return false;
+    }
+    GLint previous = 0;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previous);
+    glBindFramebuffer(GL_FRAMEBUFFER, glTexture.framebuffer());
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    // Texturziele: Zeile 0 oben wie beim Hochladen, daher keine Spiegelung.
+    glReadPixels(static_cast<GLint>(region.x), static_cast<GLint>(region.y), static_cast<GLsizei>(region.width),
+                 static_cast<GLsizei>(region.height), GL_RGBA, GL_UNSIGNED_BYTE, out);
+    glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(previous));
+    const GLenum error = glGetError();
+    if (error != GL_NO_ERROR) {
+        LOGE("readRegion fehlgeschlagen: 0x%x", error);
+        return false;
+    }
+    return true;
+}
+
+void GlesDevice::writeRegion(rhi::Texture& texture, rhi::Rect region, const void* pixels) {
+    const auto& glTexture = static_cast<const GlesTexture&>(texture);
+    glBindTexture(GL_TEXTURE_2D, glTexture.id());
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, static_cast<GLint>(region.x), static_cast<GLint>(region.y),
+                    static_cast<GLsizei>(region.width), static_cast<GLsizei>(region.height), GL_RGBA, GL_UNSIGNED_BYTE,
+                    pixels);
+    glBindTexture(GL_TEXTURE_2D, 0);
+}
+
 bool GlesDevice::readTexture(const rhi::Texture& texture, void* out) {
     const auto& glTexture = static_cast<const GlesTexture&>(texture);
     if (glTexture.framebuffer() == 0) {

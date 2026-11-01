@@ -95,4 +95,23 @@
     <string name="latency_front_buffer_off">Front buffer: off (double buffering)</string>
     <string name="latency_dropped">Dropped samples: %1$d</string>
     <string name="latency_unavailable">No values available</string>
+
+    <!-- Undo/redo (Spec 02 §1.3, §7) -->
+    <string name="history_undo">Undo</string>
+    <string name="history_redo">Redo</string>
+    <string name="history_undone">Undo: %1$s</string>
+    <string name="history_redone">Redo: %1$s</string>
+    <string name="history_stroke">Brush stroke</string>
+    <string name="history_add_layer">New layer</string>
+    <string name="history_delete_layer">Delete layer</string>
+    <string name="history_duplicate_layer">Duplicate layer</string>
+    <string name="history_move_layer">Move layer</string>
+    <string name="history_merge_layers">Merge layers</string>
+    <string name="history_clear_layer">Clear layer</string>
+    <string name="history_visibility">Layer visibility</string>
+    <string name="history_opacity">Layer opacity</string>
+    <string name="history_blend_mode">Blend mode</string>
+    <string name="history_lock">Lock layer</string>
+    <string name="history_rename">Rename layer</string>
+    <string name="history_background">Background colour</string>
 </resources>

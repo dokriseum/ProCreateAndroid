@@ -157,6 +157,11 @@ public:
     /// Steht meist erst einige Frames später fest.
     virtual PresentStatus queryPresentTime(uint64_t frameId, int64_t& presentNanos) = 0;
 
+    /// Liest einen Ausschnitt einer Render-Target-Textur als RGBA8 (Zeile 0 oben, ohne Padding). false bei Fehler.
+    virtual bool readRegion(const Texture& texture, Rect region, void* out) = 0;
+    /// Schreibt RGBA8-Pixel (premultiplied, Zeile 0 oben) ersetzend in einen Ausschnitt der Textur.
+    virtual void writeRegion(Texture& texture, Rect region, const void* pixels) = 0;
+
     /// Liest eine Render-Target-Textur als RGBA8 zurück (Zeile 0 oben, ohne Padding), z. B. zur Sicherung
     /// vor einem Gerätewechsel. Auch außerhalb eines Frames erlaubt. false bei Fehler.
     virtual bool readTexture(const Texture& texture, void* out) = 0;

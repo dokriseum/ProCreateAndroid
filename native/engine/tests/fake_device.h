@@ -140,6 +140,17 @@ public:
         presentNanos = it->second;
         return rhi::PresentStatus::Available;
     }
+    bool readRegion(const rhi::Texture&, rhi::Rect region, void* out) override {
+        log_->add("readRegion");
+        std::memset(out, readValue, static_cast<size_t>(region.width) * static_cast<size_t>(region.height) * 4);
+        return readSucceeds;
+    }
+    void writeRegion(rhi::Texture& texture, rhi::Rect region, const void* pixels) override {
+        log_->add("writeRegion");
+        uint8_t first = 0;
+        std::memcpy(&first, pixels, 1);
+        regionWrites.push_back({static_cast<FakeTexture&>(texture).index(), region, first});
+    }
     bool readTexture(const rhi::Texture& texture, void* out) override {
         log_->add("read");
         const auto& d = texture.desc();
@@ -168,6 +179,12 @@ public:
         std::string target;
     };
     std::vector<Composite> composites;
+    struct RegionWrite {
+        int texture;
+        rhi::Rect region;
+        uint8_t firstByte;
+    };
+    std::vector<RegionWrite> regionWrites;
     std::vector<rhi::DabInstance> drawnDabs;
     std::vector<std::string> dabTargets;
     std::thread::id creatorThread;
