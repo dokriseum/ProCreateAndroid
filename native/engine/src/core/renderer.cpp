@@ -36,15 +36,20 @@ rhi::Rect Renderer::canvasRect(SurfaceSize size) {
     return {(static_cast<float>(size.width) - side) * 0.5f, (static_cast<float>(size.height) - side) * 0.5f, side, side};
 }
 
-void Renderer::renderFrame(rhi::Device& device, SurfaceSize size) {
-    if (size.isEmpty() || !device.beginFrame(size)) {
-        return;
+SurfaceSize Renderer::renderFrame(rhi::Device& device, SurfaceSize requested) {
+    if (requested.isEmpty()) {
+        return {};
+    }
+    const SurfaceSize size = device.beginFrame(requested);
+    if (size.isEmpty()) {
+        return {};
     }
     device.clear(kWorkspaceColor);
     if (canvasTexture_) {
         device.drawTexturedQuad(*canvasTexture_, canvasRect(size));
     }
     device.endFrame();
+    return size;
 }
 
 }  // namespace atelier

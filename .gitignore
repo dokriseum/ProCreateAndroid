@@ -13,6 +13,7 @@ captures/
 .cxx/
 .externalNativeBuild/
 native/engine/build-host/
+native/engine/build-android-tests/
 
 # IDE
 .idea/

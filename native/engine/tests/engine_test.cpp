@@ -1,10 +1,11 @@
 #include <gtest/gtest.h>
 
-#include <algorithm>
 #include <chrono>
 #include <functional>
 #include <memory>
+#include <string>
 #include <thread>
+#include <vector>
 
 #include "atelier/engine.h"
 #include "fake_device.h"
@@ -34,6 +35,19 @@ public:
 private:
     CallLog* log_;
 };
+
+/// Prüft, dass bei jeder Freigabe einer Oberfläche alle zuvor erzeugten Geräte bereits zerstört waren.
+::testing::AssertionResult keinGeraetUeberlebtSeineOberflaeche(const std::vector<std::string>& entries) {
+    int live = 0;
+    for (size_t i = 0; i < entries.size(); ++i) {
+        if (entries[i] == "device-created") ++live;
+        if (entries[i] == "device-destroyed") --live;
+        if (entries[i] == "surface-released" && live != 0) {
+            return ::testing::AssertionFailure() << live << " Gerät(e) lebten noch bei Eintrag " << i;
+        }
+    }
+    return ::testing::AssertionSuccess();
+}
 
 /// Engine mit Render-Thread und Attrappen-Gerät; merkt sich das zuletzt erzeugte Gerät.
 struct RenderingEngine {
@@ -148,12 +162,9 @@ TEST(EngineRendering, LoesenZerstoertGeraetVorDerOberflaeche) {
 
     r.engine.detachSurface();  // blockiert bis zur Gerätefreigabe
 
-    const auto entries = r.log.entries();
-    const auto device = std::find(entries.begin(), entries.end(), "device-destroyed");
-    const auto surface = std::find(entries.begin(), entries.end(), "surface-released");
-    ASSERT_NE(device, entries.end());
-    ASSERT_NE(surface, entries.end());
-    EXPECT_LT(device, surface);
+    EXPECT_EQ(r.log.count("surface-released"), 1u);
+    EXPECT_EQ(r.log.count("device-created"), 1u);
+    EXPECT_TRUE(keinGeraetUeberlebtSeineOberflaeche(r.log.entries()));
     EXPECT_EQ(r.engine.state(), atelier::EngineState::Idle);
 }
 
@@ -176,9 +187,55 @@ TEST(EngineRendering, NeueOberflaecheErzeugtNeuesGeraet) {
     r.engine.attachSurface(std::make_unique<LoggingSurface>(&r.log));
     ASSERT_TRUE(waitUntil([&] { return r.engine.framesRendered() >= 1; }));
     r.engine.attachSurface(std::make_unique<LoggingSurface>(&r.log));
-    ASSERT_TRUE(waitUntil([&] { return r.log.count("device-created") == 2; }));
+    ASSERT_TRUE(waitUntil([&] { return r.log.count("device-created") >= 2; }));
+    EXPECT_EQ(r.log.count("device-created"), 2u);  // kein Gerät für die abgelöste Oberfläche
     EXPECT_EQ(r.log.count("device-destroyed"), 1u);
     EXPECT_EQ(r.log.count("surface-released"), 1u);
+    EXPECT_TRUE(keinGeraetUeberlebtSeineOberflaeche(r.log.entries()));
+}
+
+TEST(EngineRendering, SchnelleOberflaechenwechselLassenKeinGeraetUeberleben) {
+    RenderingEngine r;
+    for (int i = 0; i < 200; ++i) {
+        r.engine.attachSurface(std::make_unique<LoggingSurface>(&r.log));
+        if (i % 3 == 0) r.engine.requestRender();
+        if (i % 2 == 0) r.engine.detachSurface();
+    }
+    r.engine.detachSurface();
+    EXPECT_EQ(r.log.count("surface-released"), 200u);
+    EXPECT_EQ(r.log.count("device-created"), r.log.count("device-destroyed"));
+    EXPECT_TRUE(keinGeraetUeberlebtSeineOberflaeche(r.log.entries()));
+}
+
+/// Engine, deren Geräte einen hinterherhinkenden Puffer simulieren.
+struct StaleBufferEngine {
+    explicit StaleBufferEngine(int staleFrames)
+        : engine([this, staleFrames](atelier::RenderSurface&) {
+              auto device = std::make_unique<FakeDevice>(&log);
+              device->staleFrames = staleFrames;
+              device->staleSize = {480, 640};  // LoggingSurface meldet 640 × 480
+              return device;
+          }) {}
+    CallLog log;
+    atelier::Engine engine;
+};
+
+TEST(EngineRendering, VeralteterPufferWirdSofortNachgezeichnet) {
+    StaleBufferEngine r(/* staleFrames = */ 1);
+    r.engine.attachSurface(std::make_unique<LoggingSurface>(&r.log));
+    // Ohne weitere Anforderung: Frame 1 im alten Puffer, Frame 2 in der gemeldeten Größe.
+    ASSERT_TRUE(waitUntil([&] { return r.engine.framesRendered() >= 2; }));
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    EXPECT_EQ(r.engine.framesRendered(), 2u);
+}
+
+TEST(EngineRendering, NachzeichnenIstBegrenzt) {
+    StaleBufferEngine r(/* staleFrames = */ 1000);
+    r.engine.attachSurface(std::make_unique<LoggingSurface>(&r.log));
+    const auto expected = 1u + static_cast<uint64_t>(atelier::Engine::kMaxMismatchedFrames);
+    ASSERT_TRUE(waitUntil([&] { return r.engine.framesRendered() >= expected; }));
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    EXPECT_EQ(r.engine.framesRendered(), expected);
 }
 
 TEST(EngineRendering, OhneOberflaecheWirdNichtGezeichnet) {
@@ -206,10 +263,6 @@ TEST(EngineRendering, DestruktorGibtGeraetVorOberflaecheFrei) {
         engine.attachSurface(std::make_unique<LoggingSurface>(&log));
         ASSERT_TRUE(waitUntil([&] { return engine.framesRendered() >= 1; }));
     }
-    const auto entries = log.entries();
-    const auto device = std::find(entries.begin(), entries.end(), "device-destroyed");
-    const auto surface = std::find(entries.begin(), entries.end(), "surface-released");
-    ASSERT_NE(device, entries.end());
-    ASSERT_NE(surface, entries.end());
-    EXPECT_LT(device, surface);
+    EXPECT_EQ(log.count("surface-released"), 1u);
+    EXPECT_TRUE(keinGeraetUeberlebtSeineOberflaeche(log.entries()));
 }

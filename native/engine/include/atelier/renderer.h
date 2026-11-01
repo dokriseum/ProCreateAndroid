@@ -26,7 +26,8 @@ public:
     /// Gibt alle GPU-Ressourcen frei; muss vor dem Zerstören des Geräts aufgerufen werden.
     void release();
 
-    void renderFrame(rhi::Device& device, SurfaceSize size);
+    /// Zeichnet einen Frame im tatsächlichen Pufferformat; gibt dessen Größe zurück, leer = kein Frame.
+    SurfaceSize renderFrame(rhi::Device& device, SurfaceSize requested);
 
     /// Zielrechteck der Platzhalter-Leinwand: quadratisch, zentriert, halbe kürzere Bildschirmkante.
     static rhi::Rect canvasRect(SurfaceSize size);

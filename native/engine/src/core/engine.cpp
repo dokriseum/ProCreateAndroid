@@ -23,9 +23,11 @@ Engine::~Engine() {
 }
 
 void Engine::attachSurface(std::unique_ptr<RenderSurface> surface) {
+    std::unique_ptr<RenderSurface> old;
     std::unique_lock lock(mutex_);
     if (surface_) {
-        releaseDeviceLocked(lock);
+        beginSurfaceChangeLocked(lock);
+        old = std::move(surface_);
     }
     surface_ = std::move(surface);
     if (surface_) {
@@ -35,7 +37,10 @@ void Engine::attachSurface(std::unique_ptr<RenderSurface> surface) {
     } else {
         size_ = {};
     }
+    endSurfaceChangeLocked();
     lock.unlock();
+    // Freigabe außerhalb der Sperre: ANativeWindow_release kann blockieren.
+    old.reset();
     wake_.notify_all();
 }
 
@@ -46,21 +51,28 @@ void Engine::detachSurface() {
         if (!surface_) {
             return;
         }
-        releaseDeviceLocked(lock);
+        beginSurfaceChangeLocked(lock);
         old = std::move(surface_);
         size_ = {};
+        endSurfaceChangeLocked();
     }
+    wake_.notify_all();
     // Freigabe außerhalb der Sperre: ANativeWindow_release kann blockieren.
     old.reset();
 }
 
-void Engine::releaseDeviceLocked(std::unique_lock<std::mutex>& lock) {
+void Engine::beginSurfaceChangeLocked(std::unique_lock<std::mutex>& lock) {
+    surfaceChanging_ = true;
     if (!renderThread_.joinable()) {
         return;
     }
-    releaseRequested_ = true;
+    deviceReleased_ = false;
     wake_.notify_all();
-    wake_.wait(lock, [this] { return !releaseRequested_; });
+    wake_.wait(lock, [this] { return deviceReleased_; });
+}
+
+void Engine::endSurfaceChangeLocked() {
+    surfaceChanging_ = false;
 }
 
 bool Engine::resize(int32_t width, int32_t height) {
@@ -111,6 +123,7 @@ void Engine::renderLoop() {
     std::unique_ptr<rhi::Device> device;
     Renderer renderer;
     uint64_t deviceGeneration = 0;
+    int mismatchedFrames = 0;
 
     auto dropDevice = [&] {
         renderer.release();
@@ -121,14 +134,16 @@ void Engine::renderLoop() {
     std::unique_lock lock(mutex_);
     while (true) {
         wake_.wait(lock, [&] {
-            return quit_ || releaseRequested_ ||
-                   (surface_ && (renderRequested_ || generation_ != deviceGeneration));
+            if (quit_) return true;
+            // Während eines Oberflächenwechsels nur die Freigabe bestätigen, nichts erzeugen.
+            if (surfaceChanging_) return !deviceReleased_;
+            return surface_ && (renderRequested_ || generation_ != deviceGeneration);
         });
 
-        if (quit_ || releaseRequested_) {
+        if (quit_ || surfaceChanging_) {
             // Das Gerät hält Referenzen auf die Oberfläche; es muss vor ihr verschwinden.
             dropDevice();
-            releaseRequested_ = false;
+            deviceReleased_ = true;
             wake_.notify_all();
             if (quit_) {
                 return;
@@ -150,11 +165,20 @@ void Engine::renderLoop() {
         renderRequested_ = false;
 
         if (device) {
-            // Ohne Sperre zeichnen; detachSurface wartet über releaseRequested_ auf das Frame-Ende.
+            // Ohne Sperre zeichnen; ein Oberflächenwechsel wartet über deviceReleased_ auf das Frame-Ende.
             lock.unlock();
-            renderer.renderFrame(*device, size);
+            const SurfaceSize drawn = renderer.renderFrame(*device, size);
             lock.lock();
-            ++frames_;
+            if (!drawn.isEmpty()) {
+                ++frames_;
+            }
+            // Der Puffer übernimmt eine neue Größe erst nach dem Präsentieren: dann sofort nachzeichnen.
+            if (!drawn.isEmpty() && drawn != size && mismatchedFrames < kMaxMismatchedFrames) {
+                ++mismatchedFrames;
+                renderRequested_ = true;
+            } else {
+                mismatchedFrames = 0;
+            }
         }
     }
 }

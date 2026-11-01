@@ -22,7 +22,7 @@ public:
     GlesDevice& operator=(const GlesDevice&) = delete;
 
     std::unique_ptr<rhi::Texture> createTexture(const rhi::TextureDesc& desc, const void* pixels) override;
-    bool beginFrame(SurfaceSize size) override;
+    SurfaceSize beginFrame(SurfaceSize requested) override;
     void clear(rhi::Color color) override;
     void drawTexturedQuad(const rhi::Texture& texture, rhi::Rect destination) override;
     void endFrame() override;

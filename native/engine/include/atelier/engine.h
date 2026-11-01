@@ -64,10 +64,15 @@ public:
     /// Anzahl gezeichneter Frames (Diagnose und Tests).
     uint64_t framesRendered() const;
 
+    /// Höchstzahl direkt nachgezeichneter Frames, solange der Puffer nicht die gemeldete Größe hat.
+    static constexpr int kMaxMismatchedFrames = 3;
+
 private:
     void renderLoop();
     /// Erwartet gesperrten Mutex; wartet, bis der Render-Thread sein Gerät freigegeben hat.
-    void releaseDeviceLocked(std::unique_lock<std::mutex>& lock);
+    /// Bis endSurfaceChangeLocked erzeugt der Render-Thread kein neues Gerät.
+    void beginSurfaceChangeLocked(std::unique_lock<std::mutex>& lock);
+    void endSurfaceChangeLocked();
 
     DeviceFactory deviceFactory_;
 
@@ -78,7 +83,8 @@ private:
     uint64_t generation_ = 0;
     uint64_t frames_ = 0;
     bool renderRequested_ = false;
-    bool releaseRequested_ = false;
+    bool surfaceChanging_ = false;
+    bool deviceReleased_ = false;
     bool quit_ = false;
 
     std::thread renderThread_;

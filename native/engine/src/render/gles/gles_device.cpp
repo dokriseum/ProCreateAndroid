@@ -198,15 +198,24 @@ std::unique_ptr<rhi::Texture> GlesDevice::createTexture(const rhi::TextureDesc& 
     return std::make_unique<GlesTexture>(desc, id);
 }
 
-bool GlesDevice::beginFrame(SurfaceSize size) {
+SurfaceSize GlesDevice::beginFrame(SurfaceSize requested) {
     if (eglMakeCurrent(display_, surface_, surface_, context_) != EGL_TRUE) {
         LOGE("eglMakeCurrent im Frame fehlgeschlagen: 0x%x", eglGetError());
-        return false;
+        return {};
+    }
+    // Maßgeblich ist der aktuelle Puffer, nicht die gemeldete Größe (siehe rhi::Device::beginFrame).
+    EGLint width = 0;
+    EGLint height = 0;
+    eglQuerySurface(display_, surface_, EGL_WIDTH, &width);
+    eglQuerySurface(display_, surface_, EGL_HEIGHT, &height);
+    SurfaceSize size{width, height};
+    if (size.isEmpty()) {
+        size = requested;
     }
     frameSize_ = size;
     inFrame_ = true;
     glViewport(0, 0, size.width, size.height);
-    return true;
+    return size;
 }
 
 void GlesDevice::clear(rhi::Color color) {

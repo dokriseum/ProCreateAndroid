@@ -62,10 +62,16 @@ public:
         lastTextureDesc = desc;
         return std::make_unique<FakeTexture>(desc, log_);
     }
-    bool beginFrame(SurfaceSize size) override {
+    SurfaceSize beginFrame(SurfaceSize requested) override {
         log_->add("begin");
+        if (!beginSucceeds_) return {};
+        SurfaceSize size = requested;
+        if (staleFrames > 0) {
+            --staleFrames;
+            size = staleSize;
+        }
         lastFrameSize = size;
-        return beginSucceeds_;
+        return size;
     }
     void clear(rhi::Color color) override {
         log_->add("clear");
@@ -82,6 +88,9 @@ public:
     rhi::Color lastClear;
     rhi::Rect lastQuad;
     std::thread::id creatorThread;
+    /// Simuliert einen Puffer, der seiner neuen Größe hinterherhinkt: so viele Frames liefern staleSize.
+    int staleFrames = 0;
+    SurfaceSize staleSize;
 
 private:
     CallLog* log_;

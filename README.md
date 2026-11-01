@@ -24,6 +24,13 @@ cmake --build native/engine/build-host
 ctest --test-dir native/engine/build-host --output-on-failure
 ```
 
+Tests auf Gerät oder Emulator (über adb; die C++-Tests brauchen keinen Host-Compiler):
+```bash
+./gradlew :native:engine:connectedDebugAndroidTest   # Instrumentierte Tests der JNI-Brücke
+tools/run-native-tests-on-device.sh                 # C++-Tests, mit dem NDK gebaut und per adb ausgeführt
+```
+Für einen Emulator eignet sich ein Tablet-Profil mit x86_64-Image (API 36) und Hardwarebeschleunigung (unter Windows WHPX).
+
 **Projektaufbau:** Module nach `android/11_architektur.md` §10. Gemeinsame Build-Konfiguration liegt als Convention-Plugins in `build-logic/` (`atelier.android.application`, `…library`, `…compose`, `…hilt`, `…feature`, `atelier.jvm.library`), Versionen in `gradle/libs.versions.toml`. CI: `.forgejo/workflows/ci.yml` (in den Repo-Einstellungen auf Codeberg „Actions" aktivieren).
 
 ## Dokumentstruktur

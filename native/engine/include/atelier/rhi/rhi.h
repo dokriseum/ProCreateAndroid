@@ -60,8 +60,10 @@ public:
     /// `pixels`: width × height Pixel im angegebenen Format, Zeilen ohne Padding; nullptr = uninitialisiert.
     virtual std::unique_ptr<Texture> createTexture(const TextureDesc& desc, const void* pixels) = 0;
 
-    /// Beginnt einen Frame in der angegebenen Größe. false = Frame überspringen (z. B. Oberfläche verloren).
-    virtual bool beginFrame(SurfaceSize size) = 0;
+    /// Beginnt einen Frame; `requested` ist die zuletzt gemeldete Oberflächengröße.
+    /// Gibt die tatsächliche Größe des Zeichenpuffers zurück; leer = Frame überspringen (z. B. Oberfläche verloren).
+    /// Nach einer Größenänderung kann der Puffer bis zum nächsten Präsentieren noch die alte Größe haben.
+    virtual SurfaceSize beginFrame(SurfaceSize requested) = 0;
     virtual void clear(Color color) = 0;
     virtual void drawTexturedQuad(const Texture& texture, Rect destination) = 0;
     /// Präsentiert den Frame.

@@ -50,12 +50,28 @@ TEST(Renderer, FrameLoeschtUndZeichnetLeinwandZentriert) {
     renderer.release();
 }
 
+TEST(Renderer, LayoutFolgtDemTatsaechlichenPuffer) {
+    CallLog log;
+    FakeDevice device(&log);
+    device.staleFrames = 1;
+    device.staleSize = {1000, 600};  // Puffer noch im Querformat, gemeldet ist Hochformat
+    Renderer renderer;
+    renderer.init(device);
+
+    EXPECT_EQ(renderer.renderFrame(device, {600, 1000}), (SurfaceSize{1000, 600}));
+    EXPECT_EQ(device.lastQuad, Renderer::canvasRect({1000, 600}));
+
+    EXPECT_EQ(renderer.renderFrame(device, {600, 1000}), (SurfaceSize{600, 1000}));
+    EXPECT_EQ(device.lastQuad, Renderer::canvasRect({600, 1000}));
+    renderer.release();
+}
+
 TEST(Renderer, UebersprungenerFrameZeichnetNichts) {
     CallLog log;
     FakeDevice device(&log, /* beginSucceeds = */ false);
     Renderer renderer;
     renderer.init(device);
-    renderer.renderFrame(device, {100, 100});
+    EXPECT_TRUE(renderer.renderFrame(device, {100, 100}).isEmpty());
     EXPECT_EQ(log.count("begin"), 1u);
     EXPECT_EQ(log.count("clear"), 0u);
     EXPECT_EQ(log.count("end"), 0u);

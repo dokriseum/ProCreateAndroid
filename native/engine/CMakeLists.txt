@@ -33,16 +33,22 @@ if(ANDROID)
     target_link_libraries(atelier_engine PRIVATE atelier_core android log EGL GLESv3)
 endif()
 
-# Host-Tests (GoogleTest), z. B.:
+# Unit-Tests (GoogleTest), z. B. auf dem Host:
 #   cmake -S native/engine -B native/engine/build-host -DATELIER_BUILD_TESTS=ON
 #   cmake --build native/engine/build-host && ctest --test-dir native/engine/build-host
-option(ATELIER_BUILD_TESTS "Host-Unit-Tests bauen" OFF)
-if(ATELIER_BUILD_TESTS AND NOT ANDROID)
+# Für Gerät oder Emulator siehe tools/run-native-tests-on-device.sh.
+option(ATELIER_BUILD_TESTS "Unit-Tests bauen" OFF)
+if(ATELIER_BUILD_TESTS)
     include(FetchContent)
+    # DOWNLOAD_EXTRACT_TIMESTAMP gibt es erst ab CMake 3.24 (SDK-CMake ist 3.22).
+    set(gtest_timestamp_option)
+    if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.24)
+        set(gtest_timestamp_option DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+    endif()
     FetchContent_Declare(
         googletest
         URL https://github.com/google/googletest/archive/refs/tags/v1.17.0.tar.gz
-        DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+        ${gtest_timestamp_option}
     )
     set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
     FetchContent_MakeAvailable(googletest)
@@ -54,6 +60,8 @@ if(ATELIER_BUILD_TESTS AND NOT ANDROID)
         tests/version_test.cpp
     )
     target_link_libraries(atelier_core_tests PRIVATE atelier_core GTest::gtest_main)
-    include(GoogleTest)
-    gtest_discover_tests(atelier_core_tests)
+    if(NOT CMAKE_CROSSCOMPILING)
+        include(GoogleTest)
+        gtest_discover_tests(atelier_core_tests)
+    endif()
 endif()
