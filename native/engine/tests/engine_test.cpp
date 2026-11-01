@@ -1,10 +1,50 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <chrono>
+#include <functional>
 #include <memory>
+#include <thread>
 
 #include "atelier/engine.h"
+#include "fake_device.h"
 
 namespace {
+
+using atelier::testing::CallLog;
+using atelier::testing::FakeDevice;
+
+/// Wartet höchstens zwei Sekunden darauf, dass die Bedingung wahr wird.
+bool waitUntil(const std::function<bool()>& condition) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (std::chrono::steady_clock::now() < deadline) {
+        if (condition()) return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return condition();
+}
+
+class LoggingSurface : public atelier::RenderSurface {
+public:
+    explicit LoggingSurface(CallLog* log) : log_(log) {}
+    ~LoggingSurface() override { log_->add("surface-released"); }
+    int32_t width() const override { return 640; }
+    int32_t height() const override { return 480; }
+
+private:
+    CallLog* log_;
+};
+
+/// Engine mit Render-Thread und Attrappen-Gerät; merkt sich das zuletzt erzeugte Gerät.
+struct RenderingEngine {
+    CallLog log;
+    std::thread::id deviceThread;
+    atelier::Engine engine{[this](atelier::RenderSurface&) {
+        auto device = std::make_unique<FakeDevice>(&log);
+        deviceThread = device->creatorThread;
+        return device;
+    }};
+};
 
 class FakeSurface : public atelier::RenderSurface {
 public:
@@ -88,4 +128,88 @@ TEST(Engine, LoesenOhneOberflaecheIstWirkungslos) {
     Engine engine;
     engine.detachSurface();
     EXPECT_EQ(engine.state(), EngineState::Idle);
+}
+
+// --- Render-Thread ---------------------------------------------------------
+
+TEST(EngineRendering, AnbindenErzeugtGeraetAufRenderThreadUndZeichnet) {
+    RenderingEngine r;
+    r.engine.attachSurface(std::make_unique<LoggingSurface>(&r.log));
+    ASSERT_TRUE(waitUntil([&] { return r.engine.framesRendered() >= 1; }));
+    EXPECT_EQ(r.log.count("device-created"), 1u);
+    EXPECT_NE(r.deviceThread, std::this_thread::get_id());
+    EXPECT_GE(r.log.count("end"), 1u);
+}
+
+TEST(EngineRendering, LoesenZerstoertGeraetVorDerOberflaeche) {
+    RenderingEngine r;
+    r.engine.attachSurface(std::make_unique<LoggingSurface>(&r.log));
+    ASSERT_TRUE(waitUntil([&] { return r.engine.framesRendered() >= 1; }));
+
+    r.engine.detachSurface();  // blockiert bis zur Gerätefreigabe
+
+    const auto entries = r.log.entries();
+    const auto device = std::find(entries.begin(), entries.end(), "device-destroyed");
+    const auto surface = std::find(entries.begin(), entries.end(), "surface-released");
+    ASSERT_NE(device, entries.end());
+    ASSERT_NE(surface, entries.end());
+    EXPECT_LT(device, surface);
+    EXPECT_EQ(r.engine.state(), atelier::EngineState::Idle);
+}
+
+TEST(EngineRendering, ResizeUndRequestRenderLoesenFramesAus) {
+    RenderingEngine r;
+    r.engine.attachSurface(std::make_unique<LoggingSurface>(&r.log));
+    ASSERT_TRUE(waitUntil([&] { return r.engine.framesRendered() >= 1; }));
+
+    const auto before = r.engine.framesRendered();
+    EXPECT_TRUE(r.engine.resize(800, 600));
+    ASSERT_TRUE(waitUntil([&] { return r.engine.framesRendered() > before; }));
+
+    const auto afterResize = r.engine.framesRendered();
+    r.engine.requestRender();
+    ASSERT_TRUE(waitUntil([&] { return r.engine.framesRendered() > afterResize; }));
+}
+
+TEST(EngineRendering, NeueOberflaecheErzeugtNeuesGeraet) {
+    RenderingEngine r;
+    r.engine.attachSurface(std::make_unique<LoggingSurface>(&r.log));
+    ASSERT_TRUE(waitUntil([&] { return r.engine.framesRendered() >= 1; }));
+    r.engine.attachSurface(std::make_unique<LoggingSurface>(&r.log));
+    ASSERT_TRUE(waitUntil([&] { return r.log.count("device-created") == 2; }));
+    EXPECT_EQ(r.log.count("device-destroyed"), 1u);
+    EXPECT_EQ(r.log.count("surface-released"), 1u);
+}
+
+TEST(EngineRendering, OhneOberflaecheWirdNichtGezeichnet) {
+    RenderingEngine r;
+    r.engine.requestRender();
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    EXPECT_EQ(r.engine.framesRendered(), 0u);
+    EXPECT_EQ(r.log.count("device-created"), 0u);
+}
+
+TEST(EngineRendering, FehlgeschlageneGeraeteerzeugungZeichnetNicht) {
+    CallLog log;
+    atelier::Engine engine([](atelier::RenderSurface&) { return std::unique_ptr<atelier::rhi::Device>(); });
+    engine.attachSurface(std::make_unique<LoggingSurface>(&log));
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    EXPECT_EQ(engine.framesRendered(), 0u);
+    engine.detachSurface();
+    EXPECT_EQ(log.count("surface-released"), 1u);
+}
+
+TEST(EngineRendering, DestruktorGibtGeraetVorOberflaecheFrei) {
+    CallLog log;
+    {
+        atelier::Engine engine([&log](atelier::RenderSurface&) { return std::make_unique<FakeDevice>(&log); });
+        engine.attachSurface(std::make_unique<LoggingSurface>(&log));
+        ASSERT_TRUE(waitUntil([&] { return engine.framesRendered() >= 1; }));
+    }
+    const auto entries = log.entries();
+    const auto device = std::find(entries.begin(), entries.end(), "device-destroyed");
+    const auto surface = std::find(entries.begin(), entries.end(), "surface-released");
+    ASSERT_NE(device, entries.end());
+    ASSERT_NE(surface, entries.end());
+    EXPECT_LT(device, surface);
 }

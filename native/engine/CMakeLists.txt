@@ -9,9 +9,12 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 # Plattformunabhängiger Kern: wird für Android und für die Host-Tests gebaut.
 add_library(atelier_core STATIC
     src/core/engine.cpp
+    src/core/renderer.cpp
     src/core/version.cpp
 )
 target_include_directories(atelier_core PUBLIC include)
+find_package(Threads REQUIRED)
+target_link_libraries(atelier_core PUBLIC Threads::Threads)
 target_compile_definitions(atelier_core PRIVATE ATELIER_ENGINE_VERSION="${PROJECT_VERSION}")
 if(MSVC)
     target_compile_options(atelier_core PRIVATE /W4)
@@ -24,8 +27,10 @@ if(ANDROID)
     add_library(atelier_engine SHARED
         src/jni/engine_jni.cpp
         src/jni/android_window_surface.cpp
+        src/render/gles/gles_device.cpp
     )
-    target_link_libraries(atelier_engine PRIVATE atelier_core android log)
+    target_include_directories(atelier_engine PRIVATE src)
+    target_link_libraries(atelier_engine PRIVATE atelier_core android log EGL GLESv3)
 endif()
 
 # Host-Tests (GoogleTest), z. B.:
@@ -45,6 +50,7 @@ if(ATELIER_BUILD_TESTS AND NOT ANDROID)
     enable_testing()
     add_executable(atelier_core_tests
         tests/engine_test.cpp
+        tests/renderer_test.cpp
         tests/version_test.cpp
     )
     target_link_libraries(atelier_core_tests PRIVATE atelier_core GTest::gtest_main)

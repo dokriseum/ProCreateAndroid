@@ -1,35 +1,90 @@
 #include "atelier/engine.h"
 
+#include "atelier/renderer.h"
+
 namespace atelier {
 
+Engine::Engine(DeviceFactory deviceFactory) : deviceFactory_(std::move(deviceFactory)) {
+    if (deviceFactory_) {
+        renderThread_ = std::thread(&Engine::renderLoop, this);
+    }
+}
+
 Engine::~Engine() {
-    detachSurface();
+    {
+        std::lock_guard lock(mutex_);
+        quit_ = true;
+    }
+    wake_.notify_all();
+    if (renderThread_.joinable()) {
+        renderThread_.join();
+    }
+    surface_.reset();
 }
 
 void Engine::attachSurface(std::unique_ptr<RenderSurface> surface) {
-    std::lock_guard lock(mutex_);
+    std::unique_lock lock(mutex_);
+    if (surface_) {
+        releaseDeviceLocked(lock);
+    }
     surface_ = std::move(surface);
     if (surface_) {
         size_ = {surface_->width(), surface_->height()};
         ++generation_;
+        renderRequested_ = true;
     } else {
         size_ = {};
     }
+    lock.unlock();
+    wake_.notify_all();
 }
 
 void Engine::detachSurface() {
-    std::lock_guard lock(mutex_);
-    surface_.reset();
-    size_ = {};
+    std::unique_ptr<RenderSurface> old;
+    {
+        std::unique_lock lock(mutex_);
+        if (!surface_) {
+            return;
+        }
+        releaseDeviceLocked(lock);
+        old = std::move(surface_);
+        size_ = {};
+    }
+    // Freigabe außerhalb der Sperre: ANativeWindow_release kann blockieren.
+    old.reset();
+}
+
+void Engine::releaseDeviceLocked(std::unique_lock<std::mutex>& lock) {
+    if (!renderThread_.joinable()) {
+        return;
+    }
+    releaseRequested_ = true;
+    wake_.notify_all();
+    wake_.wait(lock, [this] { return !releaseRequested_; });
 }
 
 bool Engine::resize(int32_t width, int32_t height) {
-    std::lock_guard lock(mutex_);
-    if (!surface_ || width <= 0 || height <= 0) {
-        return false;
+    {
+        std::lock_guard lock(mutex_);
+        if (!surface_ || width <= 0 || height <= 0) {
+            return false;
+        }
+        size_ = {width, height};
+        renderRequested_ = true;
     }
-    size_ = {width, height};
+    wake_.notify_all();
     return true;
+}
+
+void Engine::requestRender() {
+    {
+        std::lock_guard lock(mutex_);
+        if (!surface_) {
+            return;
+        }
+        renderRequested_ = true;
+    }
+    wake_.notify_all();
 }
 
 EngineState Engine::state() const {
@@ -45,6 +100,63 @@ SurfaceSize Engine::surfaceSize() const {
 uint64_t Engine::surfaceGeneration() const {
     std::lock_guard lock(mutex_);
     return generation_;
+}
+
+uint64_t Engine::framesRendered() const {
+    std::lock_guard lock(mutex_);
+    return frames_;
+}
+
+void Engine::renderLoop() {
+    std::unique_ptr<rhi::Device> device;
+    Renderer renderer;
+    uint64_t deviceGeneration = 0;
+
+    auto dropDevice = [&] {
+        renderer.release();
+        device.reset();
+        deviceGeneration = 0;
+    };
+
+    std::unique_lock lock(mutex_);
+    while (true) {
+        wake_.wait(lock, [&] {
+            return quit_ || releaseRequested_ ||
+                   (surface_ && (renderRequested_ || generation_ != deviceGeneration));
+        });
+
+        if (quit_ || releaseRequested_) {
+            // Das Gerät hält Referenzen auf die Oberfläche; es muss vor ihr verschwinden.
+            dropDevice();
+            releaseRequested_ = false;
+            wake_.notify_all();
+            if (quit_) {
+                return;
+            }
+            continue;
+        }
+
+        if (generation_ != deviceGeneration) {
+            dropDevice();
+            // Die Sperre bleibt gehalten: detachSurface kann die Oberfläche so nicht mitten in der Erzeugung entfernen.
+            device = deviceFactory_(*surface_);
+            deviceGeneration = generation_;
+            if (device) {
+                renderer.init(*device);
+            }
+        }
+
+        const SurfaceSize size = size_;
+        renderRequested_ = false;
+
+        if (device) {
+            // Ohne Sperre zeichnen; detachSurface wartet über releaseRequested_ auf das Frame-Ende.
+            lock.unlock();
+            renderer.renderFrame(*device, size);
+            lock.lock();
+            ++frames_;
+        }
+    }
 }
 
 }  // namespace atelier

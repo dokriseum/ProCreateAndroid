@@ -1,8 +1,14 @@
 #pragma once
 
+#include <condition_variable>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
+#include <thread>
+
+#include "atelier/rhi/rhi.h"
+#include "atelier/types.h"
 
 namespace atelier {
 
@@ -14,23 +20,22 @@ public:
     virtual int32_t height() const = 0;
 };
 
-struct SurfaceSize {
-    int32_t width = 0;
-    int32_t height = 0;
-
-    bool operator==(const SurfaceSize&) const = default;
-};
-
 enum class EngineState {
     Idle,   ///< keine Oberfläche, nichts zu rendern
     Ready,  ///< Oberfläche angebunden
 };
 
+/// Erzeugt das GPU-Gerät für eine Oberfläche. Wird auf dem Render-Thread aufgerufen; nullptr = fehlgeschlagen.
+using DeviceFactory = std::function<std::unique_ptr<rhi::Device>(RenderSurface&)>;
+
 /// Lebenszyklus des Native-Kerns: eine Instanz pro geöffneter Leinwand.
-/// Thread-sicher; die Kotlin-Seite ruft nur vom Erzeuger-Thread auf, der Render-Thread (M0-RD-01) liest parallel.
+///
+/// Mit DeviceFactory läuft ein eigener Render-Thread (Architektur §3), der das Gerät besitzt
+/// und Frames zeichnet. Ohne Factory wird nur der Oberflächenzustand verwaltet (Host-Tests).
+/// Alle öffentlichen Methoden sind thread-sicher.
 class Engine {
 public:
-    Engine() = default;
+    explicit Engine(DeviceFactory deviceFactory = nullptr);
     ~Engine();
 
     Engine(const Engine&) = delete;
@@ -39,11 +44,16 @@ public:
     /// Bindet eine Oberfläche an; eine bereits angebundene wird vorher freigegeben.
     void attachSurface(std::unique_ptr<RenderSurface> surface);
 
-    /// Gibt die Oberfläche frei. Ohne angebundene Oberfläche wirkungslos.
+    /// Gibt die Oberfläche frei. Blockiert, bis der Render-Thread das Gerät zerstört hat,
+    /// damit die Oberfläche danach gefahrlos vom System entfernt werden kann.
     void detachSurface();
 
-    /// Neue Größe der angebundenen Oberfläche. false, wenn keine angebunden ist oder die Größe ungültig ist.
+    /// Neue Größe der angebundenen Oberfläche; löst einen Frame aus.
+    /// false, wenn keine angebunden ist oder die Größe ungültig ist.
     bool resize(int32_t width, int32_t height);
+
+    /// Fordert einen neuen Frame an (wirkungslos ohne Oberfläche).
+    void requestRender();
 
     EngineState state() const;
     SurfaceSize surfaceSize() const;
@@ -51,11 +61,27 @@ public:
     /// Zählt jede Anbindung; der Render-Thread erkennt daran einen Oberflächenwechsel.
     uint64_t surfaceGeneration() const;
 
+    /// Anzahl gezeichneter Frames (Diagnose und Tests).
+    uint64_t framesRendered() const;
+
 private:
+    void renderLoop();
+    /// Erwartet gesperrten Mutex; wartet, bis der Render-Thread sein Gerät freigegeben hat.
+    void releaseDeviceLocked(std::unique_lock<std::mutex>& lock);
+
+    DeviceFactory deviceFactory_;
+
     mutable std::mutex mutex_;
+    std::condition_variable wake_;
     std::unique_ptr<RenderSurface> surface_;
     SurfaceSize size_;
     uint64_t generation_ = 0;
+    uint64_t frames_ = 0;
+    bool renderRequested_ = false;
+    bool releaseRequested_ = false;
+    bool quit_ = false;
+
+    std::thread renderThread_;
 };
 
 }  // namespace atelier

@@ -8,6 +8,8 @@ import android.view.Surface
  * Thread-Bindung: Alle Aufrufe müssen vom Thread kommen, der die Instanz erzeugt hat
  * (in der Praxis der Main-Thread, auf dem auch die SurfaceHolder-Callbacks laufen).
  * Der Native-Kern rendert auf seinem eigenen Thread; diese Klasse steuert nur den Lebenszyklus.
+ * [detachSurface] blockiert, bis der Render-Thread die Oberfläche losgelassen hat – passend zu
+ * `SurfaceHolder.Callback.surfaceDestroyed`, nach dem das System die Oberfläche sofort entfernt.
  *
  * Nach [close] ist die Instanz unbrauchbar; jeder weitere Aufruf außer [close] wirft.
  */
@@ -47,6 +49,12 @@ class EngineFacade internal constructor(private val native: EngineNative) : Auto
     fun resize(width: Int, height: Int): Boolean {
         checkUsable()
         return native.resize(handle, width, height)
+    }
+
+    /** Fordert einen neuen Frame an; der Native-Kern zeichnet asynchron auf seinem Render-Thread. */
+    fun requestRender() {
+        checkUsable()
+        native.requestRender(handle)
     }
 
     override fun close() {

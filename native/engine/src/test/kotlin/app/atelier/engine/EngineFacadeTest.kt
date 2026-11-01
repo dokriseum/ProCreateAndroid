@@ -31,6 +31,9 @@ class EngineFacadeTest {
         override fun resize(handle: Long, width: Int, height: Int): Boolean {
             calls += "resize($width,$height)"; return true
         }
+        override fun requestRender(handle: Long) {
+            calls += "render"
+        }
     }
 
     // Unit-Tests laufen gegen die android.jar-Attrappen (isReturnDefaultValues = true).
@@ -86,6 +89,14 @@ class EngineFacadeTest {
         assertThrows<IllegalStateException> { engine.attachSurface(surface()) }
         assertThrows<IllegalStateException> { engine.resize(1, 1) }
         assertThrows<IllegalStateException> { engine.detachSurface() }
+        assertThrows<IllegalStateException> { engine.requestRender() }
+    }
+
+    @Test
+    fun `requestRender wird an Native weitergereicht`() {
+        val native = FakeNative()
+        EngineFacade(native).use { it.requestRender() }
+        assertEquals(listOf("create", "render", "destroy(42)"), native.calls)
     }
 
     @Test

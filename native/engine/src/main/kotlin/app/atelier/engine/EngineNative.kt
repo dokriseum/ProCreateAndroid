@@ -13,6 +13,7 @@ internal interface EngineNative {
     fun attachSurface(handle: Long, surface: Surface): Boolean
     fun detachSurface(handle: Long)
     fun resize(handle: Long, width: Int, height: Int): Boolean
+    fun requestRender(handle: Long)
 }
 
 internal object JniEngineNative : EngineNative {
@@ -27,6 +28,7 @@ internal object JniEngineNative : EngineNative {
     override fun attachSurface(handle: Long, surface: Surface): Boolean = nativeAttachSurface(handle, surface)
     override fun detachSurface(handle: Long) = nativeDetachSurface(handle)
     override fun resize(handle: Long, width: Int, height: Int): Boolean = nativeResize(handle, width, height)
+    override fun requestRender(handle: Long) = nativeRequestRender(handle)
 
     private external fun nativeVersion(): String
     private external fun nativeCreate(): Long
@@ -34,4 +36,5 @@ internal object JniEngineNative : EngineNative {
     private external fun nativeAttachSurface(handle: Long, surface: Surface): Boolean
     private external fun nativeDetachSurface(handle: Long)
     private external fun nativeResize(handle: Long, width: Int, height: Int): Boolean
+    private external fun nativeRequestRender(handle: Long)
 }
