@@ -95,6 +95,7 @@ if(ATELIER_BUILD_TESTS)
     if(ANDROID)
         add_executable(atelier_gpu_tests
             tests/gpu_blend_test.cpp
+            tests/gpu_brush_test.cpp
             tests/gpu_undo_test.cpp
             src/render/gles/gles_device.cpp
         )

@@ -53,38 +53,72 @@ void main() {
 }
 )";
 
-// Eine Instanz pro Dab: aDab = (x, y, Radius, Deckkraft). Das Quad ist 1 px größer als der Kreis,
-// damit die Kantenglättung nicht abgeschnitten wird.
+// Eine Instanz pro Dab (rhi::DabInstance): aDab = (x, y, Radius, Deckkraft), aShape = (Drehung, scaleX, scaleY,
+// Körnungstiefe), aGrain = (Körnung x, y, Drehung). vLocal ist die ungedrehte Lage im Dab-Quadrat; die runde Form
+// bekommt uMargin = 1 px Rand, damit die Kantenglättung nicht abgeschnitten wird. Die Körnungskoordinate ist affin
+// in der Fläche und wird daher pro Ecke gerechnet.
 constexpr const char* kDabVertexShader = R"(#version 300 es
 layout(location = 0) in vec2 aCorner;
 layout(location = 1) in vec4 aDab;
+layout(location = 2) in vec4 aShape;
+layout(location = 3) in vec4 aGrain;
 uniform vec2 uViewport;
 uniform float uYSign;
-out vec2 vOffset;
+uniform float uMargin;
+uniform vec3 uToCanvasX;
+uniform vec3 uToCanvasY;
+out vec2 vLocal;
+out vec2 vGrain;
 out float vRadius;
 out float vOpacity;
+out float vDepth;
+vec2 rotate(vec2 v, float angle) {
+    float c = cos(angle);
+    float s = sin(angle);
+    return vec2(c * v.x - s * v.y, s * v.x + c * v.y);
+}
 void main() {
-    float extent = aDab.z + 1.0;
-    vOffset = (aCorner * 2.0 - 1.0) * extent;
-    vec2 p = aDab.xy + vOffset;
+    vLocal = (aCorner * 2.0 - 1.0) * (aDab.z + uMargin);
+    vec2 offset = rotate(vLocal * aShape.yz, aShape.x);
+    vec2 p = aDab.xy + offset;
     gl_Position = )" ATELIER_TO_NDC R"(;
+    vec2 canvasOffset = vec2(dot(uToCanvasX.xy, offset), dot(uToCanvasY.xy, offset));
+    vGrain = aGrain.xy + rotate(canvasOffset, aGrain.z);
     vRadius = aDab.z;
     vOpacity = aDab.w;
+    vDepth = aShape.w;
 }
 )";
 
-// Weicher Rand ab uHardness des Radius, mindestens 1 px breit (Kantenglättung). Ausgabe premultiplied.
+// uShapeMode: 0 = rund mit weichem Rand ab uHardness des Radius (mindestens 1 px, Kantenglättung), 1 = Formbild,
+// 2 = Formbild umgekehrt. Körnung wirkt als mix(1, Körnung, Tiefe). Ausgabe premultiplied.
 constexpr const char* kDabFragmentShader = R"(#version 300 es
 precision highp float;
-in vec2 vOffset;
+in vec2 vLocal;
+in vec2 vGrain;
 in float vRadius;
 in float vOpacity;
+in float vDepth;
 uniform vec4 uColor;
 uniform float uHardness;
+uniform int uShapeMode;
+uniform sampler2D uShape;
+uniform bool uHasGrain;
+uniform sampler2D uGrain;
+uniform vec2 uGrainSize;
 out vec4 outColor;
 void main() {
-    float edge = max(vRadius * (1.0 - uHardness), 1.0);
-    float coverage = 1.0 - smoothstep(vRadius - edge, vRadius, length(vOffset));
+    float coverage;
+    if (uShapeMode == 0) {
+        float edge = max(vRadius * (1.0 - uHardness), 1.0);
+        coverage = 1.0 - smoothstep(vRadius - edge, vRadius, length(vLocal));
+    } else {
+        coverage = texture(uShape, vLocal / (2.0 * vRadius) + 0.5).r;
+        if (uShapeMode == 2) coverage = 1.0 - coverage;
+    }
+    if (uHasGrain) {
+        coverage *= mix(1.0, texture(uGrain, vGrain / uGrainSize).r, vDepth);
+    }
     float alpha = coverage * vOpacity * uColor.a;
     outColor = vec4(uColor.rgb * alpha, alpha);
 }
@@ -337,6 +371,16 @@ bool GlesDevice::initPipelines() {
     dabYSign_ = glGetUniformLocation(dabProgram_, "uYSign");
     dabColor_ = glGetUniformLocation(dabProgram_, "uColor");
     dabHardness_ = glGetUniformLocation(dabProgram_, "uHardness");
+    dabMargin_ = glGetUniformLocation(dabProgram_, "uMargin");
+    dabToCanvasX_ = glGetUniformLocation(dabProgram_, "uToCanvasX");
+    dabToCanvasY_ = glGetUniformLocation(dabProgram_, "uToCanvasY");
+    dabShapeMode_ = glGetUniformLocation(dabProgram_, "uShapeMode");
+    dabHasGrain_ = glGetUniformLocation(dabProgram_, "uHasGrain");
+    dabGrainSize_ = glGetUniformLocation(dabProgram_, "uGrainSize");
+    glUseProgram(dabProgram_);
+    glUniform1i(glGetUniformLocation(dabProgram_, "uShape"), 0);  // Textureinheit 0
+    glUniform1i(glGetUniformLocation(dabProgram_, "uGrain"), 1);  // Textureinheit 1
+    glUseProgram(0);
 
     glGenBuffers(1, &quadCorners_);
     glBindBuffer(GL_ARRAY_BUFFER, quadCorners_);
@@ -353,9 +397,14 @@ bool GlesDevice::initPipelines() {
     glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, nullptr);
     glGenBuffers(1, &dabInstances_);
     glBindBuffer(GL_ARRAY_BUFFER, dabInstances_);
-    glEnableVertexAttribArray(1);
-    glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, sizeof(rhi::DabInstance), nullptr);
-    glVertexAttribDivisor(1, 1);
+    // Drei vec4 pro Instanz, siehe rhi::DabInstance.
+    static_assert(sizeof(rhi::DabInstance) == 12 * sizeof(float), "Instanzlayout des Dab-Shaders");
+    for (GLuint attribute = 1; attribute <= 3; ++attribute) {
+        glEnableVertexAttribArray(attribute);
+        glVertexAttribPointer(attribute, 4, GL_FLOAT, GL_FALSE, sizeof(rhi::DabInstance),
+                              reinterpret_cast<const void*>(static_cast<uintptr_t>((attribute - 1) * 4 * sizeof(float))));
+        glVertexAttribDivisor(attribute, 1);
+    }
 
     glBindVertexArray(0);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
@@ -395,13 +444,17 @@ std::unique_ptr<rhi::Texture> GlesDevice::createTexture(const rhi::TextureDesc& 
     glGenTextures(1, &id);
     glBindTexture(GL_TEXTURE_2D, id);
     const GLint filter = desc.filter == rhi::TextureFilter::Nearest ? GL_NEAREST : GL_LINEAR;
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
+    const GLint minFilter = desc.mipmaps ? (desc.filter == rhi::TextureFilter::Nearest ? GL_NEAREST_MIPMAP_NEAREST
+                                                                                       : GL_LINEAR_MIPMAP_LINEAR)
+                                         : filter;
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, minFilter);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
     const GLint wrap = desc.repeat ? GL_REPEAT : GL_CLAMP_TO_EDGE;
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrap);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrap);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, desc.width, desc.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    if (desc.mipmaps) glGenerateMipmap(GL_TEXTURE_2D);
     glBindTexture(GL_TEXTURE_2D, 0);
 
     GLuint framebuffer = 0;
@@ -534,15 +587,34 @@ void GlesDevice::setQuadTransform(const rhi::Transform2D* transform, bool neares
     quadNearest_ = transform != nullptr && nearest;
 }
 
-void GlesDevice::drawDabs(const rhi::DabInstance* dabs, size_t count, rhi::Color color, float hardness) {
+void GlesDevice::drawDabs(const rhi::DabInstance* dabs, size_t count, const rhi::DabStyle& style) {
     if (count == 0) {
         return;
     }
     glUseProgram(dabProgram_);
     glUniform2f(dabViewport_, static_cast<float>(targetSize_.width), static_cast<float>(targetSize_.height));
     glUniform1f(dabYSign_, targetYSign_);
+    const rhi::Color& color = style.color;
     glUniform4f(dabColor_, color.r, color.g, color.b, color.a);
-    glUniform1f(dabHardness_, hardness);
+    glUniform1f(dabHardness_, style.hardness);
+    glUniform1f(dabMargin_, style.shape != nullptr ? 0.0f : 1.0f);
+    const rhi::Transform2D& m = style.toCanvas;
+    glUniform3f(dabToCanvasX_, m.a, m.c, m.tx);
+    glUniform3f(dabToCanvasY_, m.b, m.d, m.ty);
+    glUniform1i(dabShapeMode_, style.shape == nullptr ? 0 : (style.invertShape ? 2 : 1));
+    if (style.shape != nullptr) {
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, static_cast<const GlesTexture*>(style.shape)->id());
+    }
+    glUniform1i(dabHasGrain_, style.grain != nullptr ? 1 : 0);
+    if (style.grain != nullptr) {
+        const rhi::TextureDesc& d = style.grain->desc();
+        glUniform2f(dabGrainSize_, static_cast<float>(d.width) * style.grainScale,
+                    static_cast<float>(d.height) * style.grainScale);
+        glActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_2D, static_cast<const GlesTexture*>(style.grain)->id());
+        glActiveTexture(GL_TEXTURE0);
+    }
     glBindVertexArray(dabVertexArray_);
     glBindBuffer(GL_ARRAY_BUFFER, dabInstances_);
     for (size_t first = 0; first < count; first += kMaxDabsPerDraw) {

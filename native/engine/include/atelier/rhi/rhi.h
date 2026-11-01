@@ -59,16 +59,28 @@ struct TextureDesc {
     TextureFilter filter = TextureFilter::Linear;
     bool renderTarget = false;  ///< kann mit Device::setRenderTarget als Zeichenziel dienen
     bool repeat = false;        ///< Quellausschnitte über die Textur hinaus wiederholen sie (z. B. Schachbrett)
+    bool mipmaps = false;       ///< Verkleinerungsstufen erzeugen (Pinselformen und Körnung bei kleinen Dabs)
 
     bool operator==(const TextureDesc&) const = default;
 };
 
-/// Runder Dab in Pixeln des aktuellen Zeichenziels.
+/// Ein Dab in Pixeln des aktuellen Zeichenziels: Form im Quadrat der Kantenlänge 2·radius um (x, y), um angle
+/// gedreht (Bogenmaß, im Uhrzeigersinn bei Zeile 0 oben) und je Achse mit scaleX/scaleY skaliert (negativ =
+/// gespiegelt). Körnung: ein Pixel p des Dabs liest die Körnung an grain + Drehung(grainAngle)·(p − Mitte), in
+/// Leinwandpixeln; so liegt sie mit grain = Mitte fest auf der Leinwand und wandert mit grain = konstant mit.
 struct DabInstance {
     float x = 0.0f;
     float y = 0.0f;
     float radius = 0.0f;
     float opacity = 1.0f;
+    float angle = 0.0f;
+    float scaleX = 1.0f;
+    float scaleY = 1.0f;
+    float depth = 1.0f;  ///< Wirkung der Körnung 0..1
+    float grainX = 0.0f;
+    float grainY = 0.0f;
+    float grainAngle = 0.0f;
+    float reserved = 0.0f;  ///< hält die Größe bei drei vec4 für die Instanzattribute
 
     bool operator==(const DabInstance&) const = default;
 };
@@ -84,6 +96,17 @@ struct Transform2D {
     float mapY(float x, float y) const { return b * x + d * y + ty; }
     /// Achsenparalleles Rechteck um das abgebildete Rechteck.
     Rect mapBounds(const Rect& r) const;
+};
+
+/// Aussehen der Dabs eines Device::drawDabs-Aufrufs.
+struct DabStyle {
+    Color color;            ///< nicht premultiplied
+    float hardness = 1.0f;  ///< nur runde Form: ab diesem Anteil des Radius fällt der Rand weich ab
+    const Texture* shape = nullptr;  ///< Graustufen (Rotkanal) als Form, weiß = Farbe; nullptr = rund
+    bool invertShape = false;
+    const Texture* grain = nullptr;  ///< kachelbare Körnung (Rotkanal, mit repeat); nullptr = ohne
+    float grainScale = 1.0f;         ///< Leinwandpixel pro Pixel der Körnung
+    Transform2D toCanvas;  ///< Zielpixel → Leinwandpixel, in denen die Körnung liegt (Vorschau auf dem Bildschirm)
 };
 
 struct CompositeInput {
@@ -151,9 +174,17 @@ public:
         const TextureDesc& d = texture.desc();
         drawTexturedQuad(texture, destination, {0.0f, 0.0f, static_cast<float>(d.width), static_cast<float>(d.height)});
     }
-    /// Runde Dabs als instanzierte Quads in einem Aufruf (premultiplied „über").
-    /// color ist nicht premultiplied; ab hardness (0..1 des Radius) fällt der Rand weich ab.
-    virtual void drawDabs(const DabInstance* dabs, size_t count, Color color, float hardness) = 0;
+    /// Dabs als instanzierte Quads in einem Aufruf (premultiplied „über"). Deckung = Form × Körnung-Tiefe ×
+    /// opacity × color.a; die Körnung wirkt als mix(1, Körnung, depth).
+    virtual void drawDabs(const DabInstance* dabs, size_t count, const DabStyle& style) = 0;
+
+    /// Runde Dabs ohne Körnung; ab hardness (0..1 des Radius) fällt der Rand weich ab.
+    void drawDabs(const DabInstance* dabs, size_t count, Color color, float hardness) {
+        DabStyle style;
+        style.color = color;
+        style.hardness = hardness;
+        drawDabs(dabs, count, style);
+    }
 
     /// Legt source – vorher overlay normal darübergelegt, dann mit opacity abgeschwächt – per Füllmethode auf
     /// backdrop und schreibt das Ergebnis ersetzend (ohne Mischen mit dem Ziel) nach destination im aktuellen

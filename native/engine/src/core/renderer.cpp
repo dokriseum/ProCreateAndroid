@@ -80,8 +80,9 @@ Rect Transform2D::mapBounds(const Rect& r) const {
 
 namespace atelier {
 
-rhi::Rect Renderer::dabBounds(const rhi::DabInstance& dab) {
-    const float extent = dab.radius + kDabPadding;
+rhi::Rect Renderer::dabBounds(const rhi::DabInstance& dab, bool shaped) {
+    constexpr float kSqrt2 = 1.41421356f;
+    const float extent = dab.radius * (shaped ? kSqrt2 : 1.0f) + kDabPadding;
     return {dab.x - extent, dab.y - extent, 2 * extent, 2 * extent};
 }
 
@@ -94,6 +95,13 @@ rhi::Transform2D CanvasLayout::transform() const {
     const float c = std::cos(rotation) * scale;
     const float s = std::sin(rotation) * scale;
     return {c, s, -s, c, originX, originY};
+}
+
+rhi::Transform2D CanvasLayout::inverse() const {
+    const float c = std::cos(rotation) / scale;
+    const float s = std::sin(rotation) / scale;
+    // Zeilen der inversen Drehung (c, s; −s, c), dann der Ursprung zurückverschoben.
+    return {c, -s, s, c, -(c * originX + s * originY), -(-s * originX + c * originY)};
 }
 
 StrokePoint CanvasLayout::toCanvas(float screenX, float screenY, float pressure) const {
@@ -185,6 +193,10 @@ void Renderer::release(rhi::Device* device) {
         }
     }
     checkerTexture_.reset();
+    for (auto& [id, entry] : brushImages_) {
+        entry.shape.reset();  // die Bilder bleiben auf der CPU
+        entry.grain.reset();
+    }
     strokeTexture_.reset();
     scratch_[0].reset();
     scratch_[1].reset();
@@ -365,7 +377,8 @@ void Renderer::applyInput(const InputSample* samples, size_t count, SurfaceSize 
     const CanvasLayout layout = layoutFor(surface);
     for (size_t i = 0; i < count; ++i) {
         const InputSample& s = samples[i];
-        const StrokePoint point = layout.toCanvas(s.x, s.y, s.pressure);
+        StrokePoint point = layout.toCanvas(s.x, s.y, s.pressure);
+        point.azimuth = s.orientation - layout.rotation;  // Azimut relativ zur gedrehten Leinwand
         const bool owner = stroke_.active() && s.pointerId == strokePointer_;
 
         // Vorhersage (Spec 10 §3): verlängert den Strich nur zur Anzeige, bis das nächste echte Sample sie ersetzt.
@@ -391,7 +404,8 @@ void Renderer::applyInput(const InputSample* samples, size_t count, SurfaceSize 
                 strokePointer_ = s.pointerId;
                 stroke_.setBrush(brush_);
                 ops_.push_back({OpType::BeginStroke, 0, 0, brush_});
-                stroke_.begin(point, dabs_);
+                strokeSeed_ = ++strokeCount_;
+                stroke_.begin(point, dabs_, strokeSeed_);
                 hover_.visible = false;
                 break;
             case InputPhase::Move:
@@ -486,15 +500,17 @@ void Renderer::executeOps(rhi::Device& device) {
                 strokeVisible_ = true;
                 strokeBounds_ = {};
                 break;
-            case OpType::Dabs:
+            case OpType::Dabs: {
                 device.setRenderTarget(strokeTexture_.get());
-                device.drawDabs(dabs_.data() + op.first, op.count, brush.color, brush.hardness);
+                const rhi::DabStyle style = dabStyle(device, brush);
+                device.drawDabs(dabs_.data() + op.first, op.count, style);
                 for (size_t i = op.first; i < op.first + op.count; ++i) {
-                    const rhi::Rect bounds = dabBounds(dabs_[i]);
+                    const rhi::Rect bounds = dabBounds(dabs_[i], style.shape != nullptr);
                     dirtyCanvas_ = rhi::unite(dirtyCanvas_, bounds);
                     strokeBounds_ = rhi::unite(strokeBounds_, bounds);
                 }
                 break;
+            }
             case OpType::CommitStroke:
                 commitStroke(device);
                 strokeVisible_ = false;
@@ -969,6 +985,51 @@ void Renderer::renderThumbnails(rhi::Device& device) {
     device.setRenderTarget(nullptr);
 }
 
+// --- Pinselbilder ----------------------------------------------------------------
+
+void Renderer::defineBrushImage(int32_t id, BrushImage image) {
+    if (id <= 0) return;
+    if (!image.valid()) {
+        brushImages_.erase(id);
+        return;
+    }
+    BrushTexture& entry = brushImages_[id];
+    entry.image = std::move(image);
+    entry.shape.reset();  // beim nächsten Gebrauch neu hochladen
+    entry.grain.reset();
+}
+
+const rhi::Texture* Renderer::brushTexture(rhi::Device& device, int32_t id, bool grain) {
+    const auto it = brushImages_.find(id);
+    if (it == brushImages_.end()) return nullptr;
+    BrushTexture& entry = it->second;
+    std::unique_ptr<rhi::Texture>& texture = grain ? entry.grain : entry.shape;
+    if (!texture) {
+        // Graustufen in alle Kanäle; der Shader liest Rot.
+        const BrushImage& image = entry.image;
+        std::vector<uint8_t> rgba(image.gray.size() * 4);
+        for (size_t i = 0; i < image.gray.size(); ++i) {
+            std::fill_n(rgba.begin() + static_cast<std::ptrdiff_t>(i * 4), 4, image.gray[i]);
+        }
+        rhi::TextureDesc desc{image.width, image.height};
+        desc.repeat = grain;
+        desc.mipmaps = true;
+        texture = device.createTexture(desc, rgba.data());
+    }
+    return texture.get();
+}
+
+rhi::DabStyle Renderer::dabStyle(rhi::Device& device, const BrushParams& brush) {
+    rhi::DabStyle style;
+    style.color = brush.color;
+    style.hardness = brush.hardness;
+    if (brush.shape != 0) style.shape = brushTexture(device, brush.shape, false);
+    style.invertShape = brush.invertShape;
+    if (brush.grain != 0) style.grain = brushTexture(device, brush.grain, true);
+    style.grainScale = std::max(brush.grainScale, 1e-3f);
+    return style;
+}
+
 // --- Anzeige -------------------------------------------------------------------
 
 void Renderer::setBrush(const BrushParams& brush) {
@@ -985,8 +1046,9 @@ float Renderer::hoverRadius(const CanvasLayout& layout) const {
 
 rhi::Rect Renderer::overlayBounds(const CanvasLayout& layout) const {
     rhi::Rect canvas;
+    const bool shaped = stroke_.brush().shape != 0;
     for (const auto& dab : predictionDabs_) {
-        canvas = rhi::unite(canvas, dabBounds(dab));
+        canvas = rhi::unite(canvas, dabBounds(dab, shaped));
     }
     rhi::Rect screen = toScreen(canvas, layout);
     if (hover_.visible) {
@@ -1016,13 +1078,20 @@ void Renderer::drawScene(rhi::Device& device, const CanvasLayout& layout) {
     device.setQuadTransform(nullptr, false);
     if (!predictionDabs_.empty()) {
         screenDabs_.clear();
-        for (const auto& dab : predictionDabs_) {
+        for (rhi::DabInstance dab : predictionDabs_) {
             // Überlappende Vorhersage-Dabs summieren sich etwas auf; als kurzlebige Vorschau unauffällig.
-            screenDabs_.push_back({transform.mapX(dab.x, dab.y), transform.mapY(dab.x, dab.y), dab.radius * layout.scale,
-                                   dab.opacity * stroke_.brush().opacity});
+            // Die Körnung bleibt in Leinwandkoordinaten (toCanvas), Form und Lage folgen der Ansicht.
+            const float x = dab.x;
+            dab.x = transform.mapX(x, dab.y);
+            dab.y = transform.mapY(x, dab.y);
+            dab.radius *= layout.scale;
+            dab.angle += layout.rotation;
+            dab.opacity *= stroke_.brush().opacity;
+            screenDabs_.push_back(dab);
         }
-        const BrushParams& brush = stroke_.brush();
-        device.drawDabs(screenDabs_.data(), screenDabs_.size(), brush.color, brush.hardness);
+        rhi::DabStyle style = dabStyle(device, stroke_.brush());
+        style.toCanvas = layout.inverse();
+        device.drawDabs(screenDabs_.data(), screenDabs_.size(), style);
     }
     if (hover_.visible) {
         const rhi::DabInstance cursor{hover_.x, hover_.y, hoverRadius(layout), kHoverOpacity};

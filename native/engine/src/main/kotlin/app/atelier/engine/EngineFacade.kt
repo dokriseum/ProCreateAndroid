@@ -131,13 +131,30 @@ class EngineFacade internal constructor(private val native: EngineNative) : Auto
     }
 
     /**
-     * Pinsel für folgende Striche: Durchmesser bei vollem Druck in Leinwandpixeln, Strich-Deckkraft 0..1 und
-     * Farbe (ARGB, Alpha wird ignoriert).
+     * Pinsel für folgende Striche: Durchmesser bei vollem Druck in Leinwandpixeln, Strich-Deckkraft 0..1,
+     * Farbe (ARGB, Alpha wird ignoriert) und die übrigen Pinselparameter.
      */
-    fun setBrush(diameter: Float, opacity: Float, argb: Int) {
+    fun setBrush(diameter: Float, opacity: Float, argb: Int, style: BrushStyle = BrushStyle()) {
         checkUsable()
         require(diameter > 0f) { "Durchmesser muss positiv sein" }
-        native.setBrush(handle, diameter, opacity.coerceIn(0f, 1f), argb)
+        native.setBrush(handle, diameter, opacity.coerceIn(0f, 1f), argb, style.floats(), style.ints())
+    }
+
+    /**
+     * Hinterlegt ein Form- oder Körnungsbild unter [id] (> 0), auf das [BrushStyle.shape] und [BrushStyle.grain]
+     * verweisen; ein erneuter Aufruf ersetzt es. Vor dem ersten Pinsel aufrufen, der es nutzt.
+     */
+    fun defineBrushImage(id: Int, image: BrushImage) {
+        checkUsable()
+        require(id > 0) { "Bild-Ids beginnen bei 1" }
+        native.defineBrushImage(handle, id, image.width, image.height, image.gray)
+    }
+
+    /** Entfernt das Bild [id]; Pinsel, die darauf verweisen, malen danach rund bzw. ohne Körnung. */
+    fun removeBrushImage(id: Int) {
+        checkUsable()
+        require(id > 0) { "Bild-Ids beginnen bei 1" }
+        native.defineBrushImage(handle, id, 0, 0, null)
     }
 
     override fun swapPixels(record: Long) {

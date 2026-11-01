@@ -170,6 +170,14 @@ void Engine::setBrush(const BrushParams& brush) {
     wake_.notify_all();
 }
 
+void Engine::defineBrushImage(int32_t id, BrushImage image) {
+    {
+        std::lock_guard lock(mutex_);
+        brushImages_.emplace_back(id, std::move(image));
+    }
+    wake_.notify_all();
+}
+
 std::vector<Engine::StrokeEvent> Engine::takeStrokeEvents(size_t maxCount) {
     std::lock_guard lock(eventMutex_);
     const size_t count = std::min(maxCount, strokeEvents_.size());
@@ -257,7 +265,7 @@ void Engine::renderLoop() {
             if (quit_) return true;
             // Während eines Oberflächenwechsels nur die Freigabe bestätigen, nichts erzeugen.
             if (surfaceChanging_) return !deviceReleased_;
-            return !commands_.empty() || inputPending_ || brushPending_ || viewPending_ ||
+            return !commands_.empty() || inputPending_ || brushPending_ || viewPending_ || !brushImages_.empty() ||
                    (surface_ && (renderRequested_ || generation_ != deviceGeneration));
         };
         if (device && renderer.hasGpuSnapshots()) {
@@ -291,6 +299,12 @@ void Engine::renderLoop() {
             renderer.setView(view_ ? &*view_ : nullptr);
             viewPending_ = false;
             if (surface_) renderRequested_ = true;
+        }
+
+        if (!brushImages_.empty()) {
+            // Vor dem Pinsel, der sie benutzt.
+            for (auto& [id, image] : brushImages_) renderer.defineBrushImage(id, std::move(image));
+            brushImages_.clear();
         }
 
         if (brushPending_) {

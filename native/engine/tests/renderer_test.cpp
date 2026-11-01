@@ -1269,3 +1269,172 @@ TEST(RendererView, GedrehtesRechteckHatEinAchsenparallelesUmfeld) {
     EXPECT_NEAR(box.x, 500.0f - 70.71f, 0.01f);
     EXPECT_NEAR(layout.screenRect.width, 1414.2f, 0.1f);  // ganze Leinwand
 }
+
+// --- Form und Körnung (Spec 03 §3.4–3.5) ----------------------------------------
+
+namespace {
+
+/// Indizes der hochgeladenen Pinselbilder (die einzigen Texturen mit Verkleinerungsstufen).
+std::vector<int> brushTextures(const FakeDevice& device) {
+    std::vector<int> found;
+    for (size_t i = 0; i < device.textureDescs.size(); ++i) {
+        if (device.textureDescs[i].mipmaps) found.push_back(static_cast<int>(i));
+    }
+    return found;
+}
+
+atelier::BrushImage grayImage(int32_t width, int32_t height, uint8_t value) {
+    return {width, height, std::vector<uint8_t>(static_cast<size_t>(width) * static_cast<size_t>(height), value)};
+}
+
+}  // namespace
+
+TEST(RendererBrushStyle, BilderKommenErstMitDemStrichAufDieGpuUndBleibenGespeichert) {
+    Fixture f;
+    f.renderer.defineBrushImage(3, grayImage(8, 4, 200));
+    f.renderer.defineBrushImage(5, grayImage(16, 16, 90));
+    f.renderer.defineBrushImage(0, grayImage(1, 1, 1));  // Id 0 ist „keins"
+    EXPECT_EQ(f.renderer.brushImageCount(), 2u);
+    BrushParams brush;
+    brush.shape = 3;
+    brush.grain = 5;
+    brush.grainScale = 2.0f;
+    f.renderer.setBrush(brush);
+    EXPECT_TRUE(brushTextures(f.device).empty()) << "noch kein Strich, noch kein Hochladen";
+    f.stroke(100, 100, 200, 100);
+
+    const std::vector<int> uploaded = brushTextures(f.device);
+    ASSERT_EQ(uploaded.size(), 2u);
+    const auto& shape = f.device.textureDescs[static_cast<size_t>(uploaded[0])];
+    const auto& grain = f.device.textureDescs[static_cast<size_t>(uploaded[1])];
+    EXPECT_EQ(shape.width, 8);
+    EXPECT_FALSE(shape.repeat);
+    EXPECT_EQ(f.device.firstBytes[static_cast<size_t>(uploaded[0])], 200);
+    EXPECT_EQ(grain.width, 16);
+    EXPECT_TRUE(grain.repeat) << "Körnung kachelt";
+    ASSERT_FALSE(f.device.dabStyles.empty());
+    const auto& call = f.device.dabStyles.back();
+    EXPECT_EQ(call.shape, uploaded[0]);
+    EXPECT_EQ(call.grain, uploaded[1]);
+    EXPECT_FLOAT_EQ(call.grainScale, 2.0f);
+    EXPECT_EQ(call.target, kStrokeTarget);
+
+    // Ein zweiter Strich nutzt die vorhandenen Texturen.
+    f.stroke(100, 300, 200, 300);
+    EXPECT_EQ(brushTextures(f.device).size(), 2u);
+
+    // Gerätewechsel: die Bilder überstehen ihn auf der CPU und werden neu hochgeladen.
+    f.renderer.release(&f.device);
+    f.renderer.init(f.device);
+    EXPECT_EQ(brushTextures(f.device).size(), 2u);
+    f.stroke(100, 500, 200, 500);
+    EXPECT_EQ(brushTextures(f.device).size(), 4u);
+}
+
+TEST(RendererBrushStyle, UnbekannteOderEntfernteBilderMalenRund) {
+    Fixture f;
+    BrushParams brush;
+    brush.shape = 9;
+    brush.grain = 9;
+    f.renderer.setBrush(brush);
+    f.stroke(100, 100, 200, 100);
+    ASSERT_FALSE(f.device.dabStyles.empty());
+    EXPECT_EQ(f.device.dabStyles.back().shape, -1);
+    EXPECT_EQ(f.device.dabStyles.back().grain, -1);
+
+    f.renderer.defineBrushImage(9, grayImage(4, 4, 255));
+    f.renderer.defineBrushImage(9, {});  // ungültig = entfernen
+    EXPECT_EQ(f.renderer.brushImageCount(), 0u);
+    f.stroke(100, 300, 200, 300);
+    EXPECT_EQ(f.device.dabStyles.back().shape, -1);
+}
+
+TEST(RendererBrushStyle, JederStrichBekommtEinenEigenenSeed) {
+    Fixture f;
+    BrushParams brush;
+    brush.scatter = 1.0f;
+    f.renderer.setBrush(brush);
+    f.stroke(100, 100, 300, 100);
+    const uint64_t first = f.renderer.lastStrokeSeed();
+    const std::vector<atelier::rhi::DabInstance> a = f.device.drawnDabs;
+    f.device.drawnDabs.clear();
+    f.stroke(100, 100, 300, 100);
+    EXPECT_NE(f.renderer.lastStrokeSeed(), first);
+    ASSERT_EQ(a.size(), f.device.drawnDabs.size());
+    EXPECT_NE(a.front().angle, f.device.drawnDabs.front().angle);
+
+    // Ein neuer Renderer beginnt dieselbe Folge: Wiederholung ist reproduzierbar.
+    Fixture g;
+    g.renderer.setBrush(brush);
+    g.stroke(100, 100, 300, 100);
+    EXPECT_EQ(g.renderer.lastStrokeSeed(), first);
+    EXPECT_EQ(g.device.drawnDabs, a);
+}
+
+TEST(RendererBrushStyle, GedrehteFormVergroessertDenGeaendertenBereich) {
+    Fixture f;
+    f.renderer.defineBrushImage(1, grayImage(4, 4, 255));
+    BrushParams brush;
+    brush.maxDiameter = 100.0f;
+    brush.shape = 1;
+    f.renderer.setBrush(brush);
+    // Ein Tipp: genau ein Dab mit Radius 50 bei (440, 440). Rund reicht er bis 492 und bleibt in einem Tile; das
+    // gedrehte Quadrat reicht bis 440 + 50·√2 > 512 und berührt 2×2 Tiles.
+    const auto tap = [&f] {
+        f.input({sample(InputPhase::Down, f.sx(440), f.sy(440)), sample(InputPhase::Up, f.sx(440), f.sy(440))});
+        f.renderer.renderFrame(f.device, kSurface);
+    };
+    tap();
+    EXPECT_EQ(f.commitQuads(), 4u);
+    brush.shape = 0;
+    f.renderer.setBrush(brush);
+    tap();
+    EXPECT_EQ(f.commitQuads(), 5u);
+}
+
+TEST(RendererBrushStyle, AzimutBeziehtSichAufDieGedrehteLeinwand) {
+    Fixture f;
+    const atelier::ViewTransform view{1.0f, 0.5f, 400.0f, 0.0f};
+    f.renderer.setView(&view);
+    BrushParams brush;
+    brush.shapeInput = atelier::ShapeInput::Azimuth;
+    brush.rotation = 1.0f;
+    f.renderer.setBrush(brush);
+    InputSample down = sample(InputPhase::Down, 500.0f, 300.0f);
+    down.orientation = 0.8f;
+    f.input({down});
+    f.renderer.renderFrame(f.device, kSurface);
+    ASSERT_FALSE(f.device.drawnDabs.empty());
+    EXPECT_NEAR(f.device.drawnDabs.front().angle, 0.3f, 1e-5f);
+}
+
+TEST(RendererBrushStyle, VorhersageFolgtDerAnsichtUndLaesstDieKoernungAufDerLeinwand) {
+    Fixture f;
+    f.renderer.defineBrushImage(2, grayImage(8, 8, 128));
+    const atelier::ViewTransform view{2.0f, 0.25f, 100.0f, 50.0f};
+    f.renderer.setView(&view);
+    BrushParams brush;
+    brush.grain = 2;
+    brush.rotation = 1.0f;
+    f.renderer.setBrush(brush);
+    InputSample predicted = sample(InputPhase::Move, 400.0f, 300.0f);
+    predicted.flags = atelier::InputFlags::Predicted;
+    f.input({sample(InputPhase::Down, 300.0f, 300.0f), sample(InputPhase::Move, 350.0f, 300.0f), predicted});
+    ASSERT_FALSE(f.renderer.predictionDabs().empty());
+    const atelier::rhi::DabInstance canvasDab = f.renderer.predictionDabs().back();
+    f.device.drawnDabs.clear();
+    f.device.dabStyles.clear();
+    f.renderer.renderFrame(f.device, kSurface);
+
+    // Auf dem Bildschirm: Lage, Größe und Drehung der Ansicht; Körnungskoordinate unverändert.
+    const auto& screen = f.device.drawnDabs.back();
+    const auto layout = f.renderer.layoutFor(kSurface);
+    EXPECT_NEAR(screen.x, layout.screenX(canvasDab.x, canvasDab.y), 1e-3f);
+    EXPECT_NEAR(screen.radius, canvasDab.radius * 2.0f, 1e-4f);
+    EXPECT_NEAR(screen.angle, canvasDab.angle + 0.25f, 1e-5f);
+    EXPECT_FLOAT_EQ(screen.grainX, canvasDab.grainX);
+    ASSERT_EQ(f.device.dabStyles.back().target, "surface");
+    const atelier::rhi::Transform2D toCanvas = f.device.dabStyles.back().toCanvas;
+    EXPECT_NEAR(toCanvas.mapX(screen.x, screen.y), canvasDab.x, 1e-2f);
+    EXPECT_NEAR(toCanvas.mapY(screen.x, screen.y), canvasDab.y, 1e-2f);
+}

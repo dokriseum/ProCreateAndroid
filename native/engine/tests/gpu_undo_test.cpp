@@ -6,8 +6,7 @@
 #include <algorithm>
 #include <vector>
 
-#include "atelier/renderer.h"
-#include "render/gles/gles_device.h"
+#include "gpu_fixture.h"
 
 using atelier::BrushParams;
 using atelier::DocumentCommand;
@@ -16,56 +15,9 @@ using atelier::InputSample;
 using atelier::Renderer;
 using atelier::SurfaceSize;
 
-namespace {
-
-constexpr SurfaceSize kSurface{1000, 600};
-
-InputSample sample(InputPhase phase, float x, float y) {
-    InputSample s;
-    s.phase = phase;
-    s.x = x;
-    s.y = y;
-    s.pressure = 1.0f;
-    s.tool = atelier::ToolType::Stylus;
-    return s;
-}
-
-bool anyInk(const std::vector<uint8_t>& rgba) {
-    for (size_t i = 3; i < rgba.size(); i += 4) {
-        if (rgba[i] != 0) return true;
-    }
-    return false;
-}
-
-struct GpuRenderer {
-    std::unique_ptr<atelier::gles::GlesDevice> device = atelier::gles::GlesDevice::createOffscreen();
-    Renderer renderer{SurfaceSize{512, 512}};
-    std::vector<uint64_t> strokes;
-
-    GpuRenderer() {
-        if (!device) return;
-        renderer.setStrokeSink([this](uint64_t record, int64_t) { strokes.push_back(record); });
-        renderer.init(*device);
-        renderer.renderFrame(*device, kSurface);
-    }
-    ~GpuRenderer() {
-        if (device) renderer.release(device.get());
-    }
-
-    void stroke(float x0, float y0, float x1, float y1) {
-        const auto layout = renderer.layoutFor(kSurface);
-        const auto sx = [&](float x) { return layout.screenRect.x + x * layout.scale; };
-        const auto sy = [&](float y) { return layout.screenRect.y + y * layout.scale; };
-        const InputSample samples[] = {sample(InputPhase::Down, sx(x0), sy(y0)), sample(InputPhase::Move, sx(x1), sy(y1)),
-                                       sample(InputPhase::Up, sx(x1), sy(y1))};
-        renderer.applyInput(samples, 3, kSurface);
-        renderer.renderFrame(*device, kSurface);
-    }
-    void submit(DocumentCommand c) { renderer.submit(std::move(c), device.get()); }
-    std::vector<uint8_t> tile(size_t index) { return renderer.readLayerTile(*device, 1, index); }
-};
-
-}  // namespace
+using atelier::testing::anyInk;
+using atelier::testing::GpuRenderer;
+using atelier::testing::kGpuSurface;
 
 TEST(GpuUndo, AusschnittSchreibenUndLesenIstBitgleich) {
     auto device = atelier::gles::GlesDevice::createOffscreen();
@@ -152,7 +104,7 @@ TEST(GpuUndo, GeraetewechselLiestDieGpuKopienVorherZurueck) {
     g.renderer.release(g.device.get());  // z. B. App im Hintergrund
     EXPECT_FALSE(g.renderer.hasGpuSnapshots());
     g.renderer.init(*g.device);
-    g.renderer.renderFrame(*g.device, kSurface);
+    g.renderer.renderFrame(*g.device, kGpuSurface);
     g.submit(DocumentCommand::swap(g.strokes[1]));
     EXPECT_EQ(g.tile(0), first);
 }

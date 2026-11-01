@@ -37,7 +37,8 @@ public:
     void setQuadTransform(const rhi::Transform2D* transform, bool nearest) override;
     using rhi::Device::drawTexturedQuad;
     void drawTexturedQuad(const rhi::Texture& texture, rhi::Rect destination, rhi::Rect source, float opacity) override;
-    void drawDabs(const rhi::DabInstance* dabs, size_t count, rhi::Color color, float hardness) override;
+    using rhi::Device::drawDabs;
+    void drawDabs(const rhi::DabInstance* dabs, size_t count, const rhi::DabStyle& style) override;
     void drawComposite(rhi::Rect destination, rhi::CompositeInput source, rhi::CompositeInput backdrop,
                        rhi::CompositeInput overlay, BlendMode mode, float opacity) override;
     void endFrame() override;
@@ -70,7 +71,7 @@ private:
     GLint quadClamp_ = -1;
     GLint quadOpacity_ = -1;
 
-    // Runde Dabs, instanziert
+    // Dabs mit Form und Körnung, instanziert
     GLuint dabProgram_ = 0;
     GLuint dabVertexArray_ = 0;
     GLuint dabInstances_ = 0;
@@ -78,6 +79,12 @@ private:
     GLint dabYSign_ = -1;
     GLint dabColor_ = -1;
     GLint dabHardness_ = -1;
+    GLint dabMargin_ = -1;
+    GLint dabToCanvasX_ = -1;
+    GLint dabToCanvasY_ = -1;
+    GLint dabShapeMode_ = -1;
+    GLint dabHasGrain_ = -1;
+    GLint dabGrainSize_ = -1;
 
     // Zusammensetzen mit Füllmethode
     GLuint compositeProgram_ = 0;

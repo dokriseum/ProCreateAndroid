@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <random>
 #include <vector>
@@ -152,4 +153,237 @@ TEST(StrokeBuilder, WinzigerPinselBleibtBeimMindestabstand) {
     stroke.begin({0, 0, 1.0f}, dabs);
     stroke.moveTo({10, 0, 1.0f}, dabs);
     EXPECT_EQ(dabs.size(), 41u);  // 10 px / 0,25 px + Start
+}
+
+// --- Form, Körnung und Jitter (M1-BR-02) ----------------------------------------
+
+namespace {
+
+constexpr float kPi = 3.14159265358979f;
+
+std::vector<DabInstance> drawLine(const BrushParams& brush, uint64_t seed, StrokePoint from = {0, 0, 1.0f},
+                                  StrokePoint to = {100, 0, 1.0f}) {
+    StrokeBuilder stroke(brush);
+    std::vector<DabInstance> dabs;
+    stroke.begin(from, dabs, seed);
+    stroke.moveTo(to, dabs);
+    return dabs;
+}
+
+BrushParams jitteryBrush() {
+    BrushParams brush = testBrush();
+    brush.spacingJitter = 0.5f;
+    brush.jitterLateral = 0.3f;
+    brush.jitterLinear = 0.2f;
+    brush.scatter = 1.0f;
+    brush.count = 3;
+    brush.countJitter = 1.0f;
+    brush.randomized = true;
+    brush.grain = 1;
+    brush.grainDepthJitter = 0.5f;
+    brush.grainOffsetJitter = 1.0f;
+    return brush;
+}
+
+}  // namespace
+
+TEST(StrokeRandom, GleicherSeedGleicheFolgeImHalboffenenIntervall) {
+    atelier::StrokeRandom a(42);
+    atelier::StrokeRandom b(42);
+    atelier::StrokeRandom c(43);
+    bool differs = false;
+    for (int i = 0; i < 1000; ++i) {
+        const float x = a.next();
+        EXPECT_EQ(x, b.next());
+        EXPECT_GE(x, 0.0f);
+        EXPECT_LT(x, 1.0f);
+        differs |= x != c.next();
+    }
+    EXPECT_TRUE(differs);
+}
+
+TEST(StrokeBuilder, GleicherSeedErgibtDieselbenDabs) {
+    const BrushParams brush = jitteryBrush();
+    EXPECT_EQ(drawLine(brush, 7), drawLine(brush, 7));
+    EXPECT_NE(drawLine(brush, 7), drawLine(brush, 8));
+}
+
+TEST(StrokeBuilder, ZerlegungAendertAuchDieZufallsanteileNicht) {
+    const BrushParams brush = jitteryBrush();
+    const std::vector<DabInstance> whole = drawLine(brush, 3, {0, 0, 1.0f}, {90, 0, 1.0f});
+    StrokeBuilder stroke(brush);
+    std::vector<DabInstance> split;
+    stroke.begin({0, 0, 1.0f}, split, 3);
+    for (int x = 7; x < 90; x += 7) stroke.moveTo({static_cast<float>(x), 0, 1.0f}, split);
+    stroke.moveTo({90, 0, 1.0f}, split);
+    ASSERT_EQ(whole.size(), split.size());
+    for (size_t i = 0; i < whole.size(); ++i) {
+        EXPECT_NEAR(whole[i].x, split[i].x, 0.01f) << "Dab " << i;
+        EXPECT_NEAR(whole[i].y, split[i].y, 0.01f) << "Dab " << i;
+        EXPECT_NEAR(whole[i].angle, split[i].angle, 1e-4f) << "Dab " << i;
+    }
+}
+
+TEST(StrokeBuilder, DrehungFolgtDemStrichFestOderGegenlaeufig) {
+    BrushParams brush = testBrush();
+    const StrokePoint down{0, 100, 1.0f};
+    for (const float rotation : {1.0f, 0.0f, -1.0f, 0.5f}) {
+        brush.rotation = rotation;
+        const std::vector<DabInstance> dabs = drawLine(brush, 1, {0, 0, 1.0f}, down);
+        ASSERT_GT(dabs.size(), 2u);
+        EXPECT_FLOAT_EQ(dabs[0].angle, 0.0f) << "vor der ersten Bewegung ist keine Richtung bekannt";
+        EXPECT_NEAR(dabs.back().angle, rotation * kPi / 2, 1e-5f) << rotation;
+    }
+}
+
+TEST(StrokeBuilder, AzimutStattStrichrichtung) {
+    BrushParams brush = testBrush();
+    brush.shapeInput = atelier::ShapeInput::Azimuth;
+    brush.rotation = 1.0f;
+    const std::vector<DabInstance> dabs = drawLine(brush, 1, {0, 0, 1.0f, 0.2f}, {100, 0, 1.0f, 0.6f});
+    EXPECT_NEAR(dabs.front().angle, 0.2f, 1e-5f);
+    EXPECT_NEAR(dabs[25].angle, 0.4f, 1e-4f);  // Mitte: Azimut interpoliert
+    // Über ±π hinweg auf dem kürzeren Weg: in der Mitte zeigt der Stift genau nach unten (π).
+    const std::vector<DabInstance> wrap = drawLine(brush, 1, {0, 0, 1.0f, 3.0f}, {100, 0, 1.0f, -3.0f});
+    EXPECT_NEAR(std::cos(wrap[25].angle), -1.0f, 1e-3f);
+}
+
+TEST(StrokeBuilder, StreuungBleibtImEingestelltenBereich) {
+    BrushParams brush = testBrush();
+    brush.scatter = 0.25f;  // ±45°
+    float minAngle = 10, maxAngle = -10;
+    for (const DabInstance& dab : drawLine(brush, 5)) {
+        minAngle = std::min(minAngle, dab.angle);
+        maxAngle = std::max(maxAngle, dab.angle);
+    }
+    EXPECT_GE(minAngle, -kPi / 4);
+    EXPECT_LE(maxAngle, kPi / 4);
+    EXPECT_GT(maxAngle - minAngle, kPi / 4) << "51 Dabs sollten den Bereich weit ausschöpfen";
+}
+
+TEST(StrokeBuilder, AnzahlUndAnzahlJitter) {
+    BrushParams brush = testBrush();
+    brush.count = 4;
+    EXPECT_EQ(drawLine(brush, 1).size(), 51u * 4u);
+    brush.countJitter = 1.0f;
+    const size_t jittered = drawLine(brush, 1).size();
+    EXPECT_GE(jittered, 51u);
+    EXPECT_LT(jittered, 51u * 4u);
+    brush.count = 99;  // begrenzt auf 16
+    brush.countJitter = 0.0f;
+    EXPECT_EQ(drawLine(brush, 1).size(), 51u * 16u);
+}
+
+TEST(StrokeBuilder, JitterQuerUndEntlangDesPfads) {
+    BrushParams brush = testBrush();
+    brush.jitterLateral = 0.5f;  // ± 10 px quer
+    float maxY = 0;
+    const std::vector<DabInstance> lateral = drawLine(brush, 9);
+    for (size_t i = 0; i < lateral.size(); ++i) {
+        EXPECT_NEAR(lateral[i].x, 2.0f * static_cast<float>(i), 1e-3f) << "entlang unverändert";
+        maxY = std::max(maxY, std::abs(lateral[i].y));
+    }
+    EXPECT_LE(maxY, 10.0f);
+    EXPECT_GT(maxY, 5.0f);
+
+    brush.jitterLateral = 0.0f;
+    brush.jitterLinear = 0.25f;  // ± 5 px entlang
+    float maxDx = 0;
+    const std::vector<DabInstance> linear = drawLine(brush, 9);
+    for (size_t i = 0; i < linear.size(); ++i) {
+        EXPECT_FLOAT_EQ(linear[i].y, 0.0f);
+        maxDx = std::max(maxDx, std::abs(linear[i].x - 2.0f * static_cast<float>(i)));
+    }
+    EXPECT_LE(maxDx, 5.0f);
+    EXPECT_GT(maxDx, 2.5f);
+}
+
+TEST(StrokeBuilder, AbstandJitterVariiertDenAbstand) {
+    BrushParams brush = testBrush();
+    brush.spacingJitter = 0.5f;  // 1 bis 3 px statt 2 px
+    const std::vector<DabInstance> dabs = drawLine(brush, 11);
+    float minStep = 100, maxStep = 0;
+    for (size_t i = 1; i < dabs.size(); ++i) {
+        const float step = dabs[i].x - dabs[i - 1].x;
+        minStep = std::min(minStep, step);
+        maxStep = std::max(maxStep, step);
+    }
+    EXPECT_GE(minStep, 1.0f - 1e-3f);
+    EXPECT_LE(maxStep, 3.0f + 1e-3f);
+    EXPECT_GT(maxStep - minStep, 1.0f);
+}
+
+TEST(StrokeBuilder, SpiegelnUndRundheit) {
+    BrushParams brush = testBrush();
+    brush.flipX = true;
+    brush.flipY = true;
+    brush.roundness = 0.5f;
+    const DabInstance dab = drawLine(brush, 1).front();
+    EXPECT_FLOAT_EQ(dab.scaleX, -1.0f);
+    EXPECT_FLOAT_EQ(dab.scaleY, -0.5f);
+    brush.flipX = brush.flipY = false;
+    brush.roundness = 0.0f;
+    EXPECT_FLOAT_EQ(drawLine(brush, 1).front().scaleY, BrushParams::kMinRoundness);
+}
+
+TEST(StrokeBuilder, ZufaelligeStartdrehungGiltFuerDenGanzenStrich) {
+    BrushParams brush = testBrush();
+    brush.randomized = true;
+    const std::vector<DabInstance> a = drawLine(brush, 1);
+    const std::vector<DabInstance> b = drawLine(brush, 2);
+    EXPECT_FLOAT_EQ(a.front().angle, a.back().angle);  // rotation = 0: nur die Startdrehung
+    EXPECT_NE(a.front().angle, b.front().angle);
+}
+
+TEST(StrokeBuilder, TexturierteKoernungLiegtFestAufDerLeinwand) {
+    BrushParams brush = testBrush();
+    brush.grain = 1;
+    brush.grainMode = atelier::GrainMode::Textured;
+    brush.jitterLateral = 0.5f;
+    for (const DabInstance& dab : drawLine(brush, 4)) {
+        EXPECT_FLOAT_EQ(dab.grainX, dab.x);
+        EXPECT_FLOAT_EQ(dab.grainY, dab.y);
+        EXPECT_FLOAT_EQ(dab.grainAngle, 0.0f);
+        EXPECT_FLOAT_EQ(dab.depth, 1.0f);
+    }
+    // Versatz-Jitter verschiebt die Körnung für den ganzen Strich gleich.
+    brush.grainOffsetJitter = 1.0f;
+    const std::vector<DabInstance> shifted = drawLine(brush, 4);
+    const float dx = shifted.front().grainX - shifted.front().x;
+    EXPECT_GT(std::abs(dx), 0.0f);
+    EXPECT_LE(std::abs(dx), StrokeBuilder::kGrainOffsetRange);
+    EXPECT_NEAR(shifted.back().grainX - shifted.back().x, dx, 1e-2f);
+}
+
+TEST(StrokeBuilder, BewegendeKoernungWandertMitDemDab) {
+    BrushParams brush = testBrush();
+    brush.grain = 1;
+    brush.grainMode = atelier::GrainMode::Moving;
+    brush.grainMovement = 1.0f;
+    brush.grainRotation = 1.0f;
+    const std::vector<DabInstance> dabs = drawLine(brush, 4, {0, 0, 1.0f}, {0, 100, 1.0f});
+    for (const DabInstance& dab : dabs) {
+        EXPECT_FLOAT_EQ(dab.grainX, 0.0f);  // gleicher Ausschnitt für jeden Dab
+        EXPECT_FLOAT_EQ(dab.grainY, 0.0f);
+    }
+    EXPECT_NEAR(dabs.back().grainAngle, kPi / 2, 1e-5f);
+    brush.grainMovement = 0.25f;
+    const DabInstance last = drawLine(brush, 4, {0, 0, 1.0f}, {0, 100, 1.0f}).back();
+    EXPECT_NEAR(last.grainY, 0.75f * last.y, 1e-3f);
+}
+
+TEST(StrokeBuilder, KoernungsTiefeMitJitterUndMinimum) {
+    BrushParams brush = testBrush();
+    brush.grain = 1;
+    brush.grainDepth = 0.8f;
+    brush.grainDepthJitter = 1.0f;
+    brush.grainDepthMin = 0.3f;
+    float minDepth = 1, maxDepth = 0;
+    for (const DabInstance& dab : drawLine(brush, 6)) {
+        minDepth = std::min(minDepth, dab.depth);
+        maxDepth = std::max(maxDepth, dab.depth);
+    }
+    EXPECT_GE(minDepth, 0.3f);
+    EXPECT_LE(maxDepth, 0.8f);
+    EXPECT_FLOAT_EQ(minDepth, 0.3f) << "bei vollem Jitter greift das Minimum";
 }

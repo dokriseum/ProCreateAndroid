@@ -75,6 +75,8 @@ Umsetzung: Jeder numerische Pinselparameter ist ein `ModulatedParam { base: Floa
 | Rundheit-Jitter vertikal / horizontal | Zufällige Stauchung pro Dab je Achse |
 | Formfilterung | Keine / Klassisch / Verbessert (Mip-Filter-Qualität) |
 
+> **Stand M1-BR-02:** Formbild (Graustufen, weiß = Farbe, Umkehren), Eingabestil Berührung und Azimut (Drehung um die Stiftachse folgt), Rotation −100…+100 %, Streuung, Anzahl 1–16 mit Anzahl-Jitter, zufällige Startdrehung, Spiegeln X/Y und eine feste Rundheit sind umgesetzt. Der Rundheits-Graph mit Druck/Neigung folgt mit dem Modulationssystem (M1-BR-07); Formfilterung nutzt vorerst immer Mipmaps. Vor der ersten Bewegung ist die Strichrichtung unbekannt: der erste Dab eines Strichs liegt ungedreht.
+
 ### 3.5 Körnung (Grain)
 | Parameter | Beschreibung |
 |---|---|
@@ -89,6 +91,8 @@ Umsetzung: Jeder numerische Pinselparameter ist ein `ModulatedParam { base: Floa
 | Helligkeit, Kontrast | Grain-Vorverarbeitung |
 | Körnungsfilterung | Keine / Klassisch / Verbessert |
 | 3D-Grain-Verhalten | „Grain folgt Kamera" an/aus (3D-Malen, Spec 08) |
+
+> **Stand M1-BR-02:** Bewegend und Texturiert, Bewegung, Skalieren, Drehung (Bewegend), Tiefe mit Minimum und Jitter sowie Versatz-Jitter sind umgesetzt; die Körnung wirkt als mix(1, Körnung, Tiefe) auf die Deckung (entspricht „Multiplizieren"). Zoom („mit Pinselgröße skalieren"), die übrigen Füllmethoden, Helligkeit/Kontrast, Filterstufen, der Grain-Editor und das 3D-Verhalten folgen. Strichpfad (§3.1): Abstand-Jitter, Jitter lateral und linear sind umgesetzt, Abfall folgt. Der Zufall ist seed-basiert (§2): pro Strich ein Seed, gleicher Seed ergibt bitgleiche Pixel.
 
 ### 3.6 Rendering
 | Parameter | Beschreibung |

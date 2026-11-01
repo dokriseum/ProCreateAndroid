@@ -121,8 +121,11 @@ public:
         quadSources.push_back(static_cast<const FakeTexture&>(texture).index());
         quadTargets.push_back(target_);
     }
-    void drawDabs(const rhi::DabInstance* dabs, size_t count, rhi::Color, float) override {
+    using rhi::Device::drawDabs;
+    void drawDabs(const rhi::DabInstance* dabs, size_t count, const rhi::DabStyle& style) override {
         log_->add("dabs");
+        const auto index = [](const rhi::Texture* t) { return t ? static_cast<const FakeTexture*>(t)->index() : -1; };
+        dabStyles.push_back({index(style.shape), index(style.grain), style.grainScale, style.toCanvas, target_});
         for (size_t i = 0; i < count; ++i) {
             drawnDabs.push_back(dabs[i]);
             dabTargets.push_back(target_);
@@ -194,6 +197,14 @@ public:
         float overlayOpacity = 1.0f;
     };
     std::vector<Composite> composites;
+    struct DabCall {
+        int shape;  ///< Texturindex, -1 = rund
+        int grain;  ///< Texturindex, -1 = ohne
+        float grainScale;
+        rhi::Transform2D toCanvas;
+        std::string target;
+    };
+    std::vector<DabCall> dabStyles;  ///< ein Eintrag pro drawDabs-Aufruf
     struct RegionWrite {
         int texture;
         rhi::Rect region;

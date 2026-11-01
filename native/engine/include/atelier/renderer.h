@@ -40,6 +40,8 @@ struct CanvasLayout {
     float originY = 0.0f;
 
     rhi::Transform2D transform() const;
+    /// Umkehrung von transform(): Bildschirm- → Leinwandpixel.
+    rhi::Transform2D inverse() const;
     StrokePoint toCanvas(float screenX, float screenY, float pressure) const;
     float screenX(float canvasX, float canvasY) const { return transform().mapX(canvasX, canvasY); }
     float screenY(float canvasX, float canvasY) const { return transform().mapY(canvasX, canvasY); }
@@ -157,6 +159,14 @@ public:
     void setBrush(const BrushParams& brush);
     bool strokeActive() const { return stroke_.active(); }
 
+    /// Hinterlegt ein Form- oder Körnungsbild unter id (> 0), auf das BrushParams::shape und ::grain verweisen; ein
+    /// ungültiges Bild entfernt die Id. Das Bild bleibt auf der CPU und übersteht so Gerätewechsel; auf die GPU kommt
+    /// es erst, wenn ein Strich es braucht. Pinsel mit unbekannter Id malen rund bzw. ohne Körnung.
+    void defineBrushImage(int32_t id, BrushImage image);
+    size_t brushImageCount() const { return brushImages_.size(); }
+    /// Seed des zuletzt begonnenen Strichs (Spec 03 §2: Zeitraffer und Wiederholung reproduzierbar).
+    uint64_t lastStrokeSeed() const { return strokeSeed_; }
+
     // --- Diagnose und Tests ---
 
     /// Noch nicht auf die GPU übertragene Dabs.
@@ -238,7 +248,11 @@ private:
     void drawScene(rhi::Device& device, const CanvasLayout& layout);
     rhi::Rect overlayBounds(const CanvasLayout& layout) const;
     float hoverRadius(const CanvasLayout& layout) const;
-    static rhi::Rect dabBounds(const rhi::DabInstance& dab);
+    /// shaped: Formbild statt Kreis; das gedrehte Quadrat reicht dann bis zur Diagonale.
+    static rhi::Rect dabBounds(const rhi::DabInstance& dab, bool shaped = false);
+    /// Aussehen der Dabs eines Pinsels; Bilder werden bei Bedarf auf die GPU geladen.
+    rhi::DabStyle dabStyle(rhi::Device& device, const BrushParams& brush);
+    const rhi::Texture* brushTexture(rhi::Device& device, int32_t id, bool grain);
     static rhi::Rect toScreen(const rhi::Rect& canvas, const CanvasLayout& layout);
     static bool paints(ToolType tool);
 
@@ -252,6 +266,15 @@ private:
     std::vector<Op> ops_;
     std::vector<rhi::DabInstance> predictionDabs_;
     std::vector<rhi::DabInstance> screenDabs_;  ///< wiederverwendeter Zwischenspeicher
+    uint64_t strokeSeed_ = 0;
+    uint64_t strokeCount_ = 0;  ///< Striche seit Erzeugung; daraus der Seed
+
+    struct BrushTexture {
+        BrushImage image;
+        std::unique_ptr<rhi::Texture> shape;  ///< am Rand begrenzt
+        std::unique_ptr<rhi::Texture> grain;  ///< kachelnd
+    };
+    std::unordered_map<int32_t, BrushTexture> brushImages_;
 
     struct Hover {
         bool visible = false;

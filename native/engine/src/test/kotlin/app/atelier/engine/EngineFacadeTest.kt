@@ -70,8 +70,15 @@ class EngineFacadeTest {
         override fun setView(handle: Long, fit: Boolean, scale: Float, rotation: Float, originX: Float, originY: Float) {
             calls += if (fit) "fit" else "view($scale,$rotation,$originX,$originY)"
         }
-        override fun setBrush(handle: Long, diameter: Float, opacity: Float, argb: Int) {
+        var brushFloats = FloatArray(0)
+        var brushInts = IntArray(0)
+        override fun setBrush(handle: Long, diameter: Float, opacity: Float, argb: Int, floats: FloatArray, ints: IntArray) {
             calls += "brush($diameter,$opacity,${Integer.toHexString(argb)})"
+            brushFloats = floats
+            brushInts = ints
+        }
+        override fun defineBrushImage(handle: Long, id: Int, width: Int, height: Int, gray: ByteArray?) {
+            calls += "image($id,$width,$height,${gray?.size})"
         }
         override fun copyLayer(handle: Long, from: Long, to: Long) {
             calls += "copy($from,$to)"
@@ -306,6 +313,41 @@ class EngineFacadeTest {
         engine.setBrush(40f, 1.5f, 0xFF102030.toInt())
         assertEquals("brush(40.0,1.0,ff102030)", native.calls.last())
         assertThrows<IllegalArgumentException> { engine.setBrush(0f, 1f, 0) }
+    }
+
+    @Test
+    fun `Pinselstil wird in fester Reihenfolge und begrenzt weitergereicht`() {
+        val native = FakeNative()
+        val engine = EngineFacade(native)
+        engine.setBrush(
+            20f, 1f, 0,
+            BrushStyle(
+                spacing = 0.3f, rotation = -2f, scatter = 0.5f, roundness = 0.4f, shape = 3, grain = 7,
+                grainMode = GrainMode.Moving, shapeInput = ShapeInput.Azimuth, count = 5, grainDepth = 1.4f,
+                invertShape = true, flipY = true,
+            ),
+        )
+        val f = native.brushFloats
+        assertEquals(BrushStyle.FLOAT_COUNT, f.size)
+        assertEquals(0.3f, f[0])     // Abstand
+        assertEquals(-1f, f[7])      // Drehung begrenzt
+        assertEquals(0.5f, f[8])     // Streuung
+        assertEquals(0.4f, f[10])    // Rundheit
+        assertEquals(1f, f[14])      // Tiefe begrenzt
+        assertEquals(listOf(3, 7, 1, 0, 5, 1 or 8), native.brushInts.toList())
+        assertThrows<IllegalArgumentException> { BrushStyle(count = 17) }
+        assertThrows<IllegalArgumentException> { BrushStyle(shape = -1) }
+    }
+
+    @Test
+    fun `Pinselbilder werden hinterlegt und entfernt`() {
+        val native = FakeNative()
+        val engine = EngineFacade(native)
+        engine.defineBrushImage(2, BrushImage(4, 3, ByteArray(12)))
+        engine.removeBrushImage(2)
+        assertEquals(listOf("create", "image(2,4,3,12)", "image(2,0,0,null)"), native.calls)
+        assertThrows<IllegalArgumentException> { engine.defineBrushImage(0, BrushImage(1, 1, ByteArray(1))) }
+        assertThrows<IllegalArgumentException> { BrushImage(2, 2, ByteArray(3)) }
     }
 
     @Test

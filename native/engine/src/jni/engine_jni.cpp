@@ -28,6 +28,15 @@ std::unique_ptr<atelier::rhi::Device> createDevice(atelier::RenderSurface& surfa
     return atelier::gles::GlesDevice::create(window.window());
 }
 
+// Pinselstil über die JNI-Grenze: Reihenfolge wie app.atelier.engine.BrushStyle.pack(). Änderungen nur paarweise.
+enum BrushFloat {
+    kSpacing, kHardness, kFlow, kMinDiameterRatio, kSpacingJitter, kJitterLateral, kJitterLinear, kRotation,
+    kScatter, kCountJitter, kRoundness, kGrainScale, kGrainMovement, kGrainRotation, kGrainDepth, kGrainDepthMin,
+    kGrainDepthJitter, kGrainOffsetJitter, kBrushFloatCount
+};
+enum BrushInt { kShape, kGrain, kShapeInput, kGrainMode, kCount, kFlags, kBrushIntCount };
+enum BrushFlag { kInvertShape = 1, kRandomized = 2, kFlipX = 4, kFlipY = 8 };
+
 }  // namespace
 
 extern "C" {
@@ -179,8 +188,9 @@ Java_app_atelier_engine_JniEngineNative_nativeSetView(JNIEnv* /* env */, jobject
 }
 
 JNIEXPORT void JNICALL
-Java_app_atelier_engine_JniEngineNative_nativeSetBrush(JNIEnv* /* env */, jobject /* this */, jlong handle,
-                                                       jfloat diameter, jfloat opacity, jint argb) {
+Java_app_atelier_engine_JniEngineNative_nativeSetBrush(JNIEnv* env, jobject /* this */, jlong handle,
+                                                       jfloat diameter, jfloat opacity, jint argb, jfloatArray floats,
+                                                       jintArray ints) {
     const auto channel = [argb](int shift) {
         return static_cast<float>((static_cast<uint32_t>(argb) >> shift) & 0xFFu) / 255.0f;
     };
@@ -188,7 +198,55 @@ Java_app_atelier_engine_JniEngineNative_nativeSetBrush(JNIEnv* /* env */, jobjec
     brush.maxDiameter = diameter;
     brush.opacity = opacity;
     brush.color = {channel(16), channel(8), channel(0), 1.0f};  // Farbe deckend; die Deckkraft regelt opacity
+    if (env->GetArrayLength(floats) == kBrushFloatCount && env->GetArrayLength(ints) == kBrushIntCount) {
+        float f[kBrushFloatCount];
+        jint i[kBrushIntCount];
+        env->GetFloatArrayRegion(floats, 0, kBrushFloatCount, f);
+        env->GetIntArrayRegion(ints, 0, kBrushIntCount, i);
+        brush.spacing = f[kSpacing];
+        brush.hardness = f[kHardness];
+        brush.flow = f[kFlow];
+        brush.minDiameterRatio = f[kMinDiameterRatio];
+        brush.spacingJitter = f[kSpacingJitter];
+        brush.jitterLateral = f[kJitterLateral];
+        brush.jitterLinear = f[kJitterLinear];
+        brush.rotation = f[kRotation];
+        brush.scatter = f[kScatter];
+        brush.countJitter = f[kCountJitter];
+        brush.roundness = f[kRoundness];
+        brush.grainScale = f[kGrainScale];
+        brush.grainMovement = f[kGrainMovement];
+        brush.grainRotation = f[kGrainRotation];
+        brush.grainDepth = f[kGrainDepth];
+        brush.grainDepthMin = f[kGrainDepthMin];
+        brush.grainDepthJitter = f[kGrainDepthJitter];
+        brush.grainOffsetJitter = f[kGrainOffsetJitter];
+        brush.shape = i[kShape];
+        brush.grain = i[kGrain];
+        brush.shapeInput = i[kShapeInput] == 1 ? atelier::ShapeInput::Azimuth : atelier::ShapeInput::Touch;
+        brush.grainMode = i[kGrainMode] == 0 ? atelier::GrainMode::Moving : atelier::GrainMode::Textured;
+        brush.count = i[kCount];
+        brush.invertShape = (i[kFlags] & kInvertShape) != 0;
+        brush.randomized = (i[kFlags] & kRandomized) != 0;
+        brush.flipX = (i[kFlags] & kFlipX) != 0;
+        brush.flipY = (i[kFlags] & kFlipY) != 0;
+    }
     fromHandle(handle)->setBrush(brush);
+}
+
+JNIEXPORT void JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeDefineBrushImage(JNIEnv* env, jobject /* this */, jlong handle, jint id,
+                                                               jint width, jint height, jbyteArray gray) {
+    atelier::BrushImage image;
+    if (gray != nullptr && width > 0 && height > 0 &&
+        env->GetArrayLength(gray) == static_cast<jsize>(static_cast<int64_t>(width) * height)) {
+        image.width = width;
+        image.height = height;
+        image.gray.resize(static_cast<size_t>(width) * static_cast<size_t>(height));
+        env->GetByteArrayRegion(gray, 0, static_cast<jsize>(image.gray.size()),
+                                reinterpret_cast<jbyte*>(image.gray.data()));
+    }
+    fromHandle(handle)->defineBrushImage(id, std::move(image));  // ungültig = Id entfernen
 }
 
 JNIEXPORT void JNICALL

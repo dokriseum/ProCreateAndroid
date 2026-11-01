@@ -99,6 +99,9 @@ public:
     /// Pinsel für folgende Striche (Größe, Deckkraft, Farbe aus Seitenleiste und Farbpanel); der jüngste gilt.
     void setBrush(const BrushParams& brush);
 
+    /// Form- oder Körnungsbild für Pinsel (Renderer::defineBrushImage); wird vor dem nächsten Pinsel übernommen.
+    void defineBrushImage(int32_t id, BrushImage image);
+
     /// Vorschaubild einer Ebene (RGBA8 premultiplied, Zeile 0 oben). Liefert false, wenn es keins gibt oder seine
     /// Version nicht neuer als knownVersion ist; sonst werden die Ausgabeparameter gefüllt.
     bool thumbnail(int64_t layerId, uint64_t knownVersion, std::vector<uint8_t>& rgba, int32_t& width,
@@ -158,6 +161,7 @@ private:
     std::deque<DocumentCommand> commands_;
     BrushParams brush_;
     bool brushPending_ = false;
+    std::vector<std::pair<int32_t, BrushImage>> brushImages_;  ///< noch nicht an den Renderer übergeben
     std::optional<ViewTransform> view_;
     bool viewPending_ = false;
 
