@@ -115,6 +115,22 @@ class EngineFacade internal constructor(private val native: EngineNative) : Auto
     }
 
     /**
+     * Ansicht der Leinwand: Leinwandpunkt (0, 0) bei ([originX], [originY]) in Oberflächenpixeln, gedreht um
+     * [rotation] (Bogenmaß, im Uhrzeigersinn), [scale] Oberflächenpixel pro Leinwandpixel.
+     */
+    fun setView(scale: Float, rotation: Float, originX: Float, originY: Float) {
+        checkUsable()
+        require(scale > 0f) { "Zoom muss positiv sein" }
+        native.setView(handle, false, scale, rotation, originX, originY)
+    }
+
+    /** Leinwand wieder eingepasst und zentriert zeigen. */
+    fun fitView() {
+        checkUsable()
+        native.setView(handle, true, 1f, 0f, 0f, 0f)
+    }
+
+    /**
      * Pinsel für folgende Striche: Durchmesser bei vollem Druck in Leinwandpixeln, Strich-Deckkraft 0..1 und
      * Farbe (ARGB, Alpha wird ignoriert).
      */

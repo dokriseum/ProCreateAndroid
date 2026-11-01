@@ -157,6 +157,8 @@ MotionEvent → InputClassifier (Stylus | Finger | Eraser | Palm)
 - Gestenerkennung zeitbasiert (Tipp < 250 ms, Bewegung < 10 dp)
 - Konfiguration aus Gesten-Einstellungen (DataStore)
 
+**Stand M1-IN-02 (umgesetzt):** `CanvasTouchRouter` (`:core:input`) verteilt MotionEvents auf `MotionEventSampler` (Malen) und `GestureRecognizer` (reine Logik ohne Android, JVM-getestet). Die Ansicht (`CanvasViewport`, Zoom/Drehung/Lage) hält Kotlin und übergibt sie als `ViewTransform` an den Kern; eingepasst rechnet der Kern selbst. Der Renderer zeichnet die Leinwand in Leinwandpixeln mit einer affinen Abbildung je Quad (`Device::setQuadTransform`), dieselbe Abbildung invertiert ordnet die Eingabe zu.
+
 ## 8. Persistenz
 - App-Daten: Room (Galerie-Index, Stacks, Sortierung, Vorlagen), DataStore (Einstellungen)
 - Leinwände: Verzeichnis pro Leinwand im internen Speicher (Spec 09), Pinsel/Paletten als Dateien

@@ -32,6 +32,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.graphics.createBitmap
 import app.atelier.canvas.CanvasController
+import app.atelier.canvas.CanvasViewport
+import app.atelier.canvas.FullscreenExitButton
+import app.atelier.canvas.ViewportHud
+import app.atelier.canvas.repeatAccelerating
+import app.atelier.core.input.GestureListener
 import app.atelier.canvas.CanvasSidebar
 import app.atelier.canvas.CanvasTopBar
 import app.atelier.canvas.HistoryBanner
@@ -47,8 +52,11 @@ import app.atelier.engine.EngineFacade
 import app.atelier.engine.EngineInputListener
 import app.atelier.engine.EngineSurfaceCallback
 import app.atelier.layers.LayerPanel
+import androidx.lifecycle.lifecycleScope
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
@@ -71,6 +79,77 @@ class MainActivity : ComponentActivity() {
     private var tools by mutableStateOf(ToolState())
     private var layersOpen by mutableStateOf(false)
     private var sidebarOffset by mutableFloatStateOf(0f)
+
+    /** Ansicht der Leinwand aus den Gesten; null = eingepasst (der Kern rechnet selbst). */
+    private var viewport by mutableStateOf<CanvasViewport?>(null)
+    private var viewportHudToken by mutableIntStateOf(0)
+    private var viewportHudVisible by mutableStateOf(false)
+    private var fullscreen by mutableStateOf(false)
+    private var surfaceWidth = 0
+    private var surfaceHeight = 0
+    private var holdJob: Job? = null
+
+    /** Fingergesten (Spec 02 §2–3): Ansicht ändern, Rückgängig/Wiederholen, Vollbild. */
+    private val gestures = object : GestureListener {
+        override fun onTransform(focusX: Float, focusY: Float, panX: Float, panY: Float, scale: Float, rotation: Float) {
+            val base = viewport ?: fittedViewport() ?: return
+            showView(base.transformed(focusX, focusY, panX, panY, scale, rotation))
+        }
+
+        override fun onTransformEnd(fit: Boolean) {
+            if (fit) {
+                viewport = null
+                if (!engine.isClosed) engine.fitView()
+            } else {
+                viewport?.let { showView(it.snapped(surfaceWidth / 2f, surfaceHeight / 2f)) }
+            }
+            viewportHudToken++
+        }
+
+        override fun onTap(fingers: Int) {
+            when (fingers) {
+                2 -> undo()
+                3 -> redo()
+                4 -> fullscreen = !fullscreen
+            }
+        }
+
+        override fun onHoldStart(fingers: Int) {
+            val action: () -> Unit = when (fingers) {
+                2 -> ::undo
+                3 -> ::redo
+                else -> return
+            }
+            action()
+            holdJob?.cancel()
+            holdJob = lifecycleScope.launch { repeatAccelerating(action) }
+        }
+
+        override fun onHoldEnd() {
+            holdJob?.cancel()
+            holdJob = null
+        }
+    }
+
+    private fun fittedViewport(): CanvasViewport? {
+        val doc = document ?: return null
+        if (surfaceWidth <= 0 || surfaceHeight <= 0) return null
+        return CanvasViewport.fit(surfaceWidth, surfaceHeight, doc.width, doc.height)
+    }
+
+    private fun showView(next: CanvasViewport) {
+        viewport = next
+        viewportHudVisible = true
+        if (!engine.isClosed) engine.setView(next.scale, next.rotation, next.originX, next.originY)
+    }
+
+    private fun undo() {
+        controller.undo()?.let { showBanner(it, undone = true) }
+    }
+
+    private fun redo() {
+        controller.redo()?.let { showBanner(it, undone = false) }
+    }
 
     private val thumbnails = mutableStateMapOf<LayerId, ImageBitmap>()
     private val thumbnailVersions = mutableMapOf<LayerId, Long>()
@@ -118,7 +197,11 @@ class MainActivity : ComponentActivity() {
                             factory = { context ->
                                 SurfaceView(context).apply {
                                     holder.addCallback(EngineSurfaceCallback(engine))
-                                    val input = EngineInputListener(engine)
+                                    addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+                                        surfaceWidth = v.width
+                                        surfaceHeight = v.height
+                                    }
+                                    val input = EngineInputListener(engine, gestures)
                                     setOnTouchListener(CanvasTouchListener(input))
                                     setOnHoverListener(input)
                                 }
@@ -144,6 +227,11 @@ class MainActivity : ComponentActivity() {
                                 delay(STROKE_POLL_MS)
                             }
                         }
+                        LaunchedEffect(viewportHudToken) {
+                            if (viewportHudToken == 0) return@LaunchedEffect
+                            delay(VIEWPORT_HUD_MS)
+                            viewportHudVisible = false
+                        }
                         LaunchedEffect(bannerToken) {
                             if (bannerStep != null) {
                                 delay(BANNER_MS)
@@ -158,36 +246,50 @@ class MainActivity : ComponentActivity() {
                         }
 
                         historyVersion  // liest den Zähler: Pfeile nach jeder Änderung neu bewerten
-                        val sidebarRange = ((maxHeight - SIDEBAR_HEIGHT) / 2).coerceAtLeast(0.dp)
-                        val sidebarLimit = with(LocalDensity.current) { sidebarRange.toPx() }
-                        CanvasSidebar(
-                            tools = tools,
-                            onSize = { tools = tools.withSize(it) },
-                            onOpacity = { tools = tools.withOpacity(it) },
-                            onToggleSizeMark = { tools = tools.toggleSizeMark(it) },
-                            onToggleOpacityMark = { tools = tools.toggleOpacityMark(it) },
-                            canUndo = controller.canUndo,
-                            canRedo = controller.canRedo,
-                            onUndo = { controller.undo()?.let { showBanner(it, undone = true) } },
-                            onRedo = { controller.redo()?.let { showBanner(it, undone = false) } },
-                            offsetY = sidebarOffset,
-                            onMove = { sidebarOffset = (sidebarOffset + it).coerceIn(-sidebarLimit, sidebarLimit) },
-                            modifier = Modifier.align(Alignment.CenterStart),
-                        )
-                        CanvasTopBar(
-                            tools = tools,
-                            layersOpen = layersOpen,
-                            onSelectTool = { tools = tools.select(it) },
-                            onToggleLayers = { layersOpen = !layersOpen },
-                            modifier = Modifier.align(Alignment.TopCenter),
-                        )
-                        val doc = document
-                        if (layersOpen && doc != null) {
-                            LayerPanel(
-                                document = doc,
-                                thumbnails = thumbnails,
-                                actions = controller,
-                                modifier = Modifier.align(Alignment.TopEnd).padding(top = BAR_HEIGHT + 8.dp, end = 12.dp),
+                        if (!fullscreen) {
+                            val sidebarRange = ((maxHeight - SIDEBAR_HEIGHT) / 2).coerceAtLeast(0.dp)
+                            val sidebarLimit = with(LocalDensity.current) { sidebarRange.toPx() }
+                            CanvasSidebar(
+                                tools = tools,
+                                onSize = { tools = tools.withSize(it) },
+                                onOpacity = { tools = tools.withOpacity(it) },
+                                onToggleSizeMark = { tools = tools.toggleSizeMark(it) },
+                                onToggleOpacityMark = { tools = tools.toggleOpacityMark(it) },
+                                canUndo = controller.canUndo,
+                                canRedo = controller.canRedo,
+                                onUndo = ::undo,
+                                onRedo = ::redo,
+                                offsetY = sidebarOffset,
+                                onMove = { sidebarOffset = (sidebarOffset + it).coerceIn(-sidebarLimit, sidebarLimit) },
+                                modifier = Modifier.align(Alignment.CenterStart),
+                            )
+                            CanvasTopBar(
+                                tools = tools,
+                                layersOpen = layersOpen,
+                                onSelectTool = { tools = tools.select(it) },
+                                onToggleLayers = { layersOpen = !layersOpen },
+                                modifier = Modifier.align(Alignment.TopCenter),
+                            )
+                            val doc = document
+                            if (layersOpen && doc != null) {
+                                LayerPanel(
+                                    document = doc,
+                                    thumbnails = thumbnails,
+                                    actions = controller,
+                                    modifier = Modifier.align(Alignment.TopEnd).padding(top = BAR_HEIGHT + 8.dp, end = 12.dp),
+                                )
+                            }
+                        } else {
+                            FullscreenExitButton(
+                                onClick = { fullscreen = false },
+                                modifier = Modifier.align(Alignment.TopStart).padding(12.dp),
+                            )
+                        }
+                        val view = viewport
+                        if (viewportHudVisible && view != null) {
+                            ViewportHud(
+                                view,
+                                modifier = Modifier.align(Alignment.TopCenter).padding(top = BAR_HEIGHT + 64.dp),
                             )
                         }
                         bannerStep?.let { (step, undone) ->
@@ -247,6 +349,9 @@ class MainActivity : ComponentActivity() {
 
         /** Anzeigedauer des Banners (Spec 02 §7). */
         const val BANNER_MS = 1200L
+
+        /** Zoom und Winkel bleiben nach einer Geste so lange eingeblendet. */
+        const val VIEWPORT_HUD_MS = 1000L
 
         /** Höhe der oberen Leiste; Panels und Banner beginnen darunter. */
         val BAR_HEIGHT = 52.dp

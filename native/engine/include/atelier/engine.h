@@ -4,6 +4,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
+#include <optional>
 #include <unordered_map>
 #include <vector>
 #include <cstdint>
@@ -16,6 +17,7 @@
 #include "atelier/input.h"
 #include "atelier/latency.h"
 #include "atelier/layer_stack.h"
+#include "atelier/renderer.h"
 #include "atelier/rhi/rhi.h"
 #include "atelier/spsc_ring_buffer.h"
 #include "atelier/types.h"
@@ -91,6 +93,9 @@ public:
     /// vor danach eintreffender Eingabe.
     void submit(DocumentCommand command);
 
+    /// Ansicht aus den Gesten (Zoom, Drehung, Lage); nullptr = Leinwand einpassen. Der jüngste Aufruf gilt.
+    void setView(const ViewTransform* view);
+
     /// Pinsel für folgende Striche (Größe, Deckkraft, Farbe aus Seitenleiste und Farbpanel); der jüngste gilt.
     void setBrush(const BrushParams& brush);
 
@@ -153,6 +158,8 @@ private:
     std::deque<DocumentCommand> commands_;
     BrushParams brush_;
     bool brushPending_ = false;
+    std::optional<ViewTransform> view_;
+    bool viewPending_ = false;
 
     struct Thumbnail {
         uint64_t version = 0;

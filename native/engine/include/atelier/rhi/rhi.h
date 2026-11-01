@@ -76,6 +76,16 @@ struct DabInstance {
 class Texture;
 
 /// Eingang von Device::drawComposite: Ausschnitt einer Textur; ohne Textur vollständig transparent.
+/// Affine Abbildung x' = a·x + c·y + tx, y' = b·x + d·y + ty (Pixel, Ursprung oben links).
+struct Transform2D {
+    float a = 1.0f, b = 0.0f, c = 0.0f, d = 1.0f, tx = 0.0f, ty = 0.0f;
+
+    float mapX(float x, float y) const { return a * x + c * y + tx; }
+    float mapY(float x, float y) const { return b * x + d * y + ty; }
+    /// Achsenparalleles Rechteck um das abgebildete Rechteck.
+    Rect mapBounds(const Rect& r) const;
+};
+
 struct CompositeInput {
     const Texture* texture = nullptr;
     Rect rect;              ///< Texturpixel, gleich groß wie das Ziel
@@ -122,6 +132,11 @@ public:
 
     /// Füllt das aktuelle Ziel vollständig (ohne Mischen). Farbe premultiplied.
     virtual void clear(Color color) = 0;
+    /// Bildet die destination folgender drawTexturedQuad-Aufrufe ab (Zoom, Drehung, Verschieben der Ansicht);
+    /// nearest = Texturen ohne Glättung abtasten (Pixel sichtbar bei starkem Zoom). nullptr hebt beides auf,
+    /// ebenso setRenderTarget und endFrame. Gilt nicht für Dabs und Komposit-Aufrufe.
+    virtual void setQuadTransform(const Transform2D* transform, bool nearest) = 0;
+
     /// Zeichnet den Ausschnitt source (Texturpixel) ins Rechteck destination des aktuellen Ziels
     /// (premultiplied „über", mit opacity 0..1 abgeschwächt). Gefiltert wird nur innerhalb von source: Nachbarn
     /// im Atlas bluten nicht ein – außer bei Texturen mit repeat, deren Ausschnitt größer sein darf.

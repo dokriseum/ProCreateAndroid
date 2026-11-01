@@ -167,6 +167,18 @@ Java_app_atelier_engine_JniEngineNative_nativeClearLayer(JNIEnv* /* env */, jobj
 }
 
 JNIEXPORT void JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeSetView(JNIEnv* /* env */, jobject /* this */, jlong handle,
+                                                      jboolean fit, jfloat scale, jfloat rotation, jfloat originX,
+                                                      jfloat originY) {
+    if (fit) {
+        fromHandle(handle)->setView(nullptr);
+        return;
+    }
+    const atelier::ViewTransform view{scale, rotation, originX, originY};
+    fromHandle(handle)->setView(&view);
+}
+
+JNIEXPORT void JNICALL
 Java_app_atelier_engine_JniEngineNative_nativeSetBrush(JNIEnv* /* env */, jobject /* this */, jlong handle,
                                                        jfloat diameter, jfloat opacity, jint argb) {
     const auto channel = [argb](int shift) {

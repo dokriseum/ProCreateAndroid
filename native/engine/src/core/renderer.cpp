@@ -1,6 +1,7 @@
 #include "atelier/renderer.h"
 
 #include <algorithm>
+#include <cmath>
 #include <chrono>
 
 namespace atelier {
@@ -61,6 +62,24 @@ Renderer::Renderer(SurfaceSize canvasSize)
     syncLayers(LayerStack::initial());
 }
 
+}  // namespace atelier
+
+namespace atelier::rhi {
+
+Rect Transform2D::mapBounds(const Rect& r) const {
+    const float xs[4] = {mapX(r.x, r.y), mapX(r.x + r.width, r.y), mapX(r.x, r.y + r.height),
+                         mapX(r.x + r.width, r.y + r.height)};
+    const float ys[4] = {mapY(r.x, r.y), mapY(r.x + r.width, r.y), mapY(r.x, r.y + r.height),
+                         mapY(r.x + r.width, r.y + r.height)};
+    const auto [minX, maxX] = std::minmax_element(std::begin(xs), std::end(xs));
+    const auto [minY, maxY] = std::minmax_element(std::begin(ys), std::end(ys));
+    return {*minX, *minY, *maxX - *minX, *maxY - *minY};
+}
+
+}  // namespace atelier::rhi
+
+namespace atelier {
+
 rhi::Rect Renderer::dabBounds(const rhi::DabInstance& dab) {
     const float extent = dab.radius + kDabPadding;
     return {dab.x - extent, dab.y - extent, 2 * extent, 2 * extent};
@@ -68,9 +87,21 @@ rhi::Rect Renderer::dabBounds(const rhi::DabInstance& dab) {
 
 rhi::Rect Renderer::toScreen(const rhi::Rect& canvas, const CanvasLayout& layout) {
     if (canvas.isEmpty()) return canvas;
-    return inflate({layout.screenRect.x + canvas.x * layout.scale, layout.screenRect.y + canvas.y * layout.scale,
-                    canvas.width * layout.scale, canvas.height * layout.scale},
-                   kScreenPadding);
+    return inflate(layout.transform().mapBounds(canvas), kScreenPadding);
+}
+
+rhi::Transform2D CanvasLayout::transform() const {
+    const float c = std::cos(rotation) * scale;
+    const float s = std::sin(rotation) * scale;
+    return {c, s, -s, c, originX, originY};
+}
+
+StrokePoint CanvasLayout::toCanvas(float screenX, float screenY, float pressure) const {
+    const float dx = screenX - originX;
+    const float dy = screenY - originY;
+    const float c = std::cos(rotation);
+    const float s = std::sin(rotation);
+    return {(c * dx + s * dy) / scale, (-s * dx + c * dy) / scale, pressure};
 }
 
 rhi::Rect Renderer::slotRegion(TileSlot slot, size_t tile) const {
@@ -185,7 +216,29 @@ CanvasLayout Renderer::fitCanvas(SurfaceSize canvas, SurfaceSize surface) {
                                  availableH / static_cast<float>(canvas.height));
     const float w = static_cast<float>(canvas.width) * scale;
     const float h = static_cast<float>(canvas.height) * scale;
-    return {{(static_cast<float>(surface.width) - w) * 0.5f, (static_cast<float>(surface.height) - h) * 0.5f, w, h}, scale};
+    const float x = (static_cast<float>(surface.width) - w) * 0.5f;
+    const float y = (static_cast<float>(surface.height) - h) * 0.5f;
+    return {{x, y, w, h}, scale, 0.0f, x, y};
+}
+
+CanvasLayout Renderer::layoutOf(SurfaceSize canvas, const ViewTransform& view) {
+    CanvasLayout layout{{}, std::max(view.scale, 1e-4f), view.rotation, view.originX, view.originY};
+    layout.screenRect = layout.transform().mapBounds(
+        {0.0f, 0.0f, static_cast<float>(canvas.width), static_cast<float>(canvas.height)});
+    return layout;
+}
+
+CanvasLayout Renderer::layoutFor(SurfaceSize surface) const {
+    return view_ ? layoutOf(canvasSize(), *view_) : fitCanvas(canvasSize(), surface);
+}
+
+void Renderer::setView(const ViewTransform* view) {
+    if (view != nullptr) {
+        view_ = *view;
+    } else {
+        view_.reset();
+    }
+    fullRedraw_ = true;
 }
 
 // --- Ebenen --------------------------------------------------------------------
@@ -944,30 +997,29 @@ rhi::Rect Renderer::overlayBounds(const CanvasLayout& layout) const {
 
 void Renderer::drawScene(rhi::Device& device, const CanvasLayout& layout) {
     device.clear(kWorkspaceColor);
+    // Leinwand in Leinwandpixeln, die Abbildung übernimmt Zoom, Drehung und Lage. Benachbarte Tiles teilen so
+    // exakt dieselbe Kante.
+    const rhi::Transform2D transform = layout.transform();
+    device.setQuadTransform(&transform, layout.scale > kNearestZoom);
+    const SurfaceSize canvas = canvasSize();
     if (!backgroundVisible_ && checkerTexture_) {
-        const SurfaceSize canvas = canvasSize();
-        device.drawTexturedQuad(*checkerTexture_, layout.screenRect,
+        device.drawTexturedQuad(*checkerTexture_,
+                                {0.0f, 0.0f, static_cast<float>(canvas.width), static_cast<float>(canvas.height)},
                                 {0.0f, 0.0f, static_cast<float>(canvas.width) / kCheckerCell,
                                  static_cast<float>(canvas.height) / kCheckerCell});
     }
-    // Das fertige Bild; Kanten aus den Tile-Ecken berechnen, damit Nachbarn exakt dieselbe Kante teilen.
-    const auto sx = [&](float x) { return layout.screenRect.x + x * layout.scale; };
-    const auto sy = [&](float y) { return layout.screenRect.y + y * layout.scale; };
     for (size_t tile = 0; tile < final_.tileCount(); ++tile) {
         rhi::Texture* page = final_.has(tile) ? pageOf(cachePages_, final_.slot(tile)) : nullptr;
         if (page == nullptr) continue;
-        const rhi::Rect r = grid_.tileRect(tile);
-        const float left = sx(r.x);
-        const float top = sy(r.y);
-        device.drawTexturedQuad(*page, {left, top, sx(r.x + r.width) - left, sy(r.y + r.height) - top},
-                                slotRegion(final_.slot(tile), tile));
+        device.drawTexturedQuad(*page, grid_.tileRect(tile), slotRegion(final_.slot(tile), tile));
     }
+    device.setQuadTransform(nullptr, false);
     if (!predictionDabs_.empty()) {
         screenDabs_.clear();
         for (const auto& dab : predictionDabs_) {
             // Überlappende Vorhersage-Dabs summieren sich etwas auf; als kurzlebige Vorschau unauffällig.
-            screenDabs_.push_back({layout.screenRect.x + dab.x * layout.scale, layout.screenRect.y + dab.y * layout.scale,
-                                   dab.radius * layout.scale, dab.opacity * stroke_.brush().opacity});
+            screenDabs_.push_back({transform.mapX(dab.x, dab.y), transform.mapY(dab.x, dab.y), dab.radius * layout.scale,
+                                   dab.opacity * stroke_.brush().opacity});
         }
         const BrushParams& brush = stroke_.brush();
         device.drawDabs(screenDabs_.data(), screenDabs_.size(), brush.color, brush.hardness);

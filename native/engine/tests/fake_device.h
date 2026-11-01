@@ -5,6 +5,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -94,6 +95,8 @@ public:
         if (rect && target_ == "surface") scissors.push_back(*rect);  // nur Bildschirm-Ausschnitte
     }
     void setRenderTarget(rhi::Texture* target) override {
+        quadTransform_.reset();
+        quadNearest_ = false;
         target_ = target ? std::to_string(static_cast<FakeTexture*>(target)->index()) : "surface";
         log_->add("target:" + target_);
     }
@@ -102,8 +105,15 @@ public:
         lastClear = color;
     }
     using rhi::Device::drawTexturedQuad;
+    void setQuadTransform(const rhi::Transform2D* transform, bool nearest) override {
+        quadTransform_ = transform != nullptr ? std::optional<rhi::Transform2D>(*transform) : std::nullopt;
+        quadNearest_ = transform != nullptr && nearest;
+    }
     void drawTexturedQuad(const rhi::Texture& texture, rhi::Rect destination, rhi::Rect source, float opacity) override {
         log_->add("quad");
+        // Aufgezeichnet wird das Rechteck um das abgebildete Ziel, also Bildschirmpixel.
+        if (quadTransform_) destination = quadTransform_->mapBounds(destination);
+        quadNearest.push_back(quadNearest_);
         quadOpacities.push_back(opacity);
         lastQuad = destination;
         quads.push_back(destination);
@@ -166,6 +176,9 @@ public:
     rhi::Color lastClear;
     rhi::Rect lastQuad;
     std::vector<rhi::Rect> quads;          ///< alle gezeichneten Rechtecke seit Erzeugung
+    std::vector<bool> quadNearest;           ///< ohne Glättung abgetastet
+    std::optional<rhi::Transform2D> quadTransform_;
+    bool quadNearest_ = false;
     std::vector<int> quadSources;          ///< Quelltextur je Rechteck
     std::vector<rhi::Rect> quadSourceRects;  ///< Quellausschnitt je Rechteck (Texturpixel)
     std::vector<float> quadOpacities;        ///< Deckkraft je Rechteck

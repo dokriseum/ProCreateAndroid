@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import app.atelier.R
 import app.atelier.core.document.HistoryLabel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -39,6 +40,20 @@ import kotlinx.coroutines.launch
 private const val REPEAT_DELAY_MS = 400L
 private const val REPEAT_START_MS = 150L
 private const val REPEAT_MIN_MS = 40L
+
+/**
+ * Nach kurzer Verzögerung wiederholt auslösen, in immer kürzeren Abständen, bis die Coroutine abgebrochen wird
+ * (Halten von Pfeil oder Mehrfinger-Tipp, Spec 02 §1.3 und §3). Die erste Auslösung macht der Aufrufer.
+ */
+suspend fun repeatAccelerating(action: () -> Unit) {
+    delay(REPEAT_DELAY_MS)
+    var interval = REPEAT_START_MS
+    while (currentCoroutineContext().isActive) {
+        action()
+        delay(interval)
+        interval = (interval * 0.85f).toLong().coerceAtLeast(REPEAT_MIN_MS)
+    }
+}
 
 /**
  * Rund-Knopf, der beim Tippen einmal auslöst und beim Halten beschleunigt wiederholt
@@ -70,15 +85,7 @@ fun RepeatingButton(
                 awaitEachGesture {
                     awaitFirstDown()
                     action()
-                    val repeat = scope.launch {
-                        delay(REPEAT_DELAY_MS)
-                        var interval = REPEAT_START_MS
-                        while (isActive) {
-                            action()
-                            delay(interval)
-                            interval = (interval * 0.85f).toLong().coerceAtLeast(REPEAT_MIN_MS)
-                        }
-                    }
+                    val repeat = scope.launch { repeatAccelerating { action() } }
                     waitForUpOrCancellation()
                     repeat.cancel()
                 }

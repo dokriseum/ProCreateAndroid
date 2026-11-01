@@ -4,6 +4,7 @@
 #include <deque>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <set>
 #include <unordered_map>
 #include <vector>
@@ -21,14 +22,27 @@ namespace atelier {
 /// Hintergrundfarbe der Arbeitsfläche um die Leinwand (dunkle Oberfläche, Spec 02).
 inline constexpr rhi::Color kWorkspaceColor{0.110f, 0.110f, 0.118f, 1.0f};
 
-/// Abbildung zwischen Leinwand- und Bildschirmpixeln. Bis Pan/Zoom (M1-IN-02) eingepasst und zentriert.
-struct CanvasLayout {
-    rhi::Rect screenRect;  ///< Lage der Leinwand auf der Oberfläche
-    float scale = 1.0f;    ///< Bildschirmpixel pro Leinwandpixel
+/// Ansicht der Leinwand, wie sie die Gesten setzen (Spec 02 §2): Leinwandpunkt (0, 0) liegt bei origin, gedreht
+/// um rotation (Bogenmaß, im Uhrzeigersinn) und skaliert mit scale Bildschirmpixeln pro Leinwandpixel.
+struct ViewTransform {
+    float scale = 1.0f;
+    float rotation = 0.0f;
+    float originX = 0.0f;
+    float originY = 0.0f;
+};
 
-    StrokePoint toCanvas(float screenX, float screenY, float pressure) const {
-        return {(screenX - screenRect.x) / scale, (screenY - screenRect.y) / scale, pressure};
-    }
+/// Abbildung zwischen Leinwand- und Bildschirmpixeln: eingepasst und zentriert oder nach einer ViewTransform.
+struct CanvasLayout {
+    rhi::Rect screenRect;  ///< achsenparalleles Rechteck um die Leinwand auf der Oberfläche
+    float scale = 1.0f;    ///< Bildschirmpixel pro Leinwandpixel
+    float rotation = 0.0f;
+    float originX = 0.0f;  ///< Bildschirmlage des Leinwandpunkts (0, 0)
+    float originY = 0.0f;
+
+    rhi::Transform2D transform() const;
+    StrokePoint toCanvas(float screenX, float screenY, float pressure) const;
+    float screenX(float canvasX, float canvasY) const { return transform().mapX(canvasX, canvasY); }
+    float screenY(float canvasX, float canvasY) const { return transform().mapY(canvasX, canvasY); }
 };
 
 /// Zeichnet die Leinwand und setzt Eingabe in Pinselstriche um.
@@ -73,8 +87,14 @@ public:
     SurfaceSize renderFrame(rhi::Device& device, SurfaceSize requested);
 
     /// Leinwand eingepasst und zentriert auf einer Oberfläche der Größe surface.
-    CanvasLayout layoutFor(SurfaceSize surface) const { return fitCanvas(canvasSize(), surface); }
+    CanvasLayout layoutFor(SurfaceSize surface) const;
     static CanvasLayout fitCanvas(SurfaceSize canvas, SurfaceSize surface);
+    static CanvasLayout layoutOf(SurfaceSize canvas, const ViewTransform& view);
+
+    /// Ansicht aus den Gesten; nullptr = wieder einpassen. Gilt auch für die Zuordnung folgender Eingabe.
+    void setView(const ViewTransform* view);
+    /// Ab diesem Zoom werden Pixel ohne Glättung gezeigt (Spec 02 §2: über 400 %).
+    static constexpr float kNearestZoom = 4.0f;
 
     // --- Ebenen ---
 
@@ -224,6 +244,7 @@ private:
 
     TileGrid grid_;
     StrokeBuilder stroke_;
+    std::optional<ViewTransform> view_;
     BrushParams brush_;        ///< zuletzt gesetzter Pinsel (für den nächsten Strich)
     BrushParams drawnBrush_;  ///< Pinsel des Strichs, dessen Ops gerade auf der GPU ausgeführt werden
     int32_t strokePointer_ = -1;

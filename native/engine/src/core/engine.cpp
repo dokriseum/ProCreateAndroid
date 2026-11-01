@@ -148,6 +148,19 @@ void Engine::submit(DocumentCommand command) {
     wake_.notify_all();
 }
 
+void Engine::setView(const ViewTransform* view) {
+    {
+        std::lock_guard lock(mutex_);
+        if (view != nullptr) {
+            view_ = *view;
+        } else {
+            view_.reset();
+        }
+        viewPending_ = true;
+    }
+    wake_.notify_all();
+}
+
 void Engine::setBrush(const BrushParams& brush) {
     {
         std::lock_guard lock(mutex_);
@@ -244,7 +257,7 @@ void Engine::renderLoop() {
             if (quit_) return true;
             // Während eines Oberflächenwechsels nur die Freigabe bestätigen, nichts erzeugen.
             if (surfaceChanging_) return !deviceReleased_;
-            return !commands_.empty() || inputPending_ || brushPending_ ||
+            return !commands_.empty() || inputPending_ || brushPending_ || viewPending_ ||
                    (surface_ && (renderRequested_ || generation_ != deviceGeneration));
         };
         if (device && renderer.hasGpuSnapshots()) {
@@ -271,6 +284,13 @@ void Engine::renderLoop() {
                 return;
             }
             continue;
+        }
+
+        if (viewPending_) {
+            // Vor der Eingabe: Samples nach einer Geste beziehen sich auf die neue Ansicht.
+            renderer.setView(view_ ? &*view_ : nullptr);
+            viewPending_ = false;
+            if (surface_) renderRequested_ = true;
         }
 
         if (brushPending_) {

@@ -34,6 +34,7 @@ public:
     void setScissor(const rhi::Rect* rect) override;
     void setRenderTarget(rhi::Texture* target) override;
     void clear(rhi::Color color) override;
+    void setQuadTransform(const rhi::Transform2D* transform, bool nearest) override;
     using rhi::Device::drawTexturedQuad;
     void drawTexturedQuad(const rhi::Texture& texture, rhi::Rect destination, rhi::Rect source, float opacity) override;
     void drawDabs(const rhi::DabInstance* dabs, size_t count, rhi::Color color, float hardness) override;
@@ -87,6 +88,10 @@ private:
     GLint compositeHas_[3] = {-1, -1, -1};
     GLint compositeMode_ = -1;
     GLint compositeOpacity_ = -1;
+    GLint quadMapX_ = -1;
+    GLint quadMapY_ = -1;
+    rhi::Transform2D quadTransform_;
+    bool quadNearest_ = false;
     GLint compositeOverlayOpacity_ = -1;
 
     /// EGL_KHR_mutable_render_buffer: Front-Buffer angefordert bzw. vom Treiber tatsächlich aktiv.

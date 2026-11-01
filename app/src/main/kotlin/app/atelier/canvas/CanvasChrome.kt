@@ -488,3 +488,53 @@ private fun SliderBubble(
         }
     }
 }
+
+// --- Vollbild und Ansichtsanzeige (Spec 02 §1.4, §2) ----------------------------
+
+/** Kleiner Knopf oben links, um das Vollbild zu verlassen (Spec 02, Ergänzungen: Vollbild-Indikator). */
+@Composable
+fun FullscreenExitButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val description = stringResource(R.string.fullscreen_exit)
+    Box(
+        modifier = modifier
+            .size(36.dp)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.7f))
+            .semantics {
+                contentDescription = description
+                role = Role.Button
+            }
+            .clickable(onClick = onClick)
+            .testTag("fullscreen-exit"),
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(Modifier.size(16.dp)) {
+            val w = size.width
+            val stroke = w * 0.14f
+            // vier Ecken nach innen: Vollbild verlassen
+            for ((cx, cy) in listOf(0f to 0f, w to 0f, 0f to w, w to w)) {
+                val ix = if (cx == 0f) w * 0.35f else w * 0.65f
+                val iy = if (cy == 0f) w * 0.35f else w * 0.65f
+                drawLine(Color.White, Offset(ix, cy), Offset(ix, iy), strokeWidth = stroke, cap = StrokeCap.Round)
+                drawLine(Color.White, Offset(cx, iy), Offset(ix, iy), strokeWidth = stroke, cap = StrokeCap.Round)
+            }
+        }
+    }
+}
+
+/** Zoom und Winkel während und kurz nach einer Zwei-Finger-Geste. */
+@Composable
+fun ViewportHud(viewport: CanvasViewport, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier.testTag("viewport-hud"),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.85f),
+    ) {
+        Text(
+            stringResource(R.string.viewport_hud, viewport.zoomPercent, viewport.degrees),
+            color = MaterialTheme.colorScheme.inverseOnSurface,
+            style = MaterialTheme.typography.labelLarge,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+        )
+    }
+}

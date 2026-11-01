@@ -26,6 +26,7 @@ internal interface EngineNative {
     fun mergeLayers(handle: Long, sources: LongArray, target: Long, record: Long): Boolean
     fun clearLayer(handle: Long, layer: Long, record: Long)
     fun setBrush(handle: Long, diameter: Float, opacity: Float, argb: Int)
+    fun setView(handle: Long, fit: Boolean, scale: Float, rotation: Float, originX: Float, originY: Float)
     fun swapPixels(handle: Long, record: Long)
     fun retainHistory(handle: Long, layers: LongArray, records: LongArray)
 
@@ -69,6 +70,8 @@ internal object JniEngineNative : EngineNative {
     override fun mergeLayers(handle: Long, sources: LongArray, target: Long, record: Long): Boolean =
         nativeMergeLayers(handle, sources, target, record)
     override fun clearLayer(handle: Long, layer: Long, record: Long) = nativeClearLayer(handle, layer, record)
+    override fun setView(handle: Long, fit: Boolean, scale: Float, rotation: Float, originX: Float, originY: Float) =
+        nativeSetView(handle, fit, scale, rotation, originX, originY)
     override fun setBrush(handle: Long, diameter: Float, opacity: Float, argb: Int) =
         nativeSetBrush(handle, diameter, opacity, argb)
     override fun swapPixels(handle: Long, record: Long) = nativeSwapPixels(handle, record)
@@ -102,6 +105,9 @@ internal object JniEngineNative : EngineNative {
     private external fun nativeCopyLayer(handle: Long, from: Long, to: Long)
     private external fun nativeMergeLayers(handle: Long, sources: LongArray, target: Long, record: Long): Boolean
     private external fun nativeClearLayer(handle: Long, layer: Long, record: Long)
+    private external fun nativeSetView(
+        handle: Long, fit: Boolean, scale: Float, rotation: Float, originX: Float, originY: Float,
+    )
     private external fun nativeSetBrush(handle: Long, diameter: Float, opacity: Float, argb: Int)
     private external fun nativeSwapPixels(handle: Long, record: Long)
     private external fun nativeRetainHistory(handle: Long, layers: LongArray, records: LongArray)

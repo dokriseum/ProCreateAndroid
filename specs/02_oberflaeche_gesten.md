@@ -84,6 +84,8 @@ Anzeige: Bei Zoom > 400 % **Nearest-Neighbor** (Pixel sichtbar), darunter **Tril
 | Tippen + Halten mit □ | QuickMenu (frei belegbar, 6 Slots) |
 | Stift Doppeltipp/Seitentaste | Konfigurierbar (Standard: Radierer umschalten) |
 
+> **Stand M1-IN-02:** Umgesetzt sind Zoom (1–3200 %), Verschieben und Drehen mit Einrasten (±5°), Flick zum Einpassen (≤ 350 ms auf ≤ 60 %), Zoom/Winkel-Anzeige, 2-/3-Finger-Tipp und -Halten, 4-Finger-Tipp (Vollbild mit Ausgang oben links) und die Handflächenerkennung (Finger zählen nicht, solange der Stift berührt oder schwebt; Kontaktfläche über 25 mm = Handballen; vom System verworfene Kontakte). Über 400 % werden Pixel ohne Glättung gezeigt; Mipmaps darunter folgen. Ein Finger malt; ein zweiter binnen 300 ms verwirft den Strich und startet die Geste. Belegung, Wischgesten, Halten-Pipette und Ansicht spiegeln folgen mit späteren Paketen.
+
 ### 3.1 Gestensteuerung-Einstellungen (Panel)
 Kategorien: Wischen · Radieren · Assistiertes Zeichnen · Pipette · QuickShape · QuickMenu · Vollbild · Ebene leeren · Kopieren & Einfügen · Allgemein.
 Für jede Kategorie Auslöser wählbar: `Tippen auf □`, `□ + Stift`, `□ + Berühren`, `Berühren und halten (Verzögerung s)`, `Stift Doppeltipp`, `Stift-Seitentaste 1/2`, `Finger-Tipp mit 1/2/3 Fingern`.

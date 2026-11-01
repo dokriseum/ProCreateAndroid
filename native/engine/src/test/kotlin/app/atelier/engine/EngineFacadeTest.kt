@@ -67,6 +67,9 @@ class EngineFacadeTest {
             background = backgroundArgb to backgroundVisible
             return true
         }
+        override fun setView(handle: Long, fit: Boolean, scale: Float, rotation: Float, originX: Float, originY: Float) {
+            calls += if (fit) "fit" else "view($scale,$rotation,$originX,$originY)"
+        }
         override fun setBrush(handle: Long, diameter: Float, opacity: Float, argb: Int) {
             calls += "brush($diameter,$opacity,${Integer.toHexString(argb)})"
         }
@@ -284,6 +287,16 @@ class EngineFacadeTest {
         assertThrows<IllegalStateException> {
             engine.setDocument(Document.create(DocumentId.random(), 64, 64, "Ebene 1"))
         }
+    }
+
+    @Test
+    fun `Ansicht und Einpassen werden weitergereicht`() {
+        val native = FakeNative()
+        val engine = EngineFacade(native)
+        engine.setView(2f, 0.5f, 10f, 20f)
+        engine.fitView()
+        assertEquals(listOf("create", "view(2.0,0.5,10.0,20.0)", "fit"), native.calls)
+        assertThrows<IllegalArgumentException> { engine.setView(0f, 0f, 0f, 0f) }
     }
 
     @Test

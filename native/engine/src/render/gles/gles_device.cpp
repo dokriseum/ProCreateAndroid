@@ -28,9 +28,12 @@ uniform vec4 uRect;
 uniform vec4 uSource;
 uniform vec2 uViewport;
 uniform float uYSign;
+uniform vec3 uMapX;
+uniform vec3 uMapY;
 out vec2 vUv;
 void main() {
-    vec2 p = uRect.xy + aCorner * uRect.zw;
+    vec3 q = vec3(uRect.xy + aCorner * uRect.zw, 1.0);
+    vec2 p = vec2(dot(uMapX, q), dot(uMapY, q));
     gl_Position = )" ATELIER_TO_NDC R"(;
     vUv = uSource.xy + aCorner * uSource.zw;
 }
@@ -322,6 +325,8 @@ bool GlesDevice::initPipelines() {
     compositeOverlayOpacity_ = glGetUniformLocation(compositeProgram_, "uOverlayOpacity");
     glUseProgram(0);
     quadRect_ = glGetUniformLocation(quadProgram_, "uRect");
+    quadMapX_ = glGetUniformLocation(quadProgram_, "uMapX");
+    quadMapY_ = glGetUniformLocation(quadProgram_, "uMapY");
     quadViewport_ = glGetUniformLocation(quadProgram_, "uViewport");
     quadYSign_ = glGetUniformLocation(quadProgram_, "uYSign");
     quadTexture_ = glGetUniformLocation(quadProgram_, "uTexture");
@@ -467,6 +472,7 @@ void GlesDevice::setScissor(const rhi::Rect* rect) {
 
 void GlesDevice::setRenderTarget(rhi::Texture* target) {
     glDisable(GL_SCISSOR_TEST);
+    setQuadTransform(nullptr, false);
     if (target == nullptr) {
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         targetSize_ = frameSize_;
@@ -501,14 +507,31 @@ void GlesDevice::drawTexturedQuad(const rhi::Texture& texture, rhi::Rect destina
                     (source.y + source.height) / th - halfV);
     }
     glUniform1f(quadOpacity_, opacity);
+    const rhi::Transform2D& m = quadTransform_;
+    glUniform3f(quadMapX_, m.a, m.c, m.tx);
+    glUniform3f(quadMapY_, m.b, m.d, m.ty);
     glUniform2f(quadViewport_, static_cast<float>(targetSize_.width), static_cast<float>(targetSize_.height));
     glUniform1f(quadYSign_, targetYSign_);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, glTexture.id());
     glUniform1i(quadTexture_, 0);
+    const bool nearest = quadNearest_ && glTexture.desc().filter != rhi::TextureFilter::Nearest;
+    if (nearest) {
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    }
     glBindVertexArray(quadVertexArray_);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     glBindVertexArray(0);
+    if (nearest) {
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    }
+}
+
+void GlesDevice::setQuadTransform(const rhi::Transform2D* transform, bool nearest) {
+    quadTransform_ = transform != nullptr ? *transform : rhi::Transform2D{};
+    quadNearest_ = transform != nullptr && nearest;
 }
 
 void GlesDevice::drawDabs(const rhi::DabInstance* dabs, size_t count, rhi::Color color, float hardness) {

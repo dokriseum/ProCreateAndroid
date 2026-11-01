@@ -1201,3 +1201,71 @@ TEST(RendererBrush, PinselwechselWirktErstAbDemNaechstenStrich) {
     EXPECT_GT(f.device.drawnDabs.front().radius, 30.0f);
     EXPECT_FLOAT_EQ(f.renderer.brush().maxDiameter, 80.0f);
 }
+
+// --- Ansicht aus Gesten (Spec 02 §2) --------------------------------------------
+
+namespace {
+constexpr float kPi = 3.14159265f;
+}  // namespace
+
+TEST(RendererView, GedrehteAnsichtBildetEingabeUndLeinwandAb) {
+    Fixture f;
+    // 90° im Uhrzeigersinn, Zoom 0,5: Leinwandpunkt (x, y) liegt bei (500 - 0,5·y, 100 + 0,5·x).
+    const atelier::ViewTransform view{0.5f, kPi / 2, 500.0f, 100.0f};
+    f.renderer.setView(&view);
+    const auto layout = f.renderer.layoutFor(kSurface);
+    const auto p = layout.toCanvas(500.0f - 0.5f * 300.0f, 100.0f + 0.5f * 200.0f, 1.0f);
+    EXPECT_NEAR(p.x, 200.0f, 1e-3f);
+    EXPECT_NEAR(p.y, 300.0f, 1e-3f);
+    EXPECT_NEAR(layout.screenX(200.0f, 300.0f), 350.0f, 1e-3f);
+    EXPECT_NEAR(layout.screenY(200.0f, 300.0f), 200.0f, 1e-3f);
+
+    // Strich auf dem Bildschirm waagrecht → auf der Leinwand senkrecht.
+    f.input({sample(InputPhase::Down, 400.0f, 300.0f), sample(InputPhase::Move, 400.0f, 340.0f),
+             sample(InputPhase::Up, 400.0f, 340.0f)});
+    f.renderer.renderFrame(f.device, kSurface);
+    ASSERT_FALSE(f.device.drawnDabs.empty());
+    const auto& first = f.device.drawnDabs.front();
+    const auto& last = f.device.drawnDabs.back();
+    EXPECT_NEAR(first.y, last.y, 1e-3f);           // gleiche Zeile der Leinwand
+    EXPECT_NEAR(first.x - last.x, -80.0f, 1.0f);  // 40 px Bildschirm = 80 px Leinwand nach rechts
+}
+
+TEST(RendererView, LeinwandWirdMitDerAnsichtGezeichnetUndEinpassenStelltZurueck) {
+    Fixture f;
+    f.renderer.renderFrame(f.device, kSurface);
+    const Rect fitted = bounds(f.lastScreenQuads());
+    EXPECT_EQ(fitted, f.renderer.layoutFor(kSurface).screenRect);
+
+    const atelier::ViewTransform view{f.scale() * 2, 0.0f, -100.0f, -50.0f};
+    f.renderer.setView(&view);
+    f.renderer.renderFrame(f.device, kSurface);
+    const Rect zoomed = bounds(f.lastScreenQuads());
+    EXPECT_FLOAT_EQ(zoomed.x, -100.0f);
+    EXPECT_FLOAT_EQ(zoomed.width, fitted.width * 2);
+
+    f.renderer.setView(nullptr);
+    f.renderer.renderFrame(f.device, kSurface);
+    EXPECT_EQ(bounds(f.lastScreenQuads()), fitted);
+}
+
+TEST(RendererView, UeberVierhundertProzentOhneGlaettung) {
+    Fixture f;
+    const atelier::ViewTransform close{5.0f, 0.0f, 0.0f, 0.0f};
+    f.renderer.setView(&close);
+    f.renderer.renderFrame(f.device, kSurface);
+    ASSERT_FALSE(f.device.quadNearest.empty());
+    EXPECT_TRUE(f.device.quadNearest.back());
+    const atelier::ViewTransform normal{3.0f, 0.0f, 0.0f, 0.0f};
+    f.renderer.setView(&normal);
+    f.renderer.renderFrame(f.device, kSurface);
+    EXPECT_FALSE(f.device.quadNearest.back());
+}
+
+TEST(RendererView, GedrehtesRechteckHatEinAchsenparallelesUmfeld) {
+    const atelier::CanvasLayout layout = Renderer::layoutOf({1000, 1000}, {1.0f, kPi / 4, 500.0f, 0.0f});
+    const Rect box = layout.transform().mapBounds({0.0f, 0.0f, 100.0f, 100.0f});
+    EXPECT_NEAR(box.width, 141.42f, 0.01f);  // Diagonale des 100er-Quadrats
+    EXPECT_NEAR(box.x, 500.0f - 70.71f, 0.01f);
+    EXPECT_NEAR(layout.screenRect.width, 1414.2f, 0.1f);  // ganze Leinwand
+}

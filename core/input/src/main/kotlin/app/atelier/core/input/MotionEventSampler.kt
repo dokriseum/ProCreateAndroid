@@ -25,6 +25,15 @@ class MotionEventSampler(
 ) {
     private val batch = InputSampleBatch(capacity)
 
+    /** Nur Zeiger, für die das true liefert, werden weitergegeben (z. B. keine Gesten-Finger, keine Handballen). */
+    var pointerFilter: (event: MotionEvent, index: Int) -> Boolean = { _, _ -> true }
+
+    /** Verwirft den Strich eines Zeigers, etwa wenn seine Berührung zur Geste wird oder ein Handballen ist. */
+    fun cancelPointer(pointerId: Int, tool: ToolType, timestampNanos: Long) {
+        batch.add(timestampNanos, 0f, 0f, 0f, 0f, 0f, pointerId, tool, InputPhase.Cancel, 0)
+        flush()
+    }
+
     /**
      * Verarbeitet ein Event und gibt alle entstandenen Samples an den [sink] weiter. false = Event ignoriert.
      * [predicted] (z. B. von MotionEventPredictor) wird nur bei Down und Move übernommen; danach ist es frei.
@@ -114,6 +123,7 @@ class MotionEventSampler(
         phase: InputPhase,
         flags: Int,
     ) {
+        if (!pointerFilter(event, index)) return
         if (batch.isFull) flush()
         batch.add(
             timestampNanos, x, y, pressure, tilt, orientation,

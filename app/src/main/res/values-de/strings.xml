@@ -118,6 +118,8 @@
     <string name="sidebar_percent">%1$d %%</string>
     <string name="sidebar_mark_add">Als Marke speichern</string>
     <string name="sidebar_mark_remove">Marke entfernen</string>
+    <string name="fullscreen_exit">Vollbild verlassen</string>
+    <string name="viewport_hud">%1$d %% · %2$d°</string>
     <string name="history_stroke">Pinselstrich</string>
     <string name="history_add_layer">Neue Ebene</string>
     <string name="history_delete_layer">Ebene löschen</string>
