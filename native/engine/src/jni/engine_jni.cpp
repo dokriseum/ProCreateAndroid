@@ -106,10 +106,11 @@ Java_app_atelier_engine_JniEngineNative_nativePushInput(
 JNIEXPORT jboolean JNICALL
 Java_app_atelier_engine_JniEngineNative_nativeSetLayers(JNIEnv* env, jobject /* this */, jlong handle, jlongArray ids,
                                                         jbooleanArray visible, jfloatArray opacity, jintArray blendModes,
-                                                        jlong activeId, jint backgroundArgb, jboolean backgroundVisible) {
+                                                        jbooleanArray locked, jlong activeId, jint backgroundArgb,
+                                                        jboolean backgroundVisible) {
     const jsize count = env->GetArrayLength(ids);
     if (count == 0 || env->GetArrayLength(visible) != count || env->GetArrayLength(opacity) != count ||
-        env->GetArrayLength(blendModes) != count) {
+        env->GetArrayLength(blendModes) != count || env->GetArrayLength(locked) != count) {
         return JNI_FALSE;
     }
     std::vector<jlong> idValues(static_cast<size_t>(count));
@@ -120,6 +121,8 @@ Java_app_atelier_engine_JniEngineNative_nativeSetLayers(JNIEnv* env, jobject /* 
     env->GetFloatArrayRegion(opacity, 0, count, opacityValues.data());
     std::vector<jint> modeValues(static_cast<size_t>(count));
     env->GetIntArrayRegion(blendModes, 0, count, modeValues.data());
+    std::vector<jboolean> lockedValues(static_cast<size_t>(count));
+    env->GetBooleanArrayRegion(locked, 0, count, lockedValues.data());
 
     atelier::LayerStack stack;
     for (jsize i = 0; i < count; ++i) {
@@ -127,7 +130,8 @@ Java_app_atelier_engine_JniEngineNative_nativeSetLayers(JNIEnv* env, jobject /* 
         const auto blendMode = mode >= 0 && mode < atelier::kBlendModeCount ? static_cast<atelier::BlendMode>(mode)
                                                                             : atelier::BlendMode::Normal;
         stack.layers.push_back({idValues[static_cast<size_t>(i)], visibleValues[static_cast<size_t>(i)] == JNI_TRUE,
-                                opacityValues[static_cast<size_t>(i)], blendMode});
+                                opacityValues[static_cast<size_t>(i)], blendMode,
+                                lockedValues[static_cast<size_t>(i)] == JNI_TRUE});
     }
     stack.activeId = activeId;
     const auto argb = static_cast<uint32_t>(backgroundArgb);
@@ -136,6 +140,52 @@ Java_app_atelier_engine_JniEngineNative_nativeSetLayers(JNIEnv* env, jobject /* 
     stack.backgroundVisible = backgroundVisible == JNI_TRUE;
     fromHandle(handle)->setLayers(std::move(stack));
     return JNI_TRUE;
+}
+
+JNIEXPORT void JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeCopyLayer(JNIEnv* /* env */, jobject /* this */, jlong handle, jlong from,
+                                                        jlong to) {
+    fromHandle(handle)->submit(atelier::DocumentCommand::copy(from, to));
+}
+
+JNIEXPORT jboolean JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeMergeLayers(JNIEnv* env, jobject /* this */, jlong handle,
+                                                          jlongArray sources, jlong target) {
+    const jsize count = env->GetArrayLength(sources);
+    if (count < 2) return JNI_FALSE;
+    std::vector<jlong> ids(static_cast<size_t>(count));
+    env->GetLongArrayRegion(sources, 0, count, ids.data());
+    fromHandle(handle)->submit(atelier::DocumentCommand::merge({ids.begin(), ids.end()}, target));
+    return JNI_TRUE;
+}
+
+JNIEXPORT void JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeClearLayer(JNIEnv* /* env */, jobject /* this */, jlong handle,
+                                                         jlong layer) {
+    fromHandle(handle)->submit(atelier::DocumentCommand::clear(layer));
+}
+
+// Kopiert ein neueres Vorschaubild als RGBA8 (premultiplied, Zeile 0 oben) nach buffer und Breite/Höhe nach size.
+// Rückgabe: seine Version, 0 wenn es keins oder kein neueres gibt bzw. der Puffer zu klein ist.
+JNIEXPORT jlong JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeThumbnail(JNIEnv* env, jobject /* this */, jlong handle, jlong layer,
+                                                        jlong knownVersion, jobject buffer, jintArray size) {
+    std::vector<uint8_t> rgba;
+    int32_t width = 0;
+    int32_t height = 0;
+    uint64_t version = 0;
+    if (!fromHandle(handle)->thumbnail(layer, static_cast<uint64_t>(knownVersion), rgba, width, height, version)) {
+        return 0;
+    }
+    auto* out = static_cast<uint8_t*>(env->GetDirectBufferAddress(buffer));
+    if (out == nullptr || env->GetDirectBufferCapacity(buffer) < static_cast<jlong>(rgba.size()) ||
+        env->GetArrayLength(size) < 2) {
+        return 0;
+    }
+    std::memcpy(out, rgba.data(), rgba.size());
+    const jint dims[2] = {width, height};
+    env->SetIntArrayRegion(size, 0, 2, dims);
+    return static_cast<jlong>(version);
 }
 
 // Füllt out (Länge kLatencyFields, Reihenfolge wie LatencyStats.fromArray in Kotlin):

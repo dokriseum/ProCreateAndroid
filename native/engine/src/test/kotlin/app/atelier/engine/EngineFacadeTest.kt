@@ -55,6 +55,7 @@ class EngineFacadeTest {
             visible: BooleanArray,
             opacity: FloatArray,
             blendModes: IntArray,
+            locked: BooleanArray,
             activeId: Long,
             backgroundArgb: Int,
             backgroundVisible: Boolean,
@@ -65,6 +66,24 @@ class EngineFacadeTest {
             activeLayer = activeId
             background = backgroundArgb to backgroundVisible
             return true
+        }
+        override fun copyLayer(handle: Long, from: Long, to: Long) {
+            calls += "copy($from,$to)"
+        }
+        override fun mergeLayers(handle: Long, sources: LongArray, target: Long): Boolean {
+            calls += "merge(${sources.joinToString()}->$target)"
+            return sources.size >= 2
+        }
+        override fun clearLayer(handle: Long, layer: Long) {
+            calls += "clear($layer)"
+        }
+        var thumbnailVersion = 0L
+        override fun thumbnail(handle: Long, layer: Long, knownVersion: Long, buffer: ByteBuffer, size: IntArray): Long {
+            calls += "thumbnail($layer)"
+            if (thumbnailVersion <= knownVersion) return 0
+            size[0] = 2
+            size[1] = 3
+            return thumbnailVersion
         }
         var latency = DoubleArray(LatencyStats.FIELD_COUNT)
         override fun latencyStats(handle: Long, out: DoubleArray): Boolean {
@@ -244,5 +263,26 @@ class EngineFacadeTest {
         assertThrows<IllegalStateException> {
             engine.setDocument(Document.create(DocumentId.random(), 64, 64, "Ebene 1"))
         }
+    }
+
+    @Test
+    fun `Pixelbefehle werden mit LayerIds weitergereicht`() {
+        val native = FakeNative()
+        val engine = EngineFacade(native)
+        engine.copyLayerPixels(LayerId(1), LayerId(2))
+        engine.mergeLayerPixels(listOf(LayerId(1), LayerId(2)), LayerId(1))
+        engine.clearLayerPixels(LayerId(3))
+        assertEquals(listOf("create", "copy(1,2)", "merge(1, 2->1)", "clear(3)"), native.calls)
+        assertThrows<IllegalStateException> { engine.mergeLayerPixels(listOf(LayerId(1)), LayerId(1)) }
+    }
+
+    @Test
+    fun `Vorschaubild nur wenn neuer`() {
+        val native = FakeNative()
+        val engine = EngineFacade(native)
+        assertEquals(null, engine.thumbnail(LayerId(1), 0))
+        native.thumbnailVersion = 4
+        assertEquals(EngineFacade.ThumbnailInfo(4, 2, 3), engine.thumbnail(LayerId(1), 0))
+        assertEquals(null, engine.thumbnail(LayerId(1), 4))
     }
 }

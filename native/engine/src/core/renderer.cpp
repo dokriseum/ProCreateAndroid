@@ -91,6 +91,10 @@ void Renderer::init(rhi::Device& device) {
         checker);
     scratch_[0] = device.createTexture(kScratchDesc, nullptr);
     scratch_[1] = device.createTexture(kScratchDesc, nullptr);
+    thumbnailTexture_ = device.createTexture({kThumbnailSize, kThumbnailSize, rhi::TextureFormat::RGBA8,
+                                              rhi::TextureFilter::Linear, /* renderTarget = */ true},
+                                             nullptr);
+    for (const auto& layer : layers_) thumbnailsDirty_.insert(layer.id);
 
     // Ebenen-Seiten mit gesichertem Inhalt wiederherstellen; ohne Sicherung ist der Inhalt verloren und wird geleert.
     layerPages_.clear();
@@ -131,6 +135,7 @@ void Renderer::release(rhi::Device* device) {
     strokeTexture_.reset();
     scratch_[0].reset();
     scratch_[1].reset();
+    thumbnailTexture_.reset();
     layerPages_.clear();
     cachePages_.clear();
 
@@ -220,7 +225,9 @@ void Renderer::syncLayers(const LayerStack& stack) {
         } else {
             next.emplace_back(grid_.tileCount());
             next.back().id = desc.id;
+            thumbnailsDirty_.insert(desc.id);  // leeres Vorschaubild
         }
+        next.back().locked = desc.locked;
         next.back().visible = desc.visible;
         next.back().opacity = std::clamp(desc.opacity, 0.0f, 1.0f);
         next.back().blendMode = desc.blendMode;
@@ -299,7 +306,7 @@ void Renderer::applyInput(const InputSample* samples, size_t count, SurfaceSize 
             case InputPhase::Down:
                 // Ein weiterer Finger während eines Strichs malt nicht mit (Gesten folgen in M1-IN-02);
                 // auf eine ausgeblendete Ebene wird nicht gemalt.
-                if (stroke_.active() || !paints(s.tool) || !layers_[active_].visible) break;
+                if (stroke_.active() || !paints(s.tool) || !layers_[active_].visible || layers_[active_].locked) break;
                 strokePointer_ = s.pointerId;
                 ops_.push_back({OpType::BeginStroke});
                 stroke_.begin(point, dabs_);
@@ -365,6 +372,7 @@ void Renderer::commitStroke(rhi::Device& device) {
         device.drawTexturedQuad(*strokeTexture_, slotRegion(layer.slot(tile), tile), grid_.tileRect(tile));
     }
     markTiles(finalDirty_, strokeBounds_);  // jetzt ohne Strich-Puffer, dafür mit der beschriebenen Ebene
+    thumbnailsDirty_.insert(layer.id);
 }
 
 void Renderer::executeOps(rhi::Device& device) {
@@ -440,6 +448,30 @@ void Renderer::composeLayers(rhi::Device& device, size_t tile, size_t first, siz
                              layer.blendMode, layer.opacity);
         current = next;
     }
+}
+
+void Renderer::composeIndices(rhi::Device& device, size_t tile, const std::vector<size_t>& indices, int& current,
+                              bool includeHidden) {
+    const rhi::Rect area = scratchRect(tile);
+    for (size_t l : indices) {
+        const TileLayer& layer = layers_[l];
+        const bool shown = includeHidden ? layer.opacity > 0.0f && layer.has(tile) : contributes(layer, tile);
+        if (!shown) continue;
+        const int next = 1 - current;
+        device.setRenderTarget(scratch_[next].get());
+        device.drawComposite(area, layerInput(layer, layerPages_, tile), {scratch_[current].get(), area}, {},
+                             layer.blendMode, layer.opacity);
+        current = next;
+    }
+}
+
+void Renderer::storeScratchInLayer(rhi::Device& device, TileLayer& layer, size_t tile, int current) {
+    if (!layer.has(tile)) {
+        layer.set(tile, allocateSlot(device, layerAtlas_, layerPages_));
+    }
+    device.setRenderTarget(pageOf(layerPages_, layer.slot(tile)));
+    device.drawComposite(slotRegion(layer.slot(tile), tile), {scratch_[current].get(), scratchRect(tile)}, {}, {},
+                         BlendMode::Normal, 1.0f);
 }
 
 void Renderer::storeScratch(rhi::Device& device, TileLayer& cache, size_t tile, int current, bool hasContent) {
@@ -542,6 +574,154 @@ void Renderer::compose(rhi::Device& device) {
     device.setRenderTarget(nullptr);
 }
 
+// --- Dokument-Befehle -----------------------------------------------------------
+
+bool Renderer::needsDevice(const DocumentCommand& command) const {
+    return command.type == DocumentCommand::Type::CopyLayer || command.type == DocumentCommand::Type::MergeLayers;
+}
+
+void Renderer::submit(DocumentCommand command, rhi::Device* device) {
+    const bool gpuReady = device != nullptr && strokeTexture_ != nullptr;
+    if (pendingCommands_.empty() && (!needsDevice(command) || gpuReady)) {
+        execute(command, device);
+    } else {
+        pendingCommands_.push_back(std::move(command));
+    }
+}
+
+void Renderer::flushCommands(rhi::Device& device) {
+    while (!pendingCommands_.empty()) {
+        execute(pendingCommands_.front(), &device);
+        pendingCommands_.pop_front();
+    }
+}
+
+void Renderer::execute(const DocumentCommand& command, rhi::Device* device) {
+    switch (command.type) {
+        case DocumentCommand::Type::SyncLayers:
+            syncLayers(command.stack);
+            break;
+        case DocumentCommand::Type::CopyLayer:
+            if (device != nullptr && !command.sources.empty()) copyLayer(*device, command.sources[0], command.target);
+            break;
+        case DocumentCommand::Type::MergeLayers:
+            if (device != nullptr) mergeLayers(*device, command.sources, command.target);
+            break;
+        case DocumentCommand::Type::ClearLayer:
+            clearLayer(command.target);
+            break;
+    }
+}
+
+void Renderer::copyLayer(rhi::Device& device, int64_t from, int64_t to) {
+    const size_t src = layerIndex(from);
+    const size_t dst = layerIndex(to);
+    if (src >= layers_.size() || dst >= layers_.size() || src == dst) return;
+    clearLayer(to);
+    for (size_t tile : layers_[src].allocatedTiles()) {
+        // Über ein Zwischenziel: Quelle und Ziel können auf derselben Atlasseite liegen.
+        device.setRenderTarget(scratch_[0].get());
+        device.drawComposite(scratchRect(tile), layerInput(layers_[src], layerPages_, tile), {}, {}, BlendMode::Normal,
+                             1.0f);
+        storeScratchInLayer(device, layers_[dst], tile, 0);
+        finalDirty_[tile] = true;
+        if (dst < active_) belowDirty_[tile] = true;
+        if (dst > active_) aboveDirty_[tile] = true;
+    }
+    thumbnailsDirty_.insert(to);
+    fullRedraw_ = true;
+    device.setRenderTarget(nullptr);
+}
+
+void Renderer::mergeLayers(rhi::Device& device, const std::vector<int64_t>& sources, int64_t target) {
+    const size_t dst = layerIndex(target);
+    if (dst >= layers_.size()) return;
+    std::vector<size_t> indices;
+    std::set<size_t> tiles;
+    for (int64_t id : sources) {
+        const size_t index = layerIndex(id);
+        if (index >= layers_.size()) continue;
+        indices.push_back(index);
+        for (size_t tile : layers_[index].allocatedTiles()) tiles.insert(tile);
+    }
+    // Isoliert zusammensetzen (auf transparentem Grund) und als neuen Inhalt des Ziels speichern; die Eigenschaften
+    // der Ebenen sind damit eingebacken (Spec 04 §6).
+    for (size_t tile : tiles) {
+        int current = 0;
+        device.setRenderTarget(scratch_[current].get());
+        device.clear(kTransparent);
+        composeIndices(device, tile, indices, current, /* includeHidden = */ true);
+        storeScratchInLayer(device, layers_[dst], tile, current);
+        finalDirty_[tile] = true;
+        belowDirty_[tile] = true;
+        aboveDirty_[tile] = true;
+    }
+    thumbnailsDirty_.insert(target);
+    fullRedraw_ = true;
+    device.setRenderTarget(nullptr);
+}
+
+void Renderer::clearLayer(int64_t layer) {
+    const size_t index = layerIndex(layer);
+    if (index >= layers_.size()) return;
+    for (size_t tile : layers_[index].allocatedTiles()) {
+        layerAtlas_.release(layers_[index].take(tile));
+        finalDirty_[tile] = true;
+        if (index < active_) belowDirty_[tile] = true;
+        if (index > active_) aboveDirty_[tile] = true;
+    }
+    thumbnailsDirty_.insert(layer);
+    fullRedraw_ = true;
+}
+
+// --- Vorschaubilder --------------------------------------------------------------
+
+SurfaceSize Renderer::thumbnailSize() const {
+    const SurfaceSize canvas = canvasSize();
+    const float scale = static_cast<float>(kThumbnailSize) / static_cast<float>(std::max(canvas.width, canvas.height));
+    return {std::max(1, static_cast<int32_t>(static_cast<float>(canvas.width) * scale + 0.5f)),
+            std::max(1, static_cast<int32_t>(static_cast<float>(canvas.height) * scale + 0.5f))};
+}
+
+void Renderer::renderThumbnails(rhi::Device& device) {
+    if (!thumbnailSink_ || !thumbnailTexture_) {
+        thumbnailsDirty_.clear();
+        return;
+    }
+    const SurfaceSize size = thumbnailSize();
+    const float scale = static_cast<float>(size.width) / static_cast<float>(canvasSize().width);
+    size_t done = 0;
+    for (auto it = thumbnailsDirty_.begin(); it != thumbnailsDirty_.end() && done < kThumbnailsPerFrame;) {
+        const size_t index = layerIndex(*it);
+        if (index < layers_.size()) {
+            // Roher Inhalt ohne Deckkraft und Füllmethode, wie im Ebenen-Panel des Referenzprodukts.
+            device.setRenderTarget(thumbnailTexture_.get());
+            device.clear(kTransparent);
+            const TileLayer& layer = layers_[index];
+            for (size_t tile : layer.allocatedTiles()) {
+                const rhi::Rect r = grid_.tileRect(tile);
+                device.drawTexturedQuad(*pageOf(layerPages_, layer.slot(tile)),
+                                        {r.x * scale, r.y * scale, r.width * scale, r.height * scale},
+                                        slotRegion(layer.slot(tile), tile));
+            }
+            thumbnailPixels_.resize(static_cast<size_t>(kThumbnailSize) * kThumbnailSize * 4);
+            if (device.readTexture(*thumbnailTexture_, thumbnailPixels_.data())) {
+                // Nur den genutzten Ausschnitt (Seitenverhältnis der Leinwand) weitergeben.
+                std::vector<uint8_t> cropped(static_cast<size_t>(size.width) * static_cast<size_t>(size.height) * 4);
+                for (int32_t y = 0; y < size.height; ++y) {
+                    std::copy_n(thumbnailPixels_.data() + static_cast<size_t>(y) * kThumbnailSize * 4,
+                                static_cast<size_t>(size.width) * 4,
+                                cropped.data() + static_cast<size_t>(y) * static_cast<size_t>(size.width) * 4);
+                }
+                thumbnailSink_(*it, cropped.data(), size.width, size.height);
+            }
+            ++done;
+        }
+        it = thumbnailsDirty_.erase(it);
+    }
+    device.setRenderTarget(nullptr);
+}
+
 // --- Anzeige -------------------------------------------------------------------
 
 float Renderer::hoverRadius(const CanvasLayout& layout) const {
@@ -604,8 +784,10 @@ SurfaceSize Renderer::renderFrame(rhi::Device& device, SurfaceSize requested) {
         return {};
     }
     if (strokeTexture_) {
+        flushCommands(device);
         executeOps(device);
         compose(device);
+        renderThumbnails(device);
     }
 
     const CanvasLayout layout = layoutFor(size);

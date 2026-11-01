@@ -140,13 +140,24 @@ size_t Engine::pushInput(const InputSample* samples, size_t count) {
     return accepted;
 }
 
-void Engine::setLayers(LayerStack stack) {
+void Engine::submit(DocumentCommand command) {
     {
         std::lock_guard lock(mutex_);
-        pendingLayers_ = std::move(stack);
-        layersPending_ = true;
+        commands_.push_back(std::move(command));
     }
     wake_.notify_all();
+}
+
+bool Engine::thumbnail(int64_t layerId, uint64_t knownVersion, std::vector<uint8_t>& rgba, int32_t& width,
+                       int32_t& height, uint64_t& version) const {
+    std::lock_guard lock(thumbnailMutex_);
+    const auto it = thumbnails_.find(layerId);
+    if (it == thumbnails_.end() || it->second.version <= knownVersion) return false;
+    rgba = it->second.rgba;
+    width = it->second.width;
+    height = it->second.height;
+    version = it->second.version;
+    return true;
 }
 
 InputStats Engine::inputStats() const {
@@ -182,6 +193,14 @@ int64_t monotonicNanos() {
 void Engine::renderLoop() {
     std::unique_ptr<rhi::Device> device;
     Renderer renderer(canvasSize_);
+    renderer.setThumbnailSink([this](int64_t id, const uint8_t* rgba, int32_t width, int32_t height) {
+        std::lock_guard lock(thumbnailMutex_);
+        Thumbnail& t = thumbnails_[id];
+        t.version = ++thumbnailVersion_;
+        t.width = width;
+        t.height = height;
+        t.rgba.assign(rgba, rgba + static_cast<size_t>(width) * static_cast<size_t>(height) * 4);
+    });
     uint64_t deviceGeneration = 0;
     int mismatchedFrames = 0;
     int64_t frameInputNanos = 0;  // jüngstes Sample, das der nächste Frame zeigt
@@ -200,7 +219,7 @@ void Engine::renderLoop() {
             if (quit_) return true;
             // Während eines Oberflächenwechsels nur die Freigabe bestätigen, nichts erzeugen.
             if (surfaceChanging_) return !deviceReleased_;
-            return layersPending_ || inputPending_ ||
+            return !commands_.empty() || inputPending_ ||
                    (surface_ && (renderRequested_ || generation_ != deviceGeneration));
         });
 
@@ -215,12 +234,12 @@ void Engine::renderLoop() {
             continue;
         }
 
-        if (layersPending_) {
+        if (!commands_.empty()) {
             // Vor der Eingabe: Samples nach einem Ebenenwechsel gehören schon zur neuen Ebene.
-            LayerStack stack = std::move(pendingLayers_);
-            layersPending_ = false;
+            std::deque<DocumentCommand> commands = std::move(commands_);
+            commands_.clear();
             lock.unlock();
-            renderer.syncLayers(stack);
+            for (auto& command : commands) renderer.submit(std::move(command), device.get());
             appliedLayers_.store(renderer.layerCount(), std::memory_order_relaxed);
             lock.lock();
             if (surface_) {

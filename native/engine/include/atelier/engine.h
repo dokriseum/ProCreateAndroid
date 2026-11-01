@@ -2,6 +2,9 @@
 
 #include <atomic>
 #include <condition_variable>
+#include <deque>
+#include <unordered_map>
+#include <vector>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -80,7 +83,16 @@ public:
 
     /// Übergibt den Ebenenstapel des Dokuments an den Render-Thread (asynchron, der jeweils jüngste gilt).
     /// Wird vor danach eintreffender Eingabe angewendet: ein Strich nach dem Ebenenwechsel landet auf der neuen.
-    void setLayers(LayerStack stack);
+    void setLayers(LayerStack stack) { submit(DocumentCommand::sync(std::move(stack))); }
+
+    /// Übergibt eine Dokument-Änderung an den Render-Thread; Befehle werden in Aufrufreihenfolge ausgeführt,
+    /// vor danach eintreffender Eingabe.
+    void submit(DocumentCommand command);
+
+    /// Vorschaubild einer Ebene (RGBA8 premultiplied, Zeile 0 oben). Liefert false, wenn es keins gibt oder seine
+    /// Version nicht neuer als knownVersion ist; sonst werden die Ausgabeparameter gefüllt.
+    bool thumbnail(int64_t layerId, uint64_t knownVersion, std::vector<uint8_t>& rgba, int32_t& width,
+                   int32_t& height, uint64_t& version) const;
 
     /// Anzahl der Ebenen nach dem letzten angewendeten Abgleich (Diagnose und Tests).
     size_t appliedLayerCount() const { return appliedLayers_.load(std::memory_order_relaxed); }
@@ -121,8 +133,17 @@ private:
     bool deviceReleased_ = false;
     bool quit_ = false;
     bool inputPending_ = false;
-    bool layersPending_ = false;
-    LayerStack pendingLayers_;
+    std::deque<DocumentCommand> commands_;
+
+    struct Thumbnail {
+        uint64_t version = 0;
+        int32_t width = 0;
+        int32_t height = 0;
+        std::vector<uint8_t> rgba;
+    };
+    mutable std::mutex thumbnailMutex_;
+    std::unordered_map<int64_t, Thumbnail> thumbnails_;
+    uint64_t thumbnailVersion_ = 0;
 
     // Auf dem Heap: 8192 Samples sind zu groß für Engine-Instanzen auf dem Stack (Tests).
     std::unique_ptr<SpscRingBuffer<InputSample, kInputCapacity>> input_ =

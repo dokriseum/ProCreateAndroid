@@ -89,6 +89,7 @@ public:
     bool visible = true;
     float opacity = 1.0f;  ///< 0..1
     BlendMode blendMode = BlendMode::Normal;
+    bool locked = false;
 
 private:
     std::vector<TileSlot> slots_;

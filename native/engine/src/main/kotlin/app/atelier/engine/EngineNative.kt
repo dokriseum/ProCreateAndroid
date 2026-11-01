@@ -22,6 +22,13 @@ internal interface EngineNative {
     /** Füllt out mit [LatencyStats.FIELD_COUNT] Werten (Reihenfolge siehe [LatencyStats.fromArray]). */
     fun latencyStats(handle: Long, out: DoubleArray): Boolean
 
+    fun copyLayer(handle: Long, from: Long, to: Long)
+    fun mergeLayers(handle: Long, sources: LongArray, target: Long): Boolean
+    fun clearLayer(handle: Long, layer: Long)
+
+    /** Neueres Vorschaubild nach buffer (RGBA8), Breite/Höhe nach size; Rückgabe Version, 0 = keins/kein neueres. */
+    fun thumbnail(handle: Long, layer: Long, knownVersion: Long, buffer: ByteBuffer, size: IntArray): Long
+
     /** Ebenenstapel von unten nach oben als parallele Arrays; false bei ungültigen Längen. */
     fun setLayers(
         handle: Long,
@@ -29,6 +36,7 @@ internal interface EngineNative {
         visible: BooleanArray,
         opacity: FloatArray,
         blendModes: IntArray,
+        locked: BooleanArray,
         activeId: Long,
         backgroundArgb: Int,
         backgroundVisible: Boolean,
@@ -50,16 +58,23 @@ internal object JniEngineNative : EngineNative {
     override fun requestRender(handle: Long) = nativeRequestRender(handle)
     override fun pushInput(handle: Long, buffer: ByteBuffer, count: Int): Int = nativePushInput(handle, buffer, count)
     override fun latencyStats(handle: Long, out: DoubleArray): Boolean = nativeLatencyStats(handle, out)
+    override fun copyLayer(handle: Long, from: Long, to: Long) = nativeCopyLayer(handle, from, to)
+    override fun mergeLayers(handle: Long, sources: LongArray, target: Long): Boolean =
+        nativeMergeLayers(handle, sources, target)
+    override fun clearLayer(handle: Long, layer: Long) = nativeClearLayer(handle, layer)
+    override fun thumbnail(handle: Long, layer: Long, knownVersion: Long, buffer: ByteBuffer, size: IntArray): Long =
+        nativeThumbnail(handle, layer, knownVersion, buffer, size)
     override fun setLayers(
         handle: Long,
         ids: LongArray,
         visible: BooleanArray,
         opacity: FloatArray,
         blendModes: IntArray,
+        locked: BooleanArray,
         activeId: Long,
         backgroundArgb: Int,
         backgroundVisible: Boolean,
-    ): Boolean = nativeSetLayers(handle, ids, visible, opacity, blendModes, activeId, backgroundArgb, backgroundVisible)
+    ): Boolean = nativeSetLayers(handle, ids, visible, opacity, blendModes, locked, activeId, backgroundArgb, backgroundVisible)
 
     private external fun nativeVersion(): String
     private external fun nativeCreate(): Long
@@ -70,12 +85,23 @@ internal object JniEngineNative : EngineNative {
     private external fun nativeRequestRender(handle: Long)
     private external fun nativePushInput(handle: Long, buffer: ByteBuffer, count: Int): Int
     private external fun nativeLatencyStats(handle: Long, out: DoubleArray): Boolean
+    private external fun nativeCopyLayer(handle: Long, from: Long, to: Long)
+    private external fun nativeMergeLayers(handle: Long, sources: LongArray, target: Long): Boolean
+    private external fun nativeClearLayer(handle: Long, layer: Long)
+    private external fun nativeThumbnail(
+        handle: Long,
+        layer: Long,
+        knownVersion: Long,
+        buffer: ByteBuffer,
+        size: IntArray,
+    ): Long
     private external fun nativeSetLayers(
         handle: Long,
         ids: LongArray,
         visible: BooleanArray,
         opacity: FloatArray,
         blendModes: IntArray,
+        locked: BooleanArray,
         activeId: Long,
         backgroundArgb: Int,
         backgroundVisible: Boolean,

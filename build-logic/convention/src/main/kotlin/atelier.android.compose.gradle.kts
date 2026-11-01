@@ -23,4 +23,9 @@ dependencies {
     "implementation"(catalog.lib("androidx-compose-material3"))
     "implementation"(catalog.lib("androidx-compose-ui-tooling-preview"))
     "debugImplementation"(catalog.lib("androidx-compose-ui-tooling"))
+
+    // Compose-UI-Tests (Spec 10 §4: Panels und Gesten mit synthetischen Touch-Events)
+    "androidTestImplementation"(catalog.lib("androidx-compose-ui-test-junit4"))
+    "androidTestImplementation"(catalog.lib("androidx-test-runner"))
+    "debugImplementation"(catalog.lib("androidx-compose-ui-test-manifest"))
 }

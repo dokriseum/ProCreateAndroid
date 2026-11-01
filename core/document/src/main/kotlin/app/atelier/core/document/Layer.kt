@@ -21,6 +21,8 @@ data class RasterLayer(
     /** 0..1 */
     val opacity: Float = 1f,
     val blendMode: BlendMode = BlendMode.Normal,
+    /** Gesperrt: nimmt keine Striche an und kann nicht gelöscht werden (Spec 04 §1). */
+    val locked: Boolean = false,
 ) {
     init {
         require(opacity in 0f..1f) { "Deckkraft muss in 0..1 liegen, war $opacity" }

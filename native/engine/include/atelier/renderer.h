@@ -1,7 +1,10 @@
 #pragma once
 
 #include <cstdint>
+#include <deque>
+#include <functional>
 #include <memory>
+#include <set>
 #include <vector>
 
 #include "atelier/brush.h"
@@ -79,6 +82,20 @@ public:
     /// Ein laufender Strich wird bei einer Änderung von Reihenfolge oder aktiver Ebene verworfen.
     void syncLayers(const LayerStack& stack);
 
+    /// Führt eine Dokument-Änderung aus. Pixel-Operationen brauchen die GPU: ohne Gerät (device == nullptr oder
+    /// noch nicht initialisiert) warten sie bis zum nächsten Frame, und alle späteren Befehle warten mit, damit die
+    /// Reihenfolge erhalten bleibt.
+    void submit(DocumentCommand command, rhi::Device* device);
+    size_t pendingCommandCount() const { return pendingCommands_.size(); }
+
+    /// Kantenlänge der Ebenen-Vorschaubilder (quadratischer Rahmen, Seitenverhältnis der Leinwand).
+    static constexpr int32_t kThumbnailSize = 128;
+    /// Wird auf dem Render-Thread mit einem neuen Vorschaubild aufgerufen (RGBA8 premultiplied, Zeile 0 oben).
+    using ThumbnailSink = std::function<void(int64_t layerId, const uint8_t* rgba, int32_t width, int32_t height)>;
+    void setThumbnailSink(ThumbnailSink sink) { thumbnailSink_ = std::move(sink); }
+    /// Vorschaubilder pro Frame höchstens neu rechnen (jedes kostet ein Zurücklesen).
+    static constexpr size_t kThumbnailsPerFrame = 2;
+
     size_t layerCount() const { return layers_.size(); }
     size_t activeLayer() const { return active_; }
     int64_t activeLayerId() const { return layers_[active_].id; }
@@ -118,6 +135,15 @@ private:
     using Pages = std::vector<std::unique_ptr<rhi::Texture>>;
     using Flags = std::vector<bool>;
 
+    bool needsDevice(const DocumentCommand& command) const;
+    void execute(const DocumentCommand& command, rhi::Device* device);
+    void flushCommands(rhi::Device& device);
+    void copyLayer(rhi::Device& device, int64_t from, int64_t to);
+    void mergeLayers(rhi::Device& device, const std::vector<int64_t>& sources, int64_t target);
+    void clearLayer(int64_t layer);
+    void renderThumbnails(rhi::Device& device);
+    SurfaceSize thumbnailSize() const;
+
     void appendDabs(size_t firstNewDab);
     void executeOps(rhi::Device& device);
     void commitStroke(rhi::Device& device);
@@ -135,6 +161,12 @@ private:
     void composeFinal(rhi::Device& device, size_t tile);
     /// Legt die Ebenen [first, end) des Tiles der Reihe nach mit ihren Füllmethoden über scratch_[current].
     void composeLayers(rhi::Device& device, size_t tile, size_t first, size_t end, int& current);
+    /// Wie composeLayers für eine beliebige Folge von Ebenen-Indizes; mit includeHidden auch ausgeblendete Ebenen
+    /// (Zusammenführen darf keinen Inhalt verlieren).
+    void composeIndices(rhi::Device& device, size_t tile, const std::vector<size_t>& indices, int& current,
+                        bool includeHidden);
+    /// Kopiert scratch_[current] ersetzend in den Platz des Tiles einer Ebene (legt ihn an).
+    void storeScratchInLayer(rhi::Device& device, TileLayer& layer, size_t tile, int current);
     /// Schreibt scratch_[current] in den Cache-Platz des Tiles (legt ihn an) oder gibt den Platz frei.
     void storeScratch(rhi::Device& device, TileLayer& cache, size_t tile, int current, bool hasContent);
     rhi::CompositeInput layerInput(const TileLayer& layer, Pages& pages, size_t tile);
@@ -187,6 +219,11 @@ private:
     std::unique_ptr<rhi::Texture> strokeTexture_;
     std::unique_ptr<rhi::Texture> checkerTexture_;   ///< Schachbrett für den ausgeblendeten Hintergrund
     std::unique_ptr<rhi::Texture> scratch_[2];       ///< 256²-Zwischenziele für das Zusammensetzen (Ping-Pong)
+    std::unique_ptr<rhi::Texture> thumbnailTexture_;
+    std::vector<uint8_t> thumbnailPixels_;
+    std::set<int64_t> thumbnailsDirty_;
+    ThumbnailSink thumbnailSink_;
+    std::deque<DocumentCommand> pendingCommands_;
     Pages layerPages_;
     Pages cachePages_;
     std::vector<std::vector<uint8_t>> savedPages_;  ///< Ebenen-Atlasseiten zwischen release und init

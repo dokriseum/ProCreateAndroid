@@ -27,7 +27,8 @@ constexpr int kStroke = 0;
 constexpr int kChecker = 1;
 constexpr int kScratchA = 2;
 constexpr int kScratchB = 3;
-constexpr size_t kInitTextures = 4;
+constexpr int kThumbnail = 4;
+constexpr size_t kInitTextures = 5;
 const std::string kStrokeTarget = std::to_string(kStroke);
 
 constexpr SurfaceSize kSurface{1000, 600};
@@ -143,6 +144,7 @@ TEST(Renderer, InitLegtStrichPufferSchachbrettUndZwischenzieleAnAberKeineTiles) 
     EXPECT_TRUE(f.device.textureDescs[kChecker].repeat);
     EXPECT_EQ(f.device.textureDescs[kScratchA].width, atelier::TileGrid::kTileSize);
     EXPECT_TRUE(f.device.textureDescs[kScratchB].renderTarget);
+    EXPECT_EQ(f.device.textureDescs[kThumbnail].width, Renderer::kThumbnailSize);
     EXPECT_EQ(f.renderer.layerCount(), 1u);
     EXPECT_EQ(f.renderer.layer(0).allocatedCount(), 0u);  // leere Ebene kostet keinen GPU-Speicher
     EXPECT_EQ(f.renderer.layerPageCount(), 0);
@@ -863,4 +865,140 @@ TEST(RendererFrontBuffer, HoverCursorHinterlaesstKeineSpur) {
     const Rect dirty = f.device.scissors.back();
     EXPECT_LE(dirty.x, 100.0f);  // alte Position wird übermalt
     EXPECT_GE(dirty.x + dirty.width, 400.0f);
+}
+
+// --- Dokument-Befehle: Duplizieren, Zusammenführen, Leeren, Sperren -------------
+
+namespace {
+
+using atelier::DocumentCommand;
+
+/// Fixture mit Vorschaubild-Empfänger.
+struct CommandFixture : Fixture {
+    std::vector<int64_t> thumbnails;
+    CommandFixture() {
+        renderer.setThumbnailSink([this](int64_t id, const uint8_t*, int32_t w, int32_t h) {
+            EXPECT_EQ(w, Renderer::kThumbnailSize);  // quadratische Leinwand füllt den Rahmen
+            EXPECT_EQ(h, Renderer::kThumbnailSize);
+            thumbnails.push_back(id);
+        });
+    }
+    void submit(DocumentCommand c) { renderer.submit(std::move(c), &device); }
+};
+
+}  // namespace
+
+TEST(RendererCommands, DuplizierenKopiertAlleTilesUeberEinZwischenziel) {
+    CommandFixture f;
+    f.stroke(100, 100, 600, 100);  // Ebene 1: drei Tiles
+    f.submit(DocumentCommand::sync(stackOf({1, 2}, 2)));
+    f.submit(DocumentCommand::copy(1, 2));
+    EXPECT_EQ(f.renderer.layer(1).allocatedTiles(), f.renderer.layer(0).allocatedTiles());
+    // Jede Kopie geht über ein Zwischenziel: Quelle und Ziel liegen evtl. auf derselben Atlasseite.
+    for (const auto& c : f.device.composites) {
+        EXPECT_NE(std::to_string(c.source), c.target);
+    }
+}
+
+TEST(RendererCommands, ZusammenfuehrenBacktEbenenInsZielUndEntferntDieOberen) {
+    CommandFixture f;
+    f.stroke(100, 100, 150, 100);  // Ebene 1: Tile 0
+    LayerStack two = stackOf({1, 2}, 2);
+    f.submit(DocumentCommand::sync(two));
+    f.stroke(600, 100, 650, 100);  // Ebene 2: Tile 2
+    two.layers[1].blendMode = BlendMode::Multiply;
+    two.layers[1].opacity = 0.5f;
+    f.submit(DocumentCommand::sync(two));
+    const size_t before = f.device.composites.size();
+
+    f.submit(DocumentCommand::merge({1, 2}, 1));
+    f.submit(DocumentCommand::sync(stackOf({1}, 1)));  // Ebene 2 verschwindet danach
+    EXPECT_EQ(f.renderer.layerCount(), 1u);
+    EXPECT_EQ(f.renderer.layer(0).allocatedTiles(), (std::vector<size_t>{0, 2}));
+    // Ebene 2 wurde mit ihrer Füllmethode und Deckkraft eingebacken.
+    const auto composites = f.scratchComposites(before);
+    const bool baked = std::any_of(composites.begin(), composites.end(), [](const auto& c) {
+        return c.mode == BlendMode::Multiply && c.opacity == 0.5f;
+    });
+    EXPECT_TRUE(baked);
+}
+
+TEST(RendererCommands, LeerenGibtAlleTilesFrei) {
+    CommandFixture f;
+    f.stroke(100, 100, 600, 100);
+    f.submit(DocumentCommand::clear(1));
+    EXPECT_EQ(f.renderer.layer(0).allocatedCount(), 0u);
+    f.renderer.renderFrame(f.device, kSurface);
+    EXPECT_EQ(f.renderer.layerPageCount(), 1);  // Plätze frei, Seite bleibt für neue Striche
+}
+
+TEST(RendererCommands, OhneGeraetWartenPixelbefehleUndAllesDanach) {
+    Renderer renderer;  // nie initialisiert: keine GPU
+    renderer.submit(DocumentCommand::sync(stackOf({1, 2}, 2)), nullptr);
+    EXPECT_EQ(renderer.layerCount(), 2u);  // ohne GPU-Bedarf sofort
+    renderer.submit(DocumentCommand::copy(1, 2), nullptr);
+    renderer.submit(DocumentCommand::sync(stackOf({1, 2, 3}, 3)), nullptr);
+    EXPECT_EQ(renderer.pendingCommandCount(), 2u);
+    EXPECT_EQ(renderer.layerCount(), 2u);  // der Abgleich wartet hinter der Kopie
+
+    CallLog log;
+    FakeDevice device(&log);
+    renderer.init(device);
+    renderer.renderFrame(device, kSurface);
+    EXPECT_EQ(renderer.pendingCommandCount(), 0u);
+    EXPECT_EQ(renderer.layerCount(), 3u);
+    renderer.release(nullptr);
+}
+
+TEST(RendererCommands, GesperrteEbeneNimmtKeineStricheAn) {
+    Fixture f;
+    LayerStack locked = stackOf({1}, 1);
+    locked.layers[0].locked = true;
+    f.renderer.syncLayers(locked);
+    f.input({sample(InputPhase::Down, f.sx(100), f.sy(100))});
+    EXPECT_FALSE(f.renderer.strokeActive());
+    f.renderer.syncLayers(stackOf({1}, 1));
+    f.input({sample(InputPhase::Down, f.sx(100), f.sy(100))});
+    EXPECT_TRUE(f.renderer.strokeActive());
+}
+
+TEST(RendererCommands, VorschaubilderNachAenderungenAberNichtJedenFrame) {
+    CommandFixture f;
+    f.renderer.renderFrame(f.device, kSurface);
+    EXPECT_EQ(f.thumbnails, (std::vector<int64_t>{1}));  // Startbild der leeren Ebene
+    f.renderer.renderFrame(f.device, kSurface);
+    EXPECT_EQ(f.thumbnails.size(), 1u);  // ohne Änderung kein neues
+
+    f.input({sample(InputPhase::Down, f.sx(100), f.sy(100)), sample(InputPhase::Move, f.sx(150), f.sy(100))});
+    f.renderer.renderFrame(f.device, kSurface);
+    EXPECT_EQ(f.thumbnails.size(), 1u);  // während des Strichs nicht
+    f.input({sample(InputPhase::Up, f.sx(150), f.sy(100))});
+    f.renderer.renderFrame(f.device, kSurface);
+    EXPECT_EQ(f.thumbnails, (std::vector<int64_t>{1, 1}));  // nach dem Absetzen
+
+    f.submit(DocumentCommand::sync(stackOf({1, 2, 3, 4}, 4)));
+    f.renderer.renderFrame(f.device, kSurface);
+    EXPECT_EQ(f.thumbnails.size(), 2u + Renderer::kThumbnailsPerFrame);  // höchstens zwei pro Frame
+    f.renderer.renderFrame(f.device, kSurface);
+    EXPECT_EQ(f.thumbnails.size(), 5u);
+}
+
+TEST(RendererCommands, ZusammenfuehrenVerliertAuchAusgeblendeteInhalteNicht) {
+    CommandFixture f;
+    f.stroke(100, 100, 150, 100);  // Ebene 1: Tile 0
+    LayerStack two = stackOf({1, 2}, 2);
+    f.submit(DocumentCommand::sync(two));
+    f.stroke(600, 100, 650, 100);  // Ebene 2: Tile 2
+    two.layers[0].visible = false;
+    f.submit(DocumentCommand::sync(two));
+    const size_t before = f.device.composites.size();
+    f.submit(DocumentCommand::merge({1, 2}, 1));
+    f.submit(DocumentCommand::sync(stackOf({1}, 1)));
+    EXPECT_EQ(f.renderer.layer(0).allocatedTiles(), (std::vector<size_t>{0, 2}));
+    // Tile 0 stammt allein aus der ausgeblendeten Ebene 1 und wurde trotzdem zusammengesetzt.
+    const auto composites = f.scratchComposites(before);
+    const bool hiddenComposed = std::any_of(composites.begin(), composites.end(), [](const auto& c) {
+        return c.destination == Rect{0, 0, 256, 256} && c.source >= 0;
+    });
+    EXPECT_TRUE(hiddenComposed);
 }

@@ -116,4 +116,65 @@ class DocumentTest {
         assertEquals(BlendMode.Luminosity, BlendMode.fromCode(26))
         assertEquals(BlendMode.Normal, BlendMode.fromCode(99))
     }
+
+    @Test
+    fun `Loeschen aktiviert die untere Ebene und schuetzt letzte und gesperrte`() {
+        val doc = newDocument().addLayer("Ebene 2").addLayer("Ebene 3")
+        val deleted = doc.deleteLayer(LayerId(3))
+        assertEquals(listOf(1L, 2L), deleted.layers.map { it.id.value })
+        assertEquals(LayerId(2), deleted.activeLayerId)
+        // Unterste aktive Ebene gelöscht: die neue unterste wird aktiv.
+        assertEquals(LayerId(2), doc.selectLayer(LayerId(1)).deleteLayer(LayerId(1)).activeLayerId)
+        assertThrows<IllegalArgumentException> { newDocument().deleteLayer(LayerId(1)) }
+        assertThrows<IllegalArgumentException> { doc.setLocked(LayerId(2), true).deleteLayer(LayerId(2)) }
+    }
+
+    @Test
+    fun `Duplikat liegt ueber dem Original, ist aktiv und entsperrt`() {
+        val doc = newDocument().addLayer("Ebene 2").setOpacity(LayerId(1), 0.5f).setLocked(LayerId(1), true)
+            .duplicateLayer(LayerId(1))
+        assertEquals(listOf(1L, 3L, 2L), doc.layers.map { it.id.value })
+        assertEquals(LayerId(3), doc.activeLayerId)
+        assertEquals(0.5f, doc.activeLayer.opacity)
+        assertFalse(doc.activeLayer.locked)
+        assertEquals(4L, doc.nextLayerId)
+    }
+
+    @Test
+    fun `Verschieben aendert die Reihenfolge und begrenzt das Ziel`() {
+        val doc = newDocument().addLayer("b").addLayer("c")
+        assertEquals(listOf(3L, 1L, 2L), doc.moveLayer(LayerId(3), 0).layers.map { it.id.value })
+        assertEquals(listOf(2L, 3L, 1L), doc.moveLayer(LayerId(1), 99).layers.map { it.id.value })
+        assertSame(doc, doc.moveLayer(LayerId(2), 1))
+    }
+
+    @Test
+    fun `Zusammenfuehren nimmt alles dazwischen und backt Eigenschaften ein`() {
+        val doc = newDocument().addLayer("b").addLayer("c").addLayer("d")
+            .setOpacity(LayerId(2), 0.3f).setBlendMode(LayerId(2), BlendMode.Screen)
+        val result = doc.mergeLayers(listOf(LayerId(4), LayerId(2)))
+        assertEquals(listOf(LayerId(2), LayerId(3), LayerId(4)), result.sources)
+        assertEquals(LayerId(2), result.target)
+        assertEquals(listOf(1L, 2L), result.document.layers.map { it.id.value })
+        val merged = result.document.layer(LayerId(2))!!
+        assertEquals("b", merged.name)  // Name der unteren Ebene
+        assertEquals(1f, merged.opacity)
+        assertEquals(BlendMode.Normal, merged.blendMode)
+        assertEquals(LayerId(2), result.document.activeLayerId)  // vorher aktive Ebene 4 ist aufgegangen
+    }
+
+    @Test
+    fun `Nach unten zusammenfuehren braucht eine untere Ebene`() {
+        val doc = newDocument().addLayer("b")
+        assertEquals(listOf(LayerId(1), LayerId(2)), doc.mergeDown(LayerId(2)).sources)
+        assertThrows<IllegalArgumentException> { doc.mergeDown(LayerId(1)) }
+        assertThrows<IllegalArgumentException> { doc.mergeLayers(listOf(LayerId(1))) }
+    }
+
+    @Test
+    fun `Umbenennen und Sperren`() {
+        val doc = newDocument().rename(LayerId(1), "Skizze").setLocked(LayerId(1), true)
+        assertEquals("Skizze", doc.activeLayer.name)
+        assertTrue(doc.activeLayer.locked)
+    }
 }

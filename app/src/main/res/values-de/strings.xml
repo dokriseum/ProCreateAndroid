@@ -6,9 +6,22 @@
     <string name="layers_add">+ Neue Ebene</string>
     <string name="layers_background">Hintergrundfarbe</string>
     <string name="layers_opacity">Deckkraft von %1$s: %2$d %%</string>
-    <string name="layers_blend_mode">Füllmethode: %1$s</string>
-    <string name="layers_blend_previous">Vorherige Füllmethode</string>
-    <string name="layers_blend_next">Nächste Füllmethode</string>
+    <string name="layers_toggle">Ebenen</string>
+    <string name="layers_locked">Gesperrt</string>
+    <string name="layers_lock">Sperren</string>
+    <string name="layers_unlock">Entsperren</string>
+    <string name="layers_duplicate">Duplizieren</string>
+    <string name="layers_delete">Löschen</string>
+    <string name="layers_rename">Umbenennen</string>
+    <string name="layers_clear">Leeren</string>
+    <string name="layers_merge_down">Nach unten zusammenführen</string>
+    <string name="layers_merge_selected">Zusammenführen</string>
+    <plurals name="layers_selection_count">
+        <item quantity="one">%1$d ausgewählt</item>
+        <item quantity="other">%1$d ausgewählt</item>
+    </plurals>
+    <string name="layers_confirm">OK</string>
+    <string name="layers_cancel">Abbrechen</string>
     <!-- Reihenfolge wie BlendMode.code (Spec 04 §5) -->
     <string-array name="blend_mode_names">
         <item>Normal</item>

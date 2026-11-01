@@ -8,9 +8,22 @@
     <string name="layers_add">+ New layer</string>
     <string name="layers_background">Background colour</string>
     <string name="layers_opacity">Opacity of %1$s: %2$d %%</string>
-    <string name="layers_blend_mode">Blend mode: %1$s</string>
-    <string name="layers_blend_previous">Previous blend mode</string>
-    <string name="layers_blend_next">Next blend mode</string>
+    <string name="layers_toggle">Layers</string>
+    <string name="layers_locked">Locked</string>
+    <string name="layers_lock">Lock</string>
+    <string name="layers_unlock">Unlock</string>
+    <string name="layers_duplicate">Duplicate</string>
+    <string name="layers_delete">Delete</string>
+    <string name="layers_rename">Rename</string>
+    <string name="layers_clear">Clear</string>
+    <string name="layers_merge_down">Merge down</string>
+    <string name="layers_merge_selected">Merge</string>
+    <plurals name="layers_selection_count">
+        <item quantity="one">%1$d selected</item>
+        <item quantity="other">%1$d selected</item>
+    </plurals>
+    <string name="layers_confirm">OK</string>
+    <string name="layers_cancel">Cancel</string>
     <!-- Order matches BlendMode.code (Spec 04 §5) -->
     <string-array name="blend_mode_names">
         <item>Normal</item>

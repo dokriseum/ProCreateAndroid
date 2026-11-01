@@ -2,6 +2,10 @@ package app.atelier.engine
 
 import android.view.Surface
 import app.atelier.core.document.Document
+import app.atelier.core.document.DocumentRenderer
+import app.atelier.core.document.LayerId
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import app.atelier.core.input.InputSampleBatch
 
 /**
@@ -15,7 +19,7 @@ import app.atelier.core.input.InputSampleBatch
  *
  * Nach [close] ist die Instanz unbrauchbar; jeder weitere Aufruf außer [close] wirft.
  */
-class EngineFacade internal constructor(private val native: EngineNative) : AutoCloseable {
+class EngineFacade internal constructor(private val native: EngineNative) : AutoCloseable, DocumentRenderer {
 
     constructor() : this(JniEngineNative)
 
@@ -76,7 +80,7 @@ class EngineFacade internal constructor(private val native: EngineNative) : Auto
      * Übergibt Ebenenstapel und Hintergrund des Dokuments an den Native-Kern. Nach jeder Änderung am Dokument
      * aufrufen; der Kern gleicht über die LayerIds ab und zeichnet asynchron neu (Architektur §5).
      */
-    fun setDocument(document: Document) {
+    override fun setDocument(document: Document) {
         checkUsable()
         val layers = document.layers
         val accepted = native.setLayers(
@@ -85,11 +89,44 @@ class EngineFacade internal constructor(private val native: EngineNative) : Auto
             BooleanArray(layers.size) { layers[it].visible },
             FloatArray(layers.size) { layers[it].opacity },
             IntArray(layers.size) { layers[it].blendMode.code },
+            BooleanArray(layers.size) { layers[it].locked },
             document.activeLayerId.value,
             document.background.color,
             document.background.visible,
         )
         check(accepted) { "Native-Kern hat den Ebenenstapel abgelehnt" }
+    }
+
+    override fun copyLayerPixels(from: LayerId, to: LayerId) {
+        checkUsable()
+        native.copyLayer(handle, from.value, to.value)
+    }
+
+    override fun mergeLayerPixels(sources: List<LayerId>, target: LayerId) {
+        checkUsable()
+        check(native.mergeLayers(handle, LongArray(sources.size) { sources[it].value }, target.value)) {
+            "Zusammenführen braucht mindestens zwei Ebenen"
+        }
+    }
+
+    override fun clearLayerPixels(id: LayerId) {
+        checkUsable()
+        native.clearLayer(handle, id.value)
+    }
+
+    /** Puffer für Vorschaubilder; der Inhalt gilt bis zum nächsten Aufruf von [thumbnail]. */
+    val thumbnailBuffer: ByteBuffer = ByteBuffer.allocateDirect(THUMBNAIL_BYTES).order(ByteOrder.nativeOrder())
+    private val thumbnailSize = IntArray(2)
+
+    /**
+     * Schreibt ein neueres Vorschaubild der Ebene als RGBA8 (premultiplied, Zeile 0 oben – passend für
+     * Bitmap.copyPixelsFromBuffer) nach [thumbnailBuffer]. null, wenn es keins gibt oder [knownVersion] aktuell ist.
+     */
+    fun thumbnail(id: LayerId, knownVersion: Long): ThumbnailInfo? {
+        checkUsable()
+        thumbnailBuffer.clear()
+        val version = native.thumbnail(handle, id.value, knownVersion, thumbnailBuffer, thumbnailSize)
+        return if (version > 0) ThumbnailInfo(version, thumbnailSize[0], thumbnailSize[1]) else null
     }
 
     private val latencyBuffer = DoubleArray(LatencyStats.FIELD_COUNT)
@@ -124,7 +161,13 @@ class EngineFacade internal constructor(private val native: EngineNative) : Auto
         }
     }
 
+    /** Kennung und Maße eines Vorschaubilds in [thumbnailBuffer]. */
+    data class ThumbnailInfo(val version: Long, val width: Int, val height: Int)
+
     companion object {
+        /** Größtes Vorschaubild: 128 × 128 RGBA8 (Renderer::kThumbnailSize). */
+        const val THUMBNAIL_BYTES = 128 * 128 * 4
+
         /** Versionsstring des Native-Kerns. */
         fun engineVersion(): String = JniEngineNative.version()
     }

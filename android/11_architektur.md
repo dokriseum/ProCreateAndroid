@@ -116,6 +116,13 @@ class Document(
   - Nach jeder Änderung übergibt `EngineFacade.setDocument` den ganzen Stapel. Der Native-Kern gleicht über die LayerIds ab: neue Ebenen entstehen leer, entfernte geben ihre Tiles frei.
   - Ändern sich Reihenfolge oder aktive Ebene, werden die Caches neu aufgebaut; geänderte Eigenschaften einer Ebene betreffen nur deren Tiles.
   - Die übrigen Felder oben folgen mit ihren Paketen.
+- Stand M1-LY-03:
+  - Änderungen gehen als geordnete Befehle an den Render-Thread: Stapel übernehmen, Pixel kopieren (Duplizieren), zusammenführen, leeren.
+  - Pixel-Befehle beziehen sich auf den Stapel zum Zeitpunkt ihres Aufrufs. Duplizieren heißt: erst den Stapel mit der neuen Ebene, dann kopieren. Zusammenführen heißt: erst zusammensetzen, dann den Stapel ohne die oberen Ebenen.
+  - Braucht ein Befehl die GPU und es gibt gerade kein Gerät, warten er und alle folgenden bis zum nächsten Frame.
+  - Den Ablauf bündelt `CanvasController` (App).
+  - Zusammenführen backt Deckkraft und Füllmethoden isoliert ein (Ergebnis „Normal", 100 %) und schließt ausgeblendete Ebenen ein, damit kein Inhalt verloren geht.
+  - Vorschaubilder (128 px) rechnet der Render-Thread nach Änderungen (höchstens zwei pro Frame) und liest sie zurück; die App holt sie viermal pro Sekunde ab.
 
 ## 6. Commands & Undo
 
