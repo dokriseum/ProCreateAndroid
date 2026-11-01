@@ -12,4 +12,7 @@ struct SurfaceSize {
     bool operator==(const SurfaceSize&) const = default;
 };
 
+/// Leinwandgröße, solange Dokumente noch keine eigene haben (Neue Leinwand folgt mit M1-IO-02).
+inline constexpr SurfaceSize kDefaultCanvasSize{2048, 2048};
+
 }  // namespace atelier

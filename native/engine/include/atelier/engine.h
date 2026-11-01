@@ -40,7 +40,7 @@ using DeviceFactory = std::function<std::unique_ptr<rhi::Device>(RenderSurface&)
 /// Alle öffentlichen Methoden sind thread-sicher; pushInput darf nur von einem Thread aus aufgerufen werden.
 class Engine {
 public:
-    explicit Engine(DeviceFactory deviceFactory = nullptr);
+    explicit Engine(DeviceFactory deviceFactory = nullptr, SurfaceSize canvasSize = kDefaultCanvasSize);
     ~Engine();
 
     Engine(const Engine&) = delete;
@@ -89,9 +89,10 @@ private:
     void beginSurfaceChangeLocked(std::unique_lock<std::mutex>& lock);
     void endSurfaceChangeLocked();
     /// Render-Thread: leert die Eingabe-Warteschlange in den Renderer.
-    void drainInput(Renderer& renderer);
+    void drainInput(Renderer& renderer, SurfaceSize surface);
 
     DeviceFactory deviceFactory_;
+    SurfaceSize canvasSize_;
 
     mutable std::mutex mutex_;
     std::condition_variable wake_;

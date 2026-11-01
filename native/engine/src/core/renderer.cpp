@@ -4,76 +4,167 @@
 
 namespace atelier {
 
-std::vector<uint8_t> makeCheckerboard(int32_t size, int32_t cell) {
-    std::vector<uint8_t> pixels(static_cast<size_t>(size) * static_cast<size_t>(size) * 4);
-    for (int32_t y = 0; y < size; ++y) {
-        for (int32_t x = 0; x < size; ++x) {
-            const bool light = ((x / cell) + (y / cell)) % 2 == 0;
-            const uint8_t v = light ? 0xF2 : 0xC8;
-            uint8_t* p = &pixels[(static_cast<size_t>(y) * static_cast<size_t>(size) + static_cast<size_t>(x)) * 4];
-            p[0] = v;
-            p[1] = v;
-            p[2] = v;
-            p[3] = 0xFF;
-        }
-    }
-    return pixels;
+namespace {
+
+constexpr rhi::Color kTransparent{0.0f, 0.0f, 0.0f, 0.0f};
+/// Pinselcursor beim Hover (Spec 03 §7): halbtransparente Scheibe in Pinselgröße.
+constexpr rhi::Color kHoverColor{0.5f, 0.5f, 0.5f, 1.0f};
+constexpr float kHoverOpacity = 0.35f;
+constexpr float kHoverHardness = 0.9f;
+
+}  // namespace
+
+size_t Renderer::canvasBytes() const {
+    return static_cast<size_t>(canvasSize_.width) * static_cast<size_t>(canvasSize_.height) * 4;
+}
+
+rhi::Rect Renderer::canvasBounds() const {
+    return {0.0f, 0.0f, static_cast<float>(canvasSize_.width), static_cast<float>(canvasSize_.height)};
 }
 
 void Renderer::init(rhi::Device& device) {
-    const auto pixels = makeCheckerboard(kTestTextureSize, kTestTextureCell);
-    canvasTexture_ = device.createTexture(
-        {kTestTextureSize, kTestTextureSize, rhi::TextureFormat::RGBA8, rhi::TextureFilter::Nearest},
-        pixels.data());
+    const uint8_t white[4] = {0xFF, 0xFF, 0xFF, 0xFF};
+    paperTexture_ = device.createTexture({1, 1, rhi::TextureFormat::RGBA8, rhi::TextureFilter::Nearest}, white);
 
-    // Einfarbige 1×1-Texturen, premultiplied: Akzentblau für Kontakt, halbtransparentes Grau für Hover.
-    const uint8_t contact[4] = {0x3D, 0x8B, 0xFF, 0xFF};
-    const uint8_t hover[4] = {0x60, 0x60, 0x60, 0x80};
-    const rhi::TextureDesc pixel{1, 1, rhi::TextureFormat::RGBA8, rhi::TextureFilter::Nearest};
-    contactTexture_ = device.createTexture(pixel, contact);
-    hoverTexture_ = device.createTexture(pixel, hover);
+    const rhi::TextureDesc canvas{canvasSize_.width, canvasSize_.height, rhi::TextureFormat::RGBA8,
+                                  rhi::TextureFilter::Linear, /* renderTarget = */ true};
+    // Gesicherten Inhalt hochladen; eine neue Ebene wird billiger auf der GPU geleert als 16 MB Nullen zu senden.
+    const bool restore = savedLayer_.size() == canvasBytes();
+    layerTexture_ = device.createTexture(canvas, restore ? savedLayer_.data() : nullptr);
+    layerNeedsClear_ = !restore;
+    savedLayer_.clear();
+    savedLayer_.shrink_to_fit();
+
+    strokeTexture_ = device.createTexture(canvas, nullptr);  // wird zu Strichbeginn geleert
+    strokeVisible_ = false;
 }
 
-void Renderer::release() {
-    canvasTexture_.reset();
-    contactTexture_.reset();
-    hoverTexture_.reset();
+void Renderer::release(rhi::Device* device) {
+    // Eine noch nie geleerte Ebene enthält nichts Sicherungswürdiges (und undefinierten Speicher).
+    if (device != nullptr && layerTexture_ && !layerNeedsClear_) {
+        savedLayer_.resize(canvasBytes());
+        if (!device->readTexture(*layerTexture_, savedLayer_.data())) {
+            savedLayer_.clear();
+        }
+    }
+    paperTexture_.reset();
+    layerTexture_.reset();
+    strokeTexture_.reset();
+
+    // Ohne Strich-Puffer kann ein laufender Strich nicht fortgesetzt werden.
+    stroke_.end();
+    strokePointer_ = -1;
+    strokeVisible_ = false;
+    dabs_.clear();
+    ops_.clear();
 }
 
-void Renderer::applyInput(const InputSample* samples, size_t count) {
+bool Renderer::paints(ToolType tool) {
+    // Radierer folgt in M1-BR-05; bis dahin malt die Stift-Rückseite nicht.
+    return tool != ToolType::Eraser;
+}
+
+CanvasLayout Renderer::fitCanvas(SurfaceSize canvas, SurfaceSize surface) {
+    const float availableW = std::max(1.0f, static_cast<float>(surface.width) - 2.0f * kCanvasMargin);
+    const float availableH = std::max(1.0f, static_cast<float>(surface.height) - 2.0f * kCanvasMargin);
+    const float scale = std::min(availableW / static_cast<float>(canvas.width),
+                                 availableH / static_cast<float>(canvas.height));
+    const float w = static_cast<float>(canvas.width) * scale;
+    const float h = static_cast<float>(canvas.height) * scale;
+    return {{(static_cast<float>(surface.width) - w) * 0.5f, (static_cast<float>(surface.height) - h) * 0.5f, w, h}, scale};
+}
+
+void Renderer::appendDabs(size_t firstNewDab) {
+    const size_t added = dabs_.size() - firstNewDab;
+    if (added == 0) {
+        return;
+    }
+    if (!ops_.empty() && ops_.back().type == OpType::Dabs && ops_.back().first + ops_.back().count == firstNewDab) {
+        ops_.back().count += added;
+    } else {
+        ops_.push_back({OpType::Dabs, firstNewDab, added});
+    }
+}
+
+void Renderer::applyInput(const InputSample* samples, size_t count, SurfaceSize surface) {
+    const CanvasLayout layout = layoutFor(surface);
     for (size_t i = 0; i < count; ++i) {
         const InputSample& s = samples[i];
+        const StrokePoint point = layout.toCanvas(s.x, s.y, s.pressure);
+        const bool owner = stroke_.active() && s.pointerId == strokePointer_;
+        const size_t before = dabs_.size();
+
         switch (s.phase) {
             case InputPhase::Down:
-            case InputPhase::Move:
-                contact_ = {true, s.x, s.y, s.pressure};
+                // Ein weiterer Finger während eines Strichs malt nicht mit (Gesten folgen in M1-IN-02).
+                if (stroke_.active() || !paints(s.tool)) break;
+                strokePointer_ = s.pointerId;
+                ops_.push_back({OpType::BeginStroke});
+                stroke_.begin(point, dabs_);
                 hover_.visible = false;
                 break;
-            case InputPhase::Up:
+            case InputPhase::Move:
+                if (owner) stroke_.moveTo(point, dabs_);
+                break;
+            case InputPhase::Up: {
+                if (!owner) break;
+                // Viele Geräte melden beim Abheben Druck 0; das würde das Strichende zu einer Spitze verjüngen.
+                // Verjüngung ist ein eigener Pinselparameter (M1-BR-04), daher hier der letzte Druck.
+                stroke_.moveTo({point.x, point.y, stroke_.lastPoint().pressure}, dabs_);
+                appendDabs(before);
+                stroke_.end();
+                strokePointer_ = -1;
+                ops_.push_back({OpType::CommitStroke});
+                continue;
+            }
             case InputPhase::Cancel:
-                contact_.visible = false;
+                if (!owner) break;
+                stroke_.end();
+                strokePointer_ = -1;
+                ops_.push_back({OpType::CancelStroke});
                 break;
             case InputPhase::Hover:
-                hover_ = {true, s.x, s.y, s.pressure};
+                hover_ = {true, s.x, s.y};
                 break;
             case InputPhase::HoverExit:
                 hover_.visible = false;
                 break;
         }
+        appendDabs(before);
     }
 }
 
-rhi::Rect Renderer::markerRect(float x, float y, float size) {
-    return {x - size * 0.5f, y - size * 0.5f, size, size};
-}
-
-float Renderer::markerSize(float pressure) {
-    return kMarkerMinSize + std::clamp(pressure, 0.0f, 1.0f) * (kMarkerMaxSize - kMarkerMinSize);
-}
-
-rhi::Rect Renderer::canvasRect(SurfaceSize size) {
-    const float side = static_cast<float>(std::min(size.width, size.height)) * 0.5f;
-    return {(static_cast<float>(size.width) - side) * 0.5f, (static_cast<float>(size.height) - side) * 0.5f, side, side};
+void Renderer::executeOps(rhi::Device& device) {
+    if (layerNeedsClear_) {
+        device.setRenderTarget(layerTexture_.get());
+        device.clear(kTransparent);
+        layerNeedsClear_ = false;
+    }
+    const BrushParams& brush = stroke_.brush();
+    for (const Op& op : ops_) {
+        switch (op.type) {
+            case OpType::BeginStroke:
+                device.setRenderTarget(strokeTexture_.get());
+                device.clear(kTransparent);
+                strokeVisible_ = true;
+                break;
+            case OpType::Dabs:
+                device.setRenderTarget(strokeTexture_.get());
+                device.drawDabs(dabs_.data() + op.first, op.count, brush.color, brush.hardness);
+                break;
+            case OpType::CommitStroke:
+                device.setRenderTarget(layerTexture_.get());
+                device.drawTexturedQuad(*strokeTexture_, canvasBounds());
+                strokeVisible_ = false;
+                break;
+            case OpType::CancelStroke:
+                strokeVisible_ = false;
+                break;
+        }
+    }
+    ops_.clear();
+    dabs_.clear();
+    device.setRenderTarget(nullptr);
 }
 
 SurfaceSize Renderer::renderFrame(rhi::Device& device, SurfaceSize requested) {
@@ -84,15 +175,24 @@ SurfaceSize Renderer::renderFrame(rhi::Device& device, SurfaceSize requested) {
     if (size.isEmpty()) {
         return {};
     }
+    if (layerTexture_ && strokeTexture_) {
+        executeOps(device);
+    }
+
+    const CanvasLayout layout = layoutFor(size);
     device.clear(kWorkspaceColor);
-    if (canvasTexture_) {
-        device.drawTexturedQuad(*canvasTexture_, canvasRect(size));
+    if (paperTexture_) {
+        device.drawTexturedQuad(*paperTexture_, layout.screenRect);
     }
-    if (hover_.visible && hoverTexture_) {
-        device.drawTexturedQuad(*hoverTexture_, markerRect(hover_.x, hover_.y, kHoverMarkerSize));
+    if (layerTexture_) {
+        device.drawTexturedQuad(*layerTexture_, layout.screenRect);
     }
-    if (contact_.visible && contactTexture_) {
-        device.drawTexturedQuad(*contactTexture_, markerRect(contact_.x, contact_.y, markerSize(contact_.pressure)));
+    if (strokeVisible_ && strokeTexture_) {
+        device.drawTexturedQuad(*strokeTexture_, layout.screenRect);
+    }
+    if (hover_.visible) {
+        const rhi::DabInstance cursor{hover_.x, hover_.y, stroke_.diameterFor(1.0f) * 0.5f * layout.scale, kHoverOpacity};
+        device.drawDabs(&cursor, 1, kHoverColor, kHoverHardness);
     }
     device.endFrame();
     return size;

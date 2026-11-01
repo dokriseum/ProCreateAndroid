@@ -36,6 +36,9 @@ private:
     CallLog* log_;
 };
 
+/// Kleine Leinwand: die Engine-Tests erzeugen Hunderte Geräte, 2048² wäre unnötig teuer.
+constexpr atelier::SurfaceSize kTestCanvas{64, 64};
+
 /// Prüft, dass bei jeder Freigabe einer Oberfläche alle zuvor erzeugten Geräte bereits zerstört waren.
 ::testing::AssertionResult keinGeraetUeberlebtSeineOberflaeche(const std::vector<std::string>& entries) {
     int live = 0;
@@ -57,7 +60,7 @@ struct RenderingEngine {
         auto device = std::make_unique<FakeDevice>(&log);
         deviceThread = device->creatorThread;
         return device;
-    }};
+    }, kTestCanvas};
 };
 
 class FakeSurface : public atelier::RenderSurface {
@@ -215,7 +218,7 @@ struct StaleBufferEngine {
               device->staleFrames = staleFrames;
               device->staleSize = {480, 640};  // LoggingSurface meldet 640 × 480
               return device;
-          }) {}
+          }, kTestCanvas) {}
     CallLog log;
     atelier::Engine engine;
 };
@@ -248,7 +251,7 @@ TEST(EngineRendering, OhneOberflaecheWirdNichtGezeichnet) {
 
 TEST(EngineRendering, FehlgeschlageneGeraeteerzeugungZeichnetNicht) {
     CallLog log;
-    atelier::Engine engine([](atelier::RenderSurface&) { return std::unique_ptr<atelier::rhi::Device>(); });
+    atelier::Engine engine([](atelier::RenderSurface&) { return std::unique_ptr<atelier::rhi::Device>(); }, kTestCanvas);
     engine.attachSurface(std::make_unique<LoggingSurface>(&log));
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
     EXPECT_EQ(engine.framesRendered(), 0u);
@@ -259,7 +262,7 @@ TEST(EngineRendering, FehlgeschlageneGeraeteerzeugungZeichnetNicht) {
 TEST(EngineRendering, DestruktorGibtGeraetVorOberflaecheFrei) {
     CallLog log;
     {
-        atelier::Engine engine([&log](atelier::RenderSurface&) { return std::make_unique<FakeDevice>(&log); });
+        atelier::Engine engine([&log](atelier::RenderSurface&) { return std::make_unique<FakeDevice>(&log); }, kTestCanvas);
         engine.attachSurface(std::make_unique<LoggingSurface>(&log));
         ASSERT_TRUE(waitUntil([&] { return engine.framesRendered() >= 1; }));
     }

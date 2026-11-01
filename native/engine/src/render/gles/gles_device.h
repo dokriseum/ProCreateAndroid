@@ -10,6 +10,8 @@
 
 namespace atelier::gles {
 
+class GlesTexture;
+
 /// RHI-Gerät auf Basis von OpenGL ES 3 über EGL (Fallback-Backend, Architektur §4.1).
 /// Lebt vollständig auf dem Render-Thread; der EGL-Kontext ist dort dauerhaft aktuell.
 class GlesDevice final : public rhi::Device {
@@ -23,27 +25,45 @@ public:
 
     std::unique_ptr<rhi::Texture> createTexture(const rhi::TextureDesc& desc, const void* pixels) override;
     SurfaceSize beginFrame(SurfaceSize requested) override;
+    void setRenderTarget(rhi::Texture* target) override;
     void clear(rhi::Color color) override;
     void drawTexturedQuad(const rhi::Texture& texture, rhi::Rect destination) override;
+    void drawDabs(const rhi::DabInstance* dabs, size_t count, rhi::Color color, float hardness) override;
     void endFrame() override;
+    bool readTexture(const rhi::Texture& texture, void* out) override;
 
 private:
     GlesDevice() = default;
     bool initEgl(ANativeWindow* window);
-    bool initPipeline();
+    bool initPipelines();
 
     EGLDisplay display_ = EGL_NO_DISPLAY;
     EGLContext context_ = EGL_NO_CONTEXT;
     EGLSurface surface_ = EGL_NO_SURFACE;
 
-    GLuint program_ = 0;
-    GLuint vertexArray_ = 0;
-    GLuint vertexBuffer_ = 0;
-    GLint uniformRect_ = -1;
-    GLint uniformViewport_ = -1;
-    GLint uniformTexture_ = -1;
+    GLuint quadCorners_ = 0;  ///< Ecken des Einheitsquadrats, von beiden Pipelines geteilt
+
+    // Texturiertes Rechteck
+    GLuint quadProgram_ = 0;
+    GLuint quadVertexArray_ = 0;
+    GLint quadRect_ = -1;
+    GLint quadViewport_ = -1;
+    GLint quadYSign_ = -1;
+    GLint quadTexture_ = -1;
+
+    // Runde Dabs, instanziert
+    GLuint dabProgram_ = 0;
+    GLuint dabVertexArray_ = 0;
+    GLuint dabInstances_ = 0;
+    GLint dabViewport_ = -1;
+    GLint dabYSign_ = -1;
+    GLint dabColor_ = -1;
+    GLint dabHardness_ = -1;
 
     SurfaceSize frameSize_;
+    SurfaceSize targetSize_;
+    /// Oberfläche: Pixel-y wächst nach unten (-1); Texturziel: Zeile 0 oben wie beim Hochladen (+1).
+    float targetYSign_ = -1.0f;
     bool inFrame_ = false;
 };
 

@@ -6,7 +6,8 @@
 
 namespace atelier {
 
-Engine::Engine(DeviceFactory deviceFactory) : deviceFactory_(std::move(deviceFactory)) {
+Engine::Engine(DeviceFactory deviceFactory, SurfaceSize canvasSize)
+    : deviceFactory_(std::move(deviceFactory)), canvasSize_(canvasSize) {
     if (deviceFactory_) {
         renderThread_ = std::thread(&Engine::renderLoop, this);
     }
@@ -141,23 +142,23 @@ InputStats Engine::inputStats() const {
     return {inputReceived_.load(std::memory_order_relaxed), inputDropped_.load(std::memory_order_relaxed)};
 }
 
-void Engine::drainInput(Renderer& renderer) {
+void Engine::drainInput(Renderer& renderer, SurfaceSize surface) {
     InputSample batch[256];
     size_t n = 0;
     while ((n = input_->pop(batch, std::size(batch))) > 0) {
-        renderer.applyInput(batch, n);
+        renderer.applyInput(batch, n, surface);
         inputReceived_.fetch_add(n, std::memory_order_relaxed);
     }
 }
 
 void Engine::renderLoop() {
     std::unique_ptr<rhi::Device> device;
-    Renderer renderer;
+    Renderer renderer(canvasSize_);
     uint64_t deviceGeneration = 0;
     int mismatchedFrames = 0;
 
     auto dropDevice = [&] {
-        renderer.release();
+        renderer.release(device.get());  // liest die Ebene zurück, solange das Gerät noch lebt
         device.reset();
         deviceGeneration = 0;
     };
@@ -185,8 +186,9 @@ void Engine::renderLoop() {
         if (inputPending_) {
             // Eingabe auch ohne Oberfläche abholen, damit die Warteschlange nicht volläuft.
             inputPending_ = false;
+            const SurfaceSize surface = size_;
             lock.unlock();
-            drainInput(renderer);
+            drainInput(renderer, surface);
             lock.lock();
             if (surface_) {
                 renderRequested_ = true;

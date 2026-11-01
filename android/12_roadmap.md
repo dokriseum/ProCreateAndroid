@@ -14,7 +14,7 @@ Bereiche: `SET` Setup · `IN` Eingabe · `RD` Rendering · `BR` Pinsel · `LY` E
 | M0-SET-02 ✅ | JNI-Brücke `EngineFacade` mit Lebenszyklus (create/destroy, Surface attach/detach) | 01 | 11 §2 |
 | M0-RD-01 ✅ | RHI-Grundgerüst + GLES-Backend: Clear, Textur, Quad zeichnen auf `SurfaceView` | 02 | 11 §4 |
 | M0-IN-01 ✅ | Stylus-Event-Erfassung inkl. historischer Samples, Ringbuffer zum Render-Thread | 02 | 02 §3.2, 11 §7 |
-| M0-BR-01 | Runder Pinsel: Dab-Resampling mit Abstand, Druck → Größe, Instanced Rendering | RD-01, IN-01 | 03 §2 |
+| M0-BR-01 ✅ | Runder Pinsel: Dab-Resampling mit Abstand, Druck → Größe, Instanced Rendering | RD-01, IN-01 | 03 §2 |
 | M0-RD-02 | Front-Buffer-Rendering + Motion Prediction | BR-01 | 10 §3 |
 | M0-QA-01 | Latenz-Messwerkzeug (In-App-Overlay: Event-Zeit → Present-Zeit) | RD-02 | 10 §2 |
 

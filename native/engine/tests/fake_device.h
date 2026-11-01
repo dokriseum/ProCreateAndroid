@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+#include <cstring>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -29,6 +31,10 @@ public:
         }
         return n;
     }
+    void clear() {
+        std::lock_guard lock(mutex_);
+        entries_.clear();
+    }
 
 private:
     mutable std::mutex mutex_;
@@ -37,18 +43,21 @@ private:
 
 class FakeTexture final : public rhi::Texture {
 public:
-    FakeTexture(rhi::TextureDesc desc, CallLog* log) : desc_(desc), log_(log) {}
+    FakeTexture(rhi::TextureDesc desc, int index, CallLog* log) : desc_(desc), index_(index), log_(log) {}
     ~FakeTexture() override {
         if (log_) log_->add("texture-destroyed");
     }
     const rhi::TextureDesc& desc() const override { return desc_; }
+    /// Erzeugungsreihenfolge auf dem Gerät, ab 0.
+    int index() const { return index_; }
 
 private:
     rhi::TextureDesc desc_;
+    int index_;
     CallLog* log_;
 };
 
-/// Protokolliert alle RHI-Aufrufe; drawTexturedQuad merkt sich das letzte Rechteck.
+/// Protokolliert alle RHI-Aufrufe. Zeichenziele erscheinen als "target:surface" bzw. "target:<Index>".
 class FakeDevice final : public rhi::Device {
 public:
     explicit FakeDevice(CallLog* log, bool beginSucceeds = true) : log_(log), beginSucceeds_(beginSucceeds) {
@@ -61,10 +70,14 @@ public:
         log_->add(pixels ? "createTexture" : "createTexture(empty)");
         lastTextureDesc = desc;
         textureDescs.push_back(desc);
-        return std::make_unique<FakeTexture>(desc, log_);
+        uint8_t first = 0;
+        if (pixels) std::memcpy(&first, pixels, 1);
+        firstBytes.push_back(first);
+        return std::make_unique<FakeTexture>(desc, static_cast<int>(textureDescs.size()) - 1, log_);
     }
     SurfaceSize beginFrame(SurfaceSize requested) override {
         log_->add("begin");
+        target_ = "surface";
         if (!beginSucceeds_) return {};
         SurfaceSize size = requested;
         if (staleFrames > 0) {
@@ -74,31 +87,61 @@ public:
         lastFrameSize = size;
         return size;
     }
+    void setRenderTarget(rhi::Texture* target) override {
+        target_ = target ? std::to_string(static_cast<FakeTexture*>(target)->index()) : "surface";
+        log_->add("target:" + target_);
+    }
     void clear(rhi::Color color) override {
         log_->add("clear");
         lastClear = color;
     }
-    void drawTexturedQuad(const rhi::Texture&, rhi::Rect destination) override {
+    void drawTexturedQuad(const rhi::Texture& texture, rhi::Rect destination) override {
         log_->add("quad");
         lastQuad = destination;
         quads.push_back(destination);
+        quadSources.push_back(static_cast<const FakeTexture&>(texture).index());
+        quadTargets.push_back(target_);
     }
-    void endFrame() override { log_->add("end"); }
+    void drawDabs(const rhi::DabInstance* dabs, size_t count, rhi::Color, float) override {
+        log_->add("dabs");
+        for (size_t i = 0; i < count; ++i) {
+            drawnDabs.push_back(dabs[i]);
+            dabTargets.push_back(target_);
+        }
+    }
+    void endFrame() override {
+        log_->add("end");
+        target_ = "surface";
+    }
+    bool readTexture(const rhi::Texture& texture, void* out) override {
+        log_->add("read");
+        const auto& d = texture.desc();
+        std::memset(out, readValue, static_cast<size_t>(d.width) * static_cast<size_t>(d.height) * 4);
+        return readSucceeds;
+    }
 
     rhi::TextureDesc lastTextureDesc;
     std::vector<rhi::TextureDesc> textureDescs;
-    std::vector<rhi::Rect> quads;  ///< alle gezeichneten Rechtecke seit Erzeugung
+    std::vector<uint8_t> firstBytes;       ///< erstes Byte der hochgeladenen Pixel je Textur (0 ohne Pixel)
     SurfaceSize lastFrameSize;
     rhi::Color lastClear;
     rhi::Rect lastQuad;
+    std::vector<rhi::Rect> quads;          ///< alle gezeichneten Rechtecke seit Erzeugung
+    std::vector<int> quadSources;          ///< Quelltextur je Rechteck
+    std::vector<std::string> quadTargets;  ///< Ziel je Rechteck
+    std::vector<rhi::DabInstance> drawnDabs;
+    std::vector<std::string> dabTargets;
     std::thread::id creatorThread;
     /// Simuliert einen Puffer, der seiner neuen Größe hinterherhinkt: so viele Frames liefern staleSize.
     int staleFrames = 0;
     SurfaceSize staleSize;
+    uint8_t readValue = 0x7F;  ///< Inhalt, den readTexture liefert
+    bool readSucceeds = true;
 
 private:
     CallLog* log_;
     bool beginSucceeds_;
+    std::string target_ = "surface";
 };
 
 }  // namespace atelier::testing

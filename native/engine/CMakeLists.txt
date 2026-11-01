@@ -8,6 +8,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 # Plattformunabhängiger Kern: wird für Android und für die Host-Tests gebaut.
 add_library(atelier_core STATIC
+    src/core/brush.cpp
     src/core/engine.cpp
     src/core/renderer.cpp
     src/core/version.cpp
@@ -55,6 +56,7 @@ if(ATELIER_BUILD_TESTS)
 
     enable_testing()
     add_executable(atelier_core_tests
+        tests/brush_test.cpp
         tests/engine_test.cpp
         tests/renderer_test.cpp
         tests/spsc_ring_buffer_test.cpp

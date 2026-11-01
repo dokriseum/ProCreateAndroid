@@ -2,6 +2,8 @@
 
 #include <android/log.h>
 
+#include <algorithm>
+
 #define LOG_TAG "AtelierGles"
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
@@ -10,20 +12,24 @@ namespace atelier::gles {
 
 namespace {
 
+// Pixel in normierte Gerätekoordinaten; uYSign wählt die Zeilenrichtung des Ziels (siehe GlesDevice).
+#define ATELIER_TO_NDC "vec4(p.x / uViewport.x * 2.0 - 1.0, (p.y / uViewport.y * 2.0 - 1.0) * uYSign, 0.0, 1.0)"
+
 // aCorner läuft über die Ecken des Einheitsquadrats; uRect positioniert in Pixeln (Ursprung oben links).
-constexpr const char* kVertexShader = R"(#version 300 es
+constexpr const char* kQuadVertexShader = R"(#version 300 es
 layout(location = 0) in vec2 aCorner;
 uniform vec4 uRect;
 uniform vec2 uViewport;
+uniform float uYSign;
 out vec2 vUv;
 void main() {
     vec2 p = uRect.xy + aCorner * uRect.zw;
-    gl_Position = vec4(p.x / uViewport.x * 2.0 - 1.0, 1.0 - p.y / uViewport.y * 2.0, 0.0, 1.0);
+    gl_Position = )" ATELIER_TO_NDC R"(;
     vUv = aCorner;
 }
 )";
 
-constexpr const char* kFragmentShader = R"(#version 300 es
+constexpr const char* kQuadFragmentShader = R"(#version 300 es
 precision mediump float;
 in vec2 vUv;
 uniform sampler2D uTexture;
@@ -33,7 +39,48 @@ void main() {
 }
 )";
 
+// Eine Instanz pro Dab: aDab = (x, y, Radius, Deckkraft). Das Quad ist 1 px größer als der Kreis,
+// damit die Kantenglättung nicht abgeschnitten wird.
+constexpr const char* kDabVertexShader = R"(#version 300 es
+layout(location = 0) in vec2 aCorner;
+layout(location = 1) in vec4 aDab;
+uniform vec2 uViewport;
+uniform float uYSign;
+out vec2 vOffset;
+out float vRadius;
+out float vOpacity;
+void main() {
+    float extent = aDab.z + 1.0;
+    vOffset = (aCorner * 2.0 - 1.0) * extent;
+    vec2 p = aDab.xy + vOffset;
+    gl_Position = )" ATELIER_TO_NDC R"(;
+    vRadius = aDab.z;
+    vOpacity = aDab.w;
+}
+)";
+
+// Weicher Rand ab uHardness des Radius, mindestens 1 px breit (Kantenglättung). Ausgabe premultiplied.
+constexpr const char* kDabFragmentShader = R"(#version 300 es
+precision highp float;
+in vec2 vOffset;
+in float vRadius;
+in float vOpacity;
+uniform vec4 uColor;
+uniform float uHardness;
+out vec4 outColor;
+void main() {
+    float edge = max(vRadius * (1.0 - uHardness), 1.0);
+    float coverage = 1.0 - smoothstep(vRadius - edge, vRadius, length(vOffset));
+    float alpha = coverage * vOpacity * uColor.a;
+    outColor = vec4(uColor.rgb * alpha, alpha);
+}
+)";
+
+#undef ATELIER_TO_NDC
+
 constexpr GLfloat kQuadCorners[] = {0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f};
+/// Dabs pro Draw-Aufruf; größere Mengen werden in Abschnitten gezeichnet.
+constexpr size_t kMaxDabsPerDraw = 8192;
 
 GLuint compileShader(GLenum type, const char* source) {
     GLuint shader = glCreateShader(type);
@@ -51,24 +98,58 @@ GLuint compileShader(GLenum type, const char* source) {
     return shader;
 }
 
+GLuint linkProgram(const char* vertexSource, const char* fragmentSource) {
+    GLuint vs = compileShader(GL_VERTEX_SHADER, vertexSource);
+    GLuint fs = compileShader(GL_FRAGMENT_SHADER, fragmentSource);
+    if (vs == 0 || fs == 0) {
+        glDeleteShader(vs);
+        glDeleteShader(fs);
+        return 0;
+    }
+    GLuint program = glCreateProgram();
+    glAttachShader(program, vs);
+    glAttachShader(program, fs);
+    glLinkProgram(program);
+    glDeleteShader(vs);
+    glDeleteShader(fs);
+
+    GLint linked = GL_FALSE;
+    glGetProgramiv(program, GL_LINK_STATUS, &linked);
+    if (linked != GL_TRUE) {
+        char log[1024];
+        glGetProgramInfoLog(program, sizeof(log), nullptr, log);
+        LOGE("Shader-Programm konnte nicht gelinkt werden: %s", log);
+        glDeleteProgram(program);
+        return 0;
+    }
+    return program;
+}
+
+}  // namespace
+
+/// Textur; als Render-Target zusätzlich mit eigenem Framebuffer.
 class GlesTexture final : public rhi::Texture {
 public:
-    GlesTexture(const rhi::TextureDesc& desc, GLuint id) : desc_(desc), id_(id) {}
-    ~GlesTexture() override { glDeleteTextures(1, &id_); }
+    GlesTexture(const rhi::TextureDesc& desc, GLuint id, GLuint framebuffer)
+        : desc_(desc), id_(id), framebuffer_(framebuffer) {}
+    ~GlesTexture() override {
+        if (framebuffer_ != 0) glDeleteFramebuffers(1, &framebuffer_);
+        glDeleteTextures(1, &id_);
+    }
 
     const rhi::TextureDesc& desc() const override { return desc_; }
     GLuint id() const { return id_; }
+    GLuint framebuffer() const { return framebuffer_; }
 
 private:
     rhi::TextureDesc desc_;
     GLuint id_;
+    GLuint framebuffer_;
 };
-
-}  // namespace
 
 std::unique_ptr<GlesDevice> GlesDevice::create(ANativeWindow* window) {
     std::unique_ptr<GlesDevice> device(new GlesDevice());
-    if (!device->initEgl(window) || !device->initPipeline()) {
+    if (!device->initEgl(window) || !device->initPipelines()) {
         return nullptr;
     }
     return device;
@@ -119,45 +200,44 @@ bool GlesDevice::initEgl(ANativeWindow* window) {
     return true;
 }
 
-bool GlesDevice::initPipeline() {
-    GLuint vs = compileShader(GL_VERTEX_SHADER, kVertexShader);
-    GLuint fs = compileShader(GL_FRAGMENT_SHADER, kFragmentShader);
-    if (vs == 0 || fs == 0) {
-        glDeleteShader(vs);
-        glDeleteShader(fs);
+bool GlesDevice::initPipelines() {
+    quadProgram_ = linkProgram(kQuadVertexShader, kQuadFragmentShader);
+    dabProgram_ = linkProgram(kDabVertexShader, kDabFragmentShader);
+    if (quadProgram_ == 0 || dabProgram_ == 0) {
         return false;
     }
+    quadRect_ = glGetUniformLocation(quadProgram_, "uRect");
+    quadViewport_ = glGetUniformLocation(quadProgram_, "uViewport");
+    quadYSign_ = glGetUniformLocation(quadProgram_, "uYSign");
+    quadTexture_ = glGetUniformLocation(quadProgram_, "uTexture");
+    dabViewport_ = glGetUniformLocation(dabProgram_, "uViewport");
+    dabYSign_ = glGetUniformLocation(dabProgram_, "uYSign");
+    dabColor_ = glGetUniformLocation(dabProgram_, "uColor");
+    dabHardness_ = glGetUniformLocation(dabProgram_, "uHardness");
 
-    program_ = glCreateProgram();
-    glAttachShader(program_, vs);
-    glAttachShader(program_, fs);
-    glLinkProgram(program_);
-    glDeleteShader(vs);
-    glDeleteShader(fs);
-
-    GLint linked = GL_FALSE;
-    glGetProgramiv(program_, GL_LINK_STATUS, &linked);
-    if (linked != GL_TRUE) {
-        char log[1024];
-        glGetProgramInfoLog(program_, sizeof(log), nullptr, log);
-        LOGE("Shader-Programm konnte nicht gelinkt werden: %s", log);
-        return false;
-    }
-
-    uniformRect_ = glGetUniformLocation(program_, "uRect");
-    uniformViewport_ = glGetUniformLocation(program_, "uViewport");
-    uniformTexture_ = glGetUniformLocation(program_, "uTexture");
-
-    glGenVertexArrays(1, &vertexArray_);
-    glBindVertexArray(vertexArray_);
-    glGenBuffers(1, &vertexBuffer_);
-    glBindBuffer(GL_ARRAY_BUFFER, vertexBuffer_);
+    glGenBuffers(1, &quadCorners_);
+    glBindBuffer(GL_ARRAY_BUFFER, quadCorners_);
     glBufferData(GL_ARRAY_BUFFER, sizeof(kQuadCorners), kQuadCorners, GL_STATIC_DRAW);
+
+    glGenVertexArrays(1, &quadVertexArray_);
+    glBindVertexArray(quadVertexArray_);
     glEnableVertexAttribArray(0);
     glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, nullptr);
-    glBindVertexArray(0);
 
-    // Texturen sind premultiplied (Spec: Farbwerte intern premultiplied).
+    glGenVertexArrays(1, &dabVertexArray_);
+    glBindVertexArray(dabVertexArray_);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, nullptr);
+    glGenBuffers(1, &dabInstances_);
+    glBindBuffer(GL_ARRAY_BUFFER, dabInstances_);
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, sizeof(rhi::DabInstance), nullptr);
+    glVertexAttribDivisor(1, 1);
+
+    glBindVertexArray(0);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+
+    // Alle Farben sind premultiplied (Spec: Farbwerte intern premultiplied).
     glEnable(GL_BLEND);
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     return true;
@@ -168,9 +248,12 @@ GlesDevice::~GlesDevice() {
         return;
     }
     if (context_ != EGL_NO_CONTEXT && eglGetCurrentContext() == context_) {
-        glDeleteBuffers(1, &vertexBuffer_);
-        glDeleteVertexArrays(1, &vertexArray_);
-        glDeleteProgram(program_);
+        glDeleteBuffers(1, &dabInstances_);
+        glDeleteBuffers(1, &quadCorners_);
+        glDeleteVertexArrays(1, &dabVertexArray_);
+        glDeleteVertexArrays(1, &quadVertexArray_);
+        glDeleteProgram(dabProgram_);
+        glDeleteProgram(quadProgram_);
     }
     eglMakeCurrent(display_, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
     if (surface_ != EGL_NO_SURFACE) {
@@ -195,7 +278,22 @@ std::unique_ptr<rhi::Texture> GlesDevice::createTexture(const rhi::TextureDesc& 
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, desc.width, desc.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
     glBindTexture(GL_TEXTURE_2D, 0);
-    return std::make_unique<GlesTexture>(desc, id);
+
+    GLuint framebuffer = 0;
+    if (desc.renderTarget) {
+        glGenFramebuffers(1, &framebuffer);
+        glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, id, 0);
+        const GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        if (status != GL_FRAMEBUFFER_COMPLETE) {
+            LOGE("Framebuffer unvollständig (0x%x) für %dx%d", status, desc.width, desc.height);
+            glDeleteFramebuffers(1, &framebuffer);
+            glDeleteTextures(1, &id);
+            return nullptr;
+        }
+    }
+    return std::make_unique<GlesTexture>(desc, id, framebuffer);
 }
 
 SurfaceSize GlesDevice::beginFrame(SurfaceSize requested) {
@@ -214,8 +312,22 @@ SurfaceSize GlesDevice::beginFrame(SurfaceSize requested) {
     }
     frameSize_ = size;
     inFrame_ = true;
-    glViewport(0, 0, size.width, size.height);
+    setRenderTarget(nullptr);
     return size;
+}
+
+void GlesDevice::setRenderTarget(rhi::Texture* target) {
+    if (target == nullptr) {
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        targetSize_ = frameSize_;
+        targetYSign_ = -1.0f;
+    } else {
+        const auto* texture = static_cast<GlesTexture*>(target);
+        glBindFramebuffer(GL_FRAMEBUFFER, texture->framebuffer());
+        targetSize_ = {texture->desc().width, texture->desc().height};
+        targetYSign_ = 1.0f;
+    }
+    glViewport(0, 0, targetSize_.width, targetSize_.height);
 }
 
 void GlesDevice::clear(rhi::Color color) {
@@ -225,14 +337,37 @@ void GlesDevice::clear(rhi::Color color) {
 
 void GlesDevice::drawTexturedQuad(const rhi::Texture& texture, rhi::Rect destination) {
     const auto& glTexture = static_cast<const GlesTexture&>(texture);
-    glUseProgram(program_);
-    glUniform4f(uniformRect_, destination.x, destination.y, destination.width, destination.height);
-    glUniform2f(uniformViewport_, static_cast<float>(frameSize_.width), static_cast<float>(frameSize_.height));
+    glUseProgram(quadProgram_);
+    glUniform4f(quadRect_, destination.x, destination.y, destination.width, destination.height);
+    glUniform2f(quadViewport_, static_cast<float>(targetSize_.width), static_cast<float>(targetSize_.height));
+    glUniform1f(quadYSign_, targetYSign_);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, glTexture.id());
-    glUniform1i(uniformTexture_, 0);
-    glBindVertexArray(vertexArray_);
+    glUniform1i(quadTexture_, 0);
+    glBindVertexArray(quadVertexArray_);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    glBindVertexArray(0);
+}
+
+void GlesDevice::drawDabs(const rhi::DabInstance* dabs, size_t count, rhi::Color color, float hardness) {
+    if (count == 0) {
+        return;
+    }
+    glUseProgram(dabProgram_);
+    glUniform2f(dabViewport_, static_cast<float>(targetSize_.width), static_cast<float>(targetSize_.height));
+    glUniform1f(dabYSign_, targetYSign_);
+    glUniform4f(dabColor_, color.r, color.g, color.b, color.a);
+    glUniform1f(dabHardness_, hardness);
+    glBindVertexArray(dabVertexArray_);
+    glBindBuffer(GL_ARRAY_BUFFER, dabInstances_);
+    for (size_t first = 0; first < count; first += kMaxDabsPerDraw) {
+        const size_t n = std::min(kMaxDabsPerDraw, count - first);
+        // Puffer pro Abschnitt neu anlegen: der Treiber muss nicht auf den vorigen Draw warten.
+        glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(n * sizeof(rhi::DabInstance)), dabs + first,
+                     GL_STREAM_DRAW);
+        glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, static_cast<GLsizei>(n));
+    }
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
     glBindVertexArray(0);
 }
 
@@ -241,9 +376,30 @@ void GlesDevice::endFrame() {
         return;
     }
     inFrame_ = false;
+    setRenderTarget(nullptr);
     if (eglSwapBuffers(display_, surface_) != EGL_TRUE) {
         LOGE("eglSwapBuffers fehlgeschlagen: 0x%x", eglGetError());
     }
+}
+
+bool GlesDevice::readTexture(const rhi::Texture& texture, void* out) {
+    const auto& glTexture = static_cast<const GlesTexture&>(texture);
+    if (glTexture.framebuffer() == 0) {
+        LOGE("readTexture: Textur ist kein Render-Target");
+        return false;
+    }
+    GLint previous = 0;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previous);
+    glBindFramebuffer(GL_FRAMEBUFFER, glTexture.framebuffer());
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadPixels(0, 0, glTexture.desc().width, glTexture.desc().height, GL_RGBA, GL_UNSIGNED_BYTE, out);
+    glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(previous));
+    const GLenum error = glGetError();
+    if (error != GL_NO_ERROR) {
+        LOGE("readTexture fehlgeschlagen: 0x%x", error);
+        return false;
+    }
+    return true;
 }
 
 }  // namespace atelier::gles
