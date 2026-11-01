@@ -71,6 +71,13 @@ struct DabInstance {
     bool operator==(const DabInstance&) const = default;
 };
 
+/// Ergebnis von Device::queryPresentTime.
+enum class PresentStatus {
+    Pending,      ///< noch nicht angezeigt oder Zeitstempel noch nicht bekannt
+    Available,    ///< Anzeigezeitpunkt geliefert
+    Unavailable,  ///< kommt nie (Frame verworfen, Kennung unbekannt oder keine Unterstützung)
+};
+
 class Texture {
 public:
     virtual ~Texture() = default;
@@ -112,6 +119,14 @@ public:
 
     /// Präsentiert den Frame.
     virtual void endFrame() = 0;
+
+    /// Kennung des zuletzt mit endFrame übergebenen Frames für queryPresentTime; 0, wenn das Gerät
+    /// keine Anzeigezeitpunkte liefert.
+    virtual uint64_t lastFrameId() const = 0;
+
+    /// Zeitpunkt (CLOCK_MONOTONIC, ns), zu dem der Frame tatsächlich auf dem Display erschien.
+    /// Steht meist erst einige Frames später fest.
+    virtual PresentStatus queryPresentTime(uint64_t frameId, int64_t& presentNanos) = 0;
 
     /// Liest eine Render-Target-Textur als RGBA8 zurück (Zeile 0 oben, ohne Padding), z. B. zur Sicherung
     /// vor einem Gerätewechsel. Auch außerhalb eines Frames erlaubt. false bei Fehler.

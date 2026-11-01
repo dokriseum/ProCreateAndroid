@@ -42,6 +42,12 @@ class EngineFacadeTest {
             calls += "render"
         }
         var lastInputBuffer: ByteBuffer? = null
+        var latency = DoubleArray(LatencyStats.FIELD_COUNT)
+        override fun latencyStats(handle: Long, out: DoubleArray): Boolean {
+            calls += "latency"
+            latency.copyInto(out)
+            return true
+        }
         override fun pushInput(handle: Long, buffer: ByteBuffer, count: Int): Int {
             calls += "input($count)"
             lastInputBuffer = buffer
@@ -172,5 +178,22 @@ class EngineFacadeTest {
         val engine = EngineFacade(FakeNative())
         engine.close()
         assertThrows<IllegalStateException> { engine.pushInput(batch(1)) }
+    }
+
+    @Test
+    fun `latencyStats liest die Werte des Native-Kerns`() {
+        val native = FakeNative()
+        native.latency = doubleArrayOf(1.0, 7.0, 7.0, 7.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0)
+        val stats = EngineFacade(native).latencyStats()
+        assertEquals(7.0, stats.toSwap.lastMs)
+        assertTrue(stats.frontBuffer)
+        assertEquals(listOf("create", "latency"), native.calls)
+    }
+
+    @Test
+    fun `latencyStats nach close wirft`() {
+        val engine = EngineFacade(FakeNative())
+        engine.close()
+        assertThrows<IllegalStateException> { engine.latencyStats() }
     }
 }

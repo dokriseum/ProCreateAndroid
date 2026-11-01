@@ -170,6 +170,7 @@ std::unique_ptr<GlesDevice> GlesDevice::create(ANativeWindow* window) {
     if (!device->initEgl(window) || !device->initPipelines()) {
         return nullptr;
     }
+    device->initFrameTimestamps();
     return device;
 }
 
@@ -231,6 +232,48 @@ bool GlesDevice::initEgl(ANativeWindow* window) {
     LOGI("GLES bereit: %s / %s, Front-Buffer %s", glGetString(GL_RENDERER), glGetString(GL_VERSION),
          singleBufferRequested_ ? "angefordert" : "nicht verfügbar (Doppelpufferung)");
     return true;
+}
+
+void GlesDevice::initFrameTimestamps() {
+    if (!hasExtension(eglQueryString(display_, EGL_EXTENSIONS), "EGL_ANDROID_get_frame_timestamps")) {
+        LOGI("Anzeigezeitpunkte nicht verfügbar: Latenz nur bis zur Übergabe messbar");
+        return;
+    }
+    auto supported = reinterpret_cast<PFNEGLGETFRAMETIMESTAMPSUPPORTEDANDROIDPROC>(
+        eglGetProcAddress("eglGetFrameTimestampSupportedANDROID"));
+    getNextFrameId_ = reinterpret_cast<PFNEGLGETNEXTFRAMEIDANDROIDPROC>(eglGetProcAddress("eglGetNextFrameIdANDROID"));
+    getFrameTimestamps_ =
+        reinterpret_cast<PFNEGLGETFRAMETIMESTAMPSANDROIDPROC>(eglGetProcAddress("eglGetFrameTimestampsANDROID"));
+    const bool usable = supported != nullptr && getNextFrameId_ != nullptr && getFrameTimestamps_ != nullptr &&
+                        eglSurfaceAttrib(display_, surface_, EGL_TIMESTAMPS_ANDROID, EGL_TRUE) == EGL_TRUE &&
+                        supported(display_, surface_, EGL_DISPLAY_PRESENT_TIME_ANDROID) == EGL_TRUE;
+    if (!usable) {
+        getNextFrameId_ = nullptr;
+        getFrameTimestamps_ = nullptr;
+        LOGI("Anzeigezeitpunkte nicht verfügbar: Latenz nur bis zur Übergabe messbar");
+        return;
+    }
+    LOGI("Anzeigezeitpunkte verfügbar");
+}
+
+rhi::PresentStatus GlesDevice::queryPresentTime(uint64_t frameId, int64_t& presentNanos) {
+    if (getFrameTimestamps_ == nullptr || frameId == 0) {
+        return rhi::PresentStatus::Unavailable;
+    }
+    const EGLint name = EGL_DISPLAY_PRESENT_TIME_ANDROID;
+    EGLnsecsANDROID value = EGL_TIMESTAMP_INVALID_ANDROID;
+    if (getFrameTimestamps_(display_, surface_, frameId, 1, &name, &value) != EGL_TRUE) {
+        // EGL_BAD_ACCESS: Frame ist zu alt oder wurde nie übergeben.
+        return rhi::PresentStatus::Unavailable;
+    }
+    if (value == EGL_TIMESTAMP_PENDING_ANDROID) {
+        return rhi::PresentStatus::Pending;
+    }
+    if (value == EGL_TIMESTAMP_INVALID_ANDROID) {
+        return rhi::PresentStatus::Unavailable;
+    }
+    presentNanos = value;
+    return rhi::PresentStatus::Available;
 }
 
 bool GlesDevice::initPipelines() {
@@ -440,9 +483,16 @@ void GlesDevice::endFrame() {
     }
     inFrame_ = false;
     setRenderTarget(nullptr);
+    // Die Kennung gilt für den Frame, den das folgende eglSwapBuffers übergibt.
+    EGLuint64KHR frameId = 0;
+    if (getNextFrameId_ == nullptr || getNextFrameId_(display_, surface_, &frameId) != EGL_TRUE) {
+        frameId = 0;
+    }
     if (eglSwapBuffers(display_, surface_) != EGL_TRUE) {
         LOGE("eglSwapBuffers fehlgeschlagen: 0x%x", eglGetError());
+        frameId = 0;
     }
+    lastFrameId_ = frameId;
 }
 
 bool GlesDevice::readTexture(const rhi::Texture& texture, void* out) {

@@ -18,6 +18,9 @@ internal interface EngineNative {
 
     /** buffer: Direct-ByteBuffer mit count Samples im Layout von InputSampleLayout. -1 bei ungültigem Puffer. */
     fun pushInput(handle: Long, buffer: ByteBuffer, count: Int): Int
+
+    /** Füllt out mit [LatencyStats.FIELD_COUNT] Werten (Reihenfolge siehe [LatencyStats.fromArray]). */
+    fun latencyStats(handle: Long, out: DoubleArray): Boolean
 }
 
 internal object JniEngineNative : EngineNative {
@@ -34,6 +37,7 @@ internal object JniEngineNative : EngineNative {
     override fun resize(handle: Long, width: Int, height: Int): Boolean = nativeResize(handle, width, height)
     override fun requestRender(handle: Long) = nativeRequestRender(handle)
     override fun pushInput(handle: Long, buffer: ByteBuffer, count: Int): Int = nativePushInput(handle, buffer, count)
+    override fun latencyStats(handle: Long, out: DoubleArray): Boolean = nativeLatencyStats(handle, out)
 
     private external fun nativeVersion(): String
     private external fun nativeCreate(): Long
@@ -43,4 +47,5 @@ internal object JniEngineNative : EngineNative {
     private external fun nativeResize(handle: Long, width: Int, height: Int): Boolean
     private external fun nativeRequestRender(handle: Long)
     private external fun nativePushInput(handle: Long, buffer: ByteBuffer, count: Int): Int
+    private external fun nativeLatencyStats(handle: Long, out: DoubleArray): Boolean
 }

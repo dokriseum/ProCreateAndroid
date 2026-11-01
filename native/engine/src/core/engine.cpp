@@ -1,5 +1,7 @@
 #include "atelier/engine.h"
 
+#include <algorithm>
+#include <chrono>
 #include <iterator>
 
 #include "atelier/renderer.h"
@@ -142,25 +144,45 @@ InputStats Engine::inputStats() const {
     return {inputReceived_.load(std::memory_order_relaxed), inputDropped_.load(std::memory_order_relaxed)};
 }
 
-void Engine::drainInput(Renderer& renderer, SurfaceSize surface) {
+int64_t Engine::drainInput(Renderer& renderer, SurfaceSize surface) {
     InputSample batch[256];
     size_t n = 0;
+    int64_t newest = 0;
     while ((n = input_->pop(batch, std::size(batch))) > 0) {
         renderer.applyInput(batch, n, surface);
         inputReceived_.fetch_add(n, std::memory_order_relaxed);
+        for (size_t i = 0; i < n; ++i) {
+            if ((batch[i].flags & InputFlags::Predicted) == 0) {
+                newest = std::max(newest, batch[i].timestampNanos);
+            }
+        }
     }
+    return newest;
 }
+
+namespace {
+
+/// CLOCK_MONOTONIC in ns: dieselbe Zeitbasis wie MotionEvent und EGL-Frame-Zeitstempel.
+int64_t monotonicNanos() {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+
+}  // namespace
 
 void Engine::renderLoop() {
     std::unique_ptr<rhi::Device> device;
     Renderer renderer(canvasSize_);
     uint64_t deviceGeneration = 0;
     int mismatchedFrames = 0;
+    int64_t frameInputNanos = 0;  // jüngstes Sample, das der nächste Frame zeigt
 
     auto dropDevice = [&] {
         renderer.release(device.get());  // liest die Ebene zurück, solange das Gerät noch lebt
         device.reset();
         deviceGeneration = 0;
+        latency_.dropPending();
+        frontBufferActive_.store(false, std::memory_order_relaxed);
     };
 
     std::unique_lock lock(mutex_);
@@ -188,7 +210,7 @@ void Engine::renderLoop() {
             inputPending_ = false;
             const SurfaceSize surface = size_;
             lock.unlock();
-            drainInput(renderer, surface);
+            frameInputNanos = std::max(frameInputNanos, drainInput(renderer, surface));
             lock.lock();
             if (surface_) {
                 renderRequested_ = true;
@@ -213,6 +235,12 @@ void Engine::renderLoop() {
             // Ohne Sperre zeichnen; ein Oberflächenwechsel wartet über deviceReleased_ auf das Frame-Ende.
             lock.unlock();
             const SurfaceSize drawn = renderer.renderFrame(*device, size);
+            if (!drawn.isEmpty()) {
+                latency_.frameSubmitted(device->lastFrameId(), frameInputNanos, monotonicNanos());
+                frameInputNanos = 0;
+                frontBufferActive_.store(device->frameContentsPreserved(), std::memory_order_relaxed);
+            }
+            latency_.pollPresent(*device);
             lock.lock();
             if (!drawn.isEmpty()) {
                 ++frames_;

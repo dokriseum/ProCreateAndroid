@@ -9,6 +9,7 @@
 #include <thread>
 
 #include "atelier/input.h"
+#include "atelier/latency.h"
 #include "atelier/rhi/rhi.h"
 #include "atelier/spsc_ring_buffer.h"
 #include "atelier/types.h"
@@ -76,6 +77,12 @@ public:
 
     InputStats inputStats() const;
 
+    /// Latenz vom jüngsten gezeichneten Eingabe-Sample bis Übergabe bzw. Anzeige (Latenz-Overlay, M0-QA-01).
+    LatencyStats latencyStats() const { return latency_.stats(); }
+
+    /// true, solange das aktuelle Gerät im Front-Buffer-Betrieb zeichnet (Diagnose).
+    bool frontBufferActive() const { return frontBufferActive_.load(std::memory_order_relaxed); }
+
     /// Plätze der Eingabe-Warteschlange: rund 16 s Stifteingabe bei 500 Hz.
     static constexpr size_t kInputCapacity = 8192;
 
@@ -88,8 +95,9 @@ private:
     /// Bis endSurfaceChangeLocked erzeugt der Render-Thread kein neues Gerät.
     void beginSurfaceChangeLocked(std::unique_lock<std::mutex>& lock);
     void endSurfaceChangeLocked();
-    /// Render-Thread: leert die Eingabe-Warteschlange in den Renderer.
-    void drainInput(Renderer& renderer, SurfaceSize surface);
+    /// Render-Thread: leert die Eingabe-Warteschlange in den Renderer. Gibt den Zeitstempel des jüngsten
+    /// gemessenen (nicht vorhergesagten) Samples zurück, 0 ohne solche.
+    int64_t drainInput(Renderer& renderer, SurfaceSize surface);
 
     DeviceFactory deviceFactory_;
     SurfaceSize canvasSize_;
@@ -111,6 +119,9 @@ private:
         std::make_unique<SpscRingBuffer<InputSample, kInputCapacity>>();
     std::atomic<uint64_t> inputReceived_{0};
     std::atomic<uint64_t> inputDropped_{0};
+
+    LatencyTracker latency_;
+    std::atomic<bool> frontBufferActive_{false};
 
     std::thread renderThread_;
 };

@@ -71,6 +71,15 @@ class EngineFacade internal constructor(private val native: EngineNative) : Auto
         return accepted
     }
 
+    private val latencyBuffer = DoubleArray(LatencyStats.FIELD_COUNT)
+
+    /** Aktuelle Latenzwerte für das Diagnose-Overlay (M0-QA-01). */
+    fun latencyStats(): LatencyStats {
+        checkUsable()
+        check(native.latencyStats(handle, latencyBuffer)) { "Native-Kern hat die Latenzwerte nicht geliefert" }
+        return LatencyStats.fromArray(latencyBuffer)
+    }
+
     override fun close() {
         checkThread()
         if (isClosed) return

@@ -1,4 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="engine_version">Engine %1$s</string>
+    <!-- Latenz-Overlay (nur Debug-Builds) -->
+    <string name="latency_title">Atelier · Engine %1$s</string>
+    <string name="latency_to_swap">Eingabe → Übergabe</string>
+    <string name="latency_to_present">Eingabe → Anzeige</string>
+    <string name="latency_summary">%1$s: %2$.1f ms (Ø %3$.1f · max %4$.1f)</string>
+    <string name="latency_no_measurement">%1$s: noch keine Messung</string>
+    <string name="latency_to_present_unsupported">Eingabe → Anzeige: vom Gerät nicht unterstützt</string>
+    <string name="latency_front_buffer_on">Front-Buffer: aktiv</string>
+    <string name="latency_front_buffer_off">Front-Buffer: aus (Doppelpufferung)</string>
+    <string name="latency_dropped">Verworfene Samples: %1$d</string>
+    <string name="latency_unavailable">Keine Werte verfügbar</string>
 </resources>

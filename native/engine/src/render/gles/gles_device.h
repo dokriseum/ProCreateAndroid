@@ -1,6 +1,7 @@
 #pragma once
 
 #include <EGL/egl.h>
+#include <EGL/eglext.h>
 #include <GLES3/gl3.h>
 #include <android/native_window.h>
 
@@ -33,11 +34,14 @@ public:
     void drawDabs(const rhi::DabInstance* dabs, size_t count, rhi::Color color, float hardness) override;
     void endFrame() override;
     bool readTexture(const rhi::Texture& texture, void* out) override;
+    uint64_t lastFrameId() const override { return lastFrameId_; }
+    rhi::PresentStatus queryPresentTime(uint64_t frameId, int64_t& presentNanos) override;
 
 private:
     GlesDevice() = default;
     bool initEgl(ANativeWindow* window);
     bool initPipelines();
+    void initFrameTimestamps();
 
     EGLDisplay display_ = EGL_NO_DISPLAY;
     EGLContext context_ = EGL_NO_CONTEXT;
@@ -65,6 +69,11 @@ private:
     /// EGL_KHR_mutable_render_buffer: Front-Buffer angefordert bzw. vom Treiber tatsächlich aktiv.
     bool singleBufferRequested_ = false;
     bool singleBuffer_ = false;
+
+    /// EGL_ANDROID_get_frame_timestamps: Anzeigezeitpunkte für die Latenzmessung (M0-QA-01).
+    PFNEGLGETNEXTFRAMEIDANDROIDPROC getNextFrameId_ = nullptr;
+    PFNEGLGETFRAMETIMESTAMPSANDROIDPROC getFrameTimestamps_ = nullptr;
+    uint64_t lastFrameId_ = 0;
 
     SurfaceSize frameSize_;
     SurfaceSize targetSize_;

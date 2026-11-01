@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -117,6 +118,16 @@ public:
     void endFrame() override {
         log_->add("end");
         target_ = "surface";
+        lastFrameId_ = presentTimestamps ? ++frameCounter_ : 0;
+    }
+    uint64_t lastFrameId() const override { return lastFrameId_; }
+    rhi::PresentStatus queryPresentTime(uint64_t frameId, int64_t& presentNanos) override {
+        if (!presentTimestamps || frameId == 0 || frameId > frameCounter_) return rhi::PresentStatus::Unavailable;
+        const auto it = presentTimes.find(frameId);
+        if (it == presentTimes.end()) return rhi::PresentStatus::Pending;
+        if (it->second < 0) return rhi::PresentStatus::Unavailable;
+        presentNanos = it->second;
+        return rhi::PresentStatus::Available;
     }
     bool readTexture(const rhi::Texture& texture, void* out) override {
         log_->add("read");
@@ -142,6 +153,8 @@ public:
     SurfaceSize staleSize;
     std::vector<rhi::Rect> scissors;  ///< alle gesetzten Scissor-Rechtecke
     bool preserveContents = false;    ///< simuliert Front-Buffer-Betrieb
+    bool presentTimestamps = false;   ///< simuliert EGL_ANDROID_get_frame_timestamps
+    std::map<uint64_t, int64_t> presentTimes;  ///< Anzeigezeitpunkt je Frame-Kennung; negativ = verworfen
     uint8_t readValue = 0x7F;  ///< Inhalt, den readTexture liefert
     bool readSucceeds = true;
 
@@ -149,6 +162,8 @@ private:
     CallLog* log_;
     bool beginSucceeds_;
     std::string target_ = "surface";
+    uint64_t frameCounter_ = 0;
+    uint64_t lastFrameId_ = 0;
 };
 
 }  // namespace atelier::testing

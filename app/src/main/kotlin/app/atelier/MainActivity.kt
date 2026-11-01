@@ -1,23 +1,22 @@
 package app.atelier
 
 import android.annotation.SuppressLint
+import android.content.pm.ApplicationInfo
 import android.os.Bundle
 import android.view.SurfaceView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.atelier.core.ui.theme.AtelierTheme
+import app.atelier.debug.LatencyOverlay
 import app.atelier.engine.EngineFacade
 import app.atelier.engine.EngineInputListener
 import app.atelier.engine.EngineSurfaceCallback
@@ -35,6 +34,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         engine = EngineFacade()
         val engineVersion = EngineFacade.engineVersion()
+        // Diagnose-Overlay nur in debugfähigen Builds (Spec 10 §2, M0-QA-01).
+        val showLatency = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
         setContent {
             AtelierTheme {
                 Scaffold { padding ->
@@ -51,12 +52,12 @@ class MainActivity : ComponentActivity() {
                                 }
                             },
                         )
-                        Column(
-                            modifier = Modifier.align(Alignment.Center),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineLarge)
-                            Text(stringResource(R.string.engine_version, engineVersion))
+                        if (showLatency) {
+                            LatencyOverlay(
+                                engineVersion = engineVersion,
+                                stats = { if (engine.isClosed) null else engine.latencyStats() },
+                                modifier = Modifier.align(Alignment.TopStart).padding(12.dp),
+                            )
                         }
                     }
                 }

@@ -1,5 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name" translatable="false">Atelier</string>
-    <string name="engine_version">Engine %1$s</string>
+
+    <!-- Latency overlay (debug builds only) -->
+    <string name="latency_title">Atelier · Engine %1$s</string>
+    <string name="latency_to_swap">Input → submit</string>
+    <string name="latency_to_present">Input → display</string>
+    <string name="latency_summary">%1$s: %2$.1f ms (avg %3$.1f · max %4$.1f)</string>
+    <string name="latency_no_measurement">%1$s: no measurement yet</string>
+    <string name="latency_to_present_unsupported">Input → display: not supported by device</string>
+    <string name="latency_front_buffer_on">Front buffer: active</string>
+    <string name="latency_front_buffer_off">Front buffer: off (double buffering)</string>
+    <string name="latency_dropped">Dropped samples: %1$d</string>
+    <string name="latency_unavailable">No values available</string>
 </resources>

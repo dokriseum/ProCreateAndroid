@@ -50,4 +50,14 @@ class EngineFacadeDeviceTest {
             assertEquals(0, engine.pushInput(batch))
         }
     }
+
+    @Test
+    fun latenzwerteKommenDurchDieEchteJniBruecke() {
+        EngineFacade().use { engine ->
+            val stats = engine.latencyStats()
+            assertEquals(0, stats.toSwap.count)  // ohne Oberfläche wurde noch kein Frame gezeichnet
+            assertEquals(0L, stats.droppedSamples)
+            assertFalse(stats.frontBuffer)
+        }
+    }
 }

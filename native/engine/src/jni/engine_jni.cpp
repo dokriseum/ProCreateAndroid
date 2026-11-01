@@ -101,4 +101,31 @@ Java_app_atelier_engine_JniEngineNative_nativePushInput(
     return static_cast<jint>(accepted);
 }
 
+// Füllt out (Länge kLatencyFields, Reihenfolge wie LatencyStats.fromArray in Kotlin):
+// Übergabe Anzahl/letzte/Mittel/Max, Anzeige Anzahl/letzte/Mittel/Max, Anzeige unterstützt, Front-Buffer, verworfene Samples.
+JNIEXPORT jboolean JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeLatencyStats(JNIEnv* env, jobject /* this */, jlong handle, jdoubleArray out) {
+    constexpr jsize kLatencyFields = 11;
+    if (out == nullptr || env->GetArrayLength(out) < kLatencyFields) {
+        return JNI_FALSE;
+    }
+    const atelier::Engine* engine = fromHandle(handle);
+    const atelier::LatencyStats stats = engine->latencyStats();
+    const jdouble values[kLatencyFields] = {
+        static_cast<jdouble>(stats.toSwap.count),
+        stats.toSwap.lastMs,
+        stats.toSwap.meanMs,
+        stats.toSwap.maxMs,
+        static_cast<jdouble>(stats.toPresent.count),
+        stats.toPresent.lastMs,
+        stats.toPresent.meanMs,
+        stats.toPresent.maxMs,
+        stats.presentSupported ? 1.0 : 0.0,
+        engine->frontBufferActive() ? 1.0 : 0.0,
+        static_cast<jdouble>(engine->inputStats().dropped),
+    };
+    env->SetDoubleArrayRegion(out, 0, kLatencyFields, values);
+    return JNI_TRUE;
+}
+
 }  // extern "C"
