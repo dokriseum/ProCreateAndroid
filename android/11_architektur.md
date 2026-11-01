@@ -77,7 +77,7 @@ Dünne Abstraktion mit zwei Backends:
 
 ### 4.4 Texturformate
 - Ebenen-Tiles: `RGBA8_UNORM` (Standard) oder `RGBA16F` (16-Bit-Leinwand), premultiplied
-- Strich-Puffer: `RGBA16F` (bis zu den Rendering-Modi in M1-BR-03 genügt `RGBA8`; so umgesetzt in M0-BR-01)
+- Strich-Puffer: `RGBA16F` (seit M1-BR-03; Geräte ohne Gleitkomma-Zeichenziel fallen auf `RGBA8` zurück)
 - Masken/Auswahl: `R8_UNORM`
 - Tile-Atlas auf GPU (Sparse über Seitentabellen), LRU-Auslagerung in CPU-RAM (LZ4) bei Bedarf
 - Stand M1-RD-01:

@@ -15,6 +15,8 @@ constexpr float kHoverOpacity = 0.35f;
 constexpr float kHoverHardness = 0.9f;
 /// Zuschlag um Dabs: 1 px Kantenglättung im Shader plus Rundung.
 constexpr float kDabPadding = 2.0f;
+/// Schwere Lasur: Faktor auf den Abstand der Pinselfarbe zum Grau.
+constexpr float kHeavySaturation = 1.33f;
 /// Zuschlag auf dem Bildschirm für die lineare Filterung beim Skalieren der Leinwand.
 constexpr float kScreenPadding = 2.0f;
 
@@ -125,9 +127,16 @@ rhi::Rect Renderer::scratchRect(size_t tile) const {
 
 void Renderer::init(rhi::Device& device) {
     const SurfaceSize canvas = canvasSize();
-    strokeTexture_ = device.createTexture(
-        {canvas.width, canvas.height, rhi::TextureFormat::RGBA8, rhi::TextureFilter::Linear, /* renderTarget = */ true},
-        nullptr);  // wird zu Strichbeginn geleert
+    // Gleitkomma, damit additive Lasuren mit wenig Fluss nicht in 8-Bit-Stufen zerfallen (Architektur §4.4);
+    // ohne Unterstützung genügt RGBA8.
+    strokeTexture_ = device.createTexture({canvas.width, canvas.height, rhi::TextureFormat::RGBA16F,
+                                           rhi::TextureFilter::Linear, /* renderTarget = */ true},
+                                          nullptr);
+    if (!strokeTexture_) {
+        strokeTexture_ = device.createTexture({canvas.width, canvas.height, rhi::TextureFormat::RGBA8,
+                                               rhi::TextureFilter::Linear, /* renderTarget = */ true},
+                                              nullptr);  // wird zu Strichbeginn geleert
+    }
     strokeVisible_ = false;
     const uint8_t checker[16] = {0xFF, 0xFF, 0xFF, 0xFF, 0xD9, 0xD9, 0xD9, 0xFF,
                                  0xD9, 0xD9, 0xD9, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
@@ -166,6 +175,16 @@ void Renderer::init(rhi::Device& device) {
 }
 
 void Renderer::release(rhi::Device* device) {
+    // Ein direkt malender Strich steht schon in der Ebene: mit Gerät als eigener Schritt übernehmen, sonst bleibt er
+    // ohne Rückgängig-Schritt (seine Snapshots gehen mit dem Gerät verloren).
+    if (!directSnapshots_.empty()) {
+        if (device != nullptr) {
+            commitDirect();
+        } else {
+            for (auto& [tile, snapshot] : directSnapshots_) releaseGpuSnapshot(snapshot);
+            directSnapshots_.clear();
+        }
+    }
     // Undo-Kopien auf der GPU gingen mit dem Gerät verloren: vorher zurücklesen (einmaliges Warten beim App-Wechsel).
     if (device != nullptr) {
         spillSnapshots(*device, SIZE_MAX);
@@ -495,15 +514,26 @@ void Renderer::executeOps(rhi::Device& device) {
         switch (op.type) {
             case OpType::BeginStroke:
                 drawnBrush_ = op.brush;
+                strokeBounds_ = {};
+                direct_ = paintsDirectly(op.brush.renderMode);
+                if (direct_) {
+                    directLayer_ = layers_[active_].id;
+                    directSnapshots_.clear();
+                    strokeVisible_ = false;
+                    break;
+                }
                 device.setRenderTarget(strokeTexture_.get());
                 device.clear(kTransparent);
                 strokeVisible_ = true;
-                strokeBounds_ = {};
                 break;
             case OpType::Dabs: {
-                device.setRenderTarget(strokeTexture_.get());
                 const rhi::DabStyle style = dabStyle(device, brush);
-                device.drawDabs(dabs_.data() + op.first, op.count, style);
+                if (direct_) {
+                    drawDirect(device, op.first, op.count, style);
+                } else {
+                    device.setRenderTarget(strokeTexture_.get());
+                    device.drawDabs(dabs_.data() + op.first, op.count, style);
+                }
                 for (size_t i = op.first; i < op.first + op.count; ++i) {
                     const rhi::Rect bounds = dabBounds(dabs_[i], style.shape != nullptr);
                     dirtyCanvas_ = rhi::unite(dirtyCanvas_, bounds);
@@ -512,11 +542,19 @@ void Renderer::executeOps(rhi::Device& device) {
                 break;
             }
             case OpType::CommitStroke:
+                if (direct_) {
+                    commitDirect();
+                    break;
+                }
                 commitStroke(device);
                 strokeVisible_ = false;
                 dirtyCanvas_ = rhi::unite(dirtyCanvas_, strokeBounds_);
                 break;
             case OpType::CancelStroke:
+                if (direct_) {
+                    cancelDirect(device);
+                    break;
+                }
                 strokeVisible_ = false;
                 markTiles(finalDirty_, strokeBounds_);  // der verworfene Strich muss aus dem Bild verschwinden
                 dirtyCanvas_ = rhi::unite(dirtyCanvas_, strokeBounds_);
@@ -526,6 +564,71 @@ void Renderer::executeOps(rhi::Device& device) {
     ops_.clear();
     dabs_.clear();
     device.setRenderTarget(nullptr);
+}
+
+void Renderer::drawDirect(rhi::Device& device, size_t first, size_t count, const rhi::DabStyle& style) {
+    size_t index = 0;
+    TileLayer* layer = findLayer(directLayer_, index);
+    if (layer == nullptr) return;
+    const bool shaped = style.shape != nullptr;
+    std::map<size_t, std::vector<size_t>> byTile;
+    for (size_t i = first; i < first + count; ++i) {
+        for (size_t tile : grid_.tilesIn(dabBounds(dabs_[i], shaped))) byTile[tile].push_back(i);
+    }
+    for (const auto& [tile, dabs] : byTile) {
+        if (directSnapshots_.find(tile) == directSnapshots_.end()) {
+            directSnapshots_.emplace(tile, snapshotTile(device, *layer, tile));
+        }
+        if (!layer->has(tile)) layer->set(tile, allocateSlot(device, layerAtlas_, layerPages_));
+        rhi::Texture* page = pageOf(layerPages_, layer->slot(tile));
+        if (page == nullptr) continue;
+        // Leinwand- in Atlaspixel verschieben; der Scissor schützt die Nachbarplätze der Seite.
+        const rhi::Rect region = slotRegion(layer->slot(tile), tile);
+        const rhi::Rect tileRect = grid_.tileRect(tile);
+        const float dx = region.x - tileRect.x;
+        const float dy = region.y - tileRect.y;
+        tileDabs_.clear();
+        for (size_t i : dabs) {
+            rhi::DabInstance dab = dabs_[i];
+            dab.x += dx;
+            dab.y += dy;
+            dab.opacity *= drawnBrush_.opacity;  // ohne Strich-Puffer wirkt die Strich-Deckkraft pro Dab
+            tileDabs_.push_back(dab);
+        }
+        rhi::DabStyle tileStyle = style;
+        tileStyle.toCanvas = {1.0f, 0.0f, 0.0f, 1.0f, -dx, -dy};
+        device.setRenderTarget(page);
+        device.setScissor(&region);
+        device.drawDabs(tileDabs_.data(), tileDabs_.size(), tileStyle);
+        device.setScissor(nullptr);
+        markLayerChanged(index, tile);
+    }
+    thumbnailsDirty_.insert(directLayer_);
+}
+
+void Renderer::commitDirect() {
+    if (directSnapshots_.empty()) return;
+    std::vector<TileSnapshot> before;
+    before.reserve(directSnapshots_.size());
+    for (auto& [tile, snapshot] : directSnapshots_) before.push_back(std::move(snapshot));
+    directSnapshots_.clear();
+    const uint64_t record = nextStrokeRecord_++;
+    records_.put(record, std::move(before));
+    if (strokeSink_) strokeSink_(record, directLayer_);
+}
+
+void Renderer::cancelDirect(rhi::Device& device) {
+    size_t index = 0;
+    TileLayer* layer = findLayer(directLayer_, index);
+    for (auto& [tile, snapshot] : directSnapshots_) {
+        if (layer != nullptr) {
+            restoreTile(device, *layer, tile, snapshot);
+            markLayerChanged(index, tile);
+        }
+        releaseGpuSnapshot(snapshot);
+    }
+    directSnapshots_.clear();
+    thumbnailsDirty_.insert(directLayer_);
 }
 
 // --- GPU-Arbeit: Zusammensetzen --------------------------------------------------
@@ -1027,6 +1130,30 @@ rhi::DabStyle Renderer::dabStyle(rhi::Device& device, const BrushParams& brush) 
     style.invertShape = brush.invertShape;
     if (brush.grain != 0) style.grain = brushTexture(device, brush.grain, true);
     style.grainScale = std::max(brush.grainScale, 1e-3f);
+    switch (brush.renderMode) {
+        case RenderMode::LightGlaze:
+            style.accumulate = rhi::DabAccumulate::Max;
+            break;
+        case RenderMode::UniformGlaze:
+        case RenderMode::UniformBlending:
+            break;
+        case RenderMode::IntenseGlaze:
+            style.accumulate = rhi::DabAccumulate::Add;
+            break;
+        case RenderMode::HeavyGlaze: {
+            style.accumulate = rhi::DabAccumulate::Add;
+            style.harden = true;
+            // Gesättigter: Abstand zum Grau gleicher Helligkeit um ein Drittel vergrößern.
+            rhi::Color& c = style.color;
+            const float gray = 0.299f * c.r + 0.587f * c.g + 0.114f * c.b;
+            const auto saturate = [gray](float v) { return std::clamp(gray + (v - gray) * kHeavySaturation, 0.0f, 1.0f); };
+            c = {saturate(c.r), saturate(c.g), saturate(c.b), c.a};
+            break;
+        }
+        case RenderMode::IntenseBlending:
+            style.harden = true;
+            break;
+    }
     return style;
 }
 

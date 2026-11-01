@@ -85,6 +85,8 @@ private:
     GLint dabShapeMode_ = -1;
     GLint dabHasGrain_ = -1;
     GLint dabGrainSize_ = -1;
+    GLint dabHarden_ = -1;
+    bool halfFloatTargets_ = false;  ///< RGBA16F als Zeichenziel (Strich-Puffer der Rendering-Modi)
 
     // Zusammensetzen mit Füllmethode
     GLuint compositeProgram_ = 0;

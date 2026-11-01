@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -166,6 +167,10 @@ public:
     size_t brushImageCount() const { return brushImages_.size(); }
     /// Seed des zuletzt begonnenen Strichs (Spec 03 §2: Zeitraffer und Wiederholung reproduzierbar).
     uint64_t lastStrokeSeed() const { return strokeSeed_; }
+    /// Strich-Puffer in 16-Bit-Gleitkomma (sonst RGBA8, wenn das Gerät nicht in Gleitkomma zeichnen kann).
+    bool strokeBufferIsFloat() const {
+        return strokeTexture_ && strokeTexture_->desc().format == rhi::TextureFormat::RGBA16F;
+    }
 
     // --- Diagnose und Tests ---
 
@@ -213,6 +218,10 @@ private:
     SurfaceSize thumbnailSize() const;
 
     void appendDabs(size_t firstNewDab);
+    /// Mischungen: Dabs [first, first + count) direkt in die Tiles der Strich-Ebene, vorher je Tile ein Snapshot.
+    void drawDirect(rhi::Device& device, size_t first, size_t count, const rhi::DabStyle& style);
+    void commitDirect();
+    void cancelDirect(rhi::Device& device);
     void executeOps(rhi::Device& device);
     void commitStroke(rhi::Device& device);
     void cancelStroke();
@@ -267,6 +276,10 @@ private:
     std::vector<rhi::DabInstance> predictionDabs_;
     std::vector<rhi::DabInstance> screenDabs_;  ///< wiederverwendeter Zwischenspeicher
     uint64_t strokeSeed_ = 0;
+    bool direct_ = false;     ///< der Strich, dessen Ops gerade ausgeführt werden, malt direkt (Mischung)
+    int64_t directLayer_ = 0;
+    std::map<size_t, TileSnapshot> directSnapshots_;  ///< Tile → Stand vor dem ersten direkten Dab
+    std::vector<rhi::DabInstance> tileDabs_;          ///< wiederverwendeter Zwischenspeicher
     uint64_t strokeCount_ = 0;  ///< Striche seit Erzeugung; daraus der Seed
 
     struct BrushTexture {

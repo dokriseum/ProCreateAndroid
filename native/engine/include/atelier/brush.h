@@ -21,6 +21,22 @@ enum class GrainMode : int32_t {
     Textured = 1,  ///< fest auf der Leinwand wie Papier
 };
 
+/// Wie Dabs eines Strichs zusammenkommen (Spec 03 §4). Lasuren sammeln den Strich im Strich-Puffer und legen ihn
+/// mit der Strich-Deckkraft auf die Ebene; Mischungen malen jeden Dab direkt auf die Ebene.
+enum class RenderMode : int32_t {
+    LightGlaze = 0,       ///< Puffer behält die höchste Deckung: überlappende Dabs bauen nicht auf, Grenze = Fluss
+    UniformGlaze = 1,     ///< Dabs liegen „über" einander und bauen gleichmäßig bis 1 auf
+    IntenseGlaze = 2,     ///< Deckungen addieren sich: schnellerer, kontrastreicherer Aufbau
+    HeavyGlaze = 3,       ///< wie Intensiv, dazu härtere Deckung (Körnung) und gesättigtere Farbe
+    UniformBlending = 4,  ///< direkt auf die Ebene, Aufbau innerhalb des Strichs (wie Airbrush)
+    IntenseBlending = 5,  ///< direkt, mit härterer Deckung
+};
+
+/// Malt der Modus ohne Strich-Puffer direkt auf die Ebene?
+inline bool paintsDirectly(RenderMode mode) {
+    return mode == RenderMode::UniformBlending || mode == RenderMode::IntenseBlending;
+}
+
 /// Graustufenbild für Form oder Körnung: weiß = volle Farbe bzw. volle Wirkung. Zeile 0 oben, ohne Padding.
 struct BrushImage {
     int32_t width = 0;
@@ -41,6 +57,7 @@ struct BrushParams {
     float flow = 1.0f;             ///< Deckkraft pro Dab
     float opacity = 1.0f;          ///< Deckkraft des ganzen Strichs (Seitenleiste); Dabs überdecken sich darin nicht
     rhi::Color color{0.08f, 0.08f, 0.10f, 1.0f};  ///< nicht premultiplied
+    RenderMode renderMode = RenderMode::UniformGlaze;  ///< Rendering (§3.6, §4)
 
     // Strichpfad (§3.1)
     float spacingJitter = 0.0f;  ///< Abstand schwankt pro Dab um bis zu ± diesen Anteil

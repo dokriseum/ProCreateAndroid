@@ -1438,3 +1438,94 @@ TEST(RendererBrushStyle, VorhersageFolgtDerAnsichtUndLaesstDieKoernungAufDerLein
     EXPECT_NEAR(toCanvas.mapX(screen.x, screen.y), canvasDab.x, 1e-2f);
     EXPECT_NEAR(toCanvas.mapY(screen.x, screen.y), canvasDab.y, 1e-2f);
 }
+
+// --- Rendering-Modi (Spec 03 §4) -------------------------------------------------
+
+TEST(RendererRenderMode, StrichPufferIstGleitkomma) {
+    Fixture f;
+    EXPECT_EQ(f.device.textureDescs[kStroke].format, atelier::rhi::TextureFormat::RGBA16F);
+}
+
+TEST(RendererRenderMode, LasurenWaehlenIhreAkkumulation) {
+    using atelier::RenderMode;
+    using atelier::rhi::DabAccumulate;
+    Fixture f;
+    BrushParams brush;
+    brush.color = {0.8f, 0.4f, 0.2f, 1.0f};
+    const auto styleFor = [&](RenderMode mode) {
+        brush.renderMode = mode;
+        f.renderer.setBrush(brush);
+        f.stroke(100, 100, 200, 100);
+        return f.device.dabStyles.back();
+    };
+    EXPECT_EQ(styleFor(RenderMode::LightGlaze).accumulate, DabAccumulate::Max);
+    const auto uniform = styleFor(RenderMode::UniformGlaze);
+    EXPECT_EQ(uniform.accumulate, DabAccumulate::Over);
+    EXPECT_FALSE(uniform.harden);
+    EXPECT_EQ(styleFor(RenderMode::IntenseGlaze).accumulate, DabAccumulate::Add);
+    const auto heavy = styleFor(RenderMode::HeavyGlaze);
+    EXPECT_EQ(heavy.accumulate, DabAccumulate::Add);
+    EXPECT_TRUE(heavy.harden);
+    // Gesättigter: Rot steigt, Blau sinkt, die Helligkeit bleibt.
+    EXPECT_GT(heavy.color.r, 0.8f);
+    EXPECT_LT(heavy.color.b, 0.2f);
+    for (const auto& call : f.device.dabStyles) EXPECT_EQ(call.target, kStrokeTarget);
+}
+
+TEST(RendererRenderMode, MischungMaltDirektAufDieEbeneMitStrichDeckkraftProDab) {
+    Fixture f;
+    BrushParams brush;
+    brush.renderMode = atelier::RenderMode::IntenseBlending;
+    brush.flow = 0.8f;
+    brush.opacity = 0.5f;
+    f.renderer.setBrush(brush);
+    std::vector<uint64_t> records;
+    f.renderer.setStrokeSink([&](uint64_t record, int64_t) { records.push_back(record); });
+    f.input({sample(InputPhase::Down, f.sx(100), f.sy(100)), sample(InputPhase::Move, f.sx(150), f.sy(100))});
+    f.renderer.renderFrame(f.device, kSurface);
+
+    ASSERT_FALSE(f.device.dabStyles.empty());
+    EXPECT_TRUE(f.device.dabStyles.back().harden);
+    for (size_t i = 0; i < f.device.drawnDabs.size(); ++i) {
+        EXPECT_NE(f.device.dabTargets[i], kStrokeTarget) << "kein Strich-Puffer";
+        EXPECT_FLOAT_EQ(f.device.drawnDabs[i].opacity, 0.4f);
+    }
+    EXPECT_TRUE(f.renderer.layer(f.renderer.activeLayer()).has(0)) << "Tile schon während des Strichs belegt";
+    for (const auto& c : f.device.composites) EXPECT_NE(c.overlay, kStroke);
+    EXPECT_TRUE(records.empty());
+
+    f.input({sample(InputPhase::Up, f.sx(150), f.sy(100))});
+    f.renderer.renderFrame(f.device, kSurface);
+    EXPECT_EQ(records.size(), 1u) << "ein Rückgängig-Schritt pro Strich";
+    EXPECT_EQ(f.commitQuads(), 0u) << "nichts mehr zu übernehmen";
+    EXPECT_EQ(f.renderer.historyRecords(), 1u);
+}
+
+TEST(RendererRenderMode, VerworfeneMischungStelltDieEbeneWiederHer) {
+    Fixture f;
+    BrushParams brush;
+    brush.renderMode = atelier::RenderMode::UniformBlending;
+    f.renderer.setBrush(brush);
+    f.input({sample(InputPhase::Down, f.sx(100), f.sy(100)), sample(InputPhase::Move, f.sx(400), f.sy(100))});
+    f.renderer.renderFrame(f.device, kSurface);
+    EXPECT_TRUE(f.renderer.layer(f.renderer.activeLayer()).has(0));
+    f.input({sample(InputPhase::Cancel, f.sx(400), f.sy(100))});
+    f.renderer.renderFrame(f.device, kSurface);
+    EXPECT_FALSE(f.renderer.layer(f.renderer.activeLayer()).has(0)) << "vorher leer, danach wieder leer";
+    EXPECT_FALSE(f.renderer.layer(f.renderer.activeLayer()).has(1));
+    EXPECT_EQ(f.renderer.historyRecords(), 0u);
+    EXPECT_FALSE(f.renderer.hasGpuSnapshots());
+}
+
+TEST(RendererRenderMode, GeraetewechselMittenInDerMischungUebernimmtSie) {
+    Fixture f;
+    BrushParams brush;
+    brush.renderMode = atelier::RenderMode::UniformBlending;
+    f.renderer.setBrush(brush);
+    f.input({sample(InputPhase::Down, f.sx(100), f.sy(100)), sample(InputPhase::Move, f.sx(200), f.sy(100))});
+    f.renderer.renderFrame(f.device, kSurface);
+    f.renderer.release(&f.device);
+    EXPECT_EQ(f.renderer.historyRecords(), 1u);
+    EXPECT_FALSE(f.renderer.hasGpuSnapshots());
+    f.renderer.init(f.device);
+}

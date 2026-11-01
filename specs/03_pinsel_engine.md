@@ -174,6 +174,8 @@ Implementierung: Pinsel hat einen „Reservoir"-Farbzustand, der pro Dab mit dem
 
 Die exakten Formeln werden in M1 mit Referenz-Golden-Images festgelegt (Akzeptanz: subjektiver Vergleich durch Künstler:innen-Panel).
 
+> **Stand M1-BR-03 (vorläufige Formeln, d = Dab-Deckung, a = Puffer):** Leichte Lasur a = max(a, d). Gleichmäßige Lasur a = a + d·(1 − a). Intensive Lasur a = a + d, beim Lesen auf 1 begrenzt. Schwere Lasur wie Intensiv mit gehärteter Dab-Deckung smoothstep(d) und um ein Drittel gesättigter Farbe. Lasuren legen den Puffer mit der Strich-Deckkraft auf die Ebene. Gleichmäßige Mischung malt jeden Dab „über" direkt in die Ebene, Deckung d · Strich-Deckkraft; Intensive Mischung ebenso mit smoothstep(d). Der Strich-Puffer ist RGBA16F, wo das Gerät darin zeichnen kann, sonst RGBA8. Ein direkt malender Strich sichert jedes Tile vor dem ersten Dab; Verwerfen stellt es wieder her. Standard bleibt vorerst Gleichmäßige Lasur. Nasse und verbrannte Kanten, Füllmethode des Strichs, Luminanz-Mischung und Alpha-Schwelle (§3.6) folgen.
+
 ## 5. Wischen (Smudge)
 - Nutzt Shape/Grain des gewählten Pinsels
 - Pro Dab: Pixel unter vorherigem Dab werden in Richtung des aktuellen Dabs verschoben (Texture-Copy mit Mischfaktor = Wischstärke × Druck)

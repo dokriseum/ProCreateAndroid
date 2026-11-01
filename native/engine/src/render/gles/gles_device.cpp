@@ -49,7 +49,8 @@ uniform vec4 uClamp;
 uniform float uOpacity;
 out vec4 outColor;
 void main() {
-    outColor = texture(uTexture, clamp(vUv, uClamp.xy, uClamp.zw)) * uOpacity;
+    vec4 c = texture(uTexture, clamp(vUv, uClamp.xy, uClamp.zw));
+    outColor = c / max(c.a, 1.0) * uOpacity;  // additiv gesammelte Puffer auf Alpha 1 begrenzen
 }
 )";
 
@@ -106,6 +107,7 @@ uniform sampler2D uShape;
 uniform bool uHasGrain;
 uniform sampler2D uGrain;
 uniform vec2 uGrainSize;
+uniform bool uHarden;
 out vec4 outColor;
 void main() {
     float coverage;
@@ -119,6 +121,7 @@ void main() {
     if (uHasGrain) {
         coverage *= mix(1.0, texture(uGrain, vGrain / uGrainSize).r, vDepth);
     }
+    if (uHarden) coverage = smoothstep(0.0, 1.0, coverage);
     float alpha = coverage * vOpacity * uColor.a;
     outColor = vec4(uColor.rgb * alpha, alpha);
 }
@@ -336,6 +339,9 @@ rhi::PresentStatus GlesDevice::queryPresentTime(uint64_t frameId, int64_t& prese
 }
 
 bool GlesDevice::initPipelines() {
+    const auto* glExtensions = reinterpret_cast<const char*>(glGetString(GL_EXTENSIONS));
+    halfFloatTargets_ = hasExtension(glExtensions, "GL_EXT_color_buffer_half_float") ||
+                        hasExtension(glExtensions, "GL_EXT_color_buffer_float");
     quadProgram_ = linkProgram(kQuadVertexShader, kQuadFragmentShader);
     dabProgram_ = linkProgram(kDabVertexShader, kDabFragmentShader);
     compositeProgram_ = linkProgram(kCompositeVertexShader, kCompositeFragmentShader);
@@ -377,6 +383,7 @@ bool GlesDevice::initPipelines() {
     dabShapeMode_ = glGetUniformLocation(dabProgram_, "uShapeMode");
     dabHasGrain_ = glGetUniformLocation(dabProgram_, "uHasGrain");
     dabGrainSize_ = glGetUniformLocation(dabProgram_, "uGrainSize");
+    dabHarden_ = glGetUniformLocation(dabProgram_, "uHarden");
     glUseProgram(dabProgram_);
     glUniform1i(glGetUniformLocation(dabProgram_, "uShape"), 0);  // Textureinheit 0
     glUniform1i(glGetUniformLocation(dabProgram_, "uGrain"), 1);  // Textureinheit 1
@@ -440,6 +447,10 @@ GlesDevice::~GlesDevice() {
 }
 
 std::unique_ptr<rhi::Texture> GlesDevice::createTexture(const rhi::TextureDesc& desc, const void* pixels) {
+    // Gleitkomma-Texturen nur ohne Startinhalt; als Zeichenziel braucht es EXT_color_buffer_(half_)float.
+    if (desc.format == rhi::TextureFormat::RGBA16F && (pixels != nullptr || (desc.renderTarget && !halfFloatTargets_))) {
+        return nullptr;
+    }
     GLuint id = 0;
     glGenTextures(1, &id);
     glBindTexture(GL_TEXTURE_2D, id);
@@ -453,7 +464,11 @@ std::unique_ptr<rhi::Texture> GlesDevice::createTexture(const rhi::TextureDesc& 
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrap);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrap);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, desc.width, desc.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    if (desc.format == rhi::TextureFormat::RGBA16F) {
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, desc.width, desc.height, 0, GL_RGBA, GL_HALF_FLOAT, nullptr);
+    } else {
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, desc.width, desc.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    }
     if (desc.mipmaps) glGenerateMipmap(GL_TEXTURE_2D);
     glBindTexture(GL_TEXTURE_2D, 0);
 
@@ -606,6 +621,7 @@ void GlesDevice::drawDabs(const rhi::DabInstance* dabs, size_t count, const rhi:
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, static_cast<const GlesTexture*>(style.shape)->id());
     }
+    glUniform1i(dabHarden_, style.harden ? 1 : 0);
     glUniform1i(dabHasGrain_, style.grain != nullptr ? 1 : 0);
     if (style.grain != nullptr) {
         const rhi::TextureDesc& d = style.grain->desc();
@@ -615,6 +631,8 @@ void GlesDevice::drawDabs(const rhi::DabInstance* dabs, size_t count, const rhi:
         glBindTexture(GL_TEXTURE_2D, static_cast<const GlesTexture*>(style.grain)->id());
         glActiveTexture(GL_TEXTURE0);
     }
+    if (style.accumulate == rhi::DabAccumulate::Max) glBlendEquation(GL_MAX);
+    if (style.accumulate == rhi::DabAccumulate::Add) glBlendFunc(GL_ONE, GL_ONE);
     glBindVertexArray(dabVertexArray_);
     glBindBuffer(GL_ARRAY_BUFFER, dabInstances_);
     for (size_t first = 0; first < count; first += kMaxDabsPerDraw) {
@@ -626,6 +644,8 @@ void GlesDevice::drawDabs(const rhi::DabInstance* dabs, size_t count, const rhi:
     }
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     glBindVertexArray(0);
+    glBlendEquation(GL_FUNC_ADD);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
 }
 
 void GlesDevice::drawComposite(rhi::Rect destination, rhi::CompositeInput source, rhi::CompositeInput backdrop,

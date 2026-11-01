@@ -174,6 +174,131 @@ TEST(GpuBrush, GleicherSeedErgibtBitgleicheStriche) {
     }
 }
 
+// --- Rendering-Modi (Spec 03 §4) -------------------------------------------------
+
+namespace {
+
+/// Dicht gesetzte, weiche Dabs mit wenig Fluss: zeigt, wie ein Modus Überlappungen aufbaut.
+BrushParams buildUp(atelier::RenderMode mode, float flow) {
+    BrushParams brush;
+    brush.maxDiameter = 40.0f;
+    brush.minDiameterRatio = 1.0f;
+    brush.spacing = 0.05f;  // 20 Dabs pro Durchmesser
+    brush.hardness = 1.0f;
+    brush.flow = flow;
+    brush.color = {0.0f, 0.0f, 0.0f, 1.0f};
+    brush.renderMode = mode;
+    return brush;
+}
+
+/// Alpha in der Strichmitte nach einem waagrechten Strich mit diesem Pinsel auf leerer Ebene.
+int centerAlpha(const BrushParams& brush) {
+    GpuRenderer g;
+    if (!g.device) return -1;
+    g.renderer.setBrush(brush);
+    g.stroke(30, 100, 220, 100);
+    return alphaAt(g.tile(0), 128, 100);
+}
+
+}  // namespace
+
+TEST(GpuRenderMode, LeichteLasurBautNichtUeberDenFlussAuf) {
+    using atelier::RenderMode;
+    EXPECT_NEAR(centerAlpha(buildUp(RenderMode::LightGlaze, 0.3f)), 77, 2);
+    EXPECT_GT(centerAlpha(buildUp(RenderMode::UniformGlaze, 0.3f)), 250) << "über einander gelegt baut sie auf";
+}
+
+TEST(GpuRenderMode, IntensiveLasurBautSchnellerAufAlsGleichmaessige) {
+    using atelier::RenderMode;
+    // 20 Dabs pro Pixel mit Fluss 0,02: „über" ergibt 1 − 0,98²⁰ ≈ 0,33; addiert 0,4.
+    const int uniform = centerAlpha(buildUp(RenderMode::UniformGlaze, 0.02f));
+    const int intense = centerAlpha(buildUp(RenderMode::IntenseGlaze, 0.02f));
+    EXPECT_NEAR(uniform, 85, 6);
+    EXPECT_NEAR(intense, 102, 6);
+    EXPECT_GT(intense, uniform);
+    // Additiv über 1 hinaus: begrenzt, nicht übergelaufen.
+    EXPECT_EQ(centerAlpha(buildUp(RenderMode::IntenseGlaze, 0.5f)), 255);
+}
+
+TEST(GpuRenderMode, MischungBautMitStrichDeckkraftUeberDieLasurGrenzeAuf) {
+    using atelier::RenderMode;
+    BrushParams glaze = buildUp(RenderMode::UniformGlaze, 0.3f);
+    glaze.opacity = 0.5f;
+    BrushParams blend = glaze;
+    blend.renderMode = RenderMode::UniformBlending;
+    EXPECT_NEAR(centerAlpha(glaze), 128, 2) << "Lasur: Strich-Deckkraft begrenzt";
+    EXPECT_GT(centerAlpha(blend), 200) << "Mischung: Dabs bauen auf der Ebene auf";
+}
+
+TEST(GpuRenderMode, MischungRueckgaengigUndVerwerfenSindBitgleich) {
+    GpuRenderer g;
+    ASSERT_TRUE(g.device);
+    BrushParams glaze = buildUp(atelier::RenderMode::UniformGlaze, 1.0f);
+    glaze.color = {0.2f, 0.5f, 0.9f, 1.0f};
+    g.renderer.setBrush(glaze);
+    g.stroke(30, 60, 400, 60);  // über die Tile-Grenze
+    const std::vector<uint8_t> before0 = g.tile(0);
+    const std::vector<uint8_t> before1 = g.tile(1);
+
+    BrushParams blend = buildUp(atelier::RenderMode::IntenseBlending, 0.4f);
+    g.renderer.setBrush(blend);
+    g.stroke(30, 70, 400, 50);
+    ASSERT_EQ(g.strokes.size(), 2u);
+    EXPECT_NE(g.tile(0), before0);
+    g.submit(atelier::DocumentCommand::swap(g.strokes.back()));
+    EXPECT_EQ(g.tile(0), before0);
+    EXPECT_EQ(g.tile(1), before1);
+    g.submit(atelier::DocumentCommand::swap(g.strokes.back()));  // wiederholen
+    EXPECT_NE(g.tile(0), before0);
+    g.submit(atelier::DocumentCommand::swap(g.strokes.back()));
+
+    // Verworfen: Ebene wie vorher, kein Schritt.
+    const atelier::InputSample samples[] = {
+        atelier::testing::gpuSample(atelier::InputPhase::Down, g.sx(30), g.sy(80)),
+        atelier::testing::gpuSample(atelier::InputPhase::Move, g.sx(400), g.sy(80)),
+    };
+    g.renderer.applyInput(samples, 2, atelier::testing::kGpuSurface);
+    g.renderer.renderFrame(*g.device, atelier::testing::kGpuSurface);
+    EXPECT_NE(g.tile(0), before0);
+    const atelier::InputSample cancel[] = {
+        atelier::testing::gpuSample(atelier::InputPhase::Cancel, g.sx(400), g.sy(80))};
+    g.renderer.applyInput(cancel, 1, atelier::testing::kGpuSurface);
+    g.renderer.renderFrame(*g.device, atelier::testing::kGpuSurface);
+    EXPECT_EQ(g.tile(0), before0);
+    EXPECT_EQ(g.tile(1), before1);
+    EXPECT_EQ(g.strokes.size(), 2u);
+}
+
+TEST(GpuRenderMode, HaerterMachtWeicheKantenSteiler) {
+    using atelier::RenderMode;
+    // Ein einzelner weicher Dab: in der Kante liegt die Deckung bei gehärteter Form weiter von 0,5 weg.
+    BrushParams soft = bigDab();
+    soft.hardness = 0.0f;
+    soft.renderMode = RenderMode::UniformBlending;
+    BrushParams hard = soft;
+    hard.renderMode = RenderMode::IntenseBlending;
+    int alpha[2];
+    for (int i = 0; i < 2; ++i) {
+        GpuRenderer g;
+        ASSERT_TRUE(g.device);
+        g.renderer.setBrush(i == 0 ? soft : hard);
+        g.tap(128, 128);
+        alpha[i] = alphaAt(g.tile(0), 128 + 24, 128);  // äußeres Viertel: weich wenig Deckung
+    }
+    EXPECT_GT(alpha[0], 0);
+    EXPECT_LT(alpha[1], alpha[0]);
+}
+
+TEST(GpuRenderMode, GleitkommaPufferSammeltAuchWinzigenFluss) {
+    {
+        GpuRenderer g;
+        ASSERT_TRUE(g.device);
+        if (!g.renderer.strokeBufferIsFloat()) GTEST_SKIP() << "Gerät zeichnet nicht in RGBA16F";
+    }
+    // 20 Dabs mit Fluss 0,002 ergeben 0,04 ≈ 10/255; in 8 Bit würde jeder Dab auf 0 oder 1/255 gerundet.
+    EXPECT_NEAR(centerAlpha(buildUp(atelier::RenderMode::IntenseGlaze, 0.002f)), 10, 2);
+}
+
 // --- Schaubild -------------------------------------------------------------------
 
 namespace {

@@ -34,7 +34,7 @@ enum BrushFloat {
     kScatter, kCountJitter, kRoundness, kGrainScale, kGrainMovement, kGrainRotation, kGrainDepth, kGrainDepthMin,
     kGrainDepthJitter, kGrainOffsetJitter, kBrushFloatCount
 };
-enum BrushInt { kShape, kGrain, kShapeInput, kGrainMode, kCount, kFlags, kBrushIntCount };
+enum BrushInt { kShape, kGrain, kShapeInput, kGrainMode, kCount, kFlags, kRenderMode, kBrushIntCount };
 enum BrushFlag { kInvertShape = 1, kRandomized = 2, kFlipX = 4, kFlipY = 8 };
 
 }  // namespace
@@ -226,6 +226,9 @@ Java_app_atelier_engine_JniEngineNative_nativeSetBrush(JNIEnv* env, jobject /* t
         brush.shapeInput = i[kShapeInput] == 1 ? atelier::ShapeInput::Azimuth : atelier::ShapeInput::Touch;
         brush.grainMode = i[kGrainMode] == 0 ? atelier::GrainMode::Moving : atelier::GrainMode::Textured;
         brush.count = i[kCount];
+        if (i[kRenderMode] >= 0 && i[kRenderMode] <= static_cast<jint>(atelier::RenderMode::IntenseBlending)) {
+            brush.renderMode = static_cast<atelier::RenderMode>(i[kRenderMode]);
+        }
         brush.invertShape = (i[kFlags] & kInvertShape) != 0;
         brush.randomized = (i[kFlags] & kRandomized) != 0;
         brush.flipX = (i[kFlags] & kFlipX) != 0;

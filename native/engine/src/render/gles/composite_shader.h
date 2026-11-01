@@ -126,7 +126,8 @@ vec3 blendColors(int mode, vec3 cb, vec3 cs) {
 void main() {
     vec4 s = uHasSource != 0 ? texture(uSource, vSource) : vec4(0.0);
     if (uHasOverlay != 0) {
-        vec4 o = texture(uOverlay, vOverlay) * clamp(uOverlayOpacity, 0.0, 1.0);
+        vec4 o = texture(uOverlay, vOverlay);
+        o = o / max(o.a, 1.0) * clamp(uOverlayOpacity, 0.0, 1.0);  // additiv gesammelte Puffer begrenzen
         s = o + s * (1.0 - o.a);
     }
     s *= clamp(uOpacity, 0.0, 1.0);

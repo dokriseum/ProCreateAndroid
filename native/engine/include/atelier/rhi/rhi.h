@@ -44,7 +44,8 @@ inline Rect unite(const Rect& a, const Rect& b) {
 }
 
 enum class TextureFormat {
-    RGBA8,  ///< 8 Bit pro Kanal, premultiplied
+    RGBA8,    ///< 8 Bit pro Kanal, premultiplied
+    RGBA16F,  ///< 16-Bit-Gleitkomma pro Kanal, premultiplied; als Zeichenziel nicht überall verfügbar
 };
 
 enum class TextureFilter {
@@ -98,8 +99,17 @@ struct Transform2D {
     Rect mapBounds(const Rect& r) const;
 };
 
+/// Wie ein Dab mit dem Inhalt des Ziels zusammenkommt.
+enum class DabAccumulate {
+    Over,  ///< premultiplied „über"
+    Max,   ///< je Kanal das Maximum (Leichte Lasur)
+    Add,   ///< Summe; auf Gleitkomma-Zielen über 1 hinaus, Leser begrenzen (siehe drawTexturedQuad)
+};
+
 /// Aussehen der Dabs eines Device::drawDabs-Aufrufs.
 struct DabStyle {
+    DabAccumulate accumulate = DabAccumulate::Over;
+    bool harden = false;    ///< Deckung mit smoothstep härter machen (Schwere Lasur, Intensive Mischung)
     Color color;            ///< nicht premultiplied
     float hardness = 1.0f;  ///< nur runde Form: ab diesem Anteil des Radius fällt der Rand weich ab
     const Texture* shape = nullptr;  ///< Graustufen (Rotkanal) als Form, weiß = Farbe; nullptr = rund
@@ -162,7 +172,9 @@ public:
 
     /// Zeichnet den Ausschnitt source (Texturpixel) ins Rechteck destination des aktuellen Ziels
     /// (premultiplied „über", mit opacity 0..1 abgeschwächt). Gefiltert wird nur innerhalb von source: Nachbarn
-    /// im Atlas bluten nicht ein – außer bei Texturen mit repeat, deren Ausschnitt größer sein darf.
+    /// im Atlas bluten nicht ein – außer bei Texturen mit repeat, deren Ausschnitt größer sein darf. Texel mit
+    /// Alpha über 1 (additiv gesammelte Gleitkomma-Puffer) werden auf Alpha 1 heruntergeteilt; ebenso das overlay
+    /// von drawComposite.
     virtual void drawTexturedQuad(const Texture& texture, Rect destination, Rect source, float opacity) = 0;
 
     void drawTexturedQuad(const Texture& texture, Rect destination, Rect source) {

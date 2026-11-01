@@ -125,7 +125,8 @@ public:
     void drawDabs(const rhi::DabInstance* dabs, size_t count, const rhi::DabStyle& style) override {
         log_->add("dabs");
         const auto index = [](const rhi::Texture* t) { return t ? static_cast<const FakeTexture*>(t)->index() : -1; };
-        dabStyles.push_back({index(style.shape), index(style.grain), style.grainScale, style.toCanvas, target_});
+        dabStyles.push_back({index(style.shape), index(style.grain), style.grainScale, style.toCanvas, target_,
+                             style.accumulate, style.harden, style.color});
         for (size_t i = 0; i < count; ++i) {
             drawnDabs.push_back(dabs[i]);
             dabTargets.push_back(target_);
@@ -203,6 +204,9 @@ public:
         float grainScale;
         rhi::Transform2D toCanvas;
         std::string target;
+        rhi::DabAccumulate accumulate;
+        bool harden;
+        rhi::Color color;
     };
     std::vector<DabCall> dabStyles;  ///< ein Eintrag pro drawDabs-Aufruf
     struct RegionWrite {

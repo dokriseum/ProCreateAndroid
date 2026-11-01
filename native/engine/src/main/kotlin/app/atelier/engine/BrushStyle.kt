@@ -3,6 +3,12 @@ package app.atelier.engine
 /** Woran sich die Drehung der Form orientiert (Spec 03 §3.4 „Eingabestil"). */
 enum class ShapeInput { Touch, Azimuth }
 
+/**
+ * Wie die Dabs eines Strichs zusammenkommen (Spec 03 §4); Reihenfolge wie `atelier::RenderMode`. Lasuren sammeln
+ * den Strich und legen ihn mit der Strich-Deckkraft auf die Ebene, Mischungen malen direkt auf die Ebene.
+ */
+enum class RenderMode { LightGlaze, UniformGlaze, IntenseGlaze, HeavyGlaze, UniformBlending, IntenseBlending }
+
 /** Wie die Körnung auf der Leinwand liegt (Spec 03 §3.5): mit dem Strich wandernd oder fest wie Papier. */
 enum class GrainMode { Moving, Textured }
 
@@ -16,6 +22,7 @@ data class BrushStyle(
     val hardness: Float = 0.8f,
     val flow: Float = 1f,
     val minDiameterRatio: Float = 0.15f,
+    val renderMode: RenderMode = RenderMode.UniformGlaze,
     // Strichpfad
     val spacingJitter: Float = 0f,
     val jitterLateral: Float = 0f,
@@ -80,13 +87,13 @@ data class BrushStyle(
         if (randomized) flags = flags or FLAG_RANDOMIZED
         if (flipX) flags = flags or FLAG_FLIP_X
         if (flipY) flags = flags or FLAG_FLIP_Y
-        return intArrayOf(shape, grain, shapeInput.ordinal, grainMode.ordinal, count, flags)
+        return intArrayOf(shape, grain, shapeInput.ordinal, grainMode.ordinal, count, flags, renderMode.ordinal)
     }
 
     companion object {
         const val MAX_COUNT = 16
         internal const val FLOAT_COUNT = 18
-        internal const val INT_COUNT = 6
+        internal const val INT_COUNT = 7
         private const val FLAG_INVERT_SHAPE = 1
         private const val FLAG_RANDOMIZED = 2
         private const val FLAG_FLIP_X = 4
