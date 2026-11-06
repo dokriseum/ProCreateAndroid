@@ -86,6 +86,10 @@ private:
     GLint dabHasGrain_ = -1;
     GLint dabGrainSize_ = -1;
     GLint dabHarden_ = -1;
+    GLint dabPass_ = -1;
+    GLint dabToSmudgeX_ = -1;
+    GLint dabToSmudgeY_ = -1;
+    GLint dabSmudgeSize_ = -1;
     bool halfFloatTargets_ = false;  ///< RGBA16F als Zeichenziel (Strich-Puffer der Rendering-Modi)
 
     // Zusammensetzen mit Füllmethode
@@ -102,6 +106,7 @@ private:
     rhi::Transform2D quadTransform_;
     bool quadNearest_ = false;
     GLint compositeOverlayOpacity_ = -1;
+    GLint compositeOverlayErase_ = -1;
 
     /// EGL_KHR_mutable_render_buffer: Front-Buffer angefordert bzw. vom Treiber tatsächlich aktiv.
     bool singleBufferRequested_ = false;

@@ -132,12 +132,20 @@ class EngineFacade internal constructor(private val native: EngineNative) : Auto
 
     /**
      * Pinsel für folgende Striche: Durchmesser bei vollem Druck in Leinwandpixeln, Strich-Deckkraft 0..1,
-     * Farbe (ARGB, Alpha wird ignoriert) und die übrigen Pinselparameter.
+     * Farbe (ARGB, Alpha wird ignoriert), Werkzeug und die übrigen Pinselparameter. Beim Wischen ist die
+     * Deckkraft die Wischstärke, beim Radieren der Anteil, der entfernt wird; die Farbe zählt dann nicht.
+     * Die Stift-Rückseite radiert immer.
      */
-    fun setBrush(diameter: Float, opacity: Float, argb: Int, style: BrushStyle = BrushStyle()) {
+    fun setBrush(
+        diameter: Float,
+        opacity: Float,
+        argb: Int,
+        style: BrushStyle = BrushStyle(),
+        tool: BrushTool = BrushTool.Paint,
+    ) {
         checkUsable()
         require(diameter > 0f) { "Durchmesser muss positiv sein" }
-        native.setBrush(handle, diameter, opacity.coerceIn(0f, 1f), argb, style.floats(), style.ints())
+        native.setBrush(handle, diameter, opacity.coerceIn(0f, 1f), argb, tool.ordinal, style.floats(), style.ints())
     }
 
     /**

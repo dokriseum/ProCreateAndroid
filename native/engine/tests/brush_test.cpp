@@ -510,3 +510,21 @@ TEST(StrokeBuilderTaper, ZerlegungAendertDieVerjuengungNicht) {
         EXPECT_NEAR(coarse[i].radius, fine[i].radius, 0.01f) << i;
     }
 }
+
+TEST(StrokeBuilderTool, WischenSkaliertDieDeckungMitDemDruck) {
+    BrushParams brush;
+    brush.flow = 0.8f;
+    brush.minDiameterRatio = 1.0f;
+    brush.tool = atelier::BrushTool::Smudge;
+    StrokeBuilder builder(brush);
+    std::vector<atelier::rhi::DabInstance> dabs;
+    builder.begin({0.0f, 0.0f, 0.5f}, dabs);
+    ASSERT_EQ(dabs.size(), 1u);
+    EXPECT_FLOAT_EQ(dabs[0].opacity, 0.4f);
+
+    brush.tool = atelier::BrushTool::Erase;  // Radieren und Malen: Druck wirkt nur auf die Größe
+    StrokeBuilder eraser(brush);
+    dabs.clear();
+    eraser.begin({0.0f, 0.0f, 0.5f}, dabs);
+    EXPECT_FLOAT_EQ(dabs[0].opacity, 0.8f);
+}

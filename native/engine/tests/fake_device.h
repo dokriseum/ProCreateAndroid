@@ -126,7 +126,8 @@ public:
         log_->add("dabs");
         const auto index = [](const rhi::Texture* t) { return t ? static_cast<const FakeTexture*>(t)->index() : -1; };
         dabStyles.push_back({index(style.shape), index(style.grain), style.grainScale, style.toCanvas, target_,
-                             style.accumulate, style.harden, style.color});
+                             style.accumulate, style.harden, style.color, index(style.smudge), style.toSmudge,
+                             count});
         for (size_t i = 0; i < count; ++i) {
             drawnDabs.push_back(dabs[i]);
             dabTargets.push_back(target_);
@@ -138,8 +139,8 @@ public:
         const auto index = [](const rhi::CompositeInput& in) {
             return in.texture ? static_cast<const FakeTexture*>(in.texture)->index() : -1;
         };
-        composites.push_back(
-            {destination, index(source), index(backdrop), index(overlay), mode, opacity, target_, overlay.opacity});
+        composites.push_back({destination, index(source), index(backdrop), index(overlay), mode, opacity, target_,
+                              overlay.opacity, overlay.erase});
     }
     void endFrame() override {
         log_->add("end");
@@ -196,6 +197,7 @@ public:
         float opacity;
         std::string target;
         float overlayOpacity = 1.0f;
+        bool overlayErase = false;
     };
     std::vector<Composite> composites;
     struct DabCall {
@@ -207,6 +209,9 @@ public:
         rhi::DabAccumulate accumulate;
         bool harden;
         rhi::Color color;
+        int smudge;  ///< Texturindex der Wisch-Quelle, -1 = keine
+        rhi::Transform2D toSmudge;
+        size_t count;  ///< Dabs in diesem Aufruf
     };
     std::vector<DabCall> dabStyles;  ///< ein Eintrag pro drawDabs-Aufruf
     struct RegionWrite {

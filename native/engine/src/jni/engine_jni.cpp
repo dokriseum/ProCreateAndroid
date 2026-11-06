@@ -190,14 +190,15 @@ Java_app_atelier_engine_JniEngineNative_nativeSetView(JNIEnv* /* env */, jobject
 
 JNIEXPORT void JNICALL
 Java_app_atelier_engine_JniEngineNative_nativeSetBrush(JNIEnv* env, jobject /* this */, jlong handle,
-                                                       jfloat diameter, jfloat opacity, jint argb, jfloatArray floats,
-                                                       jintArray ints) {
+                                                       jfloat diameter, jfloat opacity, jint argb, jint tool,
+                                                       jfloatArray floats, jintArray ints) {
     const auto channel = [argb](int shift) {
         return static_cast<float>((static_cast<uint32_t>(argb) >> shift) & 0xFFu) / 255.0f;
     };
     atelier::BrushParams brush;
     brush.maxDiameter = diameter;
     brush.opacity = opacity;
+    if (tool >= 0 && tool <= static_cast<jint>(atelier::BrushTool::Erase)) brush.tool = static_cast<atelier::BrushTool>(tool);
     brush.color = {channel(16), channel(8), channel(0), 1.0f};  // Farbe deckend; die Deckkraft regelt opacity
     if (env->GetArrayLength(floats) == kBrushFloatCount && env->GetArrayLength(ints) == kBrushIntCount) {
         float f[kBrushFloatCount];

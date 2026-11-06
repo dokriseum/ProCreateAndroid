@@ -74,6 +74,8 @@ float StrokeBuilder::emit(StrokePoint point, float direction, float s, std::vect
 
     for (int32_t i = 0; i < count; ++i) {
         rhi::DabInstance dab{point.x, point.y, diameter * 0.5f, b.flow * alpha};
+        // Wischen: Mischfaktor = Wischstärke × Druck (Spec 03 §5); die Wischstärke wirkt im Renderer.
+        if (b.tool == BrushTool::Smudge) dab.opacity *= std::clamp(point.pressure, 0.0f, 1.0f);
         if (b.jitterLateral > 0.0f) {
             const float offset = random_.nextSigned() * b.jitterLateral * diameter;
             dab.x -= sinDir * offset;

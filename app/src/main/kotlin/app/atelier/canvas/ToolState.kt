@@ -1,9 +1,26 @@
 package app.atelier.canvas
 
+import app.atelier.engine.BrushTool
 import kotlin.math.abs
 
-/** Malwerkzeuge der oberen Leiste rechts (Spec 02 §1.2). Wischen und Radieren folgen mit M1-BR-05. */
-enum class Tool { Paint, Smudge, Erase }
+/**
+ * Malwerkzeuge der oberen Leiste rechts (Spec 02 §1.2). Alle drei nutzen vorerst denselben Pinsel; eigene Pinsel je
+ * Werkzeug und „mit aktuellem Pinsel übernehmen" folgen mit der Pinselbibliothek (M1-BR-06).
+ */
+enum class Tool {
+    Paint,
+    Smudge,
+    Erase,
+    ;
+
+    /** Entsprechung in der Engine. */
+    val brushTool: BrushTool
+        get() = when (this) {
+            Paint -> BrushTool.Paint
+            Smudge -> BrushTool.Smudge
+            Erase -> BrushTool.Erase
+        }
+}
 
 /**
  * Größe und Deckkraft eines Werkzeugs als Slider-Werte 0..1 samt gespeicherter Marken

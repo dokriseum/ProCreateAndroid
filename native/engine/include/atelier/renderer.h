@@ -174,6 +174,8 @@ public:
     const BrushImage* brushImage(int32_t id) const;
     /// Seed des zuletzt begonnenen Strichs (Spec 03 §2: Zeitraffer und Wiederholung reproduzierbar).
     uint64_t lastStrokeSeed() const { return strokeSeed_; }
+    /// Seitenlänge der Wisch-Textur (0 = noch nicht angelegt).
+    int32_t smudgeTextureSize() const { return smudgeTexture_ ? smudgeTexture_->desc().width : 0; }
     /// Strich-Puffer in 16-Bit-Gleitkomma (sonst RGBA8, wenn das Gerät nicht in Gleitkomma zeichnen kann).
     bool strokeBufferIsFloat() const {
         return strokeTexture_ && strokeTexture_->desc().format == rhi::TextureFormat::RGBA16F;
@@ -231,6 +233,12 @@ private:
     void drawDirect(rhi::Device& device, size_t first, size_t count, const rhi::DabStyle& style);
     void commitDirect();
     void cancelDirect(rhi::Device& device);
+    /// Wischen: pro Dab die Pixel um den vorigen Dab mitnehmen und am aktuellen einmischen (Spec 03 §5).
+    void drawSmudge(rhi::Device& device, size_t first, size_t count, const rhi::DabStyle& style);
+    /// Kopiert den Ausschnitt source (ganze Leinwandpixel) der Ebene nach smudgeTexture_ (0, 0).
+    void pickUp(rhi::Device& device, const TileLayer& layer, const rhi::Rect& source);
+    /// Radieren mit Strich-Puffer: nimmt den Tiles der aktiven Ebene die Deckung des Puffers.
+    void commitErase(rhi::Device& device);
     void executeOps(rhi::Device& device);
     void commitStroke(rhi::Device& device);
     void cancelStroke();
@@ -272,7 +280,6 @@ private:
     rhi::DabStyle dabStyle(rhi::Device& device, const BrushParams& brush);
     const rhi::Texture* brushTexture(rhi::Device& device, int32_t id, bool grain);
     static rhi::Rect toScreen(const rhi::Rect& canvas, const CanvasLayout& layout);
-    static bool paints(ToolType tool);
 
     TileGrid grid_;
     StrokeBuilder stroke_;
@@ -291,6 +298,8 @@ private:
     int64_t directLayer_ = 0;
     std::map<size_t, TileSnapshot> directSnapshots_;  ///< Tile → Stand vor dem ersten direkten Dab
     std::vector<rhi::DabInstance> tileDabs_;          ///< wiederverwendeter Zwischenspeicher
+    std::optional<rhi::DabInstance> smudgePrev_;      ///< Wischen: voriger Dab des Strichs
+    std::unique_ptr<rhi::Texture> smudgeTexture_;     ///< Wischen: mitgenommene Pixel, wächst bei Bedarf
     uint64_t strokeCount_ = 0;  ///< Striche seit Erzeugung; daraus der Seed
 
     struct BrushTexture {

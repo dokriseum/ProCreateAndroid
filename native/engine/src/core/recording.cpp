@@ -1,5 +1,7 @@
 #include "atelier/recording.h"
 
+#include <algorithm>
+
 namespace atelier {
 
 namespace {
@@ -71,6 +73,7 @@ Json brushToJson(const BrushParams& b) {
         {"opacity", b.opacity},
         {"color", colorToJson(b.color)},
         {"renderMode", static_cast<int32_t>(b.renderMode)},
+        {"tool", static_cast<int32_t>(b.tool)},
         {"streamLine", b.smoothing.streamLine},
         {"streamLinePressure", b.smoothing.streamLinePressure},
         {"stabilization", b.smoothing.stabilization},
@@ -117,7 +120,9 @@ BrushParams brushFromJson(const Json& json) {
     b.flow = f("flow", b.flow);
     b.opacity = f("opacity", b.opacity);
     b.color = colorFromJson(json["color"], b.color);
-    b.renderMode = static_cast<RenderMode>(i("renderMode", static_cast<int32_t>(b.renderMode)));
+    b.renderMode = static_cast<RenderMode>(
+        std::clamp(i("renderMode", static_cast<int32_t>(b.renderMode)), 0, static_cast<int32_t>(RenderMode::IntenseBlending)));
+    b.tool = static_cast<BrushTool>(std::clamp(i("tool", 0), 0, static_cast<int32_t>(BrushTool::Erase)));
     b.smoothing.streamLine = f("streamLine", b.smoothing.streamLine);
     b.smoothing.streamLinePressure = f("streamLinePressure", b.smoothing.streamLinePressure);
     b.smoothing.stabilization = f("stabilization", b.smoothing.stabilization);

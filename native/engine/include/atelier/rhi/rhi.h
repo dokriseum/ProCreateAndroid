@@ -104,6 +104,10 @@ enum class DabAccumulate {
     Over,  ///< premultiplied „über"
     Max,   ///< je Kanal das Maximum (Leichte Lasur)
     Add,   ///< Summe; auf Gleitkomma-Zielen über 1 hinaus, Leser begrenzen (siehe drawTexturedQuad)
+    Erase,  ///< Destination-out: das Ziel verliert die Deckung des Dabs in allen Kanälen (Radieren); Farbe egal
+    /// Wischen: Ziel = Ziel · (1 − k) + Quelle · k mit k = Deckung des Dabs und Quelle = DabStyle::smudge an
+    /// DabStyle::toSmudge. Zwei Durchgänge pro Aufruf; überlappende Dabs daher einzeln zeichnen.
+    Smudge,
 };
 
 /// Aussehen der Dabs eines Device::drawDabs-Aufrufs.
@@ -117,12 +121,15 @@ struct DabStyle {
     const Texture* grain = nullptr;  ///< kachelbare Körnung (Rotkanal, mit repeat); nullptr = ohne
     float grainScale = 1.0f;         ///< Leinwandpixel pro Pixel der Körnung
     Transform2D toCanvas;  ///< Zielpixel → Leinwandpixel, in denen die Körnung liegt (Vorschau auf dem Bildschirm)
+    const Texture* smudge = nullptr;  ///< nur Smudge: mitgenommene Pixel (premultiplied)
+    Transform2D toSmudge;             ///< nur Smudge: Zielpixel → Pixel in smudge
 };
 
 struct CompositeInput {
     const Texture* texture = nullptr;
     Rect rect;              ///< Texturpixel, gleich groß wie das Ziel
     float opacity = 1.0f;  ///< nur overlay: Deckkraft, mit der es über source liegt (Strich-Deckkraft)
+    bool erase = false;    ///< nur overlay: nimmt source seine Deckung weg, statt darüber zu liegen (Radieren)
 };
 
 /// Ergebnis von Device::queryPresentTime.
@@ -198,7 +205,7 @@ public:
         drawDabs(dabs, count, style);
     }
 
-    /// Legt source – vorher overlay normal darübergelegt, dann mit opacity abgeschwächt – per Füllmethode auf
+    /// Legt source – vorher overlay normal darübergelegt (bzw. mit overlay.erase herausradiert), dann mit opacity abgeschwächt – per Füllmethode auf
     /// backdrop und schreibt das Ergebnis ersetzend (ohne Mischen mit dem Ziel) nach destination im aktuellen
     /// Ziel. Formeln wie atelier::composite (blend.h); Rechtecke 1:1 ohne Skalierung. Ziel darf keine der
     /// Eingangstexturen sein.

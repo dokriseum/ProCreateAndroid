@@ -72,8 +72,12 @@ class EngineFacadeTest {
         }
         var brushFloats = FloatArray(0)
         var brushInts = IntArray(0)
-        override fun setBrush(handle: Long, diameter: Float, opacity: Float, argb: Int, floats: FloatArray, ints: IntArray) {
+        var brushTool = -1
+        override fun setBrush(
+            handle: Long, diameter: Float, opacity: Float, argb: Int, tool: Int, floats: FloatArray, ints: IntArray,
+        ) {
             calls += "brush($diameter,$opacity,${Integer.toHexString(argb)})"
+            brushTool = tool
             brushFloats = floats
             brushInts = ints
         }
@@ -320,6 +324,18 @@ class EngineFacadeTest {
         engine.setBrush(40f, 1.5f, 0xFF102030.toInt())
         assertEquals("brush(40.0,1.0,ff102030)", native.calls.last())
         assertThrows<IllegalArgumentException> { engine.setBrush(0f, 1f, 0) }
+    }
+
+    @Test
+    fun `Werkzeug wird als Ordinalzahl weitergereicht`() {
+        val native = FakeNative()
+        val engine = EngineFacade(native)
+        engine.setBrush(10f, 1f, 0)
+        assertEquals(0, native.brushTool)
+        engine.setBrush(10f, 0.5f, 0, tool = BrushTool.Smudge)
+        assertEquals(1, native.brushTool)
+        engine.setBrush(10f, 0.5f, 0, tool = BrushTool.Erase)
+        assertEquals(2, native.brushTool)
     }
 
     @Test

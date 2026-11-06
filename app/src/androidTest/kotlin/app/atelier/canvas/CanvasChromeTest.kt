@@ -127,7 +127,7 @@ class CanvasChromeTest {
     }
 
     @Test
-    fun obereLeisteSchaltetEbenenUndZeigtSpaetereFunktionenDeaktiviert() {
+    fun obereLeisteSchaltetWerkzeugeUndEbenenUndZeigtSpaetereFunktionenDeaktiviert() {
         compose.setContent {
             CanvasTopBar(tools = tools, layersOpen = layersOpen, onSelectTool = { tools = tools.select(it) },
                 onToggleLayers = { layersOpen = !layersOpen })
@@ -136,7 +136,14 @@ class CanvasChromeTest {
         assertTrue(layersOpen)
         compose.onNodeWithTag("topbar-layers").assertIsSelected()
         compose.onNodeWithTag("tool-paint").assertIsSelected()
-        for (name in listOf("Actions", "Adjustments", "Selection", "Transform", "Smudge", "Erase", "Colour")) {
+        compose.onNodeWithTag("tool-erase").assertIsNotSelected().performClick()
+        assertEquals(Tool.Erase, tools.tool)
+        compose.onNodeWithTag("tool-erase").assertIsSelected()
+        compose.onNodeWithTag("tool-paint").assertIsNotSelected()
+        compose.onNodeWithTag("tool-smudge").performClick()
+        assertEquals(Tool.Smudge, tools.tool)
+        compose.onNodeWithTag("tool-smudge").assertIsSelected()
+        for (name in listOf("Actions", "Adjustments", "Selection", "Transform", "Colour")) {
             compose.onNodeWithContentDescription(name).assertIsNotEnabled()
         }
     }

@@ -238,10 +238,14 @@ class MainActivity : ComponentActivity() {
                                 bannerStep = null
                             }
                         }
-                        // Größe, Deckkraft und Farbe gelten ab dem nächsten Strich.
+                        // Werkzeug, Größe, Deckkraft und Farbe gelten ab dem nächsten Strich. Beim Wischen ist die
+                        // Deckkraft die Wischstärke, beim Radieren der Anteil, der entfernt wird.
                         LaunchedEffect(tools) {
                             if (!engine.isClosed) {
-                                engine.setBrush(tools.brushDiameter, tools.current.opacity, tools.colorArgb)
+                                engine.setBrush(
+                                    tools.brushDiameter, tools.current.opacity, tools.colorArgb,
+                                    tool = tools.tool.brushTool,
+                                )
                             }
                         }
 

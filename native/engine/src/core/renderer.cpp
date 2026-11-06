@@ -217,6 +217,8 @@ void Renderer::release(rhi::Device* device) {
         entry.grain.reset();
     }
     strokeTexture_.reset();
+    smudgeTexture_.reset();
+    smudgePrev_.reset();
     scratch_[0].reset();
     scratch_[1].reset();
     thumbnailTexture_.reset();
@@ -233,11 +235,6 @@ void Renderer::release(rhi::Device* device) {
     dirtyCanvas_ = {};
     strokeBounds_ = {};
     fullRedraw_ = true;
-}
-
-bool Renderer::paints(ToolType tool) {
-    // Radierer folgt in M1-BR-05; bis dahin malt die Stift-Rückseite nicht.
-    return tool != ToolType::Eraser;
 }
 
 CanvasLayout Renderer::fitCanvas(SurfaceSize canvas, SurfaceSize surface) {
@@ -412,10 +409,13 @@ void Renderer::applyInput(const InputSample* samples, size_t count, SurfaceSize 
             case InputPhase::Down:
                 // Ein weiterer Finger während eines Strichs malt nicht mit (Gesten folgen in M1-IN-02);
                 // auf eine ausgeblendete Ebene wird nicht gemalt.
-                if (stroke_.active() || !paints(s.tool) || !layers_[active_].visible || layers_[active_].locked) break;
+                if (stroke_.active() || !layers_[active_].visible || layers_[active_].locked) break;
+            {
                 strokePointer_ = s.pointerId;
-                stroke_.setBrush(brush_);
-                ops_.push_back({OpType::BeginStroke, 0, 0, brush_});
+                BrushParams brush = brush_;
+                if (s.tool == ToolType::Eraser) brush.tool = BrushTool::Erase;  // Stift-Rückseite radiert (Spec 02 §3)
+                stroke_.setBrush(brush);
+                ops_.push_back({OpType::BeginStroke, 0, 0, brush});
                 strokeSeed_ = ++strokeCount_;
                 filter_.setParams(brush_.smoothing);
                 filtered_.clear();
@@ -424,6 +424,7 @@ void Renderer::applyInput(const InputSample* samples, size_t count, SurfaceSize 
                 updatePreview(nullptr, s.timestampNanos);
                 hover_.visible = false;
                 break;
+            }
             case InputPhase::Move:
                 if (!owner) break;
                 filtered_.clear();
@@ -466,7 +467,8 @@ void Renderer::applyInput(const InputSample* samples, size_t count, SurfaceSize 
 
 void Renderer::updatePreview(const StrokePoint* predicted, int64_t timestampNanos) {
     predictionDabs_.clear();
-    if (!stroke_.active()) return;
+    // Radieren und Wischen hängen am Ebeneninhalt; eine Vorschau in Pinselfarbe wäre falsch.
+    if (!stroke_.active() || stroke_.brush().tool != BrushTool::Paint) return;
     // Kopien von Filter und Builder führen Abstand und Zufall nahtlos fort, ohne den echten Strich zu verändern.
     StrokeFilter filter = filter_;
     StrokeBuilder preview = stroke_;
@@ -494,6 +496,10 @@ TileSlot Renderer::allocateSlot(rhi::Device& device, TileAtlas& atlas, Pages& pa
 }
 
 void Renderer::commitStroke(rhi::Device& device) {
+    if (drawnBrush_.tool == BrushTool::Erase) {
+        commitErase(device);
+        return;
+    }
     // Nur die Tiles unter dem Strich werden angelegt und beschrieben; der Rest der Ebene bleibt unberührt.
     TileLayer& layer = layers_[active_];
     const std::vector<size_t> touched = grid_.tilesIn(strokeBounds_);
@@ -519,6 +525,28 @@ void Renderer::commitStroke(rhi::Device& device) {
     }
 }
 
+void Renderer::commitErase(rhi::Device& device) {
+    // Nur belegte Tiles verlieren Deckung; leere bleiben leer und brauchen keinen Rückgängig-Eintrag.
+    TileLayer& layer = layers_[active_];
+    std::vector<TileSnapshot> before;
+    for (size_t tile : grid_.tilesIn(strokeBounds_)) {
+        if (!layer.has(tile)) continue;
+        before.push_back(snapshotTile(device, layer, tile));
+        device.setRenderTarget(scratch_[0].get());
+        device.drawComposite(scratchRect(tile), layerInput(layer, layerPages_, tile), {},
+                             {strokeTexture_.get(), grid_.tileRect(tile), drawnBrush_.opacity, /* erase = */ true},
+                             BlendMode::Normal, 1.0f);
+        storeScratchInLayer(device, layer, tile, 0);
+    }
+    markTiles(finalDirty_, strokeBounds_);
+    thumbnailsDirty_.insert(layer.id);
+    if (!before.empty()) {
+        const uint64_t record = nextStrokeRecord_++;
+        records_.put(record, std::move(before));
+        if (strokeSink_) strokeSink_(record, layer.id);
+    }
+}
+
 void Renderer::executeOps(rhi::Device& device) {
     for (size_t page : pagesToClear_) {
         if (page < layerPages_.size() && layerPages_[page]) {
@@ -534,7 +562,8 @@ void Renderer::executeOps(rhi::Device& device) {
             case OpType::BeginStroke:
                 drawnBrush_ = op.brush;
                 strokeBounds_ = {};
-                direct_ = paintsDirectly(op.brush.renderMode);
+                direct_ = paintsDirectly(op.brush.renderMode) || op.brush.tool == BrushTool::Smudge;
+                smudgePrev_.reset();
                 if (direct_) {
                     directLayer_ = layers_[active_].id;
                     directSnapshots_.clear();
@@ -547,7 +576,9 @@ void Renderer::executeOps(rhi::Device& device) {
                 break;
             case OpType::Dabs: {
                 const rhi::DabStyle style = dabStyle(device, brush);
-                if (direct_) {
+                if (brush.tool == BrushTool::Smudge) {
+                    drawSmudge(device, op.first, op.count, style);
+                } else if (direct_) {
                     drawDirect(device, op.first, op.count, style);
                 } else {
                     device.setRenderTarget(strokeTexture_.get());
@@ -594,7 +625,9 @@ void Renderer::drawDirect(rhi::Device& device, size_t first, size_t count, const
     for (size_t i = first; i < first + count; ++i) {
         for (size_t tile : grid_.tilesIn(dabBounds(dabs_[i], shaped))) byTile[tile].push_back(i);
     }
+    const bool erase = style.accumulate == rhi::DabAccumulate::Erase;
     for (const auto& [tile, dabs] : byTile) {
+        if (erase && !layer->has(tile)) continue;  // nichts zu radieren
         if (directSnapshots_.find(tile) == directSnapshots_.end()) {
             directSnapshots_.emplace(tile, snapshotTile(device, *layer, tile));
         }
@@ -621,6 +654,91 @@ void Renderer::drawDirect(rhi::Device& device, size_t first, size_t count, const
         device.drawDabs(tileDabs_.data(), tileDabs_.size(), tileStyle);
         device.setScissor(nullptr);
         markLayerChanged(index, tile);
+    }
+    thumbnailsDirty_.insert(directLayer_);
+}
+
+void Renderer::pickUp(rhi::Device& device, const TileLayer& layer, const rhi::Rect& source) {
+    device.setRenderTarget(smudgeTexture_.get());
+    const rhi::Rect used{0.0f, 0.0f, source.width, source.height};
+    device.setScissor(&used);
+    device.clear(kTransparent);
+    device.setScissor(nullptr);
+    // „Über" auf transparent = Kopie; außerhalb der Leinwand und in leeren Tiles bleibt es durchsichtig.
+    for (size_t tile : grid_.tilesIn(source)) {
+        rhi::Texture* page = layer.has(tile) ? pageOf(layerPages_, layer.slot(tile)) : nullptr;
+        if (page == nullptr) continue;
+        const rhi::Rect tileRect = grid_.tileRect(tile);
+        const float left = std::max(source.x, tileRect.x);
+        const float top = std::max(source.y, tileRect.y);
+        const float right = std::min(source.x + source.width, tileRect.x + tileRect.width);
+        const float bottom = std::min(source.y + source.height, tileRect.y + tileRect.height);
+        if (right <= left || bottom <= top) continue;
+        const rhi::Rect region = slotRegion(layer.slot(tile), tile);
+        device.drawTexturedQuad(*page, {left - source.x, top - source.y, right - left, bottom - top},
+                                {region.x + left - tileRect.x, region.y + top - tileRect.y, right - left, bottom - top});
+    }
+}
+
+void Renderer::drawSmudge(rhi::Device& device, size_t first, size_t count, const rhi::DabStyle& style) {
+    size_t index = 0;
+    TileLayer* layer = findLayer(directLayer_, index);
+    if (layer == nullptr) return;
+    const bool shaped = style.shape != nullptr;
+    const SurfaceSize canvas = canvasSize();
+    for (size_t i = first; i < first + count; ++i) {
+        const rhi::DabInstance dab = dabs_[i];
+        const std::optional<rhi::DabInstance> prev = smudgePrev_;
+        smudgePrev_ = dab;
+        if (!prev) continue;  // erster Dab: noch nichts mitzunehmen
+        const rhi::Rect bounds = dabBounds(dab, shaped);
+        if (bounds.x >= static_cast<float>(canvas.width) || bounds.y >= static_cast<float>(canvas.height) ||
+            bounds.x + bounds.width <= 0.0f || bounds.y + bounds.height <= 0.0f) {
+            continue;
+        }
+        const float shiftX = dab.x - prev->x;
+        const float shiftY = dab.y - prev->y;
+        // Quelle: was unter dem Dab liegt, um die Verschiebung zurückversetzt; ganze Pixel plus einer für die Filterung.
+        const float left = std::floor(bounds.x - shiftX) - 1.0f;
+        const float top = std::floor(bounds.y - shiftY) - 1.0f;
+        const rhi::Rect source{left, top, std::ceil(bounds.x + bounds.width - shiftX) + 1.0f - left,
+                               std::ceil(bounds.y + bounds.height - shiftY) + 1.0f - top};
+        const auto needed = static_cast<int32_t>(std::max(source.width, source.height));
+        if (smudgeTextureSize() < needed) {
+            int32_t size = TileGrid::kTileSize;
+            while (size < needed) size *= 2;
+            smudgeTexture_ = device.createTexture(
+                {size, size, rhi::TextureFormat::RGBA8, rhi::TextureFilter::Linear, /* renderTarget = */ true}, nullptr);
+            if (!smudgeTexture_) return;
+        }
+        pickUp(device, *layer, source);
+
+        for (size_t tile : grid_.tilesIn(bounds)) {
+            if (directSnapshots_.find(tile) == directSnapshots_.end()) {
+                directSnapshots_.emplace(tile, snapshotTile(device, *layer, tile));
+            }
+            if (!layer->has(tile)) layer->set(tile, allocateSlot(device, layerAtlas_, layerPages_));
+            rhi::Texture* page = pageOf(layerPages_, layer->slot(tile));
+            if (page == nullptr) continue;
+            const rhi::Rect region = slotRegion(layer->slot(tile), tile);
+            const rhi::Rect tileRect = grid_.tileRect(tile);
+            const float dx = region.x - tileRect.x;
+            const float dy = region.y - tileRect.y;
+            rhi::DabInstance tileDab = dab;
+            tileDab.x += dx;
+            tileDab.y += dy;
+            tileDab.opacity *= drawnBrush_.opacity;  // Wischstärke
+            rhi::DabStyle tileStyle = style;
+            tileStyle.toCanvas = {1.0f, 0.0f, 0.0f, 1.0f, -dx, -dy};
+            tileStyle.smudge = smudgeTexture_.get();
+            // Atlas- → Leinwandpixel → um die Verschiebung zurück → Lage in der Wisch-Textur.
+            tileStyle.toSmudge = {1.0f, 0.0f, 0.0f, 1.0f, -dx - shiftX - source.x, -dy - shiftY - source.y};
+            device.setRenderTarget(page);
+            device.setScissor(&region);
+            device.drawDabs(&tileDab, 1, tileStyle);
+            device.setScissor(nullptr);
+            markLayerChanged(index, tile);
+        }
     }
     thumbnailsDirty_.insert(directLayer_);
 }
@@ -764,7 +882,8 @@ void Renderer::composeFinal(rhi::Device& device, size_t tile) {
     // Aktive Ebene (mit Strich darüber) per Füllmethode auf den Cache unten.
     device.setRenderTarget(scratch_[current].get());
     const rhi::CompositeInput stroke =
-        withStroke ? rhi::CompositeInput{strokeTexture_.get(), grid_.tileRect(tile), drawnBrush_.opacity}
+        withStroke ? rhi::CompositeInput{strokeTexture_.get(), grid_.tileRect(tile), drawnBrush_.opacity,
+                                         drawnBrush_.tool == BrushTool::Erase}
                    : rhi::CompositeInput{};
     device.drawComposite(area, activeShown ? layerInput(active, layerPages_, tile) : rhi::CompositeInput{},
                          layerInput(below_, cachePages_, tile), stroke, active.blendMode, active.opacity);
@@ -1184,6 +1303,21 @@ rhi::DabStyle Renderer::dabStyle(rhi::Device& device, const BrushParams& brush) 
     style.invertShape = brush.invertShape;
     if (brush.grain != 0) style.grain = brushTexture(device, brush.grain, true);
     style.grainScale = std::max(brush.grainScale, 1e-3f);
+    if (brush.tool != BrushTool::Paint) {
+        // Radieren und Wischen tragen keine Farbe auf: nur die Deckung zählt (Farb-Alpha ist kein Radierbetrag).
+        style.color = {1.0f, 1.0f, 1.0f, 1.0f};
+        style.harden = brush.renderMode == RenderMode::HeavyGlaze || brush.renderMode == RenderMode::IntenseBlending;
+        if (brush.tool == BrushTool::Smudge) {
+            style.accumulate = rhi::DabAccumulate::Smudge;
+        } else if (paintsDirectly(brush.renderMode)) {
+            style.accumulate = rhi::DabAccumulate::Erase;
+        } else if (brush.renderMode == RenderMode::LightGlaze) {
+            style.accumulate = rhi::DabAccumulate::Max;  // mit Strich-Puffer sammeln wie beim Malen
+        } else if (brush.renderMode == RenderMode::IntenseGlaze || brush.renderMode == RenderMode::HeavyGlaze) {
+            style.accumulate = rhi::DabAccumulate::Add;
+        }
+        return style;
+    }
     switch (brush.renderMode) {
         case RenderMode::LightGlaze:
             style.accumulate = rhi::DabAccumulate::Max;
@@ -1257,7 +1391,7 @@ void Renderer::drawScene(rhi::Device& device, const CanvasLayout& layout) {
         device.drawTexturedQuad(*page, grid_.tileRect(tile), slotRegion(final_.slot(tile), tile));
     }
     device.setQuadTransform(nullptr, false);
-    if (!predictionDabs_.empty()) {
+    if (!predictionDabs_.empty() && stroke_.brush().tool == BrushTool::Paint) {
         screenDabs_.clear();
         for (rhi::DabInstance dab : predictionDabs_) {
             // Überlappende Vorhersage-Dabs summieren sich etwas auf; als kurzlebige Vorschau unauffällig.

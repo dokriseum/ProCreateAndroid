@@ -78,9 +78,9 @@ enum class ChromeIcon { Actions, Adjustments, Selection, Transform, Paint, Smudg
 // --- Obere Leiste (Spec 02 §1.1, §1.2) -----------------------------------------
 
 /**
- * Obere Leiste: links die fortgeschrittenen Funktionen, rechts die Malwerkzeuge, Ebenen und Farbe. Was erst mit
- * späteren Paketen kommt (Galerie, Aktionen, Anpassungen, Auswahl, Transformieren, Wischen, Radieren, Farbpanel),
- * ist sichtbar, aber deaktiviert.
+ * Obere Leiste: links die fortgeschrittenen Funktionen, rechts die Malwerkzeuge (Malen, Wischen, Radieren), Ebenen
+ * und Farbe. Was erst mit späteren Paketen kommt (Galerie, Aktionen, Anpassungen, Auswahl, Transformieren,
+ * Farbpanel), ist sichtbar, aber deaktiviert.
  */
 @Composable
 fun CanvasTopBar(
@@ -111,8 +111,16 @@ fun CanvasTopBar(
             selected = tools.tool == Tool.Paint, onClick = { onSelectTool(Tool.Paint) },
             modifier = Modifier.testTag("tool-paint"),
         )
-        BarIconButton(ChromeIcon.Smudge, stringResource(R.string.tool_smudge), enabled = false)
-        BarIconButton(ChromeIcon.Erase, stringResource(R.string.tool_erase), enabled = false)
+        BarIconButton(
+            ChromeIcon.Smudge, stringResource(R.string.tool_smudge),
+            selected = tools.tool == Tool.Smudge, onClick = { onSelectTool(Tool.Smudge) },
+            modifier = Modifier.testTag("tool-smudge"),
+        )
+        BarIconButton(
+            ChromeIcon.Erase, stringResource(R.string.tool_erase),
+            selected = tools.tool == Tool.Erase, onClick = { onSelectTool(Tool.Erase) },
+            modifier = Modifier.testTag("tool-erase"),
+        )
         BarIconButton(
             ChromeIcon.Layers, stringResource(R.string.layers_toggle),
             selected = layersOpen, onClick = onToggleLayers,

@@ -41,6 +41,7 @@ uniform int uHasOverlay;
 uniform int uMode;
 uniform float uOpacity;
 uniform float uOverlayOpacity;
+uniform int uOverlayErase;
 out vec4 outColor;
 
 float colorBurn(float cb, float cs) {
@@ -128,7 +129,7 @@ void main() {
     if (uHasOverlay != 0) {
         vec4 o = texture(uOverlay, vOverlay);
         o = o / max(o.a, 1.0) * clamp(uOverlayOpacity, 0.0, 1.0);  // additiv gesammelte Puffer begrenzen
-        s = o + s * (1.0 - o.a);
+        s = uOverlayErase != 0 ? s * (1.0 - o.a) : o + s * (1.0 - o.a);  // Radieren: Destination-out
     }
     s *= clamp(uOpacity, 0.0, 1.0);
     vec4 b = uHasBackdrop != 0 ? texture(uBackdrop, vBackdrop) : vec4(0.0);

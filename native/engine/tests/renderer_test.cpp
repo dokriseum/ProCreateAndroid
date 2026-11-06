@@ -277,7 +277,7 @@ TEST(Renderer, ZweiStricheInEinemFrameWerdenNacheinanderUebernommen) {
     EXPECT_EQ(order, "DCDC");
 }
 
-TEST(Renderer, WeitererZeigerUndRadiererMalenNicht) {
+TEST(Renderer, WeitererZeigerMaltNichtMit) {
     Fixture f;
     f.input({sample(InputPhase::Down, 100, 100, 1.0f, /* pointer = */ 0),
              sample(InputPhase::Down, 300, 300, 1.0f, /* pointer = */ 1),
@@ -287,11 +287,6 @@ TEST(Renderer, WeitererZeigerUndRadiererMalenNicht) {
     EXPECT_TRUE(f.renderer.strokeActive());
     f.input({sample(InputPhase::Up, 100, 100)});
     EXPECT_FALSE(f.renderer.strokeActive());
-
-    Fixture eraser;
-    eraser.input({sample(InputPhase::Down, 100, 100, 1.0f, 0, ToolType::Eraser)});
-    EXPECT_EQ(eraser.renderer.pendingDabCount(), 0u);
-    EXPECT_FALSE(eraser.renderer.strokeActive());
 }
 
 TEST(Renderer, DruckBestimmtDabGroesse) {
@@ -1594,4 +1589,174 @@ TEST(RendererTaper, StreamLineGlaettetDenPfadDesStrichs) {
     };
     EXPECT_GT(maxDeviation(0.0f), 14.0f);
     EXPECT_LT(maxDeviation(1.0f), 5.0f);
+}
+
+// --- Radieren und Wischen (Spec 03 §5–6) ----------------------------------------------
+
+namespace {
+
+/// Belegt Tile 0 der aktiven Ebene mit einem gemalten Strich.
+void paintTile0(Fixture& f) {
+    f.renderer.setBrush(BrushParams{});
+    f.stroke(60, 60, 120, 60);
+}
+
+}  // namespace
+
+TEST(RendererErase, LasurSammeltImPufferUndRadiertBeimAbsetzen) {
+    Fixture f;
+    paintTile0(f);
+    BrushParams brush;
+    brush.tool = atelier::BrushTool::Erase;
+    brush.color = {0.2f, 0.4f, 0.6f, 0.3f};
+    brush.opacity = 0.7f;
+    f.renderer.setBrush(brush);
+    std::vector<uint64_t> records;
+    f.renderer.setStrokeSink([&](uint64_t record, int64_t) { records.push_back(record); });
+    const size_t composites = f.device.composites.size();
+    const size_t quads = f.commitQuads();
+    f.input({sample(InputPhase::Down, f.sx(80), f.sy(60)), sample(InputPhase::Move, f.sx(400), f.sy(60))});
+    f.renderer.renderFrame(f.device, kSurface);
+
+    const auto& style = f.device.dabStyles.back();
+    EXPECT_EQ(style.target, kStrokeTarget);
+    EXPECT_EQ(style.accumulate, atelier::rhi::DabAccumulate::Over);
+    EXPECT_EQ(style.color, (atelier::rhi::Color{1.0f, 1.0f, 1.0f, 1.0f})) << "Farbe zählt beim Radieren nicht";
+    bool live = false;
+    for (size_t i = composites; i < f.device.composites.size(); ++i) {
+        const auto& c = f.device.composites[i];
+        if (c.overlay == kStroke) {
+            live = true;
+            EXPECT_TRUE(c.overlayErase);
+            EXPECT_FLOAT_EQ(c.overlayOpacity, 0.7f);
+        }
+    }
+    EXPECT_TRUE(live) << "das Bild zeigt das Radieren schon während des Strichs";
+    EXPECT_TRUE(f.renderer.predictionDabs().empty());
+
+    f.input({sample(InputPhase::Up, f.sx(400), f.sy(60))});
+    f.renderer.renderFrame(f.device, kSurface);
+    EXPECT_EQ(f.commitQuads(), quads) << "kein Übertragen „über“ die Ebene";
+    EXPECT_EQ(records.size(), 1u);
+    EXPECT_FALSE(f.renderer.layer(f.renderer.activeLayer()).has(1)) << "leeres Tile wird nicht angelegt";
+}
+
+TEST(RendererErase, LeereEbeneErgibtKeinenSchritt) {
+    Fixture f;
+    BrushParams brush;
+    brush.tool = atelier::BrushTool::Erase;
+    f.renderer.setBrush(brush);
+    std::vector<uint64_t> records;
+    f.renderer.setStrokeSink([&](uint64_t record, int64_t) { records.push_back(record); });
+    f.stroke(60, 60, 400, 400);
+    EXPECT_TRUE(records.empty());
+    for (size_t t = 0; t < f.renderer.grid().tileCount(); ++t) EXPECT_FALSE(f.renderer.layer(0).has(t));
+}
+
+TEST(RendererErase, MischungRadiertDirektNurInBelegtenTiles) {
+    Fixture f;
+    paintTile0(f);
+    BrushParams brush;
+    brush.tool = atelier::BrushTool::Erase;
+    brush.renderMode = atelier::RenderMode::IntenseBlending;
+    brush.opacity = 0.5f;
+    f.renderer.setBrush(brush);
+    const size_t first = f.device.dabStyles.size();
+    f.stroke(80, 60, 400, 60);
+    ASSERT_GT(f.device.dabStyles.size(), first);
+    for (size_t i = first; i < f.device.dabStyles.size(); ++i) {
+        EXPECT_EQ(f.device.dabStyles[i].accumulate, atelier::rhi::DabAccumulate::Erase);
+        EXPECT_NE(f.device.dabStyles[i].target, kStrokeTarget);
+        EXPECT_TRUE(f.device.dabStyles[i].harden);
+    }
+    EXPECT_FALSE(f.renderer.layer(0).has(1)) << "rechts lag nichts";
+    EXPECT_EQ(f.renderer.historyRecords(), 2u);
+}
+
+TEST(RendererErase, StiftRueckseiteRadiertOhnePinselwechsel) {
+    Fixture f;
+    paintTile0(f);
+    f.input({sample(InputPhase::Down, f.sx(80), f.sy(60), 1.0f, 0, ToolType::Eraser),
+             sample(InputPhase::Move, f.sx(120), f.sy(60), 1.0f, 0, ToolType::Eraser)});
+    EXPECT_TRUE(f.renderer.strokeActive());
+    f.renderer.renderFrame(f.device, kSurface);
+    bool erasing = false;
+    for (const auto& c : f.device.composites) erasing = erasing || (c.overlay == kStroke && c.overlayErase);
+    EXPECT_TRUE(erasing);
+    EXPECT_EQ(f.renderer.brush().tool, atelier::BrushTool::Paint) << "der gesetzte Pinsel bleibt ein Malpinsel";
+    f.input({sample(InputPhase::Up, f.sx(120), f.sy(60), 1.0f, 0, ToolType::Eraser)});
+    f.renderer.renderFrame(f.device, kSurface);
+    EXPECT_EQ(f.renderer.historyRecords(), 2u);
+}
+
+TEST(RendererSmudge, JederDabNimmtDieUmgebungDesVorigenMit) {
+    Fixture f;
+    paintTile0(f);
+    BrushParams brush;
+    brush.tool = atelier::BrushTool::Smudge;
+    brush.maxDiameter = 20.0f;
+    brush.minDiameterRatio = 1.0f;
+    brush.spacing = 0.5f;  // 10 px Abstand
+    brush.opacity = 0.6f;
+    brush.renderMode = atelier::RenderMode::LightGlaze;  // Wischen malt trotzdem direkt
+    f.renderer.setBrush(brush);
+    EXPECT_EQ(f.renderer.smudgeTextureSize(), 0);
+    const size_t first = f.device.dabStyles.size();
+    const size_t firstDab = f.device.drawnDabs.size();
+    f.stroke(100, 60, 140, 60);
+    EXPECT_EQ(f.renderer.smudgeTextureSize(), 256);
+    ASSERT_GT(f.device.dabStyles.size(), first);
+    size_t calls = 0;
+    for (size_t i = first; i < f.device.dabStyles.size(); ++i) {
+        const auto& call = f.device.dabStyles[i];
+        EXPECT_EQ(call.accumulate, atelier::rhi::DabAccumulate::Smudge);
+        EXPECT_EQ(call.count, 1u) << "überlappende Wisch-Dabs einzeln";
+        EXPECT_NE(call.target, kStrokeTarget);
+        EXPECT_GE(call.smudge, 0);
+        ++calls;
+    }
+    // Der erste Dab nimmt nur auf; jeder weitere wird gezeichnet, mit Wischstärke × Fluss × Druck.
+    EXPECT_EQ(f.device.drawnDabs.size() - firstDab, calls);
+    EXPECT_GE(calls, 3u);
+    for (size_t i = firstDab; i < f.device.drawnDabs.size(); ++i) {
+        EXPECT_FLOAT_EQ(f.device.drawnDabs[i].opacity, 0.6f);
+    }
+    // Verschiebung 10 px nach rechts: Zielpixel x liest die Quelle bei x − 10 (Atlas- in Wisch-Koordinaten).
+    const auto& last = f.device.dabStyles.back();
+    const auto& dab = f.device.drawnDabs.back();
+    const float sourceX = last.toSmudge.mapX(dab.x, dab.y);
+    // Der vorige Dab liegt in der Wisch-Textur um Radius plus Rand vom Ursprung entfernt.
+    EXPECT_GT(sourceX, 10.0f);
+    EXPECT_LT(sourceX, 20.0f);
+    EXPECT_EQ(f.renderer.historyRecords(), 2u);
+    EXPECT_TRUE(f.renderer.predictionDabs().empty());
+}
+
+TEST(RendererSmudge, VerworfenesWischenStelltWiederHer) {
+    Fixture f;
+    BrushParams brush;
+    brush.tool = atelier::BrushTool::Smudge;
+    f.renderer.setBrush(brush);
+    // Die Kurve hängt ein Sample nach: erst das zweite Move bringt Dabs hinter den ersten.
+    f.input({sample(InputPhase::Down, f.sx(100), f.sy(100)), sample(InputPhase::Move, f.sx(250), f.sy(100)),
+             sample(InputPhase::Move, f.sx(400), f.sy(100))});
+    f.renderer.renderFrame(f.device, kSurface);
+    EXPECT_TRUE(f.renderer.layer(0).has(0));
+    f.input({sample(InputPhase::Cancel, f.sx(400), f.sy(100))});
+    f.renderer.renderFrame(f.device, kSurface);
+    EXPECT_FALSE(f.renderer.layer(0).has(0));
+    EXPECT_FALSE(f.renderer.layer(0).has(1));
+    EXPECT_EQ(f.renderer.historyRecords(), 0u);
+}
+
+TEST(RendererSmudge, WischTexturGehtMitDemGeraet) {
+    Fixture f;
+    BrushParams brush;
+    brush.tool = atelier::BrushTool::Smudge;
+    f.renderer.setBrush(brush);
+    f.stroke(100, 100, 200, 100);
+    EXPECT_GT(f.renderer.smudgeTextureSize(), 0);
+    f.renderer.release(&f.device);
+    EXPECT_EQ(f.renderer.smudgeTextureSize(), 0);
+    f.renderer.init(f.device);
 }

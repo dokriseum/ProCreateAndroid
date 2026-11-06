@@ -38,6 +38,13 @@ inline bool paintsDirectly(RenderMode mode) {
     return mode == RenderMode::UniformBlending || mode == RenderMode::IntenseBlending;
 }
 
+/// Was ein Strich mit der Ebene macht (Spec 03 §5–6). Alle drei nutzen Form, Körnung und Strichpfad des Pinsels.
+enum class BrushTool : int32_t {
+    Paint = 0,   ///< Farbe auftragen
+    Smudge = 1,  ///< Wischen: zieht die Pixel unter dem vorigen Dab zum aktuellen; opacity = Wischstärke
+    Erase = 2,   ///< Radieren: nimmt Deckung weg (Destination-out); opacity = wie viel entfernt wird
+};
+
 /// Graustufenbild für Form oder Körnung: weiß = volle Farbe bzw. volle Wirkung. Zeile 0 oben, ohne Padding.
 struct BrushImage {
     int32_t width = 0;
@@ -78,7 +85,8 @@ struct BrushParams {
     float flow = 1.0f;             ///< Deckkraft pro Dab
     float opacity = 1.0f;          ///< Deckkraft des ganzen Strichs (Seitenleiste); Dabs überdecken sich darin nicht
     rhi::Color color{0.08f, 0.08f, 0.10f, 1.0f};  ///< nicht premultiplied
-    RenderMode renderMode = RenderMode::UniformGlaze;  ///< Rendering (§3.6, §4)
+    RenderMode renderMode = RenderMode::UniformGlaze;  ///< Rendering (§3.6, §4); Wischen malt immer direkt
+    BrushTool tool = BrushTool::Paint;  ///< Malen, Wischen oder Radieren (§5–6); Farbe zählt nur beim Malen
     SmoothingParams smoothing;  ///< Stabilisierung (§3.2)
     TaperParams pressureTaper;  ///< Verjüngung für Stifte (§3.3)
     TaperParams touchTaper;     ///< Verjüngung für Finger

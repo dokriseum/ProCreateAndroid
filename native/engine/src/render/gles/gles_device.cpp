@@ -55,7 +55,7 @@ void main() {
 )";
 
 // Eine Instanz pro Dab (rhi::DabInstance): aDab = (x, y, Radius, Deckkraft), aShape = (Drehung, scaleX, scaleY,
-// Körnungstiefe), aGrain = (Körnung x, y, Drehung). vLocal ist die ungedrehte Lage im Dab-Quadrat; die runde Form
+// Körnungstiefe), aGrain = (Körnung x, y, Drehung). vSmudge ist die Lage in der Wisch-Quelle (Texturkoordinaten). vLocal ist die ungedrehte Lage im Dab-Quadrat; die runde Form
 // bekommt uMargin = 1 px Rand, damit die Kantenglättung nicht abgeschnitten wird. Die Körnungskoordinate ist affin
 // in der Fläche und wird daher pro Ecke gerechnet.
 constexpr const char* kDabVertexShader = R"(#version 300 es
@@ -68,7 +68,11 @@ uniform float uYSign;
 uniform float uMargin;
 uniform vec3 uToCanvasX;
 uniform vec3 uToCanvasY;
+uniform vec3 uToSmudgeX;
+uniform vec3 uToSmudgeY;
+uniform vec2 uSmudgeSize;
 out vec2 vLocal;
+out vec2 vSmudge;
 out vec2 vGrain;
 out float vRadius;
 out float vOpacity;
@@ -88,11 +92,13 @@ void main() {
     vRadius = aDab.z;
     vOpacity = aDab.w;
     vDepth = aShape.w;
+    vSmudge = vec2(dot(uToSmudgeX, vec3(p, 1.0)), dot(uToSmudgeY, vec3(p, 1.0))) / uSmudgeSize;
 }
 )";
 
 // uShapeMode: 0 = rund mit weichem Rand ab uHardness des Radius (mindestens 1 px, Kantenglättung), 1 = Formbild,
-// 2 = Formbild umgekehrt. Körnung wirkt als mix(1, Körnung, Tiefe). Ausgabe premultiplied.
+// 2 = Formbild umgekehrt. Körnung wirkt als mix(1, Körnung, Tiefe). Ausgabe premultiplied. uPass beim Wischen:
+// 1 = nur Deckung (Ziel wird abgeschwächt), 2 = Wisch-Quelle mal Deckung (wird addiert).
 constexpr const char* kDabFragmentShader = R"(#version 300 es
 precision highp float;
 in vec2 vLocal;
@@ -100,6 +106,7 @@ in vec2 vGrain;
 in float vRadius;
 in float vOpacity;
 in float vDepth;
+in vec2 vSmudge;
 uniform vec4 uColor;
 uniform float uHardness;
 uniform int uShapeMode;
@@ -108,6 +115,8 @@ uniform bool uHasGrain;
 uniform sampler2D uGrain;
 uniform vec2 uGrainSize;
 uniform bool uHarden;
+uniform int uPass;
+uniform sampler2D uSmudge;
 out vec4 outColor;
 void main() {
     float coverage;
@@ -123,7 +132,11 @@ void main() {
     }
     if (uHarden) coverage = smoothstep(0.0, 1.0, coverage);
     float alpha = coverage * vOpacity * uColor.a;
-    outColor = vec4(uColor.rgb * alpha, alpha);
+    if (uPass == 2) {
+        outColor = texture(uSmudge, vSmudge) * alpha;
+    } else {
+        outColor = vec4(uColor.rgb * alpha, alpha);
+    }
 }
 )";
 
@@ -363,6 +376,7 @@ bool GlesDevice::initPipelines() {
     compositeMode_ = glGetUniformLocation(compositeProgram_, "uMode");
     compositeOpacity_ = glGetUniformLocation(compositeProgram_, "uOpacity");
     compositeOverlayOpacity_ = glGetUniformLocation(compositeProgram_, "uOverlayOpacity");
+    compositeOverlayErase_ = glGetUniformLocation(compositeProgram_, "uOverlayErase");
     glUseProgram(0);
     quadRect_ = glGetUniformLocation(quadProgram_, "uRect");
     quadMapX_ = glGetUniformLocation(quadProgram_, "uMapX");
@@ -384,7 +398,12 @@ bool GlesDevice::initPipelines() {
     dabHasGrain_ = glGetUniformLocation(dabProgram_, "uHasGrain");
     dabGrainSize_ = glGetUniformLocation(dabProgram_, "uGrainSize");
     dabHarden_ = glGetUniformLocation(dabProgram_, "uHarden");
+    dabPass_ = glGetUniformLocation(dabProgram_, "uPass");
+    dabToSmudgeX_ = glGetUniformLocation(dabProgram_, "uToSmudgeX");
+    dabToSmudgeY_ = glGetUniformLocation(dabProgram_, "uToSmudgeY");
+    dabSmudgeSize_ = glGetUniformLocation(dabProgram_, "uSmudgeSize");
     glUseProgram(dabProgram_);
+    glUniform1i(glGetUniformLocation(dabProgram_, "uSmudge"), 2);  // Textureinheit 2
     glUniform1i(glGetUniformLocation(dabProgram_, "uShape"), 0);  // Textureinheit 0
     glUniform1i(glGetUniformLocation(dabProgram_, "uGrain"), 1);  // Textureinheit 1
     glUseProgram(0);
@@ -631,16 +650,40 @@ void GlesDevice::drawDabs(const rhi::DabInstance* dabs, size_t count, const rhi:
         glBindTexture(GL_TEXTURE_2D, static_cast<const GlesTexture*>(style.grain)->id());
         glActiveTexture(GL_TEXTURE0);
     }
+    const bool smudge = style.accumulate == rhi::DabAccumulate::Smudge && style.smudge != nullptr;
+    if (smudge) {
+        const rhi::Transform2D& s = style.toSmudge;
+        glUniform3f(dabToSmudgeX_, s.a, s.c, s.tx);
+        glUniform3f(dabToSmudgeY_, s.b, s.d, s.ty);
+        glUniform2f(dabSmudgeSize_, static_cast<float>(style.smudge->desc().width),
+                    static_cast<float>(style.smudge->desc().height));
+        glActiveTexture(GL_TEXTURE2);
+        glBindTexture(GL_TEXTURE_2D, static_cast<const GlesTexture*>(style.smudge)->id());
+        glActiveTexture(GL_TEXTURE0);
+    } else {
+        glUniform2f(dabSmudgeSize_, 1.0f, 1.0f);
+    }
     if (style.accumulate == rhi::DabAccumulate::Max) glBlendEquation(GL_MAX);
     if (style.accumulate == rhi::DabAccumulate::Add) glBlendFunc(GL_ONE, GL_ONE);
+    // Radieren und erster Wisch-Durchgang: Ziel · (1 − Deckung).
+    if (style.accumulate == rhi::DabAccumulate::Erase || smudge) glBlendFunc(GL_ZERO, GL_ONE_MINUS_SRC_ALPHA);
     glBindVertexArray(dabVertexArray_);
     glBindBuffer(GL_ARRAY_BUFFER, dabInstances_);
-    for (size_t first = 0; first < count; first += kMaxDabsPerDraw) {
-        const size_t n = std::min(kMaxDabsPerDraw, count - first);
-        // Puffer pro Abschnitt neu anlegen: der Treiber muss nicht auf den vorigen Draw warten.
-        glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(n * sizeof(rhi::DabInstance)), dabs + first,
-                     GL_STREAM_DRAW);
-        glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, static_cast<GLsizei>(n));
+    const auto drawAll = [&](GLint pass) {
+        glUniform1i(dabPass_, pass);
+        for (size_t first = 0; first < count; first += kMaxDabsPerDraw) {
+            const size_t n = std::min(kMaxDabsPerDraw, count - first);
+            // Puffer pro Abschnitt neu anlegen: der Treiber muss nicht auf den vorigen Draw warten.
+            glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(n * sizeof(rhi::DabInstance)), dabs + first,
+                         GL_STREAM_DRAW);
+            glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, static_cast<GLsizei>(n));
+        }
+    };
+    drawAll(smudge ? 1 : 0);
+    if (smudge) {
+        // Zweiter Durchgang: Quelle · Deckung dazu.
+        glBlendFunc(GL_ONE, GL_ONE);
+        drawAll(2);
     }
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     glBindVertexArray(0);
@@ -673,6 +716,7 @@ void GlesDevice::drawComposite(rhi::Rect destination, rhi::CompositeInput source
     glUniform1i(compositeMode_, static_cast<GLint>(mode));
     glUniform1f(compositeOpacity_, opacity);
     glUniform1f(compositeOverlayOpacity_, overlay.opacity);
+    glUniform1i(compositeOverlayErase_, overlay.erase ? 1 : 0);
     // Das Ergebnis enthält den Hintergrund schon: ersetzen statt mischen.
     glDisable(GL_BLEND);
     glBindVertexArray(quadVertexArray_);

@@ -35,7 +35,7 @@ Bereiche: `SET` Setup · `IN` Eingabe · `RD` Rendering · `BR` Pinsel · `LY` E
 | M1-BR-02 ✅ | Shape + Grain (Bewegend/Texturiert), Rotation, Streuung, Jitter, Fluss; dazu Anzahl, Spiegeln, Rundheit, Azimut, Körnungstiefe und Seed pro Strich. Bedienung folgt mit Bibliothek (BR-06) und Pinselstudio (M2-BR-07); Rundheits-Graph, Körnungs-Füllmethoden, Helligkeit/Kontrast und Filterstufen folgen | M0-BR-01 | 03 §3.4–3.5 |
 | M1-BR-03 ✅ | Rendering-Modi (Lasuren, Mischungen) mit Strich-Puffer (RGBA16F, sonst RGBA8); Mischungen malen direkt mit Undo-Snapshots pro Tile. Formeln vorläufig, Abgleich mit Golden-Images (M1-QA-01) und Künstler:innen-Panel folgt; übrige Blending-Parameter aus §3.6 folgen | BR-02 | 03 §4 |
 | M1-BR-04 ✅ | StreamLine / Stabilisierung / Bewegungsfilter, Verjüngung; dazu zentripetale Catmull-Rom-Interpolation. Verjüngungs-Druck, klassische Verjüngung, Spitzenanimation und die globalen Glättungs-Einstellungen (Spec 02 §4.2) folgen | BR-02 | 03 §3.2–3.3 |
-| M1-BR-05 | Radieren + Wischen | BR-03 | 03 §5–6 |
+| M1-BR-05 ✅ | Radieren + Wischen mit Form, Körnung und Rendering-Modus des Pinsels; Stift-Rückseite radiert. Eigene Pinsel je Werkzeug und „mit aktuellem Pinsel übernehmen" folgen mit BR-06, Alpha-Sperre mit M2-LY-04, Wisch-Zug und Nassmischung mit dem Pinselstudio | BR-03 | 03 §5–6 |
 | M1-BR-06 | Pinselbibliothek UI + 30 eigene Startpinsel (Assets selbst erstellt) | BR-03 | 03 §1 |
 | M1-BR-07 | Modulationssystem (`ModulatedParam`: Basis + Druck/Neigung/Drehung) als Grundlage aller Pinselparameter | BR-02 | 03 §3.0 |
 | M1-CL-01 | Farbpanel: Disc, Classic, Value, letzte Farben; Pipette | UI-02 | 05 §1–2 |
@@ -43,7 +43,7 @@ Bereiche: `SET` Setup · `IN` Eingabe · `RD` Rendering · `BR` Pinsel · `LY` E
 | M1-IO-01 | `.atelier`-Format, Autosave, Laden | LY-01 | 09 §1 |
 | M1-IO-02 | Galerie (Raster, Neue Leinwand, Vorlagen, Umbenennen, Löschen, Duplizieren) | IO-01 | 01 |
 | M1-IO-03 | Import Bild / Export PNG, JPEG | IO-01 | 09 §2–3 |
-| M1-QA-01 ✅ | Golden-Image-Framework + Stroke-Recorder/Replay; fünf Szenen (Pinsel, Rendering-Modi, Form/Körnung, Glättung/Verjüngung, Ansicht). Ebenen-Befehle in Aufzeichnungen, Aufnahme-Schalter in der App und Golden-Läufe in der CI (braucht Emulator) folgen | BR-02 | 10 §4 |
+| M1-QA-01 ✅ | Golden-Image-Framework + Stroke-Recorder/Replay; fünf Szenen (Pinsel, Rendering-Modi, Form/Körnung, Glättung/Verjüngung, Ansicht), mit BR-05 eine sechste (Radieren/Wischen). Ebenen-Befehle in Aufzeichnungen, Aufnahme-Schalter in der App und Golden-Läufe in der CI (braucht Emulator) folgen | BR-02 | 10 §4 |
 
 **Exit-Kriterium:** Vollständige Illustration von Skizze bis Farbe möglich; Budget Mittelklasse eingehalten; kein Datenverlust in Kill-Tests.
 

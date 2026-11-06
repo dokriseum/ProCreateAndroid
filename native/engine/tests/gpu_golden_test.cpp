@@ -261,6 +261,42 @@ std::vector<std::pair<std::string, Recording>> builtInScenes() {
         s.brush(b).stroke({{100, 400, 1}, {400, 380, 1}});
         scenes.emplace_back("ansicht", s.build());
     }
+    {
+        SceneBuilder s("Radieren und Wischen (Spec 03 §5–6) auf drei Farbstreifen");
+        BrushParams b = pen(70.0f, blue);
+        b.minDiameterRatio = 1.0f;
+        s.brush(b).stroke({{40, 80, 1}, {470, 80, 1}});
+        b.color = red;
+        s.brush(b).stroke({{40, 190, 1}, {470, 190, 1}});
+        b.color = black;
+        s.brush(b).stroke({{40, 300, 1}, {470, 300, 1}});
+        // Radieren: Lasur voll, Lasur halb, weiche Mischung, Stift-Rückseite mit dem Malpinsel.
+        BrushParams e = pen(28.0f, red);
+        e.minDiameterRatio = 1.0f;
+        e.tool = atelier::BrushTool::Erase;
+        s.brush(e).stroke({{80, 30, 1}, {90, 350, 1}});
+        e.opacity = 0.5f;
+        s.brush(e).stroke({{150, 30, 1}, {160, 350, 1}});
+        e.opacity = 0.3f;
+        e.hardness = 0.0f;
+        e.flow = 0.4f;
+        e.renderMode = RenderMode::UniformBlending;
+        s.brush(e).stroke({{220, 30, 1}, {230, 350, 1}});
+        s.brush(pen(16.0f, blue)).stroke({{40, 40, 1}, {470, 340, 1}}, ToolType::Eraser);
+        // Wischen: kräftig senkrecht nach unten, sanft mit dem Finger in Wellen, mit nachlassendem Druck.
+        BrushParams w = pen(40.0f, blue);
+        w.minDiameterRatio = 1.0f;
+        w.tool = atelier::BrushTool::Smudge;
+        w.opacity = 0.9f;
+        s.brush(w).stroke({{300, 40, 1}, {300, 470, 1}});
+        w.opacity = 0.5f;
+        w.hardness = 0.2f;
+        s.brush(w).stroke({{340, 60, 1}, {370, 200, 1}, {340, 330, 1}, {370, 470, 1}}, ToolType::Finger);
+        w.opacity = 1.0f;
+        w.hardness = 0.8f;
+        s.brush(w).stroke({{420, 50, 1}, {430, 260, 0.6f}, {440, 470, 0.1f}});
+        scenes.emplace_back("radieren_wischen", s.build());
+    }
     return scenes;
 }
 

@@ -1,5 +1,11 @@
 package app.atelier.engine
 
+/**
+ * Was ein Strich mit der Ebene macht (Spec 03 §5–6); Reihenfolge wie `atelier::BrushTool`. Alle drei nutzen
+ * denselben Pinsel: Wischen zieht vorhandene Farbe mit, Radieren nimmt Deckung weg.
+ */
+enum class BrushTool { Paint, Smudge, Erase }
+
 /** Woran sich die Drehung der Form orientiert (Spec 03 §3.4 „Eingabestil"). */
 enum class ShapeInput { Touch, Azimuth }
 

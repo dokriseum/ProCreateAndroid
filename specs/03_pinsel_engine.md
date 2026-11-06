@@ -187,6 +187,8 @@ Die exakten Formeln werden in M1 mit Referenz-Golden-Images festgelegt (Akzeptan
 - Gleicher Pinsel, Composite = Destination-out (Alpha-Subtraktion)
 - Bei Alpha-Lock: Radierer malt mit Hintergrund-Transparenz nicht → stattdessen keine Wirkung (Hinweis-Banner)
 
+> **Stand M1-BR-05:** Werkzeug pro Strich (Malen, Wischen, Radieren), alle mit Form, Körnung, Strichpfad, Glättung und Verjüngung des Pinsels; die Farbe zählt nur beim Malen. **Radieren** folgt dem Rendering-Modus: Lasuren sammeln den Strich im Strich-Puffer wie beim Malen und nehmen der Ebene beim Absetzen a · Strich-Deckkraft weg (während des Strichs schon im Bild sichtbar); Mischungen radieren jeden Dab direkt. Leere Tiles bleiben leer, ein Strich nur über leere Fläche ergibt keinen Rückgängig-Schritt. Die Stift-Rückseite radiert mit dem aktuellen Pinsel, ohne das Werkzeug zu wechseln. **Wischen** malt immer direkt: für jeden Dab wird der Bereich um den vorigen Dab in eine Wisch-Textur kopiert (über Tile-Grenzen hinweg, wächst bei großen Pinseln) und am aktuellen Dab mit k = Deckung · Fluss · Wischstärke · Druck eingemischt: Ziel · (1 − k) + Quelle · k, in zwei Durchgängen ohne Lesen des Ziels. Der erste Dab eines Strichs nimmt nur auf. Für Radieren und Wischen gibt es keine Vorhersage-Dabs (eine Vorschau in Pinselfarbe wäre falsch). Die Alpha-Sperre (Hinweis-Banner) folgt mit M2-LY-04, der Wisch-Zug aus den Eigenschaften (§3.11) und die Nassmischung (§3.7) mit dem Pinselstudio.
+
 ## 7. Pinselcursor
 - Umriss der aktuellen Pinselform in aktueller Größe, beim Hovern und während des Malens (abschaltbar)
 - Mindestgröße der Anzeige: 4 dp (dann Fadenkreuz)

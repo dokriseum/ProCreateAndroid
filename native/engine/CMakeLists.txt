@@ -101,6 +101,7 @@ if(ATELIER_BUILD_TESTS)
         add_executable(atelier_gpu_tests
             tests/gpu_blend_test.cpp
             tests/gpu_brush_test.cpp
+            tests/gpu_erase_smudge_test.cpp
             tests/gpu_golden_test.cpp
             tests/gpu_undo_test.cpp
             tests/golden_image.cpp
