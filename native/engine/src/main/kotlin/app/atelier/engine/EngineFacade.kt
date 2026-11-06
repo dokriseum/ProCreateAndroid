@@ -150,6 +150,24 @@ class EngineFacade internal constructor(private val native: EngineNative) : Auto
         native.defineBrushImage(handle, id, image.width, image.height, image.gray)
     }
 
+    /**
+     * Beginnt eine Strich-Aufzeichnung (Spec 10 §4): Pinsel, Pinselbilder, Ansicht und alle Eingabe-Samples in
+     * Reihenfolge, wiedergebbar für Golden-Image-Tests. Eine laufende Aufzeichnung beginnt von vorn.
+     */
+    fun startRecording() {
+        checkUsable()
+        native.startRecording(handle)
+    }
+
+    /**
+     * Beendet die Aufzeichnung, sobald alles bisher Übergebene angewendet ist, und liefert sie als JSON
+     * (Format `atelier-stroke-recording`); leer, wenn keine lief. Blockiert kurz.
+     */
+    fun stopRecording(): String {
+        checkUsable()
+        return native.stopRecording(handle)
+    }
+
     /** Entfernt das Bild [id]; Pinsel, die darauf verweisen, malen danach rund bzw. ohne Körnung. */
     fun removeBrushImage(id: Int) {
         checkUsable()

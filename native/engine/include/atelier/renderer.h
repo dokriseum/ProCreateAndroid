@@ -97,6 +97,7 @@ public:
 
     /// Ansicht aus den Gesten; nullptr = wieder einpassen. Gilt auch für die Zuordnung folgender Eingabe.
     void setView(const ViewTransform* view);
+    const std::optional<ViewTransform>& view() const { return view_; }
     /// Ab diesem Zoom werden Pixel ohne Glättung gezeigt (Spec 02 §2: über 400 %).
     static constexpr float kNearestZoom = 4.0f;
 
@@ -146,6 +147,8 @@ public:
 
     /// Diagnose und Tests: RGBA8 des Tiles einer Ebene (leer, wenn nicht belegt).
     std::vector<uint8_t> readLayerTile(rhi::Device& device, int64_t layerId, size_t tile);
+    /// Das fertig zusammengesetzte Bild der ganzen Leinwand als RGBA8 premultiplied, Zeile 0 oben (Golden-Tests).
+    std::vector<uint8_t> readCanvas(rhi::Device& device);
 
     size_t layerCount() const { return layers_.size(); }
     size_t activeLayer() const { return active_; }
@@ -166,6 +169,9 @@ public:
     /// es erst, wenn ein Strich es braucht. Pinsel mit unbekannter Id malen rund bzw. ohne Körnung.
     void defineBrushImage(int32_t id, BrushImage image);
     size_t brushImageCount() const { return brushImages_.size(); }
+    /// Hinterlegte Bild-Ids, aufsteigend; brushImage liefert nullptr für unbekannte Ids.
+    std::vector<int32_t> brushImageIds() const;
+    const BrushImage* brushImage(int32_t id) const;
     /// Seed des zuletzt begonnenen Strichs (Spec 03 §2: Zeitraffer und Wiederholung reproduzierbar).
     uint64_t lastStrokeSeed() const { return strokeSeed_; }
     /// Strich-Puffer in 16-Bit-Gleitkomma (sonst RGBA8, wenn das Gerät nicht in Gleitkomma zeichnen kann).

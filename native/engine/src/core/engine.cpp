@@ -178,6 +178,27 @@ void Engine::defineBrushImage(int32_t id, BrushImage image) {
     wake_.notify_all();
 }
 
+void Engine::startRecording() {
+    std::unique_lock lock(mutex_);
+    if (!renderThread_.joinable()) return;
+    recordStart_ = true;
+    wake_.notify_all();
+    // Warten, bis alles vorher Übergebene angewendet ist und die Aufzeichnung läuft: was danach kommt, wird
+    // aufgezeichnet.
+    wake_.wait(lock, [this] { return !recordStart_ || quit_; });
+}
+
+std::string Engine::stopRecording() {
+    std::unique_lock lock(mutex_);
+    if (!renderThread_.joinable()) return {};
+    recordStop_ = true;
+    recordDone_ = false;
+    wake_.notify_all();
+    wake_.wait(lock, [this] { return recordDone_ || quit_; });
+    recordDone_ = false;
+    return std::move(recordResult_);
+}
+
 std::vector<Engine::StrokeEvent> Engine::takeStrokeEvents(size_t maxCount) {
     std::lock_guard lock(eventMutex_);
     const size_t count = std::min(maxCount, strokeEvents_.size());
@@ -208,6 +229,7 @@ int64_t Engine::drainInput(Renderer& renderer, SurfaceSize surface) {
     int64_t newest = 0;
     while ((n = input_->pop(batch, std::size(batch))) > 0) {
         renderer.applyInput(batch, n, surface);
+        recorder_.samples(batch, n, surface);
         inputReceived_.fetch_add(n, std::memory_order_relaxed);
         for (size_t i = 0; i < n; ++i) {
             if ((batch[i].flags & InputFlags::Predicted) == 0) {
@@ -266,6 +288,7 @@ void Engine::renderLoop() {
             // Während eines Oberflächenwechsels nur die Freigabe bestätigen, nichts erzeugen.
             if (surfaceChanging_) return !deviceReleased_;
             return !commands_.empty() || inputPending_ || brushPending_ || viewPending_ || !brushImages_.empty() ||
+                   recordStart_ || recordStop_ ||
                    (surface_ && (renderRequested_ || generation_ != deviceGeneration));
         };
         if (device && renderer.hasGpuSnapshots()) {
@@ -294,22 +317,44 @@ void Engine::renderLoop() {
             continue;
         }
 
+        // Aufzeichnung beginnen und beenden erst, wenn alles vorher Übergebene angewendet ist (sonst läuft die
+        // Schleife noch einmal): so gehört es zum Startzustand bzw. noch in die Aufzeichnung.
+        const bool settled =
+            !inputPending_ && commands_.empty() && !brushPending_ && !viewPending_ && brushImages_.empty();
+        if (recordStart_ && settled) {
+            recordStart_ = false;
+            recorder_.start(renderer);
+            wake_.notify_all();
+        }
+        if (recordStop_ && settled) {
+            recordStop_ = false;
+            recordResult_ = recorder_.active() ? recorder_.stop().toJson().dump() : std::string();
+            recordDone_ = true;
+            wake_.notify_all();
+            continue;
+        }
+
         if (viewPending_) {
             // Vor der Eingabe: Samples nach einer Geste beziehen sich auf die neue Ansicht.
             renderer.setView(view_ ? &*view_ : nullptr);
+            recorder_.view(view_);
             viewPending_ = false;
             if (surface_) renderRequested_ = true;
         }
 
         if (!brushImages_.empty()) {
             // Vor dem Pinsel, der sie benutzt.
-            for (auto& [id, image] : brushImages_) renderer.defineBrushImage(id, std::move(image));
+            for (auto& [id, image] : brushImages_) {
+                recorder_.image(id, image);
+                renderer.defineBrushImage(id, std::move(image));
+            }
             brushImages_.clear();
         }
 
         if (brushPending_) {
             // Vor der Eingabe: ein Strich nach dem Ändern malt schon mit dem neuen Pinsel.
             renderer.setBrush(brush_);
+            recorder_.brush(brush_);
             brushPending_ = false;
             if (surface_) renderRequested_ = true;
         }

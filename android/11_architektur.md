@@ -188,7 +188,7 @@ MotionEvent → InputClassifier (Stylus | Finger | Eraser | Palm)
 /native/engine/{src,include,shaders,tests}
 /assets/{brushes,grains,shapes,gradients,palettes}   # nur eigene/CC0-Assets
 /schemas
-/tools/{golden-compare,stroke-recorder}
+/tools/{golden.sh,run-native-tests-on-device.sh}       # Golden-Vergleich; Aufzeichnung über EngineFacade (seit M1-QA-01)
 /docs /specs /android
 ```
 

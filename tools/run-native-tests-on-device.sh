@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Baut die C++-Tests der Engine für Android und führt sie per adb auf einem
-# angeschlossenen Gerät oder Emulator aus: Kern-Tests und GPU-Tests (GLES).
+# angeschlossenen Gerät oder Emulator aus: Kern-Tests und GPU-Tests (GLES) samt Golden-Images.
 #
 # Aufruf:  tools/run-native-tests-on-device.sh [ABI]   (Standard: ABI des Geräts)
 # Benötigt: ANDROID_HOME (oder ANDROID_SDK_ROOT) mit NDK und CMake laut libs.versions.toml.
@@ -25,6 +25,16 @@ BUILD="$ROOT/native/engine/build-android-tests/$ABI"
     -DCMAKE_BUILD_TYPE=Debug -DATELIER_BUILD_TESTS=ON
 "$CMAKE_BIN/cmake" --build "$BUILD" --target atelier_core_tests atelier_gpu_tests
 
+# Golden-Images (Spec 10 §4) mitschicken; Abweichungen zeigt tools/golden.sh als Bilder.
+GOLDEN="$ROOT/native/engine/tests/golden"
+adb shell "rm -rf /data/local/tmp/golden /data/local/tmp/golden-out && mkdir -p /data/local/tmp/golden /data/local/tmp/golden-out"
+for f in "$GOLDEN"/*; do
+    [ -e "$f" ] || continue
+    command -v cygpath >/dev/null && f="$(cygpath -m "$f")"
+    adb push "$f" /data/local/tmp/golden/ >/dev/null
+done
+GOLDEN_ENV="ATELIER_GOLDEN_DIR=/data/local/tmp/golden ATELIER_GOLDEN_OUT=/data/local/tmp/golden-out"
+
 # Kern-Tests (plattformunabhängig) und GPU-Tests (echter GLES-Kontext) nacheinander.
 status=0
 for test in atelier_core_tests atelier_gpu_tests; do
@@ -32,6 +42,6 @@ for test in atelier_core_tests atelier_gpu_tests; do
     command -v cygpath >/dev/null && LOCAL="$(cygpath -m "$LOCAL")"
     adb push "$LOCAL" "/data/local/tmp/$test" >/dev/null
     adb shell chmod 755 "/data/local/tmp/$test"
-    adb shell "/data/local/tmp/$test" --gtest_color=no || status=1
+    adb shell "$GOLDEN_ENV /data/local/tmp/$test --gtest_color=no" || status=1
 done
 exit $status

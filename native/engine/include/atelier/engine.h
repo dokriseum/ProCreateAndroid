@@ -16,6 +16,7 @@
 #include "atelier/brush.h"
 #include "atelier/input.h"
 #include "atelier/latency.h"
+#include "atelier/recording.h"
 #include "atelier/layer_stack.h"
 #include "atelier/renderer.h"
 #include "atelier/rhi/rhi.h"
@@ -102,6 +103,14 @@ public:
     /// Form- oder Körnungsbild für Pinsel (Renderer::defineBrushImage); wird vor dem nächsten Pinsel übernommen.
     void defineBrushImage(int32_t id, BrushImage image);
 
+    /// Beginnt eine Strich-Aufzeichnung (Spec 10 §4) mit dem aktuellen Pinsel, der Ansicht und den Pinselbildern.
+    /// Eine laufende Aufzeichnung beginnt von vorn. Blockiert, bis alles vorher Übergebene angewendet ist; was danach
+    /// übergeben wird, gehört zur Aufzeichnung (Aufrufe vom selben Thread wie pushInput).
+    void startRecording();
+    /// Beendet die Aufzeichnung, sobald alles bisher Übergebene angewendet ist, und liefert sie als JSON; leer, wenn
+    /// keine lief. Blockiert bis dahin (kurz: der Render-Thread arbeitet nur Wartendes ab).
+    std::string stopRecording();
+
     /// Vorschaubild einer Ebene (RGBA8 premultiplied, Zeile 0 oben). Liefert false, wenn es keins gibt oder seine
     /// Version nicht neuer als knownVersion ist; sonst werden die Ausgabeparameter gefüllt.
     bool thumbnail(int64_t layerId, uint64_t knownVersion, std::vector<uint8_t>& rgba, int32_t& width,
@@ -164,6 +173,11 @@ private:
     std::vector<std::pair<int32_t, BrushImage>> brushImages_;  ///< noch nicht an den Renderer übergeben
     std::optional<ViewTransform> view_;
     bool viewPending_ = false;
+    StrokeRecorder recorder_;  ///< nur auf dem Render-Thread
+    bool recordStart_ = false;
+    bool recordStop_ = false;
+    bool recordDone_ = false;
+    std::string recordResult_;
 
     struct Thumbnail {
         uint64_t version = 0;

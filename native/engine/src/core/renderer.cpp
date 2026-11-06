@@ -1059,6 +1059,29 @@ std::vector<uint8_t> Renderer::readLayerTile(rhi::Device& device, int64_t layerI
     return pixels;
 }
 
+std::vector<uint8_t> Renderer::readCanvas(rhi::Device& device) {
+    compose(device);
+    const SurfaceSize canvas = canvasSize();
+    const auto width = static_cast<size_t>(canvas.width);
+    std::vector<uint8_t> out(width * static_cast<size_t>(canvas.height) * 4, 0);
+    for (size_t tile = 0; tile < grid_.tileCount(); ++tile) {
+        rhi::Texture* page = final_.has(tile) ? pageOf(cachePages_, final_.slot(tile)) : nullptr;
+        if (page == nullptr) continue;
+        const rhi::Rect region = slotRegion(final_.slot(tile), tile);
+        const rhi::Rect rect = grid_.tileRect(tile);
+        const auto w = static_cast<size_t>(region.width);
+        tilePixels_.resize(w * static_cast<size_t>(region.height) * 4);
+        if (!device.readRegion(*page, region, tilePixels_.data())) continue;
+        for (size_t y = 0; y < static_cast<size_t>(region.height); ++y) {
+            const size_t row = static_cast<size_t>(rect.y) + y;
+            std::copy_n(tilePixels_.begin() + static_cast<std::ptrdiff_t>(y * w * 4), w * 4,
+                        out.begin() + static_cast<std::ptrdiff_t>((row * width + static_cast<size_t>(rect.x)) * 4));
+        }
+    }
+    device.setRenderTarget(nullptr);
+    return out;
+}
+
 // --- Vorschaubilder --------------------------------------------------------------
 
 SurfaceSize Renderer::thumbnailSize() const {
@@ -1119,6 +1142,18 @@ void Renderer::defineBrushImage(int32_t id, BrushImage image) {
     entry.image = std::move(image);
     entry.shape.reset();  // beim nächsten Gebrauch neu hochladen
     entry.grain.reset();
+}
+
+std::vector<int32_t> Renderer::brushImageIds() const {
+    std::vector<int32_t> ids;
+    for (const auto& [id, entry] : brushImages_) ids.push_back(id);
+    std::sort(ids.begin(), ids.end());
+    return ids;
+}
+
+const BrushImage* Renderer::brushImage(int32_t id) const {
+    const auto it = brushImages_.find(id);
+    return it == brushImages_.end() ? nullptr : &it->second.image;
 }
 
 const rhi::Texture* Renderer::brushTexture(rhi::Device& device, int32_t id, bool grain) {

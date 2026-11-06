@@ -247,6 +247,17 @@ Java_app_atelier_engine_JniEngineNative_nativeSetBrush(JNIEnv* env, jobject /* t
 }
 
 JNIEXPORT void JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeStartRecording(JNIEnv* /* env */, jobject /* this */, jlong handle) {
+    fromHandle(handle)->startRecording();
+}
+
+JNIEXPORT jstring JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeStopRecording(JNIEnv* env, jobject /* this */, jlong handle) {
+    const std::string json = fromHandle(handle)->stopRecording();
+    return env->NewStringUTF(json.c_str());  // nur ASCII: Zahlen, Base64 und feste Namen
+}
+
+JNIEXPORT void JNICALL
 Java_app_atelier_engine_JniEngineNative_nativeDefineBrushImage(JNIEnv* env, jobject /* this */, jlong handle, jint id,
                                                                jint width, jint height, jbyteArray gray) {
     atelier::BrushImage image;

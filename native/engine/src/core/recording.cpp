@@ -1,0 +1,320 @@
+#include "atelier/recording.h"
+
+namespace atelier {
+
+namespace {
+
+Json colorToJson(const rhi::Color& c) { return Json(Json::Array{c.r, c.g, c.b, c.a}); }
+
+rhi::Color colorFromJson(const Json& json, rhi::Color fallback) {
+    const Json::Array& a = json.array();
+    if (a.size() != 4) return fallback;
+    return {static_cast<float>(a[0].number()), static_cast<float>(a[1].number()), static_cast<float>(a[2].number()),
+            static_cast<float>(a[3].number())};
+}
+
+Json taperToJson(const TaperParams& t) {
+    return Json(Json::Object{
+        {"start", t.start}, {"end", t.end}, {"size", t.size}, {"opacity", t.opacity}, {"tip", t.tip}});
+}
+
+TaperParams taperFromJson(const Json& json) {
+    TaperParams t;
+    const auto f = [&json](const char* key, float fallback) { return static_cast<float>(json.get(key, fallback)); };
+    t.start = f("start", t.start);
+    t.end = f("end", t.end);
+    t.size = f("size", t.size);
+    t.opacity = f("opacity", t.opacity);
+    t.tip = f("tip", t.tip);
+    return t;
+}
+
+// Ein Sample als Liste: Zeit (ns), x, y, Druck, Neigung, Azimut, Zeiger, Werkzeug, Phase, Flags.
+Json sampleToJson(const InputSample& s) {
+    return Json(Json::Array{s.timestampNanos, s.x, s.y, s.pressure, s.tilt, s.orientation, s.pointerId,
+                            static_cast<int32_t>(s.tool), static_cast<int32_t>(s.phase), s.flags});
+}
+
+bool sampleFromJson(const Json& json, InputSample& s) {
+    const Json::Array& a = json.array();
+    if (a.size() != 10) return false;
+    s.timestampNanos = static_cast<int64_t>(a[0].number());
+    s.x = static_cast<float>(a[1].number());
+    s.y = static_cast<float>(a[2].number());
+    s.pressure = static_cast<float>(a[3].number());
+    s.tilt = static_cast<float>(a[4].number());
+    s.orientation = static_cast<float>(a[5].number());
+    s.pointerId = static_cast<int32_t>(a[6].number());
+    s.tool = static_cast<ToolType>(static_cast<int32_t>(a[7].number()));
+    s.phase = static_cast<InputPhase>(static_cast<int32_t>(a[8].number()));
+    s.flags = static_cast<int32_t>(a[9].number());
+    return true;
+}
+
+Json sizeToJson(SurfaceSize s) { return Json(Json::Array{s.width, s.height}); }
+
+SurfaceSize sizeFromJson(const Json& json) {
+    const Json::Array& a = json.array();
+    if (a.size() != 2) return {};
+    return {static_cast<int32_t>(a[0].number()), static_cast<int32_t>(a[1].number())};
+}
+
+}  // namespace
+
+Json brushToJson(const BrushParams& b) {
+    return Json(Json::Object{
+        {"maxDiameter", b.maxDiameter},
+        {"minDiameterRatio", b.minDiameterRatio},
+        {"spacing", b.spacing},
+        {"hardness", b.hardness},
+        {"flow", b.flow},
+        {"opacity", b.opacity},
+        {"color", colorToJson(b.color)},
+        {"renderMode", static_cast<int32_t>(b.renderMode)},
+        {"streamLine", b.smoothing.streamLine},
+        {"streamLinePressure", b.smoothing.streamLinePressure},
+        {"stabilization", b.smoothing.stabilization},
+        {"motionFilter", b.smoothing.motionFilter},
+        {"motionExpression", b.smoothing.motionExpression},
+        {"pressureTaper", taperToJson(b.pressureTaper)},
+        {"touchTaper", taperToJson(b.touchTaper)},
+        {"spacingJitter", b.spacingJitter},
+        {"jitterLateral", b.jitterLateral},
+        {"jitterLinear", b.jitterLinear},
+        {"shape", b.shape},
+        {"invertShape", b.invertShape},
+        {"shapeInput", static_cast<int32_t>(b.shapeInput)},
+        {"rotation", b.rotation},
+        {"scatter", b.scatter},
+        {"count", b.count},
+        {"countJitter", b.countJitter},
+        {"randomized", b.randomized},
+        {"flipX", b.flipX},
+        {"flipY", b.flipY},
+        {"roundness", b.roundness},
+        {"grain", b.grain},
+        {"grainMode", static_cast<int32_t>(b.grainMode)},
+        {"grainScale", b.grainScale},
+        {"grainMovement", b.grainMovement},
+        {"grainRotation", b.grainRotation},
+        {"grainDepth", b.grainDepth},
+        {"grainDepthMin", b.grainDepthMin},
+        {"grainDepthJitter", b.grainDepthJitter},
+        {"grainOffsetJitter", b.grainOffsetJitter},
+    });
+}
+
+BrushParams brushFromJson(const Json& json) {
+    BrushParams b;
+    const auto f = [&json](const char* key, float fallback) { return static_cast<float>(json.get(key, fallback)); };
+    const auto i = [&json](const char* key, int32_t fallback) {
+        return static_cast<int32_t>(json.get(key, static_cast<double>(fallback)));
+    };
+    b.maxDiameter = f("maxDiameter", b.maxDiameter);
+    b.minDiameterRatio = f("minDiameterRatio", b.minDiameterRatio);
+    b.spacing = f("spacing", b.spacing);
+    b.hardness = f("hardness", b.hardness);
+    b.flow = f("flow", b.flow);
+    b.opacity = f("opacity", b.opacity);
+    b.color = colorFromJson(json["color"], b.color);
+    b.renderMode = static_cast<RenderMode>(i("renderMode", static_cast<int32_t>(b.renderMode)));
+    b.smoothing.streamLine = f("streamLine", b.smoothing.streamLine);
+    b.smoothing.streamLinePressure = f("streamLinePressure", b.smoothing.streamLinePressure);
+    b.smoothing.stabilization = f("stabilization", b.smoothing.stabilization);
+    b.smoothing.motionFilter = f("motionFilter", b.smoothing.motionFilter);
+    b.smoothing.motionExpression = f("motionExpression", b.smoothing.motionExpression);
+    if (json.has("pressureTaper")) b.pressureTaper = taperFromJson(json["pressureTaper"]);
+    if (json.has("touchTaper")) b.touchTaper = taperFromJson(json["touchTaper"]);
+    b.spacingJitter = f("spacingJitter", b.spacingJitter);
+    b.jitterLateral = f("jitterLateral", b.jitterLateral);
+    b.jitterLinear = f("jitterLinear", b.jitterLinear);
+    b.shape = i("shape", b.shape);
+    b.invertShape = json["invertShape"].boolean(b.invertShape);
+    b.shapeInput = static_cast<ShapeInput>(i("shapeInput", static_cast<int32_t>(b.shapeInput)));
+    b.rotation = f("rotation", b.rotation);
+    b.scatter = f("scatter", b.scatter);
+    b.count = i("count", b.count);
+    b.countJitter = f("countJitter", b.countJitter);
+    b.randomized = json["randomized"].boolean(b.randomized);
+    b.flipX = json["flipX"].boolean(b.flipX);
+    b.flipY = json["flipY"].boolean(b.flipY);
+    b.roundness = f("roundness", b.roundness);
+    b.grain = i("grain", b.grain);
+    b.grainMode = static_cast<GrainMode>(i("grainMode", static_cast<int32_t>(b.grainMode)));
+    b.grainScale = f("grainScale", b.grainScale);
+    b.grainMovement = f("grainMovement", b.grainMovement);
+    b.grainRotation = f("grainRotation", b.grainRotation);
+    b.grainDepth = f("grainDepth", b.grainDepth);
+    b.grainDepthMin = f("grainDepthMin", b.grainDepthMin);
+    b.grainDepthJitter = f("grainDepthJitter", b.grainDepthJitter);
+    b.grainOffsetJitter = f("grainOffsetJitter", b.grainOffsetJitter);
+    return b;
+}
+
+Json Recording::toJson() const {
+    Json::Array list;
+    for (const RecordedEvent& e : events) {
+        switch (e.kind) {
+            case RecordedEvent::Kind::Samples: {
+                Json::Array data;
+                for (const InputSample& s : e.samples) data.push_back(sampleToJson(s));
+                list.push_back(Json(Json::Object{
+                    {"type", "samples"}, {"surface", sizeToJson(e.surface)}, {"data", Json(std::move(data))}}));
+                break;
+            }
+            case RecordedEvent::Kind::Brush:
+                list.push_back(Json(Json::Object{{"type", "brush"}, {"brush", brushToJson(e.brush)}}));
+                break;
+            case RecordedEvent::Kind::View: {
+                Json::Object view{{"type", "view"}};
+                if (e.view) {
+                    view["scale"] = e.view->scale;
+                    view["rotation"] = e.view->rotation;
+                    view["originX"] = e.view->originX;
+                    view["originY"] = e.view->originY;
+                } else {
+                    view["fit"] = true;
+                }
+                list.push_back(Json(std::move(view)));
+                break;
+            }
+            case RecordedEvent::Kind::Image:
+                list.push_back(Json(Json::Object{{"type", "image"},
+                                                 {"id", e.imageId},
+                                                 {"width", e.image.width},
+                                                 {"height", e.image.height},
+                                                 {"gray", base64Encode(e.image.gray)}}));
+                break;
+        }
+    }
+    return Json(Json::Object{
+        {"format", kFormat},
+        {"version", kVersion},
+        {"canvas", sizeToJson(canvas)},
+        {"tolerance", tolerance},
+        {"description", description},
+        {"events", Json(std::move(list))},
+    });
+}
+
+bool Recording::fromJson(const Json& json, Recording& out, std::string* error) {
+    const auto fail = [error](const std::string& reason) {
+        if (error) *error = reason;
+        return false;
+    };
+    if (json["format"].string() != kFormat) return fail("kein Atelier-Strich-Aufzeichnungsformat");
+    const int32_t version = static_cast<int32_t>(json.get("version", 0));
+    if (version < 1 || version > kVersion) return fail("Version " + std::to_string(version) + " nicht unterstützt");
+    Recording r;
+    r.canvas = sizeFromJson(json["canvas"]);
+    if (r.canvas.isEmpty()) return fail("Leinwandgröße fehlt");
+    r.tolerance = static_cast<int32_t>(json.get("tolerance", r.tolerance));
+    r.description = json["description"].string();
+    for (const Json& e : json["events"].array()) {
+        RecordedEvent event;
+        const std::string& type = e["type"].string();
+        if (type == "samples") {
+            event.kind = RecordedEvent::Kind::Samples;
+            event.surface = sizeFromJson(e["surface"]);
+            for (const Json& s : e["data"].array()) {
+                InputSample sample;
+                if (!sampleFromJson(s, sample)) return fail("Sample mit falscher Länge");
+                event.samples.push_back(sample);
+            }
+        } else if (type == "brush") {
+            event.kind = RecordedEvent::Kind::Brush;
+            event.brush = brushFromJson(e["brush"]);
+        } else if (type == "view") {
+            event.kind = RecordedEvent::Kind::View;
+            if (!e["fit"].boolean(false)) {
+                event.view = ViewTransform{static_cast<float>(e.get("scale", 1.0)), static_cast<float>(e.get("rotation", 0.0)),
+                                           static_cast<float>(e.get("originX", 0.0)),
+                                           static_cast<float>(e.get("originY", 0.0))};
+            }
+        } else if (type == "image") {
+            event.kind = RecordedEvent::Kind::Image;
+            event.imageId = static_cast<int32_t>(e.get("id", 0));
+            event.image.width = static_cast<int32_t>(e.get("width", 0));
+            event.image.height = static_cast<int32_t>(e.get("height", 0));
+            if (!base64Decode(e["gray"].string(), event.image.gray)) return fail("Bilddaten beschädigt");
+        } else {
+            continue;  // unbekannte Ereignisse späterer Versionen überspringen
+        }
+        r.events.push_back(std::move(event));
+    }
+    out = std::move(r);
+    return true;
+}
+
+void StrokeRecorder::start(const Renderer& renderer) {
+    active_ = true;
+    recording_ = Recording{};
+    recording_.canvas = renderer.canvasSize();
+    for (int32_t id : renderer.brushImageIds()) image(id, *renderer.brushImage(id));
+    view(renderer.view());
+    brush(renderer.brush());
+}
+
+void StrokeRecorder::samples(const InputSample* samples, size_t count, SurfaceSize surface) {
+    if (!active_ || count == 0) return;
+    auto& events = recording_.events;
+    if (events.empty() || events.back().kind != RecordedEvent::Kind::Samples || events.back().surface != surface) {
+        RecordedEvent event;
+        event.kind = RecordedEvent::Kind::Samples;
+        event.surface = surface;
+        events.push_back(std::move(event));
+    }
+    events.back().samples.insert(events.back().samples.end(), samples, samples + count);
+}
+
+void StrokeRecorder::brush(const BrushParams& brush) {
+    if (!active_) return;
+    RecordedEvent event;
+    event.kind = RecordedEvent::Kind::Brush;
+    event.brush = brush;
+    recording_.events.push_back(std::move(event));
+}
+
+void StrokeRecorder::view(const std::optional<ViewTransform>& view) {
+    if (!active_) return;
+    RecordedEvent event;
+    event.kind = RecordedEvent::Kind::View;
+    event.view = view;
+    recording_.events.push_back(std::move(event));
+}
+
+void StrokeRecorder::image(int32_t id, const BrushImage& image) {
+    if (!active_) return;
+    RecordedEvent event;
+    event.kind = RecordedEvent::Kind::Image;
+    event.imageId = id;
+    event.image = image;
+    recording_.events.push_back(std::move(event));
+}
+
+Recording StrokeRecorder::stop() {
+    active_ = false;
+    return std::move(recording_);
+}
+
+void replay(const Recording& recording, Renderer& renderer, rhi::Device& device) {
+    for (const RecordedEvent& e : recording.events) {
+        switch (e.kind) {
+            case RecordedEvent::Kind::Samples:
+                renderer.applyInput(e.samples.data(), e.samples.size(), e.surface);
+                renderer.renderFrame(device, e.surface);
+                break;
+            case RecordedEvent::Kind::Brush:
+                renderer.setBrush(e.brush);
+                break;
+            case RecordedEvent::Kind::View:
+                renderer.setView(e.view ? &*e.view : nullptr);
+                break;
+            case RecordedEvent::Kind::Image:
+                renderer.defineBrushImage(e.imageId, e.image);
+                break;
+        }
+    }
+}
+
+}  // namespace atelier

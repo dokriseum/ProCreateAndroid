@@ -80,6 +80,13 @@ class EngineFacadeTest {
         override fun defineBrushImage(handle: Long, id: Int, width: Int, height: Int, gray: ByteArray?) {
             calls += "image($id,$width,$height,${gray?.size})"
         }
+        override fun startRecording(handle: Long) {
+            calls += "record"
+        }
+        override fun stopRecording(handle: Long): String {
+            calls += "stop"
+            return "{}"
+        }
         override fun copyLayer(handle: Long, from: Long, to: Long) {
             calls += "copy($from,$to)"
         }
@@ -343,6 +350,17 @@ class EngineFacadeTest {
         assertEquals(listOf(3, 7, 1, 0, 5, 1 or 8, 3), native.brushInts.toList())
         assertThrows<IllegalArgumentException> { BrushStyle(count = 17) }
         assertThrows<IllegalArgumentException> { BrushStyle(shape = -1) }
+    }
+
+    @Test
+    fun `Aufzeichnung wird gestartet und als JSON geliefert`() {
+        val native = FakeNative()
+        val engine = EngineFacade(native)
+        engine.startRecording()
+        assertEquals("{}", engine.stopRecording())
+        assertEquals(listOf("create", "record", "stop"), native.calls)
+        engine.close()
+        assertThrows<IllegalStateException> { engine.startRecording() }
     }
 
     @Test

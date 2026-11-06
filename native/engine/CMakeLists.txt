@@ -34,6 +34,8 @@ add_library(atelier_core STATIC
     src/core/tiles.cpp
     src/core/undo.cpp
     src/core/engine.cpp
+    src/core/json.cpp
+    src/core/recording.cpp
     src/core/renderer.cpp
     src/core/stroke_filter.cpp
     src/core/version.cpp
@@ -79,6 +81,7 @@ if(ATELIER_BUILD_TESTS)
         tests/blend_test.cpp
         tests/brush_test.cpp
         tests/stroke_filter_test.cpp
+        tests/recording_test.cpp
         tests/engine_test.cpp
         tests/latency_test.cpp
         tests/renderer_test.cpp
@@ -98,10 +101,13 @@ if(ATELIER_BUILD_TESTS)
         add_executable(atelier_gpu_tests
             tests/gpu_blend_test.cpp
             tests/gpu_brush_test.cpp
+            tests/gpu_golden_test.cpp
             tests/gpu_undo_test.cpp
+            tests/golden_image.cpp
             src/render/gles/gles_device.cpp
         )
         target_include_directories(atelier_gpu_tests PRIVATE src)
-        target_link_libraries(atelier_gpu_tests PRIVATE atelier_core GTest::gtest_main android log EGL GLESv3)
+        # zlib aus dem NDK für PNG der Golden-Images.
+        target_link_libraries(atelier_gpu_tests PRIVATE atelier_core GTest::gtest_main android log EGL GLESv3 z)
     endif()
 endif()

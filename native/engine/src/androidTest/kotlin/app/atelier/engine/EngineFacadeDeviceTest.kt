@@ -76,4 +76,25 @@ class EngineFacadeDeviceTest {
             engine.setDocument(document.selectLayer(LayerId(1)))
         }
     }
+
+    @Test
+    fun aufzeichnungKommtAlsJsonDurchDieEchteJniBruecke() {
+        val batch = InputSampleBatch(3)
+        batch.add(1_000L, 100f, 100f, 0.5f, 0f, 0f, 0, ToolType.Stylus, InputPhase.Down, 0)
+        batch.add(5_000L, 140f, 110f, 0.6f, 0f, 0f, 0, ToolType.Stylus, InputPhase.Move, 0)
+        batch.add(9_000L, 180f, 120f, 0.7f, 0f, 0f, 0, ToolType.Stylus, InputPhase.Up, 0)
+        EngineFacade().use { engine ->
+            assertEquals("", engine.stopRecording())  // ohne laufende Aufzeichnung
+            engine.defineBrushImage(3, BrushImage(2, 1, byteArrayOf(0, -1)))
+            engine.startRecording()
+            engine.setBrush(30f, 1f, 0xFF336699.toInt(), BrushStyle(renderMode = RenderMode.LightGlaze))
+            assertEquals(3, engine.pushInput(batch))
+            val json = engine.stopRecording()
+            assertTrue(json.contains("\"format\":\"atelier-stroke-recording\""))
+            assertTrue(json.contains("\"type\":\"image\""))
+            assertTrue(json.contains("\"gray\":\"AP8=\""))  // Base64 von 0x00 0xFF
+            assertTrue(json.contains("\"maxDiameter\":30"))
+            assertTrue(json.contains("[9000,180,120,0.699999988,0,0,0,2,2,0]"))
+        }
+    }
 }

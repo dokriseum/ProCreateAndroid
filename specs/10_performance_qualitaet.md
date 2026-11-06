@@ -47,6 +47,8 @@
 | Performance | Macrobenchmark, Perfetto-Traces | Latenz, Jank, Startzeit; CI-Gate |
 | Robustheit | Monkey-Tests, Absturz während Speichern (Prozess-Kill) | Datenintegrität |
 
+> **Stand M1-QA-01:** Stroke-Recorder in der Engine (`EngineFacade.startRecording`/`stopRecording`): zeichnet Pinsel, Pinselbilder, Ansicht und alle Eingabe-Samples in Anwendungsreihenfolge als JSON auf (Format `atelier-stroke-recording`, Version 1; Samples als Listen, Bilder als Base64). Die Wiedergabe ist deterministisch (Seed pro Strich, Zeitstempel für die Glättung) und vergleicht das fertig zusammengesetzte Bild mit einem Referenz-PNG, Toleranz pro Aufzeichnung (Standard ±2/255 je Kanal); Abweichungen ergeben ein Ist- und ein Differenzbild. Werkzeug: `tools/golden.sh` (prüfen, `update`, `generate`); die Referenzen stammen vom Emulator, andere GPUs können eigene Toleranzen brauchen. Ebenen-Befehle sind in Version 1 nicht enthalten (Aufzeichnungen gelten für die Startebene). Füllmethoden haben ihren eigenen Golden-Test gegen die CPU-Referenz (Spec 04 §8).
+
 ## 5. Barrierefreiheit & Lokalisierung
 - TalkBack-Labels für alle Bedienelemente, Mindest-Touch-Ziel 48 dp
 - Kontrastmodus, skalierbare UI (Systemschriftgröße)

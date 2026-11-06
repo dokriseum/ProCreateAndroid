@@ -28,7 +28,9 @@ Tests auf Gerät oder Emulator (über adb; die C++-Tests brauchen keinen Host-Co
 ```bash
 ./gradlew :native:engine:connectedDebugAndroidTest   # Instrumentierte Tests der JNI-Brücke
 tools/run-native-tests-on-device.sh                 # C++-Kern- und GPU-Tests, mit dem NDK gebaut und per adb ausgeführt
+tools/golden.sh [update|generate]                   # Golden-Images: Aufzeichnungen abspielen und mit Referenzbildern vergleichen
 ```
+Golden-Images (Spec 10 §4): Aufzeichnungen (`*.json`, Format `atelier-stroke-recording`) und Referenzbilder (`*.png`) liegen in `native/engine/tests/golden/`. Eigene Sitzungen zeichnet `EngineFacade.startRecording()`/`stopRecording()` auf; als JSON dort ablegen und mit `tools/golden.sh update` das Referenzbild erzeugen (vor dem Einchecken ansehen). Abweichungen landen als `<name>.actual.png` und `<name>.diff.png` in `native/engine/build-golden/`.
 Für einen Emulator eignet sich ein Tablet-Profil mit x86_64-Image (API 36) und Hardwarebeschleunigung (unter Windows WHPX).
 
 **Projektaufbau:** Module nach `android/11_architektur.md` §10. Gemeinsame Build-Konfiguration liegt als Convention-Plugins in `build-logic/` (`atelier.android.application`, `…library`, `…compose`, `…hilt`, `…feature`, `atelier.jvm.library`), Versionen in `gradle/libs.versions.toml`. CI: `.forgejo/workflows/ci.yml` (in den Repo-Einstellungen auf Codeberg „Actions" aktivieren).

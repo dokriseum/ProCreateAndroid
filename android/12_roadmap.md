@@ -43,7 +43,7 @@ Bereiche: `SET` Setup · `IN` Eingabe · `RD` Rendering · `BR` Pinsel · `LY` E
 | M1-IO-01 | `.atelier`-Format, Autosave, Laden | LY-01 | 09 §1 |
 | M1-IO-02 | Galerie (Raster, Neue Leinwand, Vorlagen, Umbenennen, Löschen, Duplizieren) | IO-01 | 01 |
 | M1-IO-03 | Import Bild / Export PNG, JPEG | IO-01 | 09 §2–3 |
-| M1-QA-01 | Golden-Image-Framework + Stroke-Recorder/Replay | BR-02 | 10 §4 |
+| M1-QA-01 ✅ | Golden-Image-Framework + Stroke-Recorder/Replay; fünf Szenen (Pinsel, Rendering-Modi, Form/Körnung, Glättung/Verjüngung, Ansicht). Ebenen-Befehle in Aufzeichnungen, Aufnahme-Schalter in der App und Golden-Läufe in der CI (braucht Emulator) folgen | BR-02 | 10 §4 |
 
 **Exit-Kriterium:** Vollständige Illustration von Skizze bis Farbe möglich; Budget Mittelklasse eingehalten; kein Datenverlust in Kill-Tests.
 
