@@ -8,10 +8,12 @@
 #include <cstdint>
 #include <cstring>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <vector>
 
 #include "android_window_surface.h"
+#include "atelier/brush_preview.h"
 #include "atelier/engine.h"
 #include "atelier/version.h"
 #include "render/gles/gles_device.h"
@@ -37,6 +39,83 @@ enum BrushFloat {
 };
 enum BrushInt { kShape, kGrain, kShapeInput, kGrainMode, kCount, kFlags, kRenderMode, kBrushIntCount };
 enum BrushFlag { kInvertShape = 1, kRandomized = 2, kFlipX = 4, kFlipY = 8 };
+
+/// Pinsel aus den Werten von EngineFacade.setBrush bzw. BrushPreviewRenderer.render.
+atelier::BrushParams brushFromJava(JNIEnv* env, jfloat diameter, jfloat opacity, jint argb, jint tool,
+                                   jfloatArray floats, jintArray ints) {
+    const auto channel = [argb](int shift) {
+        return static_cast<float>((static_cast<uint32_t>(argb) >> shift) & 0xFFu) / 255.0f;
+    };
+    atelier::BrushParams brush;
+    brush.maxDiameter = diameter;
+    brush.opacity = opacity;
+    if (tool >= 0 && tool <= static_cast<jint>(atelier::BrushTool::Erase)) brush.tool = static_cast<atelier::BrushTool>(tool);
+    brush.color = {channel(16), channel(8), channel(0), 1.0f};  // Farbe deckend; die Deckkraft regelt opacity
+    if (env->GetArrayLength(floats) == kBrushFloatCount && env->GetArrayLength(ints) == kBrushIntCount) {
+        float f[kBrushFloatCount];
+        jint i[kBrushIntCount];
+        env->GetFloatArrayRegion(floats, 0, kBrushFloatCount, f);
+        env->GetIntArrayRegion(ints, 0, kBrushIntCount, i);
+        brush.spacing = f[kSpacing];
+        brush.hardness = f[kHardness];
+        brush.flow = f[kFlow];
+        brush.minDiameterRatio = f[kMinDiameterRatio];
+        brush.spacingJitter = f[kSpacingJitter];
+        brush.jitterLateral = f[kJitterLateral];
+        brush.jitterLinear = f[kJitterLinear];
+        brush.rotation = f[kRotation];
+        brush.scatter = f[kScatter];
+        brush.countJitter = f[kCountJitter];
+        brush.roundness = f[kRoundness];
+        brush.grainScale = f[kGrainScale];
+        brush.grainMovement = f[kGrainMovement];
+        brush.grainRotation = f[kGrainRotation];
+        brush.grainDepth = f[kGrainDepth];
+        brush.grainDepthMin = f[kGrainDepthMin];
+        brush.grainDepthJitter = f[kGrainDepthJitter];
+        brush.grainOffsetJitter = f[kGrainOffsetJitter];
+        brush.smoothing = {f[kStreamLine], f[kStreamLinePressure], f[kStabilization], f[kMotionFilter],
+                           f[kMotionExpression]};
+        // Je Verjüngung: Anfang, Ende, Größe, Deckkraft, Spitze.
+        const auto taper = [&f](int first) {
+            return atelier::TaperParams{f[first], f[first + 1], f[first + 2], f[first + 3], f[first + 4]};
+        };
+        brush.pressureTaper = taper(kPressureTaper);
+        brush.touchTaper = taper(kTouchTaper);
+        brush.shape = i[kShape];
+        brush.grain = i[kGrain];
+        brush.shapeInput = i[kShapeInput] == 1 ? atelier::ShapeInput::Azimuth : atelier::ShapeInput::Touch;
+        brush.grainMode = i[kGrainMode] == 0 ? atelier::GrainMode::Moving : atelier::GrainMode::Textured;
+        brush.count = i[kCount];
+        if (i[kRenderMode] >= 0 && i[kRenderMode] <= static_cast<jint>(atelier::RenderMode::IntenseBlending)) {
+            brush.renderMode = static_cast<atelier::RenderMode>(i[kRenderMode]);
+        }
+        brush.invertShape = (i[kFlags] & kInvertShape) != 0;
+        brush.randomized = (i[kFlags] & kRandomized) != 0;
+        brush.flipX = (i[kFlags] & kFlipX) != 0;
+        brush.flipY = (i[kFlags] & kFlipY) != 0;
+    }
+    return brush;
+}
+
+/// Vorschau-Kontext der Pinselbibliothek: eigenes Gerät ohne Fenster, nur auf dem erzeugenden Thread nutzbar.
+struct PreviewContext {
+    std::unique_ptr<atelier::gles::GlesDevice> device;
+    std::map<int32_t, atelier::BrushImage> images;
+};
+
+atelier::BrushImage imageFromJava(JNIEnv* env, jint width, jint height, jbyteArray gray) {
+    atelier::BrushImage image;
+    if (gray != nullptr && width > 0 && height > 0 &&
+        env->GetArrayLength(gray) == static_cast<jsize>(static_cast<int64_t>(width) * height)) {
+        image.width = width;
+        image.height = height;
+        image.gray.resize(static_cast<size_t>(width) * static_cast<size_t>(height));
+        env->GetByteArrayRegion(gray, 0, static_cast<jsize>(image.gray.size()),
+                                reinterpret_cast<jbyte*>(image.gray.data()));
+    }
+    return image;
+}
 
 }  // namespace
 
@@ -192,59 +271,7 @@ JNIEXPORT void JNICALL
 Java_app_atelier_engine_JniEngineNative_nativeSetBrush(JNIEnv* env, jobject /* this */, jlong handle,
                                                        jfloat diameter, jfloat opacity, jint argb, jint tool,
                                                        jfloatArray floats, jintArray ints) {
-    const auto channel = [argb](int shift) {
-        return static_cast<float>((static_cast<uint32_t>(argb) >> shift) & 0xFFu) / 255.0f;
-    };
-    atelier::BrushParams brush;
-    brush.maxDiameter = diameter;
-    brush.opacity = opacity;
-    if (tool >= 0 && tool <= static_cast<jint>(atelier::BrushTool::Erase)) brush.tool = static_cast<atelier::BrushTool>(tool);
-    brush.color = {channel(16), channel(8), channel(0), 1.0f};  // Farbe deckend; die Deckkraft regelt opacity
-    if (env->GetArrayLength(floats) == kBrushFloatCount && env->GetArrayLength(ints) == kBrushIntCount) {
-        float f[kBrushFloatCount];
-        jint i[kBrushIntCount];
-        env->GetFloatArrayRegion(floats, 0, kBrushFloatCount, f);
-        env->GetIntArrayRegion(ints, 0, kBrushIntCount, i);
-        brush.spacing = f[kSpacing];
-        brush.hardness = f[kHardness];
-        brush.flow = f[kFlow];
-        brush.minDiameterRatio = f[kMinDiameterRatio];
-        brush.spacingJitter = f[kSpacingJitter];
-        brush.jitterLateral = f[kJitterLateral];
-        brush.jitterLinear = f[kJitterLinear];
-        brush.rotation = f[kRotation];
-        brush.scatter = f[kScatter];
-        brush.countJitter = f[kCountJitter];
-        brush.roundness = f[kRoundness];
-        brush.grainScale = f[kGrainScale];
-        brush.grainMovement = f[kGrainMovement];
-        brush.grainRotation = f[kGrainRotation];
-        brush.grainDepth = f[kGrainDepth];
-        brush.grainDepthMin = f[kGrainDepthMin];
-        brush.grainDepthJitter = f[kGrainDepthJitter];
-        brush.grainOffsetJitter = f[kGrainOffsetJitter];
-        brush.smoothing = {f[kStreamLine], f[kStreamLinePressure], f[kStabilization], f[kMotionFilter],
-                           f[kMotionExpression]};
-        // Je Verjüngung: Anfang, Ende, Größe, Deckkraft, Spitze.
-        const auto taper = [&f](int first) {
-            return atelier::TaperParams{f[first], f[first + 1], f[first + 2], f[first + 3], f[first + 4]};
-        };
-        brush.pressureTaper = taper(kPressureTaper);
-        brush.touchTaper = taper(kTouchTaper);
-        brush.shape = i[kShape];
-        brush.grain = i[kGrain];
-        brush.shapeInput = i[kShapeInput] == 1 ? atelier::ShapeInput::Azimuth : atelier::ShapeInput::Touch;
-        brush.grainMode = i[kGrainMode] == 0 ? atelier::GrainMode::Moving : atelier::GrainMode::Textured;
-        brush.count = i[kCount];
-        if (i[kRenderMode] >= 0 && i[kRenderMode] <= static_cast<jint>(atelier::RenderMode::IntenseBlending)) {
-            brush.renderMode = static_cast<atelier::RenderMode>(i[kRenderMode]);
-        }
-        brush.invertShape = (i[kFlags] & kInvertShape) != 0;
-        brush.randomized = (i[kFlags] & kRandomized) != 0;
-        brush.flipX = (i[kFlags] & kFlipX) != 0;
-        brush.flipY = (i[kFlags] & kFlipY) != 0;
-    }
-    fromHandle(handle)->setBrush(brush);
+    fromHandle(handle)->setBrush(brushFromJava(env, diameter, opacity, argb, tool, floats, ints));
 }
 
 JNIEXPORT void JNICALL
@@ -261,16 +288,7 @@ Java_app_atelier_engine_JniEngineNative_nativeStopRecording(JNIEnv* env, jobject
 JNIEXPORT void JNICALL
 Java_app_atelier_engine_JniEngineNative_nativeDefineBrushImage(JNIEnv* env, jobject /* this */, jlong handle, jint id,
                                                                jint width, jint height, jbyteArray gray) {
-    atelier::BrushImage image;
-    if (gray != nullptr && width > 0 && height > 0 &&
-        env->GetArrayLength(gray) == static_cast<jsize>(static_cast<int64_t>(width) * height)) {
-        image.width = width;
-        image.height = height;
-        image.gray.resize(static_cast<size_t>(width) * static_cast<size_t>(height));
-        env->GetByteArrayRegion(gray, 0, static_cast<jsize>(image.gray.size()),
-                                reinterpret_cast<jbyte*>(image.gray.data()));
-    }
-    fromHandle(handle)->defineBrushImage(id, std::move(image));  // ungültig = Id entfernen
+    fromHandle(handle)->defineBrushImage(id, imageFromJava(env, width, height, gray));  // ungültig = Id entfernen
 }
 
 JNIEXPORT void JNICALL
@@ -362,6 +380,49 @@ Java_app_atelier_engine_JniEngineNative_nativeLatencyStats(JNIEnv* env, jobject 
     };
     env->SetDoubleArrayRegion(out, 0, kLatencyFields, values);
     return JNI_TRUE;
+}
+
+// --- Strichvorschau der Pinselbibliothek (app.atelier.engine.BrushPreviewRenderer) ---
+
+JNIEXPORT jlong JNICALL
+Java_app_atelier_engine_BrushPreviewRenderer_nativeCreate(JNIEnv* /* env */, jclass /* clazz */) {
+    auto device = atelier::gles::GlesDevice::createOffscreen();
+    if (!device) return 0;
+    auto* context = new PreviewContext{std::move(device), {}};
+    return reinterpret_cast<jlong>(context);
+}
+
+JNIEXPORT void JNICALL
+Java_app_atelier_engine_BrushPreviewRenderer_nativeDestroy(JNIEnv* /* env */, jclass /* clazz */, jlong handle) {
+    delete reinterpret_cast<PreviewContext*>(handle);
+}
+
+JNIEXPORT void JNICALL
+Java_app_atelier_engine_BrushPreviewRenderer_nativeDefineImage(JNIEnv* env, jclass /* clazz */, jlong handle, jint id,
+                                                               jint width, jint height, jbyteArray gray) {
+    auto* context = reinterpret_cast<PreviewContext*>(handle);
+    atelier::BrushImage image = imageFromJava(env, width, height, gray);
+    if (image.valid()) {
+        context->images[id] = std::move(image);
+    } else {
+        context->images.erase(id);
+    }
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_app_atelier_engine_BrushPreviewRenderer_nativeRender(JNIEnv* env, jclass /* clazz */, jlong handle,
+                                                          jfloat diameter, jfloat opacity, jint argb,
+                                                          jfloatArray floats, jintArray ints, jint width, jint height) {
+    auto* context = reinterpret_cast<PreviewContext*>(handle);
+    const atelier::BrushParams brush = brushFromJava(env, diameter, opacity, argb, 0, floats, ints);
+    const std::vector<uint8_t> rgba =
+        atelier::renderBrushPreview(*context->device, brush, context->images, atelier::SurfaceSize{width, height});
+    if (rgba.empty()) return nullptr;
+    jbyteArray out = env->NewByteArray(static_cast<jsize>(rgba.size()));
+    if (out != nullptr) {
+        env->SetByteArrayRegion(out, 0, static_cast<jsize>(rgba.size()), reinterpret_cast<const jbyte*>(rgba.data()));
+    }
+    return out;
 }
 
 }  // extern "C"

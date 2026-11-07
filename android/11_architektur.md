@@ -11,6 +11,7 @@
 │  :core:input     (Stylus/Gesten-Erkennung, Palm Rejection, Prediction)               │
 │  :core:io        (Formate: atelier, PSD, Bilder, Paletten, Pinsel)                   │
 │  :core:media     (Zeitraffer, Animationsexport – MediaCodec)                         │
+│  :core:brushes   (Pinselbibliothek, Startpinsel, Pinselbilder, Bibliotheksdatei)     │
 ├──────────────────────────────── JNI-Grenze (schmal, batch-orientiert) ───────────────┤
 │  :native:engine (C++20)                                                              │
 │     brush/      Dab-Generator, Dynamik, Glättung, Wet-Mix                            │

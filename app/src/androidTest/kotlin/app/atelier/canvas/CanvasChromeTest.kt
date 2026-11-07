@@ -10,6 +10,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -146,5 +147,17 @@ class CanvasChromeTest {
         for (name in listOf("Actions", "Adjustments", "Selection", "Transform", "Colour")) {
             compose.onNodeWithContentDescription(name).assertIsNotEnabled()
         }
+    }
+
+    @Test
+    fun haltenAufWischenUndRadierenMeldetDasWerkzeug() {
+        val held = mutableListOf<Tool>()
+        compose.setContent {
+            CanvasTopBar(tools = tools, layersOpen = false, onSelectTool = { tools = tools.select(it) },
+                onToggleLayers = {}, onHoldTool = { held += it })
+        }
+        compose.onNodeWithTag("tool-erase").performTouchInput { longClick() }
+        compose.onNodeWithTag("tool-smudge").performTouchInput { longClick() }
+        assertEquals(listOf(Tool.Erase, Tool.Smudge), held)
     }
 }

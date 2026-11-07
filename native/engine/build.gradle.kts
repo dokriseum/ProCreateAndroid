@@ -1,5 +1,6 @@
 plugins {
     id("atelier.android.library")
+    id("atelier.kotlin.serialization")
 }
 
 android {
@@ -36,6 +37,8 @@ dependencies {
     api(project(":core:document"))
     // Vorhersage des Stiftpfads für EngineInputListener (Spec 10 §3).
     implementation(libs.androidx.input.motionprediction)
+    // BrushStyle ist serialisierbar (Pinseldateien, :core:brushes).
+    api(libs.kotlinx.serialization.json)
 
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.junit)

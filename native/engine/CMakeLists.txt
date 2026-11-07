@@ -30,6 +30,7 @@ set_target_properties(atelier_lz4 PROPERTIES POSITION_INDEPENDENT_CODE ON)
 add_library(atelier_core STATIC
     src/core/blend.cpp
     src/core/brush.cpp
+    src/core/brush_preview.cpp
     src/core/latency.cpp
     src/core/tiles.cpp
     src/core/undo.cpp
@@ -103,6 +104,7 @@ if(ATELIER_BUILD_TESTS)
             tests/gpu_brush_test.cpp
             tests/gpu_erase_smudge_test.cpp
             tests/gpu_golden_test.cpp
+            tests/gpu_preview_test.cpp
             tests/gpu_undo_test.cpp
             tests/golden_image.cpp
             src/render/gles/gles_device.cpp

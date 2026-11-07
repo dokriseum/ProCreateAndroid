@@ -1,11 +1,12 @@
 package app.atelier.canvas
 
+import app.atelier.core.brushes.ToolValues
 import app.atelier.engine.BrushTool
 import kotlin.math.abs
 
 /**
- * Malwerkzeuge der oberen Leiste rechts (Spec 02 §1.2). Alle drei nutzen vorerst denselben Pinsel; eigene Pinsel je
- * Werkzeug und „mit aktuellem Pinsel übernehmen" folgen mit der Pinselbibliothek (M1-BR-06).
+ * Malwerkzeuge der oberen Leiste rechts (Spec 02 §1.2). Jedes Werkzeug hat seinen eigenen Pinsel aus der
+ * Pinselbibliothek; Halten auf Wischen oder Radieren übernimmt den Malpinsel.
  */
 enum class Tool {
     Paint,
@@ -23,22 +24,8 @@ enum class Tool {
 }
 
 /**
- * Größe und Deckkraft eines Werkzeugs als Slider-Werte 0..1 samt gespeicherter Marken
- * (Spec 02 §1.3, Ergänzungen: bis 4 + 4 Marken; pro Pinsel folgt mit der Pinselbibliothek M1-BR-06).
- */
-data class ToolValues(
-    val size: Float = DEFAULT_SIZE,
-    val opacity: Float = 1f,
-    val sizeMarks: List<Float> = emptyList(),
-    val opacityMarks: List<Float> = emptyList(),
-) {
-    companion object {
-        const val DEFAULT_SIZE = 0.2f
-    }
-}
-
-/**
- * Zustand der Werkzeugwahl: aktives Werkzeug, Werte je Werkzeug und aktuelle Farbe. Unveränderlich; jede Änderung
+ * Zustand der Werkzeugwahl: aktives Werkzeug, Slider-Werte je Werkzeug (die des dort gewählten Pinsels, siehe
+ * app.atelier.brushes.syncedWith) und aktuelle Farbe. Unveränderlich; jede Änderung
  * liefert einen neuen Zustand.
  */
 data class ToolState(

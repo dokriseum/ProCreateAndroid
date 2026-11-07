@@ -1,5 +1,7 @@
 package app.atelier.engine
 
+import kotlinx.serialization.Serializable
+
 /**
  * Was ein Strich mit der Ebene macht (Spec 03 §5–6); Reihenfolge wie `atelier::BrushTool`. Alle drei nutzen
  * denselben Pinsel: Wischen zieht vorhandene Farbe mit, Radieren nimmt Deckung weg.
@@ -19,6 +21,7 @@ enum class RenderMode { LightGlaze, UniformGlaze, IntenseGlaze, HeavyGlaze, Unif
  * Verjüngung an Anfang und Ende (Spec 03 §3.3), Anteile 0..1. Länge 1 = acht Pinseldurchmesser; [tip] 0 = feine,
  * 1 = dicke Spitze. Entspricht `atelier::TaperParams`.
  */
+@Serializable
 data class Taper(
     val start: Float = 0f,
     val end: Float = 0f,
@@ -36,7 +39,9 @@ enum class GrainMode { Moving, Textured }
  * Pinselparameter jenseits von Größe, Deckkraft und Farbe (Spec 03 §3.1, §3.4–3.5); entspricht
  * `atelier::BrushParams`. Anteile 0..1, sofern nicht anders angegeben. [shape] und [grain] verweisen auf Bilder,
  * die mit [EngineFacade.defineBrushImage] hinterlegt wurden; 0 = runde Form mit [hardness] bzw. ohne Körnung.
+ * Serialisierbar für Pinseldateien; Werte, die dem Standard entsprechen, lassen sich dort weglassen.
  */
+@Serializable
 data class BrushStyle(
     val spacing: Float = 0.1f,
     val hardness: Float = 0.8f,

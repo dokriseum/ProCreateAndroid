@@ -25,6 +25,7 @@ dependencies {
     implementation(project(":core:input"))
     implementation(project(":core:io"))
     implementation(project(":core:media"))
+    implementation(project(":core:brushes"))
     implementation(project(":native:engine"))
 
     implementation(project(":feature:gallery"))

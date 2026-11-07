@@ -28,6 +28,7 @@ include(":core:document")
 include(":core:input")
 include(":core:io")
 include(":core:media")
+include(":core:brushes")
 
 include(":feature:gallery")
 include(":feature:canvas")

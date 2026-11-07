@@ -133,4 +133,27 @@
     <string name="history_lock">Ebene sperren</string>
     <string name="history_rename">Ebene umbenennen</string>
     <string name="history_background">Hintergrundfarbe</string>
+    <!-- Pinselbibliothek (M1-BR-06) -->
+    <string name="brushes_title">Pinselbibliothek</string>
+    <string name="brushes_recent">Zuletzt verwendet</string>
+    <string name="brushes_pinned">Angeheftet</string>
+    <string name="brushes_new_set">+ Neues Set</string>
+    <string name="brushes_new_set_title">Neues Set</string>
+    <string name="brushes_set_default_name">Neues Set</string>
+    <string name="brushes_empty_set">Dieses Set ist leer.</string>
+    <string name="brushes_rename">Umbenennen</string>
+    <string name="brushes_duplicate">Duplizieren</string>
+    <string name="brushes_move">Verschieben nach …</string>
+    <string name="brushes_delete">Löschen</string>
+    <string name="brushes_find">Finden</string>
+    <string name="brushes_pin">Anheften</string>
+    <string name="brushes_unpin">Lösen</string>
+    <string name="brushes_remove">Entfernen</string>
+    <string name="brushes_delete_brush_title">Pinsel löschen?</string>
+    <string name="brushes_delete_brush_text">„%1$s“ wird gelöscht.</string>
+    <string name="brushes_delete_set_title">Set löschen?</string>
+    <string name="brushes_delete_set_text">Das Set „%1$s“ wird mit allen seinen Pinseln gelöscht.</string>
+    <string name="brushes_invalid_name">Namen dürfen nicht leer sein, nicht mit einem Punkt beginnen und keines der Zeichen / \\ : * ? \" &lt; &gt; | enthalten.</string>
+    <string name="brushes_confirm">OK</string>
+    <string name="brushes_cancel">Abbrechen</string>
 </resources>

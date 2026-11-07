@@ -3,7 +3,9 @@ package app.atelier.canvas
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -80,7 +82,8 @@ enum class ChromeIcon { Actions, Adjustments, Selection, Transform, Paint, Smudg
 /**
  * Obere Leiste: links die fortgeschrittenen Funktionen, rechts die Malwerkzeuge (Malen, Wischen, Radieren), Ebenen
  * und Farbe. Was erst mit späteren Paketen kommt (Galerie, Aktionen, Anpassungen, Auswahl, Transformieren,
- * Farbpanel), ist sichtbar, aber deaktiviert.
+ * Farbpanel), ist sichtbar, aber deaktiviert. Tippen auf das aktive Werkzeug öffnet die Pinselbibliothek (das macht
+ * der Aufrufer in [onSelectTool]); Halten auf Wischen oder Radieren übernimmt den Malpinsel ([onHoldTool]).
  */
 @Composable
 fun CanvasTopBar(
@@ -89,6 +92,8 @@ fun CanvasTopBar(
     onSelectTool: (Tool) -> Unit,
     onToggleLayers: () -> Unit,
     modifier: Modifier = Modifier,
+    libraryOpen: Boolean = false,
+    onHoldTool: (Tool) -> Unit = {},
 ) {
     Row(
         modifier = modifier
@@ -110,16 +115,21 @@ fun CanvasTopBar(
             ChromeIcon.Paint, stringResource(R.string.tool_paint),
             selected = tools.tool == Tool.Paint, onClick = { onSelectTool(Tool.Paint) },
             modifier = Modifier.testTag("tool-paint"),
+            expanded = libraryOpen && tools.tool == Tool.Paint,
         )
         BarIconButton(
             ChromeIcon.Smudge, stringResource(R.string.tool_smudge),
             selected = tools.tool == Tool.Smudge, onClick = { onSelectTool(Tool.Smudge) },
+            onLongClick = { onHoldTool(Tool.Smudge) },
             modifier = Modifier.testTag("tool-smudge"),
+            expanded = libraryOpen && tools.tool == Tool.Smudge,
         )
         BarIconButton(
             ChromeIcon.Erase, stringResource(R.string.tool_erase),
             selected = tools.tool == Tool.Erase, onClick = { onSelectTool(Tool.Erase) },
+            onLongClick = { onHoldTool(Tool.Erase) },
             modifier = Modifier.testTag("tool-erase"),
+            expanded = libraryOpen && tools.tool == Tool.Erase,
         )
         BarIconButton(
             ChromeIcon.Layers, stringResource(R.string.layers_toggle),
@@ -147,6 +157,7 @@ private fun BarTextButton(text: String, enabled: Boolean, onClick: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun BarIconButton(
     icon: ChromeIcon,
@@ -155,6 +166,9 @@ private fun BarIconButton(
     enabled: Boolean = true,
     selected: Boolean = false,
     onClick: () -> Unit = {},
+    onLongClick: (() -> Unit)? = null,
+    /** Öffnet ein Panel, das gerade offen ist (Pinselbibliothek). */
+    expanded: Boolean = false,
 ) {
     val scheme = MaterialTheme.colorScheme
     val tint = when {
@@ -172,7 +186,8 @@ private fun BarIconButton(
                 this.selected = selected
                 if (!enabled) disabled()
             }
-            .clickable(enabled = enabled, onClick = onClick),
+            .background(if (expanded) scheme.primary.copy(alpha = 0.2f) else Color.Transparent)
+            .combinedClickable(enabled = enabled, onClick = onClick, onLongClick = onLongClick),
         contentAlignment = Alignment.Center,
     ) {
         Canvas(Modifier.size(24.dp)) { drawChromeIcon(icon, tint) }

@@ -135,4 +135,27 @@
     <string name="history_lock">Lock layer</string>
     <string name="history_rename">Rename layer</string>
     <string name="history_background">Background colour</string>
+    <!-- Brush library (M1-BR-06) -->
+    <string name="brushes_title">Brush Library</string>
+    <string name="brushes_recent">Recently used</string>
+    <string name="brushes_pinned">Pinned</string>
+    <string name="brushes_new_set">+ New set</string>
+    <string name="brushes_new_set_title">New set</string>
+    <string name="brushes_set_default_name">New set</string>
+    <string name="brushes_empty_set">This set is empty.</string>
+    <string name="brushes_rename">Rename</string>
+    <string name="brushes_duplicate">Duplicate</string>
+    <string name="brushes_move">Move to …</string>
+    <string name="brushes_delete">Delete</string>
+    <string name="brushes_find">Find</string>
+    <string name="brushes_pin">Pin</string>
+    <string name="brushes_unpin">Unpin</string>
+    <string name="brushes_remove">Remove</string>
+    <string name="brushes_delete_brush_title">Delete brush?</string>
+    <string name="brushes_delete_brush_text">“%1$s” will be deleted.</string>
+    <string name="brushes_delete_set_title">Delete set?</string>
+    <string name="brushes_delete_set_text">The set “%1$s” and all of its brushes will be deleted.</string>
+    <string name="brushes_invalid_name">Names must not be empty, must not start with a dot and must not contain / \\ : * ? \" &lt; &gt; |</string>
+    <string name="brushes_confirm">OK</string>
+    <string name="brushes_cancel">Cancel</string>
 </resources>

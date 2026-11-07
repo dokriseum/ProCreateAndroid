@@ -40,6 +40,7 @@ import app.atelier.core.input.GestureListener
 import app.atelier.canvas.CanvasSidebar
 import app.atelier.canvas.CanvasTopBar
 import app.atelier.canvas.HistoryBanner
+import app.atelier.canvas.Tool
 import app.atelier.canvas.ToolState
 import app.atelier.canvas.historyBannerText
 import app.atelier.core.document.Document
@@ -52,11 +53,28 @@ import app.atelier.engine.EngineFacade
 import app.atelier.engine.EngineInputListener
 import app.atelier.engine.EngineSurfaceCallback
 import app.atelier.layers.LayerPanel
+import app.atelier.brushes.BrushLibraryPanel
+import app.atelier.brushes.BrushPreviews
+import app.atelier.brushes.adoptPaintBrush
+import app.atelier.brushes.rememberAll
+import app.atelier.brushes.syncedWith
+import app.atelier.core.brushes.BrushImageIds
+import app.atelier.core.brushes.BrushLibrary
+import app.atelier.core.brushes.BrushLibraryStore
+import app.atelier.core.brushes.BrushTextures
+import app.atelier.core.brushes.engineStyle
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.graphics.toArgb
 import androidx.lifecycle.lifecycleScope
 import dagger.hilt.android.AndroidEntryPoint
+import java.io.File
+import java.io.IOException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
@@ -78,6 +96,14 @@ class MainActivity : ComponentActivity() {
     /** Werkzeug, Größe, Deckkraft und Farbe aus oberer Leiste und Seitenleiste. */
     private var tools by mutableStateOf(ToolState())
     private var layersOpen by mutableStateOf(false)
+
+    /** Pinselbibliothek (Spec 03 §1); null, bis sie geladen ist. */
+    private var library by mutableStateOf<BrushLibrary?>(null)
+    private var libraryOpen by mutableStateOf(false)
+    private lateinit var libraryStore: BrushLibraryStore
+    private var librarySave: Job? = null
+    private var libraryDirty = false
+    private lateinit var previews: BrushPreviews
     private var sidebarOffset by mutableFloatStateOf(0f)
 
     /** Ansicht der Leinwand aus den Gesten; null = eingepasst (der Kern rechnet selbst). */
@@ -143,6 +169,44 @@ class MainActivity : ComponentActivity() {
         if (!engine.isClosed) engine.setView(next.scale, next.rotation, next.originX, next.originY)
     }
 
+    /** Neue Bibliothek übernehmen: Seitenleiste angleichen und verzögert speichern. */
+    private fun updateLibrary(next: BrushLibrary) {
+        if (next === library) return
+        library = next
+        tools = tools.syncedWith(next)
+        libraryDirty = true
+        librarySave?.cancel()
+        librarySave = lifecycleScope.launch {
+            delay(LIBRARY_SAVE_DELAY_MS)
+            val saved = withContext(Dispatchers.IO) { writeLibrary(next) }
+            if (saved && next === library) libraryDirty = false
+        }
+    }
+
+    /** false, wenn das Schreiben scheiterte; dann folgt der nächste Versuch mit der nächsten Änderung oder beim Verlassen. */
+    private fun writeLibrary(snapshot: BrushLibrary): Boolean = try {
+        libraryStore.save(snapshot)
+        true
+    } catch (e: IOException) {
+        false
+    }
+
+    /** Werkzeug antippen: wählt es; ist es schon aktiv, öffnet oder schließt es die Pinselbibliothek. */
+    private fun onToolTap(tool: Tool) {
+        if (tool == tools.tool) {
+            libraryOpen = !libraryOpen
+            if (libraryOpen) layersOpen = false
+        } else {
+            tools = tools.select(tool)
+        }
+    }
+
+    /** Halten auf Wischen oder Radieren: übernimmt den Malpinsel und wählt das Werkzeug. */
+    private fun onToolHold(tool: Tool) {
+        library?.let { updateLibrary(it.adoptPaintBrush(tool)) }
+        tools = tools.select(tool)
+    }
+
     private fun undo() {
         controller.undo()?.let { showBanner(it, undone = true) }
     }
@@ -183,6 +247,23 @@ class MainActivity : ComponentActivity() {
             onHistoryChange = { historyVersion++ },
         )
         document = controller.document
+
+        // Pinselbilder einmal errechnen; Engine und Vorschau bekommen dieselben Ids.
+        val brushImages = lifecycleScope.async(Dispatchers.Default) {
+            BrushImageIds.all().mapValues { (_, name) -> requireNotNull(BrushTextures.generate(name)) }
+        }
+        lifecycleScope.launch {
+            for ((id, image) in brushImages.await()) {
+                if (!engine.isClosed) engine.defineBrushImage(id, image)
+            }
+        }
+        previews = BrushPreviews(lifecycleScope) { brushImages.await() }
+        libraryStore = BrushLibraryStore(File(filesDir, LIBRARY_FILE))
+        lifecycleScope.launch {
+            val loaded = withContext(Dispatchers.IO) { libraryStore.load() }
+            library = loaded
+            tools = tools.syncedWith(loaded)
+        }
         val engineVersion = EngineFacade.engineVersion()
         // Diagnose-Overlay nur in debugfähigen Builds (Spec 10 §2, M0-QA-01).
         val showLatency = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
@@ -238,12 +319,17 @@ class MainActivity : ComponentActivity() {
                                 bannerStep = null
                             }
                         }
-                        // Werkzeug, Größe, Deckkraft und Farbe gelten ab dem nächsten Strich. Beim Wischen ist die
-                        // Deckkraft die Wischstärke, beim Radieren der Anteil, der entfernt wird.
-                        LaunchedEffect(tools) {
+                        // Werkzeug, Pinsel, Größe, Deckkraft und Farbe gelten ab dem nächsten Strich. Beim Wischen ist die
+                        // Deckkraft die Wischstärke, beim Radieren der Anteil, der entfernt wird. Die Slider-Werte
+                        // merkt sich die Bibliothek beim Pinsel.
+                        LaunchedEffect(tools, library) {
+                            val lib = library ?: return@LaunchedEffect
+                            updateLibrary(lib.rememberAll(tools))
                             if (!engine.isClosed) {
+                                val brush = lib.selectedBrush(tools.tool.brushTool)
                                 engine.setBrush(
                                     tools.brushDiameter, tools.current.opacity, tools.colorArgb,
+                                    style = brush.engineStyle(),
                                     tool = tools.tool.brushTool,
                                 )
                             }
@@ -270,10 +356,27 @@ class MainActivity : ComponentActivity() {
                             CanvasTopBar(
                                 tools = tools,
                                 layersOpen = layersOpen,
-                                onSelectTool = { tools = tools.select(it) },
-                                onToggleLayers = { layersOpen = !layersOpen },
+                                onSelectTool = ::onToolTap,
+                                onToggleLayers = {
+                                    layersOpen = !layersOpen
+                                    if (layersOpen) libraryOpen = false
+                                },
                                 modifier = Modifier.align(Alignment.TopCenter),
+                                libraryOpen = libraryOpen,
+                                onHoldTool = ::onToolHold,
                             )
+                            val lib = library
+                            if (libraryOpen && lib != null) {
+                                val previewArgb = MaterialTheme.colorScheme.onSurface.toArgb()
+                                BrushLibraryPanel(
+                                    library = lib,
+                                    tool = tools.tool.brushTool,
+                                    preview = { previews.get(it, previewArgb) },
+                                    onSelect = { id -> updateLibrary(lib.select(tools.tool.brushTool, id)) },
+                                    onChange = ::updateLibrary,
+                                    modifier = Modifier.align(Alignment.TopEnd).padding(top = BAR_HEIGHT + 8.dp, end = 12.dp),
+                                )
+                            }
                             val doc = document
                             if (layersOpen && doc != null) {
                                 LayerPanel(
@@ -326,8 +429,9 @@ class MainActivity : ComponentActivity() {
         @SuppressLint("ClickableViewAccessibility")
         override fun onTouch(view: View, event: MotionEvent): Boolean {
             if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-                closingPanel = layersOpen
+                closingPanel = layersOpen || libraryOpen
                 layersOpen = false
+                libraryOpen = false
             }
             return if (closingPanel) true else input.onTouch(view, event)
         }
@@ -351,6 +455,12 @@ class MainActivity : ComponentActivity() {
         /** Undo-Snapshots im Native-Kern (Spec 10 §3: Speicherbudget; Auslagerung auf Disk folgt). */
         const val HISTORY_BUDGET_BYTES = 256L * 1024 * 1024
 
+        /** Pinselbibliothek im App-Speicher. */
+        const val LIBRARY_FILE = "pinsel/bibliothek.json"
+
+        /** Änderungen an der Bibliothek gesammelt speichern. */
+        const val LIBRARY_SAVE_DELAY_MS = 500L
+
         /** Anzeigedauer des Banners (Spec 02 §7). */
         const val BANNER_MS = 1200L
 
@@ -364,7 +474,18 @@ class MainActivity : ComponentActivity() {
         val SIDEBAR_HEIGHT = 560.dp
     }
 
+    override fun onStop() {
+        super.onStop()
+        // Beim Verlassen nichts Ungespeichertes zurücklassen (kleine Datei, einmaliges Schreiben).
+        val lib = library
+        if (libraryDirty && lib != null) {
+            librarySave?.cancel()
+            if (writeLibrary(lib)) libraryDirty = false
+        }
+    }
+
     override fun onDestroy() {
+        previews.close()
         engine.close()
         super.onDestroy()
     }
