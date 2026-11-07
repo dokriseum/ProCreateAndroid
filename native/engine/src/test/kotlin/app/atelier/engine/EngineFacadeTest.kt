@@ -355,17 +355,48 @@ class EngineFacadeTest {
         val f = native.brushFloats
         assertEquals(BrushStyle.FLOAT_COUNT, f.size)
         assertEquals(0.3f, f[0])     // Abstand
-        assertEquals(-1f, f[7])      // Drehung begrenzt
-        assertEquals(0.5f, f[8])     // Streuung
-        assertEquals(0.4f, f[10])    // Rundheit
-        assertEquals(1f, f[14])      // Tiefe begrenzt
-        assertEquals(0.6f, f[18])    // StreamLine
-        assertEquals(1f, f[22])      // Ausdruck begrenzt
-        assertEquals(listOf(0.2f, 0.3f, 1f, 0f, 0f), f.slice(23..27))  // Stift-Verjüngung
-        assertEquals(0.7f, f[32])    // Finger: Spitze
+        assertEquals(-1f, f[6])      // Drehung begrenzt
+        assertEquals(0.5f, f[7])     // Streuung
+        assertEquals(0.4f, f[9])     // Rundheit
+        assertEquals(1f, f[13])      // Tiefe begrenzt
+        assertEquals(0.6f, f[17])    // StreamLine
+        assertEquals(1f, f[21])      // Ausdruck begrenzt
+        assertEquals(listOf(0.2f, 0.3f, 1f, 0f, 0f), f.slice(22..26))  // Stift-Verjüngung
+        assertEquals(0.7f, f[31])    // Finger: Spitze
+        // Kopplungen ab 32, je 17 Werte; Standard: Größe zu 85 % am Druck, Diagonale.
+        assertEquals(listOf(0.85f, 0f, Modulation.DEFAULT_TILT_ANGLE, 0f, 0f), f.slice(32..36))
         assertEquals(listOf(3, 7, 1, 0, 5, 1 or 8, 3), native.brushInts.toList())
         assertThrows<IllegalArgumentException> { BrushStyle(count = 17) }
         assertThrows<IllegalArgumentException> { BrushStyle(shape = -1) }
+    }
+
+    @Test
+    fun `Kopplungen werden mit Kurve und Grenzen weitergereicht`() {
+        val native = FakeNative()
+        val engine = EngineFacade(native)
+        val curve = Curve(listOf(0f, 0f, 0.5f, 0.8f, 1f, 1f))
+        engine.setBrush(
+            20f, 1f, 0,
+            BrushStyle(dynamics = PenDynamics(flow = Modulation(pressure = 2f, pressureCurve = curve, tilt = -3f, roll = 0.5f))),
+        )
+        val flow = native.brushFloats.slice(32 + 17 until 32 + 2 * 17)
+        assertEquals(listOf(1f, -1f, Modulation.DEFAULT_TILT_ANGLE, 0.5f, 3f), flow.take(5))
+        assertEquals(listOf(0f, 0f, 0.5f, 0.8f, 1f, 1f, 0f, 0f, 0f, 0f, 0f, 0f), flow.drop(5))
+    }
+
+    @Test
+    fun `Kopplung rechnet wie die Engine`() {
+        val m = Modulation(pressure = 0.85f)
+        assertEquals(0.15f, m.factor(0f), 1e-6f)
+        assertEquals(1f, m.factor(1f), 1e-6f)
+        val curve = Modulation(pressure = 1f, pressureCurve = Curve(listOf(0f, 0f, 0.5f, 0.8f, 1f, 1f)))
+        assertEquals(0.4f, curve.factor(0.25f), 1e-6f)
+        val tilt = Modulation(tilt = -1f, tiltAngle = 0f)
+        assertEquals(2f, tilt.factor(1f, tilt = (Math.PI / 2).toFloat()), 1e-3f)
+        assertEquals(1.5f, tilt.factor(1f, tilt = (Math.PI / 4).toFloat()), 1e-3f)
+        assertEquals(0.5f, Modulation(roll = 0.5f).factor(1f, roll = Math.PI.toFloat()), 1e-6f)
+        assertThrows<IllegalArgumentException> { Curve(listOf(0f, 0f, 0.6f, 1f, 0.5f, 1f)) }
+        assertThrows<IllegalArgumentException> { Curve(listOf(0f, 0f)) }
     }
 
     @Test

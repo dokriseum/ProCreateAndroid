@@ -46,7 +46,7 @@ struct InputSample {
     ToolType tool = ToolType::Unknown;
     InputPhase phase = InputPhase::Move;
     int32_t flags = 0;
-    int32_t reserved = 0;  ///< hält die Größe bei einem Vielfachen von 8
+    float barrelRoll = 0.0f;  ///< Radiant, Drehung um die Stiftachse; 0, wenn der Stift sie nicht meldet (Spec 03 §3.10)
 };
 
 static_assert(sizeof(InputSample) == 48, "Layout ist Teil der JNI-Grenze");
@@ -60,6 +60,7 @@ static_assert(offsetof(InputSample, pointerId) == 28);
 static_assert(offsetof(InputSample, tool) == 32);
 static_assert(offsetof(InputSample, phase) == 36);
 static_assert(offsetof(InputSample, flags) == 40);
+static_assert(offsetof(InputSample, barrelRoll) == 44);
 
 /// Zähler der Eingabe-Warteschlange (Diagnose, Latenz-Overlay in M0-QA-01).
 struct InputStats {

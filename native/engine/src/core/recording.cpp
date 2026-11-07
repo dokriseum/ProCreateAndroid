@@ -31,15 +31,44 @@ TaperParams taperFromJson(const Json& json) {
     return t;
 }
 
-// Ein Sample als Liste: Zeit (ns), x, y, Druck, Neigung, Azimut, Zeiger, Werkzeug, Phase, Flags.
+// Ein Sample als Liste: Zeit (ns), x, y, Druck, Neigung, Azimut, Zeiger, Werkzeug, Phase, Flags und – nur wenn
+// gemeldet – die Drehung um die Stiftachse.
 Json sampleToJson(const InputSample& s) {
-    return Json(Json::Array{s.timestampNanos, s.x, s.y, s.pressure, s.tilt, s.orientation, s.pointerId,
-                            static_cast<int32_t>(s.tool), static_cast<int32_t>(s.phase), s.flags});
+    Json::Array a{s.timestampNanos, s.x, s.y, s.pressure, s.tilt, s.orientation, s.pointerId,
+                  static_cast<int32_t>(s.tool), static_cast<int32_t>(s.phase), s.flags};
+    if (s.barrelRoll != 0.0f) a.emplace_back(s.barrelRoll);
+    return Json(std::move(a));
+}
+
+Json modulationToJson(const Modulation& m) {
+    Json::Object o{{"pressure", m.pressure}, {"tilt", m.tilt}, {"tiltAngle", m.tiltAngle}, {"roll", m.roll}};
+    if (m.pressureCurve.count >= 2) {
+        Json::Array points;
+        for (int32_t i = 0; i < m.pressureCurve.count * 2; ++i) points.emplace_back(m.pressureCurve.xy[static_cast<size_t>(i)]);
+        o["pressureCurve"] = Json(std::move(points));
+    }
+    return Json(std::move(o));
+}
+
+Modulation modulationFromJson(const Json& json, Modulation m) {
+    const auto f = [&json](const char* key, float fallback) { return static_cast<float>(json.get(key, fallback)); };
+    m.pressure = f("pressure", m.pressure);
+    m.tilt = f("tilt", m.tilt);
+    m.tiltAngle = f("tiltAngle", m.tiltAngle);
+    m.roll = f("roll", m.roll);
+    m.pressureCurve = {};
+    if (json["pressureCurve"].isArray()) {
+        const Json::Array& a = json["pressureCurve"].array();
+        std::vector<float> points;
+        for (const Json& v : a) points.push_back(static_cast<float>(v.number()));
+        if (points.size() % 2 == 0) m.pressureCurve = Curve::of(points.data(), static_cast<int32_t>(points.size() / 2));
+    }
+    return m;
 }
 
 bool sampleFromJson(const Json& json, InputSample& s) {
     const Json::Array& a = json.array();
-    if (a.size() != 10) return false;
+    if (a.size() != 10 && a.size() != 11) return false;
     s.timestampNanos = static_cast<int64_t>(a[0].number());
     s.x = static_cast<float>(a[1].number());
     s.y = static_cast<float>(a[2].number());
@@ -50,6 +79,7 @@ bool sampleFromJson(const Json& json, InputSample& s) {
     s.tool = static_cast<ToolType>(static_cast<int32_t>(a[7].number()));
     s.phase = static_cast<InputPhase>(static_cast<int32_t>(a[8].number()));
     s.flags = static_cast<int32_t>(a[9].number());
+    s.barrelRoll = a.size() > 10 ? static_cast<float>(a[10].number()) : 0.0f;
     return true;
 }
 
@@ -64,9 +94,8 @@ SurfaceSize sizeFromJson(const Json& json) {
 }  // namespace
 
 Json brushToJson(const BrushParams& b) {
-    return Json(Json::Object{
+    Json json(Json::Object{
         {"maxDiameter", b.maxDiameter},
-        {"minDiameterRatio", b.minDiameterRatio},
         {"spacing", b.spacing},
         {"hardness", b.hardness},
         {"flow", b.flow},
@@ -105,6 +134,14 @@ Json brushToJson(const BrushParams& b) {
         {"grainDepthJitter", b.grainDepthJitter},
         {"grainOffsetJitter", b.grainOffsetJitter},
     });
+    // Kopplungen (Spec 03 §3.0): nur die, die vom Standard abweichen.
+    Json::Object dynamics;
+    const PenDynamics defaults;
+    for (int32_t i = 0; i < PenDynamics::kCount; ++i) {
+        if (!(b.dynamics.at(i) == defaults.at(i))) dynamics[PenDynamics::name(i)] = modulationToJson(b.dynamics.at(i));
+    }
+    if (!dynamics.empty()) json.object()["dynamics"] = Json(std::move(dynamics));
+    return json;
 }
 
 BrushParams brushFromJson(const Json& json) {
@@ -114,7 +151,14 @@ BrushParams brushFromJson(const Json& json) {
         return static_cast<int32_t>(json.get(key, static_cast<double>(fallback)));
     };
     b.maxDiameter = f("maxDiameter", b.maxDiameter);
-    b.minDiameterRatio = f("minDiameterRatio", b.minDiameterRatio);
+    // Ältere Aufzeichnungen (vor M1-BR-07) beschreiben die Größenspanne als minDiameterRatio.
+    if (json.has("minDiameterRatio")) b.setMinDiameterRatio(f("minDiameterRatio", 0.15f));
+    const Json& dynamics = json["dynamics"];
+    for (int32_t k = 0; k < PenDynamics::kCount; ++k) {
+        if (dynamics.has(PenDynamics::name(k))) {
+            b.dynamics.at(k) = modulationFromJson(dynamics[PenDynamics::name(k)], b.dynamics.at(k));
+        }
+    }
     b.spacing = f("spacing", b.spacing);
     b.hardness = f("hardness", b.hardness);
     b.flow = f("flow", b.flow);

@@ -55,4 +55,16 @@ class StarterBrushesTest {
         assertEquals(BrushImageIds.idOf("kohle"), style.grain)
         assertEquals(0, library.brush("start-fineliner")!!.engineStyle().shape)
     }
+
+    @Test
+    fun `Bleistifte schattieren mit Neigung, Airbrushes folgen dem Druck mit dem Fluss`() {
+        val pencil = library.brush("start-hb-bleistift")!!.style.dynamics
+        assertTrue(pencil.size.tilt < 0f && pencil.flow.tilt > 0f)
+        val air = library.brush("start-weiche-airbrush")!!.style.dynamics
+        assertEquals(0f, air.size.pressure)
+        assertEquals(1f, air.flow.pressure)
+        assertTrue(air.flow.factor(0.5f) < 0.5f, "weicher Einsatz")
+        val text = BrushLibraryStore.encode(library)
+        assertEquals(library, BrushLibraryStore.decode(text))
+    }
 }

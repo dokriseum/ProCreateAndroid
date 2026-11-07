@@ -22,7 +22,7 @@ namespace {
 BrushParams solid(atelier::rhi::Color color, float diameter) {
     BrushParams brush;
     brush.maxDiameter = diameter;
-    brush.minDiameterRatio = 1.0f;
+    brush.setMinDiameterRatio(1.0f);
     brush.spacing = 0.05f;
     brush.hardness = 1.0f;
     brush.color = color;

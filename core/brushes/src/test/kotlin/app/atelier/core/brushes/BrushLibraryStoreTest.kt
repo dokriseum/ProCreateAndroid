@@ -41,7 +41,7 @@ class BrushLibraryStoreTest {
     fun `Standardwerte werden weggelassen, Format und Version nie`() {
         val text = BrushLibraryStore.encode(StarterBrushes.library())
         assertTrue("\"format\": \"atelier-brush-library\"" in text)
-        assertTrue("\"version\": 1" in text)
+        assertTrue("\"version\": 2" in text)
         val fineliner = text.substringAfter("\"start-fineliner\": {").substringBefore("\"size\"")
         assertFalse("grainScale" in fineliner, fineliner)
         assertTrue("\"hardness\": 1.0" in fineliner)
@@ -58,7 +58,7 @@ class BrushLibraryStoreTest {
         file.parentFile.mkdirs()
         for (content in listOf(
             "kein json",
-            BrushLibraryStore.encode(StarterBrushes.library()).replace("\"version\": 1", "\"version\": 99"),
+            BrushLibraryStore.encode(StarterBrushes.library()).replace("\"version\": 2", "\"version\": 99"),
             BrushLibraryStore.encode(StarterBrushes.library()).replace("\"count\": 3", "\"count\": 99"),
         )) {
             file.writeText(content)
@@ -67,6 +67,26 @@ class BrushLibraryStoreTest {
             assertEquals(content, aside.readText())
             assertFalse(file.exists())
         }
+    }
+
+    @Test
+    fun `Dateien der Version 1 werden umgeschrieben`() {
+        val v1 = """
+            {
+              "format": "atelier-brush-library",
+              "version": 1,
+              "sets": [{"id": "s", "name": "S", "brushIds": ["a", "b"]}],
+              "brushes": {
+                "a": {"id": "a", "name": "A", "style": {"minDiameterRatio": 1.0, "hardness": 1.0}},
+                "b": {"id": "b", "name": "B"}
+              }
+            }
+        """.trimIndent()
+        val library = BrushLibraryStore.decode(v1)
+        assertEquals(2, library.version)
+        assertEquals(0f, library.brush("a")!!.style.dynamics.size.pressure)
+        assertEquals(1f, library.brush("a")!!.style.hardness)
+        assertEquals(0.85f, library.brush("b")!!.style.dynamics.size.pressure, 1e-6f)
     }
 
     @Test

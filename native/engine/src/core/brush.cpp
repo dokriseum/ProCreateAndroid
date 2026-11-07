@@ -30,18 +30,26 @@ float StrokeRandom::next() {
     return static_cast<float>(z >> 40) / static_cast<float>(1ull << 24);
 }
 
-float StrokeBuilder::diameterFor(float pressure) const {
-    const float ratio = brush_.minDiameterRatio + (1.0f - brush_.minDiameterRatio) * clampPressure(pressure);
-    return brush_.maxDiameter * ratio;
+StrokePoint interpolate(const StrokePoint& a, const StrokePoint& b, float t) {
+    return {a.x + (b.x - a.x) * t,         a.y + (b.y - a.y) * t,
+            a.pressure + (b.pressure - a.pressure) * t, lerpAngle(a.azimuth, b.azimuth, t),
+            a.tilt + (b.tilt - a.tilt) * t, lerpAngle(a.roll, b.roll, t)};
+}
+
+float StrokeBuilder::diameterFor(const PenInput& pen) const {
+    PenInput clamped = pen;
+    clamped.pressure = clampPressure(pen.pressure);
+    return brush_.maxDiameter * brush_.dynamics.size.factor(clamped);
 }
 
 float StrokeBuilder::spacingFor(float pressure) const {
     return std::max(kMinSpacingPx, brush_.spacing * diameterFor(pressure));
 }
 
-float StrokeBuilder::nextSpacing(float diameter) {
+float StrokeBuilder::nextSpacing(float diameter, const PenInput& pen) {
     float spacing = std::max(kMinSpacingPx, brush_.spacing * diameter);
-    if (brush_.spacingJitter > 0.0f) spacing *= 1.0f + brush_.spacingJitter * random_.nextSigned();
+    const float jitter = brush_.spacingJitter * brush_.dynamics.spacingJitter.factor(pen);
+    if (jitter > 0.0f) spacing *= 1.0f + std::min(jitter, 1.0f) * random_.nextSigned();
     return std::max(kMinSpacingPx, spacing);
 }
 
@@ -62,7 +70,13 @@ float StrokeBuilder::emit(StrokePoint point, float direction, float s, std::vect
         if (startLength > 0.0f && s < startLength) applyTaper(s / startLength);
         if (ending_ && endLength_ > 0.0f && total_ - s < endLength_) applyTaper((total_ - s) / endLength_);
     }
-    const float diameter = diameterFor(point.pressure) * size;
+    const PenInput pen = point.pen();
+    const PenDynamics& dyn = b.dynamics;
+    const float diameter = diameterFor(pen) * size;
+    const float flow = std::clamp(b.flow * dyn.flow.factor(pen), 0.0f, 1.0f);
+    const float lateral = b.jitterLateral * dyn.jitterLateral.factor(pen);
+    const float linear = b.jitterLinear * dyn.jitterLinear.factor(pen);
+    const float scatter = b.scatter * dyn.scatter.factor(pen);
     int32_t count = std::clamp(b.count, 1, BrushParams::kMaxCount);
     if (count > 1 && b.countJitter > 0.0f) {
         count -= static_cast<int32_t>(std::lround(random_.next() * b.countJitter * static_cast<float>(count - 1)));
@@ -70,29 +84,29 @@ float StrokeBuilder::emit(StrokePoint point, float direction, float s, std::vect
     const float base = b.shapeInput == ShapeInput::Azimuth ? point.azimuth : direction;
     const float cosDir = std::cos(direction);
     const float sinDir = std::sin(direction);
-    const float roundness = std::clamp(b.roundness, BrushParams::kMinRoundness, 1.0f);
+    const float roundness = std::clamp(b.roundness * dyn.roundness.factor(pen), BrushParams::kMinRoundness, 1.0f);
 
     for (int32_t i = 0; i < count; ++i) {
-        rhi::DabInstance dab{point.x, point.y, diameter * 0.5f, b.flow * alpha};
+        rhi::DabInstance dab{point.x, point.y, diameter * 0.5f, flow * alpha};
         // Wischen: Mischfaktor = Wischstärke × Druck (Spec 03 §5); die Wischstärke wirkt im Renderer.
         if (b.tool == BrushTool::Smudge) dab.opacity *= std::clamp(point.pressure, 0.0f, 1.0f);
-        if (b.jitterLateral > 0.0f) {
-            const float offset = random_.nextSigned() * b.jitterLateral * diameter;
+        if (lateral > 0.0f) {
+            const float offset = random_.nextSigned() * lateral * diameter;
             dab.x -= sinDir * offset;
             dab.y += cosDir * offset;
         }
-        if (b.jitterLinear > 0.0f) {
-            const float offset = random_.nextSigned() * b.jitterLinear * diameter;
+        if (linear > 0.0f) {
+            const float offset = random_.nextSigned() * linear * diameter;
             dab.x += cosDir * offset;
             dab.y += sinDir * offset;
         }
         dab.angle = startAngle_ + b.rotation * base;
-        if (b.scatter > 0.0f) dab.angle += b.scatter * kPi * random_.nextSigned();
+        if (scatter > 0.0f) dab.angle += std::min(scatter, 1.0f) * kPi * random_.nextSigned();
         dab.scaleX = b.flipX ? -1.0f : 1.0f;
         dab.scaleY = (b.flipY ? -1.0f : 1.0f) * roundness;
 
         if (b.grain != 0) {
-            float depth = b.grainDepth;
+            float depth = b.grainDepth * dyn.grainDepth.factor(pen);
             if (b.grainDepthJitter > 0.0f) depth *= 1.0f - b.grainDepthJitter * random_.next();
             dab.depth = std::clamp(std::max(depth, b.grainDepthMin), 0.0f, 1.0f);
             // Körnungskoordinate eines Pixels p = grain + Drehung(grainAngle)·(p − Dabmitte), siehe rhi::DabInstance.
@@ -136,7 +150,7 @@ void StrokeBuilder::begin(StrokePoint point, std::vector<rhi::DabInstance>& out,
 
 void StrokeBuilder::emitStart(std::vector<rhi::DabInstance>& out) {
     started_ = true;
-    distanceToNext_ = nextSpacing(emit(last_, direction_, 0.0f, out));
+    distanceToNext_ = nextSpacing(emit(last_, direction_, 0.0f, out), last_.pen());
 }
 
 void StrokeBuilder::moveTo(StrokePoint point, std::vector<rhi::DabInstance>& out) {
@@ -145,12 +159,9 @@ void StrokeBuilder::moveTo(StrokePoint point, std::vector<rhi::DabInstance>& out
     }
     const float length = std::hypot(point.x - input_.x, point.y - input_.y);
     if (length <= 0.0f) {
-        // Stillstand: nur Druck und Azimut übernehmen.
-        StrokePoint& target = held_.empty() ? last_ : held_.back().point;
-        target.pressure = point.pressure;
-        target.azimuth = point.azimuth;
-        input_.pressure = point.pressure;
-        input_.azimuth = point.azimuth;
+        // Stillstand: nur die Stift-Werte übernehmen.
+        takePen(held_.empty() ? last_ : held_.back().point, point);
+        takePen(input_, point);
         return;
     }
     total_ += length;
@@ -191,10 +202,7 @@ void StrokeBuilder::release(float limit, bool unmovedStart, std::vector<rhi::Dab
         const float segment = next.length - head_;
         if (limit > head_ && segment > 0.0f) {
             const float u = (limit - head_) / segment;
-            walkTo({last_.x + (next.point.x - last_.x) * u, last_.y + (next.point.y - last_.y) * u,
-                    last_.pressure + (next.point.pressure - last_.pressure) * u,
-                    lerpAngle(last_.azimuth, next.point.azimuth, u)},
-                   out);
+            walkTo(interpolate(last_, next.point, u), out);
         }
         break;
     }
@@ -205,8 +213,7 @@ void StrokeBuilder::walkTo(StrokePoint point, std::vector<rhi::DabInstance>& out
     const float dy = point.y - last_.y;
     const float length = std::hypot(dx, dy);
     if (length <= 0.0f) {
-        last_.pressure = point.pressure;
-        last_.azimuth = point.azimuth;
+        takePen(last_, point);
         return;
     }
     direction_ = std::atan2(dy, dx);
@@ -215,10 +222,8 @@ void StrokeBuilder::walkTo(StrokePoint point, std::vector<rhi::DabInstance>& out
     while (distanceToNext_ <= length - travelled) {
         travelled += distanceToNext_;
         const float t = travelled / length;
-        const StrokePoint dab{last_.x + dx * t, last_.y + dy * t,
-                              last_.pressure + (point.pressure - last_.pressure) * t,
-                              lerpAngle(last_.azimuth, point.azimuth, t)};
-        distanceToNext_ = nextSpacing(emit(dab, direction_, head_ + travelled, out));
+        const StrokePoint dab = interpolate(last_, point, t);
+        distanceToNext_ = nextSpacing(emit(dab, direction_, head_ + travelled, out), dab.pen());
     }
     distanceToNext_ -= length - travelled;
     head_ += length;

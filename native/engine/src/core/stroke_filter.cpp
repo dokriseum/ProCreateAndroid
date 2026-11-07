@@ -49,6 +49,8 @@ StrokePoint StrokeFilter::filter(StrokePoint point, int64_t timestampNanos) {
     streamLine_.y += (point.y - streamLine_.y) * a;
     streamLine_.pressure += (point.pressure - streamLine_.pressure) * ap;
     streamLine_.azimuth = lerpAngle(streamLine_.azimuth, point.azimuth, a);
+    streamLine_.tilt += (point.tilt - streamLine_.tilt) * a;
+    streamLine_.roll = lerpAngle(streamLine_.roll, point.roll, a);
     StrokePoint p = streamLine_;
 
     // Stabilisierung: Mittel über ein Zeitfenster; bei schnellen Strichen liegen die Punkte darin weiter
@@ -101,8 +103,7 @@ void StrokeFilter::previewTail(std::vector<StrokePoint>& out) const {
 void StrokeFilter::pushControl(StrokePoint point, std::vector<StrokePoint>& out) {
     if (distance(ctrl_.back(), point) < kMinControlDistancePx) {
         if (ctrl_.size() > 1) {  // der Startpunkt ist schon ausgegeben
-            ctrl_.back().pressure = point.pressure;
-            ctrl_.back().azimuth = point.azimuth;
+            takePen(ctrl_.back(), point);
         }
         return;
     }
@@ -115,7 +116,10 @@ void StrokeFilter::emitSegment(size_t i, std::vector<StrokePoint>& out) const {
     const StrokePoint& p1 = ctrl_[i];
     const StrokePoint& p2 = ctrl_[i + 1];
     const auto mirror = [](const StrokePoint& a, const StrokePoint& b) {
-        return StrokePoint{2 * a.x - b.x, 2 * a.y - b.y, a.pressure, a.azimuth};
+        StrokePoint m = a;
+        m.x = 2 * a.x - b.x;
+        m.y = 2 * a.y - b.y;
+        return m;
     };
     const StrokePoint p0 = i > 0 ? ctrl_[i - 1] : mirror(p1, p2);
     const StrokePoint p3 = i + 2 < ctrl_.size() ? ctrl_[i + 2] : mirror(p2, p1);
@@ -137,8 +141,10 @@ void StrokeFilter::emitSegment(size_t i, std::vector<StrokePoint>& out) const {
     for (int s = 1; s <= steps; ++s) {
         const float u = static_cast<float>(s) / static_cast<float>(steps);
         const float t = t1 + (t2 - t1) * u;
-        out.push_back({at(t, p0.x, p1.x, p2.x, p3.x), at(t, p0.y, p1.y, p2.y, p3.y),
-                       p1.pressure + (p2.pressure - p1.pressure) * u, lerpAngle(p1.azimuth, p2.azimuth, u)});
+        StrokePoint q = interpolate(p1, p2, u);  // Stift-Werte linear, Lage auf der Kurve
+        q.x = at(t, p0.x, p1.x, p2.x, p3.x);
+        q.y = at(t, p0.y, p1.y, p2.y, p3.y);
+        out.push_back(q);
     }
 }
 

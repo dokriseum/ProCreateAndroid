@@ -54,7 +54,7 @@ class InputSampleBatch(val capacity: Int) {
         buffer.putInt(base + InputSampleLayout.TOOL, tool.code)
         buffer.putInt(base + InputSampleLayout.PHASE, phase.code)
         buffer.putInt(base + InputSampleLayout.FLAGS, flags)
-        buffer.putInt(base + InputSampleLayout.SIZE_BYTES - 4, 0)
+        buffer.putFloat(base + InputSampleLayout.BARREL_ROLL, 0f)  // Android meldet keine Drehung um die Stiftachse
         count++
         return true
     }

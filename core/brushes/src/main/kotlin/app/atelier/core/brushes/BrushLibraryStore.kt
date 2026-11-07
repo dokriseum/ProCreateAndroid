@@ -2,6 +2,11 @@ package app.atelier.core.brushes
 
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.floatOrNull
+import kotlinx.serialization.json.intOrNull
 import java.io.File
 import java.io.IOException
 
@@ -62,7 +67,39 @@ class BrushLibraryStore(private val file: File) {
 
         fun encode(library: BrushLibrary): String = json.encodeToString(BrushLibrary.serializer(), library)
 
-        /** @throws SerializationException oder IllegalArgumentException bei unlesbarem Inhalt. */
-        fun decode(text: String): BrushLibrary = json.decodeFromString(BrushLibrary.serializer(), text)
+        /**
+         * Liest auch Dateien älterer Versionen (siehe [migrate]).
+         * @throws SerializationException oder IllegalArgumentException bei unlesbarem Inhalt.
+         */
+        fun decode(text: String): BrushLibrary {
+            val tree = json.parseToJsonElement(text)
+            return json.decodeFromJsonElement(BrushLibrary.serializer(), migrate(tree))
+        }
+
+        /**
+         * Version 1 (M1-BR-06) beschrieb die Größenspanne als `style.minDiameterRatio`; ab Version 2 ist sie die
+         * Druckkopplung der Größe (`style.dynamics.size.pressure` = 1 − minDiameterRatio).
+         */
+        private fun migrate(tree: JsonElement): JsonElement {
+            val root = tree as? JsonObject ?: return tree
+            val version = (root["version"] as? JsonPrimitive)?.intOrNull ?: return tree
+            if (version >= 2) return tree
+            val brushes = root["brushes"] as? JsonObject ?: return tree
+            val migrated = JsonObject(
+                brushes.mapValues { (_, brush) ->
+                    val b = brush as? JsonObject ?: return@mapValues brush
+                    val style = b["style"] as? JsonObject ?: JsonObject(emptyMap())
+                    val ratio = (style["minDiameterRatio"] as? JsonPrimitive)?.floatOrNull ?: LEGACY_MIN_RATIO
+                    val dynamics = JsonObject(
+                        mapOf("size" to JsonObject(mapOf("pressure" to JsonPrimitive(1f - ratio.coerceIn(0f, 1f))))),
+                    )
+                    JsonObject(b + ("style" to JsonObject(style - "minDiameterRatio" + ("dynamics" to dynamics))))
+                },
+            )
+            return JsonObject(root + ("brushes" to migrated) + ("version" to JsonPrimitive(BrushLibrary.FORMAT_VERSION)))
+        }
+
+        /** Standard der Version 1, wenn das Feld fehlte. */
+        private const val LEGACY_MIN_RATIO = 0.15f
     }
 }

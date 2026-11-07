@@ -1,6 +1,9 @@
 package app.atelier.engine
 
 import kotlinx.serialization.Serializable
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.max
 
 /**
  * Was ein Strich mit der Ebene macht (Spec 03 §5–6); Reihenfolge wie `atelier::BrushTool`. Alle drei nutzen
@@ -32,6 +35,115 @@ data class Taper(
     internal fun values() = listOf(start, end, size, opacity, tip).map { it.coerceIn(0f, 1f) }
 }
 
+/**
+ * Kurve auf [0, 1] → [0, 1] wie der Druckgraph (Spec 03 §3.0, R02 §3): [points] = x0, y0, x1, y1, … mit x
+ * aufsteigend, Endpunkte bei x = 0 und x = 1 und bis zu vier Punkte dazwischen, stückweise linear. Leer = Diagonale.
+ * Entspricht `atelier::Curve`.
+ */
+@Serializable
+data class Curve(val points: List<Float> = emptyList()) {
+    init {
+        require(points.size % 2 == 0) { "Punkte als x, y-Paare" }
+        val n = points.size / 2
+        require(n == 0 || n in 2..MAX_POINTS) { "0 oder 2 bis $MAX_POINTS Punkte" }
+        for (i in 0 until n) {
+            require(points[2 * i] in 0f..1f && points[2 * i + 1] in 0f..1f) { "Punkte liegen in [0, 1]" }
+            if (i > 0) require(points[2 * i] >= points[2 * i - 2]) { "x aufsteigend" }
+        }
+    }
+
+    val size: Int get() = points.size / 2
+
+    /** Wert an [x] (begrenzt auf [0, 1]); wie in der Engine. */
+    fun at(x: Float): Float {
+        val v = x.coerceIn(0f, 1f)
+        if (size < 2) return v
+        for (i in 1 until size) {
+            val x0 = points[2 * i - 2]
+            val y0 = points[2 * i - 1]
+            val x1 = points[2 * i]
+            val y1 = points[2 * i + 1]
+            if (v <= x1 || i == size - 1) {
+                return if (x1 > x0) y0 + (y1 - y0) * ((v - x0) / (x1 - x0)).coerceIn(0f, 1f) else y1
+            }
+        }
+        return points.last()
+    }
+
+    companion object {
+        const val MAX_POINTS = 6
+    }
+}
+
+/**
+ * Kopplung eines Pinselparameters an den Stift (Spec 03 §3.0). Faktor auf den Basiswert:
+ * Druck 1 − [pressure]·(1 − Kurve(Druck)); Neigung 1 − [tilt]·q mit q = 0 bis [tiltAngle] (Bogenmaß), dann linear
+ * bis 1 bei flachem Stift; Drehung um die Stiftachse 1 − [roll]·(1 − cos)/2. [pressure] 0..1, [tilt] und [roll]
+ * −1..1 (negativ verstärkt). Entspricht `atelier::Modulation`.
+ */
+@Serializable
+data class Modulation(
+    val pressure: Float = 0f,
+    val pressureCurve: Curve = Curve(),
+    val tilt: Float = 0f,
+    val tiltAngle: Float = DEFAULT_TILT_ANGLE,
+    val roll: Float = 0f,
+) {
+    val active: Boolean get() = pressure != 0f || tilt != 0f || roll != 0f
+
+    /** Faktor für Druck 0..1, Neigung und Drehung in Bogenmaß – wie die Engine ihn pro Dab rechnet. */
+    fun factor(pressure: Float, tilt: Float = 0f, roll: Float = 0f): Float {
+        var f = 1f
+        if (this.pressure != 0f) f *= 1f - this.pressure.coerceIn(0f, 1f) * (1f - pressureCurve.at(pressure))
+        if (this.tilt != 0f) {
+            val start = tiltAngle.coerceIn(0f, HALF_PI - 1e-3f)
+            val q = ((abs(tilt) - start) / (HALF_PI - start)).coerceIn(0f, 1f)
+            f *= 1f - this.tilt.coerceIn(-1f, 1f) * q
+        }
+        if (this.roll != 0f) f *= 1f - this.roll.coerceIn(-1f, 1f) * (1f - cos(roll)) * 0.5f
+        return max(f, 0f)
+    }
+
+    internal fun values(): List<Float> {
+        val curve = FloatArray(2 * Curve.MAX_POINTS)
+        pressureCurve.points.forEachIndexed { i, v -> curve[i] = v }
+        return listOf(
+            pressure.coerceIn(0f, 1f), tilt.coerceIn(-1f, 1f), tiltAngle.coerceIn(0f, HALF_PI), roll.coerceIn(-1f, 1f),
+            pressureCurve.size.toFloat(),
+        ) + curve.toList()
+    }
+
+    companion object {
+        /** Standard-Neigungsschwelle 9° (R02 §3). */
+        const val DEFAULT_TILT_ANGLE = 0.15707963f
+        private const val HALF_PI = 1.5707964f
+    }
+}
+
+/**
+ * Die koppelbaren Parameter eines Pinsels (Spec 03 §3.10): Größe, Fluss, Rundheit, Körnungstiefe, Jitter. Die Größe
+ * hängt standardmäßig zu 85 % am Druck. Entspricht `atelier::PenDynamics`.
+ */
+@Serializable
+data class PenDynamics(
+    val size: Modulation = Modulation(pressure = 0.85f),
+    val flow: Modulation = Modulation(),
+    val roundness: Modulation = Modulation(),
+    val grainDepth: Modulation = Modulation(),
+    val spacingJitter: Modulation = Modulation(),
+    val jitterLateral: Modulation = Modulation(),
+    val jitterLinear: Modulation = Modulation(),
+    val scatter: Modulation = Modulation(),
+) {
+    /** Feste Reihenfolge wie `PenDynamics::at` in der Engine. */
+    internal fun all() = listOf(size, flow, roundness, grainDepth, spacingJitter, jitterLateral, jitterLinear, scatter)
+
+    companion object {
+        /** Größe linear zwischen [minRatio] (Druck 0) und voll (Druck 1), sonst keine Kopplung. */
+        fun sizeRange(minRatio: Float) = PenDynamics(size = Modulation(pressure = 1f - minRatio.coerceIn(0f, 1f)))
+    }
+}
+
 /** Wie die Körnung auf der Leinwand liegt (Spec 03 §3.5): mit dem Strich wandernd oder fest wie Papier. */
 enum class GrainMode { Moving, Textured }
 
@@ -46,7 +158,6 @@ data class BrushStyle(
     val spacing: Float = 0.1f,
     val hardness: Float = 0.8f,
     val flow: Float = 1f,
-    val minDiameterRatio: Float = 0.15f,
     val renderMode: RenderMode = RenderMode.UniformGlaze,
     // Strichpfad
     val spacingJitter: Float = 0f,
@@ -85,6 +196,8 @@ data class BrushStyle(
     // Verjüngung (§3.3): Stift und Finger getrennt
     val pressureTaper: Taper = Taper(),
     val touchTaper: Taper = Taper(),
+    // Kopplung an Druck, Neigung und Drehung (§3.0, §3.10)
+    val dynamics: PenDynamics = PenDynamics(),
 ) {
     init {
         require(shape >= 0 && grain >= 0) { "Bild-Ids sind nicht negativ" }
@@ -98,7 +211,6 @@ data class BrushStyle(
         spacing,
         hardness.coerceIn(0f, 1f),
         flow.coerceIn(0f, 1f),
-        minDiameterRatio.coerceIn(0f, 1f),
         spacingJitter.coerceIn(0f, 1f),
         jitterLateral.coerceIn(0f, 1f),
         jitterLinear.coerceIn(0f, 1f),
@@ -120,6 +232,7 @@ data class BrushStyle(
         motionExpression.coerceIn(0f, 1f),
         *pressureTaper.values().toFloatArray(),
         *touchTaper.values().toFloatArray(),
+        *dynamics.all().flatMap { it.values() }.toFloatArray(),
     )
 
     internal fun ints(): IntArray {
@@ -133,7 +246,7 @@ data class BrushStyle(
 
     companion object {
         const val MAX_COUNT = 16
-        internal const val FLOAT_COUNT = 33
+        internal const val FLOAT_COUNT = 32 + 8 * (5 + 2 * Curve.MAX_POINTS)
         internal const val INT_COUNT = 7
         private const val FLAG_INVERT_SHAPE = 1
         private const val FLAG_RANDOMIZED = 2

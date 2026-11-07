@@ -6,6 +6,7 @@
 #include <deque>
 #include <vector>
 
+#include "atelier/modulation.h"
 #include "atelier/rhi/rhi.h"
 
 namespace atelier {
@@ -78,8 +79,7 @@ struct TaperParams {
 
 /// Parameter eines Pinsels; Größen in Leinwandpixeln, Anteile 0..1 sofern nicht anders angegeben.
 struct BrushParams {
-    float maxDiameter = 24.0f;     ///< Durchmesser bei vollem Druck
-    float minDiameterRatio = 0.15f;  ///< Durchmesser bei Druck 0 als Anteil von maxDiameter
+    float maxDiameter = 24.0f;     ///< Durchmesser ohne Abschwächung durch Druck, Neigung oder Drehung
     float spacing = 0.1f;          ///< Abstand zwischen Dabs als Anteil des aktuellen Durchmessers
     float hardness = 0.8f;         ///< nur runde Form: 0 = ganz weich, 1 = harte Kante (Kantenglättung bleibt)
     float flow = 1.0f;             ///< Deckkraft pro Dab
@@ -90,6 +90,9 @@ struct BrushParams {
     SmoothingParams smoothing;  ///< Stabilisierung (§3.2)
     TaperParams pressureTaper;  ///< Verjüngung für Stifte (§3.3)
     TaperParams touchTaper;     ///< Verjüngung für Finger
+    /// Kopplung an Druck, Neigung und Drehung (§3.0): Größe, Fluss, Rundheit, Körnungstiefe und Jitter sind
+    /// jeweils Basiswert × Modulation::factor pro Dab.
+    PenDynamics dynamics;
 
     // Strichpfad (§3.1)
     float spacingJitter = 0.0f;  ///< Abstand schwankt pro Dab um bis zu ± diesen Anteil
@@ -126,6 +129,12 @@ struct BrushParams {
     static constexpr float kMinRoundness = 0.01f;
     /// Längste Verjüngung (TaperParams::start/end = 1) in Pinseldurchmessern.
     static constexpr float kTaperDiameters = 8.0f;
+
+    /// Kurzform der bisherigen Größenspanne: Durchmesser bei Druck 0 als Anteil, linear bis zum vollen Druck.
+    void setMinDiameterRatio(float ratio) {
+        dynamics.size.pressure = 1.0f - (ratio < 0.0f ? 0.0f : ratio > 1.0f ? 1.0f : ratio);
+        dynamics.size.pressureCurve = {};
+    }
 };
 
 /// Ein Abtastpunkt des Strichs in Leinwandpixeln.
@@ -134,7 +143,21 @@ struct StrokePoint {
     float y = 0.0f;
     float pressure = 1.0f;  ///< 0..1, außerhalb wird begrenzt
     float azimuth = 0.0f;   ///< Bogenmaß im Uhrzeigersinn, 0 = Stift zeigt nach oben (in Leinwandrichtung)
+    float tilt = 0.0f;      ///< Neigung, Bogenmaß: 0 = senkrecht, π/2 = flach
+    float roll = 0.0f;      ///< Drehung um die Stiftachse, Bogenmaß (0, wenn nicht gemeldet)
+
+    PenInput pen() const { return {pressure, tilt, roll}; }
 };
+
+/// Punkt zwischen a und b: Lage, Druck und Neigung linear, Azimut und Drehung über den kürzeren Winkel.
+StrokePoint interpolate(const StrokePoint& a, const StrokePoint& b, float t);
+/// Übernimmt die Stift-Werte (alles außer der Lage).
+inline void takePen(StrokePoint& target, const StrokePoint& source) {
+    target.pressure = source.pressure;
+    target.azimuth = source.azimuth;
+    target.tilt = source.tilt;
+    target.roll = source.roll;
+}
 
 /// Deterministischer Zufall pro Strich (Spec 03 §2): gleicher Seed ergibt dieselben Dabs.
 class StrokeRandom {
@@ -194,7 +217,9 @@ public:
     }
     bool active() const { return active_; }
 
-    float diameterFor(float pressure) const;
+    /// Durchmesser für die Stift-Werte (ohne Verjüngung).
+    float diameterFor(const PenInput& pen) const;
+    float diameterFor(float pressure) const { return diameterFor(PenInput{pressure}); }
     float spacingFor(float pressure) const;
     /// Länge einer Verjüngung in Leinwandpixeln.
     float taperLength(float amount) const { return amount * BrushParams::kTaperDiameters * brush_.maxDiameter; }
@@ -212,7 +237,7 @@ private:
     void walkTo(StrokePoint point, std::vector<rhi::DabInstance>& out);
     /// Hängt die Dabs einer Position an (s = Pfadlänge); liefert den verwendeten Durchmesser.
     float emit(StrokePoint point, float direction, float s, std::vector<rhi::DabInstance>& out);
-    float nextSpacing(float diameter);
+    float nextSpacing(float diameter, const PenInput& pen);
 
     BrushParams brush_;
     StrokePoint last_;   ///< Ende des ausgegebenen Pfads

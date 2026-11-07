@@ -1695,7 +1695,7 @@ TEST(RendererSmudge, JederDabNimmtDieUmgebungDesVorigenMit) {
     BrushParams brush;
     brush.tool = atelier::BrushTool::Smudge;
     brush.maxDiameter = 20.0f;
-    brush.minDiameterRatio = 1.0f;
+    brush.setMinDiameterRatio(1.0f);
     brush.spacing = 0.5f;  // 10 px Abstand
     brush.opacity = 0.6f;
     brush.renderMode = atelier::RenderMode::LightGlaze;  // Wischen malt trotzdem direkt
@@ -1759,4 +1759,25 @@ TEST(RendererSmudge, WischTexturGehtMitDemGeraet) {
     f.renderer.release(&f.device);
     EXPECT_EQ(f.renderer.smudgeTextureSize(), 0);
     f.renderer.init(f.device);
+}
+
+// --- Modulationssystem (Spec 03 §3.0) --------------------------------------------------
+
+TEST(RendererDynamics, NeigungAusDerEingabeErreichtDieDabs) {
+    Fixture f;
+    BrushParams brush;
+    brush.maxDiameter = 20.0f;
+    brush.setMinDiameterRatio(1.0f);
+    brush.dynamics.size.tilt = -1.0f;
+    brush.dynamics.size.tiltAngle = 0.0f;
+    f.renderer.setBrush(brush);
+    auto tilted = [](InputSample s, float tilt) {
+        s.tilt = tilt;
+        return s;
+    };
+    f.input({tilted(sample(InputPhase::Down, f.sx(100), f.sy(100)), 1.5707963f),
+             tilted(sample(InputPhase::Up, f.sx(100), f.sy(100)), 1.5707963f)});
+    f.renderer.renderFrame(f.device, kSurface);
+    ASSERT_FALSE(f.device.drawnDabs.empty());
+    EXPECT_NEAR(f.device.drawnDabs.back().radius, 20.0f, 1e-3f) << "flach gehalten: doppelter Durchmesser";
 }

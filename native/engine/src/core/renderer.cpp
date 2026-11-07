@@ -395,6 +395,8 @@ void Renderer::applyInput(const InputSample* samples, size_t count, SurfaceSize 
         const InputSample& s = samples[i];
         StrokePoint point = layout.toCanvas(s.x, s.y, s.pressure);
         point.azimuth = s.orientation - layout.rotation;  // Azimut relativ zur gedrehten Leinwand
+        point.tilt = s.tilt;
+        point.roll = s.barrelRoll;
         const bool owner = stroke_.active() && s.pointerId == strokePointer_;
 
         // Vorhersage (Spec 10 §3): verlängert den Strich nur zur Anzeige, bis das nächste echte Sample sie ersetzt.
@@ -438,7 +440,9 @@ void Renderer::applyInput(const InputSample* samples, size_t count, SurfaceSize 
                 // Verjüngung ist ein eigener Pinselparameter (§3.3), daher hier der letzte Druck. Der Filter holt den
                 // Strich bis zum Endpunkt auf, dann kommt das zurückgehaltene Ende mit Verjüngung.
                 filtered_.clear();
-                filter_.finish({point.x, point.y, stroke_.lastPoint().pressure, point.azimuth}, filtered_);
+                StrokePoint end = point;
+                end.pressure = stroke_.lastPoint().pressure;
+                filter_.finish(end, filtered_);
                 for (const StrokePoint& p : filtered_) stroke_.moveTo(p, dabs_);
                 stroke_.finish(dabs_);
                 predictionDabs_.clear();

@@ -178,7 +178,7 @@ std::vector<std::pair<std::string, Recording>> builtInScenes() {
         b.hardness = 0.0f;
         s.brush(b).stroke({{40, 150, 1.0f}, {470, 150, 0.2f}});
         b = pen(12.0f, black);
-        b.minDiameterRatio = 1.0f;
+        b.setMinDiameterRatio(1.0f);
         s.brush(b).stroke({{40, 230, 1}, {150, 330, 1}, {260, 230, 1}, {370, 330, 1}, {470, 230, 1}});
         b = pen(60.0f, red);
         b.opacity = 0.5f;
@@ -193,7 +193,7 @@ std::vector<std::pair<std::string, Recording>> builtInScenes() {
             BrushParams b = pen(36.0f, i % 2 ? red : blue);
             b.flow = 0.3f;
             b.hardness = 0.3f;
-            b.minDiameterRatio = 1.0f;
+            b.setMinDiameterRatio(1.0f);
             b.spacing = 0.05f;
             b.renderMode = modes[i];
             const float x = 40.0f + 160.0f * static_cast<float>(i % 3);
@@ -216,7 +216,7 @@ std::vector<std::pair<std::string, Recording>> builtInScenes() {
         b.flow = 0.7f;
         s.brush(b).stroke({{40, 160, 1}, {470, 170, 1}});
         b = pen(30.0f, black);
-        b.minDiameterRatio = 1.0f;
+        b.setMinDiameterRatio(1.0f);
         b.shape = 3;
         b.spacing = 0.03f;
         s.brush(b).stroke({{40, 230, 1}, {200, 340, 1}, {470, 240, 1}});
@@ -238,13 +238,13 @@ std::vector<std::pair<std::string, Recording>> builtInScenes() {
             zigzag.push_back({40.0f + 10.5f * static_cast<float>(i), i % 2 ? 60.0f : 100.0f, 1.0f});
         }
         BrushParams b = pen(10.0f, blue);
-        b.minDiameterRatio = 1.0f;
+        b.setMinDiameterRatio(1.0f);
         s.brush(b).stroke(zigzag, ToolType::Stylus, 3.0f);
         b.smoothing.streamLine = 1.0f;
         for (Point& p : zigzag) p[1] += 90.0f;
         s.brush(b).stroke(zigzag, ToolType::Stylus, 3.0f);
         b = pen(18.0f, black);
-        b.minDiameterRatio = 1.0f;
+        b.setMinDiameterRatio(1.0f);
         b.pressureTaper = {0.8f, 0.8f, 1.0f, 0.0f, 0.0f};
         s.brush(b).stroke({{40, 300, 1}, {250, 360, 1}, {470, 290, 1}});
         b.touchTaper = {0.5f, 0.5f, 1.0f, 1.0f, 0.3f};
@@ -264,7 +264,7 @@ std::vector<std::pair<std::string, Recording>> builtInScenes() {
     {
         SceneBuilder s("Radieren und Wischen (Spec 03 §5–6) auf drei Farbstreifen");
         BrushParams b = pen(70.0f, blue);
-        b.minDiameterRatio = 1.0f;
+        b.setMinDiameterRatio(1.0f);
         s.brush(b).stroke({{40, 80, 1}, {470, 80, 1}});
         b.color = red;
         s.brush(b).stroke({{40, 190, 1}, {470, 190, 1}});
@@ -272,7 +272,7 @@ std::vector<std::pair<std::string, Recording>> builtInScenes() {
         s.brush(b).stroke({{40, 300, 1}, {470, 300, 1}});
         // Radieren: Lasur voll, Lasur halb, weiche Mischung, Stift-Rückseite mit dem Malpinsel.
         BrushParams e = pen(28.0f, red);
-        e.minDiameterRatio = 1.0f;
+        e.setMinDiameterRatio(1.0f);
         e.tool = atelier::BrushTool::Erase;
         s.brush(e).stroke({{80, 30, 1}, {90, 350, 1}});
         e.opacity = 0.5f;
@@ -285,7 +285,7 @@ std::vector<std::pair<std::string, Recording>> builtInScenes() {
         s.brush(pen(16.0f, blue)).stroke({{40, 40, 1}, {470, 340, 1}}, ToolType::Eraser);
         // Wischen: kräftig senkrecht nach unten, sanft mit dem Finger in Wellen, mit nachlassendem Druck.
         BrushParams w = pen(40.0f, blue);
-        w.minDiameterRatio = 1.0f;
+        w.setMinDiameterRatio(1.0f);
         w.tool = atelier::BrushTool::Smudge;
         w.opacity = 0.9f;
         s.brush(w).stroke({{300, 40, 1}, {300, 470, 1}});

@@ -46,7 +46,7 @@ BrushImage stripes() {
 BrushParams bigDab() {
     BrushParams brush;
     brush.maxDiameter = 64.0f;
-    brush.minDiameterRatio = 1.0f;
+    brush.setMinDiameterRatio(1.0f);
     brush.spacing = 2.0f;  // 128 px zwischen Dabs
     brush.hardness = 1.0f;
     brush.color = {0.0f, 0.0f, 0.0f, 1.0f};
@@ -182,7 +182,7 @@ namespace {
 BrushParams buildUp(atelier::RenderMode mode, float flow) {
     BrushParams brush;
     brush.maxDiameter = 40.0f;
-    brush.minDiameterRatio = 1.0f;
+    brush.setMinDiameterRatio(1.0f);
     brush.spacing = 0.05f;  // 20 Dabs pro Durchmesser
     brush.hardness = 1.0f;
     brush.flow = flow;
@@ -304,7 +304,7 @@ TEST(GpuTaper, StrichendenWerdenSchmaler) {
     ASSERT_TRUE(g.device);
     BrushParams brush;
     brush.maxDiameter = 30.0f;
-    brush.minDiameterRatio = 1.0f;
+    brush.setMinDiameterRatio(1.0f);
     brush.hardness = 1.0f;
     brush.color = {0.0f, 0.0f, 0.0f, 1.0f};
     brush.pressureTaper = {0.3f, 0.3f, 1.0f, 0.0f, 0.0f};  // je 72 px, feine Spitze
@@ -437,7 +437,7 @@ TEST(GpuBrush, SchaubildFuerDieSichtpruefung) {
     BrushParams brush;
     brush.color = {0.1f, 0.2f, 0.5f, 1.0f};
     brush.maxDiameter = 40.0f;
-    brush.minDiameterRatio = 1.0f;
+    brush.setMinDiameterRatio(1.0f);
     // 1: rund, Papierkörnung (texturiert)
     brush.grain = 2;
     g.renderer.setBrush(brush);
@@ -455,7 +455,7 @@ TEST(GpuBrush, SchaubildFuerDieSichtpruefung) {
     brush = BrushParams{};
     brush.color = {0.0f, 0.0f, 0.0f, 1.0f};
     brush.maxDiameter = 36.0f;
-    brush.minDiameterRatio = 1.0f;
+    brush.setMinDiameterRatio(1.0f);
     brush.shape = 3;
     brush.spacing = 0.03f;
     brush.randomized = false;
@@ -477,7 +477,7 @@ TEST(GpuBrush, SchaubildFuerDieSichtpruefung) {
     brush = BrushParams{};
     brush.color = {0.0f, 0.0f, 0.0f, 1.0f};
     brush.maxDiameter = 14.0f;
-    brush.minDiameterRatio = 1.0f;
+    brush.setMinDiameterRatio(1.0f);
     brush.hardness = 0.9f;
     brush.pressureTaper = {0.6f, 0.6f, 1.0f, 0.0f, 0.0f};
     g.renderer.setBrush(brush);

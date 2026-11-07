@@ -52,4 +52,5 @@ object InputSampleLayout {
     const val TOOL = 32
     const val PHASE = 36
     const val FLAGS = 40
+    const val BARREL_ROLL = 44
 }

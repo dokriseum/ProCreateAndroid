@@ -31,6 +31,7 @@ add_library(atelier_core STATIC
     src/core/blend.cpp
     src/core/brush.cpp
     src/core/brush_preview.cpp
+    src/core/modulation.cpp
     src/core/latency.cpp
     src/core/tiles.cpp
     src/core/undo.cpp
@@ -81,6 +82,7 @@ if(ATELIER_BUILD_TESTS)
     add_executable(atelier_core_tests
         tests/blend_test.cpp
         tests/brush_test.cpp
+        tests/modulation_test.cpp
         tests/stroke_filter_test.cpp
         tests/recording_test.cpp
         tests/engine_test.cpp

@@ -18,7 +18,7 @@ namespace {
 BrushParams testBrush() {
     BrushParams brush;
     brush.maxDiameter = 20.0f;
-    brush.minDiameterRatio = 0.1f;
+    brush.setMinDiameterRatio(0.1f);
     brush.spacing = 0.1f;
     brush.flow = 0.8f;
     return brush;
@@ -514,7 +514,7 @@ TEST(StrokeBuilderTaper, ZerlegungAendertDieVerjuengungNicht) {
 TEST(StrokeBuilderTool, WischenSkaliertDieDeckungMitDemDruck) {
     BrushParams brush;
     brush.flow = 0.8f;
-    brush.minDiameterRatio = 1.0f;
+    brush.setMinDiameterRatio(1.0f);
     brush.tool = atelier::BrushTool::Smudge;
     StrokeBuilder builder(brush);
     std::vector<atelier::rhi::DabInstance> dabs;

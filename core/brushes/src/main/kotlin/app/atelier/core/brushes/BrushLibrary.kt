@@ -212,7 +212,8 @@ data class BrushLibrary(
 
     companion object {
         const val FORMAT = "atelier-brush-library"
-        const val FORMAT_VERSION = 1
+        /** 2: Pinsel mit Kopplungen an Druck, Neigung und Drehung (M1-BR-07); Version 1 wird beim Laden umgeschrieben. */
+        const val FORMAT_VERSION = 2
         const val MAX_RECENT = 8
         const val DEFAULT_SMUDGE_STRENGTH = 0.6f
 

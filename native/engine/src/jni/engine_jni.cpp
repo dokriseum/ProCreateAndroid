@@ -32,10 +32,13 @@ std::unique_ptr<atelier::rhi::Device> createDevice(atelier::RenderSurface& surfa
 
 // Pinselstil über die JNI-Grenze: Reihenfolge wie app.atelier.engine.BrushStyle.pack(). Änderungen nur paarweise.
 enum BrushFloat {
-    kSpacing, kHardness, kFlow, kMinDiameterRatio, kSpacingJitter, kJitterLateral, kJitterLinear, kRotation,
+    kSpacing, kHardness, kFlow, kSpacingJitter, kJitterLateral, kJitterLinear, kRotation,
     kScatter, kCountJitter, kRoundness, kGrainScale, kGrainMovement, kGrainRotation, kGrainDepth, kGrainDepthMin,
     kGrainDepthJitter, kGrainOffsetJitter, kStreamLine, kStreamLinePressure, kStabilization, kMotionFilter,
-    kMotionExpression, kPressureTaper, kTouchTaper = kPressureTaper + 5, kBrushFloatCount = kTouchTaper + 5
+    kMotionExpression, kPressureTaper, kTouchTaper = kPressureTaper + 5, kDynamics = kTouchTaper + 5,
+    // Je Kopplung (PenDynamics-Reihenfolge): Druck, Neigung, Neigungsschwelle, Drehung, Kurvenpunkte, 6 × (x, y).
+    kModulationStride = 5 + 2 * atelier::Curve::kMaxPoints,
+    kBrushFloatCount = kDynamics + atelier::PenDynamics::kCount * kModulationStride
 };
 enum BrushInt { kShape, kGrain, kShapeInput, kGrainMode, kCount, kFlags, kRenderMode, kBrushIntCount };
 enum BrushFlag { kInvertShape = 1, kRandomized = 2, kFlipX = 4, kFlipY = 8 };
@@ -59,7 +62,6 @@ atelier::BrushParams brushFromJava(JNIEnv* env, jfloat diameter, jfloat opacity,
         brush.spacing = f[kSpacing];
         brush.hardness = f[kHardness];
         brush.flow = f[kFlow];
-        brush.minDiameterRatio = f[kMinDiameterRatio];
         brush.spacingJitter = f[kSpacingJitter];
         brush.jitterLateral = f[kJitterLateral];
         brush.jitterLinear = f[kJitterLinear];
@@ -82,6 +84,15 @@ atelier::BrushParams brushFromJava(JNIEnv* env, jfloat diameter, jfloat opacity,
         };
         brush.pressureTaper = taper(kPressureTaper);
         brush.touchTaper = taper(kTouchTaper);
+        for (int32_t k = 0; k < atelier::PenDynamics::kCount; ++k) {
+            const float* m = f + kDynamics + k * kModulationStride;
+            atelier::Modulation& mod = brush.dynamics.at(k);
+            mod.pressure = m[0];
+            mod.tilt = m[1];
+            mod.tiltAngle = m[2];
+            mod.roll = m[3];
+            mod.pressureCurve = atelier::Curve::of(m + 5, static_cast<int32_t>(m[4]));
+        }
         brush.shape = i[kShape];
         brush.grain = i[kGrain];
         brush.shapeInput = i[kShapeInput] == 1 ? atelier::ShapeInput::Azimuth : atelier::ShapeInput::Touch;
