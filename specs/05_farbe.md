@@ -31,10 +31,14 @@ Unten Tabs:
 - Import/Export: `.swatches`-ähnliches eigenes Format (JSON in ZIP), Interop: `.ase` (Adobe Swatch Exchange), `.aco`, GIMP `.gpl`
 - Raster: Kompakt 10 Felder pro Zeile, Karten 3 pro Zeile; Standardgröße 30 Felder (das Referenzprodukt nennt kein Limit)
 
+> **Stand M1-CL-01:** Farbknopf oben rechts: Tippen öffnet das Panel, Halten wechselt zur vorigen Farbe. Oben Primär- und Sekundärfarbe (Tipp tauscht), darunter der Verlauf der letzten 10 Farben, mit denen gemalt wurde (neueste links, ohne Doppelte; vorerst nur im Speicher, in die Datei mit M1-IO-01). Ansichten: **Scheibe** (Farbtonring, Innenscheibe Sättigung × Helligkeit über eine elliptische Abbildung, so dass auch die Ecken des Quadrats erreichbar sind; Doppeltipp rastet auf Farbton-Vielfache von 30° bzw. Sättigung/Helligkeit 0, ½, 1), **Klassisch** (Quadrat und Slider H, S, B), **Werte** (Slider mit Zahlenfeld für H, S, B, R, G, B und Hex). Der Farbton bleibt bei Grau erhalten; ein Zug auf Scheibe oder Slider zählt als eine Änderung der vorigen Farbe. Harmonie (§1.3), Paletten (§1.5), das schwebende Panel und Pinch-Zoom in der Scheibe folgen.
+
 ## 2. Pipette (Eyedropper)
 - Auslöser: Finger halten auf Leinwand oder □-Button (konfigurierbar)
 - Lupe mit Ring: obere Hälfte neue Farbe, untere Hälfte vorherige
 - Sampling: zusammengesetztes Bild (Standard) oder nur aktive Ebene (Option); Mittelwert 1×1 / 3×3 / 5×5 (Option)
+
+> **Stand M1-CL-01:** Auslöser: Finger 500 ms ruhig halten (der begonnene Strich wird verworfen), Modify tippen (nächste Berührung) oder Modify halten (jede Berührung währenddessen). Lupe über dem Finger: oben die Farbe darunter, unten die aktuelle; Loslassen übernimmt, leere Stellen und Punkte neben der Leinwand ändern nichts. Ein zweiter Finger schaltet zwischen Gesamtbild (Standard, mit Hintergrund) und aktiver Ebene; der Modus bleibt für die Sitzung. Der Kern beantwortet Anfragen asynchron nach dem nächsten Frame (`Engine::requestColorSample`/`takeColorSample`), Mittelwert über n × n Leinwandpixel (Standard 1 × 1). Einstellbare Haltezeit, Mittelwert 3 × 3/5 × 5 als Option, Halten mit dem Stift und der Farbnamen-Banner folgen mit den Einstellungen.
 
 ## 3. ColorDrop (Füllen)
 - Farbkreis oben rechts **auf Leinwand ziehen** und loslassen → Flood-Fill auf aktiver Ebene

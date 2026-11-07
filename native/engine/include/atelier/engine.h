@@ -116,6 +116,19 @@ public:
     bool thumbnail(int64_t layerId, uint64_t knownVersion, std::vector<uint8_t>& rgba, int32_t& width,
                    int32_t& height, uint64_t& version) const;
 
+    /// Ergebnis der Pipette: Farbe nicht premultiplied (0..1); inside = false außerhalb der Leinwand.
+    struct ColorSample {
+        rhi::Color color{0.0f, 0.0f, 0.0f, 0.0f};
+        bool inside = false;
+        uint64_t serial = 0;  ///< Nummer der Anfrage, zu der es gehört
+    };
+    /// Fragt die Farbe an Oberflächenpunkt (x, y) an (Spec 05 §2): fertiges Bild oder nur aktive Ebene, Mittelwert
+    /// über size × size Leinwandpixel. Asynchron: das Ergebnis entsteht nach dem nächsten Frame; ältere, noch
+    /// unbeantwortete Anfragen werden ersetzt. Liefert die Nummer der Anfrage.
+    uint64_t requestColorSample(float x, float y, bool activeLayerOnly, int32_t size);
+    /// Holt das jüngste noch nicht abgeholte Ergebnis; false, wenn keins da ist.
+    bool takeColorSample(ColorSample& out);
+
     /// Übernommener Strich: Pixel-Eintrag für Rückgängig und betroffene Ebene.
     struct StrokeEvent {
         uint64_t record = 0;
@@ -173,6 +186,17 @@ private:
     std::vector<std::pair<int32_t, BrushImage>> brushImages_;  ///< noch nicht an den Renderer übergeben
     std::optional<ViewTransform> view_;
     bool viewPending_ = false;
+    struct SampleRequest {
+        float x = 0.0f;
+        float y = 0.0f;
+        bool activeLayerOnly = false;
+        int32_t size = 1;
+        uint64_t serial = 0;
+    };
+    std::optional<SampleRequest> sampleRequest_;  ///< unter mutex_
+    uint64_t sampleSerial_ = 0;
+    mutable std::mutex sampleMutex_;
+    std::optional<ColorSample> sampleResult_;  ///< unter sampleMutex_
     StrokeRecorder recorder_;  ///< nur auf dem Render-Thread
     bool recordStart_ = false;
     bool recordStop_ = false;

@@ -87,6 +87,18 @@ class EngineFacadeTest {
         override fun startRecording(handle: Long) {
             calls += "record"
         }
+        var sampleRequests = mutableListOf<String>()
+        var sampleReply: Pair<Long, FloatArray>? = null
+        override fun requestColorSample(handle: Long, x: Float, y: Float, activeLayerOnly: Boolean, size: Int): Long {
+            sampleRequests += "$x,$y,$activeLayerOnly,$size"
+            return sampleRequests.size.toLong()
+        }
+        override fun takeColorSample(handle: Long, out: FloatArray): Long {
+            val reply = sampleReply ?: return -1L
+            reply.second.copyInto(out)
+            sampleReply = null
+            return reply.first
+        }
         override fun stopRecording(handle: Long): String {
             calls += "stop"
             return "{}"
@@ -397,6 +409,21 @@ class EngineFacadeTest {
         assertEquals(0.5f, Modulation(roll = 0.5f).factor(1f, roll = Math.PI.toFloat()), 1e-6f)
         assertThrows<IllegalArgumentException> { Curve(listOf(0f, 0f, 0.6f, 1f, 0.5f, 1f)) }
         assertThrows<IllegalArgumentException> { Curve(listOf(0f, 0f)) }
+    }
+
+    @Test
+    fun `Pipette fragt an und liefert deckende Farbe mit Deckung`() {
+        val native = FakeNative()
+        val engine = EngineFacade(native)
+        assertEquals(1L, engine.requestColorSample(10f, 20f, activeLayerOnly = true, size = 99))
+        assertEquals(listOf("10.0,20.0,true,64"), native.sampleRequests)
+        assertEquals(null, engine.takeColorSample())
+        native.sampleReply = 7L to floatArrayOf(1f, 0.5f, 0f, 0.25f)
+        assertEquals(ColorSample(0xFFFF8000.toInt(), 0.25f, inside = true, serial = 7L), engine.takeColorSample())
+        native.sampleReply = 0L to FloatArray(4)
+        val outside = engine.takeColorSample()!!
+        assertEquals(false, outside.inside)
+        assertEquals(false, outside.usable)
     }
 
     @Test

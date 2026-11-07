@@ -1182,6 +1182,47 @@ std::vector<uint8_t> Renderer::readLayerTile(rhi::Device& device, int64_t layerI
     return pixels;
 }
 
+std::optional<rhi::Color> Renderer::sampleColor(rhi::Device& device, float canvasX, float canvasY,
+                                                bool activeLayerOnly, int32_t size) {
+    const SurfaceSize canvas = canvasSize();
+    if (!(canvasX >= 0.0f && canvasY >= 0.0f && canvasX < static_cast<float>(canvas.width) &&
+          canvasY < static_cast<float>(canvas.height))) {
+        return std::nullopt;
+    }
+    if (!activeLayerOnly) compose(device);
+    const int32_t n = std::clamp(size, 1, 64);
+    const int32_t cx = static_cast<int32_t>(std::floor(canvasX));
+    const int32_t cy = static_cast<int32_t>(std::floor(canvasY));
+    const int32_t left = std::max(0, cx - (n - 1) / 2);
+    const int32_t top = std::max(0, cy - (n - 1) / 2);
+    const int32_t right = std::min(canvas.width, cx - (n - 1) / 2 + n);
+    const int32_t bottom = std::min(canvas.height, cy - (n - 1) / 2 + n);
+    const rhi::Rect area{static_cast<float>(left), static_cast<float>(top), static_cast<float>(right - left),
+                         static_cast<float>(bottom - top)};
+    const TileLayer& source = activeLayerOnly ? layers_[active_] : final_;
+    Pages& pages = activeLayerOnly ? layerPages_ : cachePages_;
+    double sum[4] = {0, 0, 0, 0};
+    for (size_t tile : grid_.tilesIn(area)) {
+        rhi::Texture* page = source.has(tile) ? pageOf(pages, source.slot(tile)) : nullptr;
+        if (page == nullptr) continue;  // leeres Tile: durchsichtig
+        const rhi::Rect rect = grid_.tileRect(tile);
+        const float x0 = std::max(area.x, rect.x);
+        const float y0 = std::max(area.y, rect.y);
+        const float x1 = std::min(area.x + area.width, rect.x + rect.width);
+        const float y1 = std::min(area.y + area.height, rect.y + rect.height);
+        if (x1 <= x0 || y1 <= y0) continue;
+        const rhi::Rect slot = slotRegion(source.slot(tile), tile);
+        const rhi::Rect region{slot.x + x0 - rect.x, slot.y + y0 - rect.y, x1 - x0, y1 - y0};
+        tilePixels_.resize(static_cast<size_t>(region.width) * static_cast<size_t>(region.height) * 4);
+        if (!device.readRegion(*page, region, tilePixels_.data())) continue;
+        for (size_t i = 0; i < tilePixels_.size(); ++i) sum[i % 4] += tilePixels_[i];
+    }
+    device.setRenderTarget(nullptr);
+    const double count = static_cast<double>(right - left) * static_cast<double>(bottom - top) * 255.0;
+    return rhi::Color{static_cast<float>(sum[0] / count), static_cast<float>(sum[1] / count),
+                      static_cast<float>(sum[2] / count), static_cast<float>(sum[3] / count)};
+}
+
 std::vector<uint8_t> Renderer::readCanvas(rhi::Device& device) {
     compose(device);
     const SurfaceSize canvas = canvasSize();

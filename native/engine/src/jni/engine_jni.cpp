@@ -285,6 +285,24 @@ Java_app_atelier_engine_JniEngineNative_nativeSetBrush(JNIEnv* env, jobject /* t
     fromHandle(handle)->setBrush(brushFromJava(env, diameter, opacity, argb, tool, floats, ints));
 }
 
+JNIEXPORT jlong JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeRequestColorSample(JNIEnv* /* env */, jobject /* this */, jlong handle,
+                                                                 jfloat x, jfloat y, jboolean activeLayerOnly,
+                                                                 jint size) {
+    return static_cast<jlong>(fromHandle(handle)->requestColorSample(x, y, activeLayerOnly == JNI_TRUE, size));
+}
+
+// out: r, g, b, a (nicht premultiplied, 0..1); Rückgabe -1 = kein Ergebnis, 0 = außerhalb, sonst Nummer der Anfrage.
+JNIEXPORT jlong JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeTakeColorSample(JNIEnv* env, jobject /* this */, jlong handle,
+                                                              jfloatArray out) {
+    atelier::Engine::ColorSample sample;
+    if (!fromHandle(handle)->takeColorSample(sample)) return -1;
+    const jfloat values[4] = {sample.color.r, sample.color.g, sample.color.b, sample.color.a};
+    env->SetFloatArrayRegion(out, 0, 4, values);
+    return sample.inside ? static_cast<jlong>(sample.serial) : 0;
+}
+
 JNIEXPORT void JNICALL
 Java_app_atelier_engine_JniEngineNative_nativeStartRecording(JNIEnv* /* env */, jobject /* this */, jlong handle) {
     fromHandle(handle)->startRecording();

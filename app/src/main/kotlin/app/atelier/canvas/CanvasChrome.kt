@@ -94,6 +94,9 @@ fun CanvasTopBar(
     modifier: Modifier = Modifier,
     libraryOpen: Boolean = false,
     onHoldTool: (Tool) -> Unit = {},
+    colorOpen: Boolean = false,
+    onColorTap: () -> Unit = {},
+    onColorHold: () -> Unit = {},
 ) {
     Row(
         modifier = modifier
@@ -136,7 +139,7 @@ fun CanvasTopBar(
             selected = layersOpen, onClick = onToggleLayers,
             modifier = Modifier.testTag("topbar-layers"),
         )
-        ColorButton(tools.colorArgb)
+        ColorButton(tools.colorArgb, colorOpen, onColorTap, onColorHold)
     }
 }
 
@@ -194,17 +197,22 @@ private fun BarIconButton(
     }
 }
 
+/** Aktive Farbe (R03 §1.1): Tippen öffnet das Farbpanel, Halten wechselt zur vorigen Farbe. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ColorButton(argb: Int) {
+private fun ColorButton(argb: Int, open: Boolean, onTap: () -> Unit, onHold: () -> Unit) {
     val description = stringResource(R.string.tool_color)
     Box(
         modifier = Modifier
             .size(44.dp)
+            .clip(CircleShape)
             .semantics {
                 contentDescription = description
                 role = Role.Button
-                disabled()  // Farbpanel folgt mit M1-CL-01
-            },
+                selected = open
+            }
+            .combinedClickable(onClick = onTap, onLongClick = onHold)
+            .testTag("topbar-color"),
         contentAlignment = Alignment.Center,
     ) {
         Box(
@@ -292,6 +300,9 @@ fun CanvasSidebar(
     onMove: (Float) -> Unit,
     modifier: Modifier = Modifier,
     onRight: Boolean = false,
+    eyedropperArmed: Boolean = false,
+    onModifyTap: () -> Unit = {},
+    onModifyHold: (Boolean) -> Unit = {},
 ) {
     val values = tools.current
     Box(
@@ -321,7 +332,7 @@ fun CanvasSidebar(
                     onRight = onRight,
                     modifier = Modifier.testTag("sidebar-size"),
                 )
-                ModifyButton()
+                ModifyButton(eyedropperArmed, onModifyTap, onModifyHold)
                 SidebarSlider(
                     value = values.opacity,
                     marks = values.opacityMarks,
@@ -359,18 +370,41 @@ private fun SidebarHandle(onMove: (Float) -> Unit) {
     }
 }
 
+/**
+ * Modify-Button (Spec 02 §1.3, R03 §1.10): Tippen macht die nächste Berührung der Leinwand zur Pipette, Halten macht
+ * jede Berührung währenddessen dazu ([onHold] meldet Drücken und Loslassen).
+ */
 @Composable
-private fun ModifyButton() {
+private fun ModifyButton(armed: Boolean, onTap: () -> Unit, onHold: (Boolean) -> Unit) {
     val description = stringResource(R.string.sidebar_modify)
+    val scheme = MaterialTheme.colorScheme
+    val tap by rememberUpdatedState(onTap)
+    val hold by rememberUpdatedState(onHold)
     Box(
         modifier = Modifier
             .size(SliderWidth)
             .clip(RoundedCornerShape(8.dp))
-            .border(2.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f), RoundedCornerShape(8.dp))
+            .background(if (armed) scheme.primary.copy(alpha = 0.45f) else Color.Transparent)
+            .border(2.dp, scheme.onSurface.copy(alpha = if (armed) 0.8f else 0.3f), RoundedCornerShape(8.dp))
             .semantics {
                 contentDescription = description
-                disabled()  // Halten = Pipette folgt mit M1-CL-01
-            },
+                role = Role.Button
+                selected = armed
+                onClick { tap(); true }
+            }
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown()
+                    val start = System.currentTimeMillis()
+                    hold(true)
+                    do {
+                        val event = awaitPointerEvent()
+                    } while (event.changes.any { it.pressed })
+                    hold(false)
+                    if (System.currentTimeMillis() - start < viewConfiguration.longPressTimeoutMillis) tap()
+                }
+            }
+            .testTag("sidebar-modify"),
     )
 }
 

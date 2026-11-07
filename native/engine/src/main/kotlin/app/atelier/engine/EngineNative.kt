@@ -29,6 +29,8 @@ internal interface EngineNative {
     fun defineBrushImage(handle: Long, id: Int, width: Int, height: Int, gray: ByteArray?)
     fun startRecording(handle: Long)
     fun stopRecording(handle: Long): String
+    fun requestColorSample(handle: Long, x: Float, y: Float, activeLayerOnly: Boolean, size: Int): Long
+    fun takeColorSample(handle: Long, out: FloatArray): Long
     fun setView(handle: Long, fit: Boolean, scale: Float, rotation: Float, originX: Float, originY: Float)
     fun swapPixels(handle: Long, record: Long)
     fun retainHistory(handle: Long, layers: LongArray, records: LongArray)
@@ -82,6 +84,9 @@ internal object JniEngineNative : EngineNative {
         nativeDefineBrushImage(handle, id, width, height, gray)
     override fun startRecording(handle: Long) = nativeStartRecording(handle)
     override fun stopRecording(handle: Long): String = nativeStopRecording(handle)
+    override fun requestColorSample(handle: Long, x: Float, y: Float, activeLayerOnly: Boolean, size: Int): Long =
+        nativeRequestColorSample(handle, x, y, activeLayerOnly, size)
+    override fun takeColorSample(handle: Long, out: FloatArray): Long = nativeTakeColorSample(handle, out)
     override fun swapPixels(handle: Long, record: Long) = nativeSwapPixels(handle, record)
     override fun retainHistory(handle: Long, layers: LongArray, records: LongArray) =
         nativeRetainHistory(handle, layers, records)
@@ -122,6 +127,10 @@ internal object JniEngineNative : EngineNative {
     private external fun nativeDefineBrushImage(handle: Long, id: Int, width: Int, height: Int, gray: ByteArray?)
     private external fun nativeStartRecording(handle: Long)
     private external fun nativeStopRecording(handle: Long): String
+    private external fun nativeRequestColorSample(
+        handle: Long, x: Float, y: Float, activeLayerOnly: Boolean, size: Int,
+    ): Long
+    private external fun nativeTakeColorSample(handle: Long, out: FloatArray): Long
     private external fun nativeSwapPixels(handle: Long, record: Long)
     private external fun nativeRetainHistory(handle: Long, layers: LongArray, records: LongArray)
     private external fun nativeTakeStrokeEvents(handle: Long, out: LongArray): Int

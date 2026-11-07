@@ -144,7 +144,7 @@ class CanvasChromeTest {
         compose.onNodeWithTag("tool-smudge").performClick()
         assertEquals(Tool.Smudge, tools.tool)
         compose.onNodeWithTag("tool-smudge").assertIsSelected()
-        for (name in listOf("Actions", "Adjustments", "Selection", "Transform", "Colour")) {
+        for (name in listOf("Actions", "Adjustments", "Selection", "Transform")) {
             compose.onNodeWithContentDescription(name).assertIsNotEnabled()
         }
     }
@@ -159,5 +159,19 @@ class CanvasChromeTest {
         compose.onNodeWithTag("tool-erase").performTouchInput { longClick() }
         compose.onNodeWithTag("tool-smudge").performTouchInput { longClick() }
         assertEquals(listOf(Tool.Erase, Tool.Smudge), held)
+    }
+
+    @Test
+    fun farbknopfTippenUndHalten() {
+        var taps = 0
+        var holds = 0
+        compose.setContent {
+            CanvasTopBar(tools = tools, layersOpen = false, onSelectTool = {}, onToggleLayers = {},
+                onColorTap = { taps++ }, onColorHold = { holds++ })
+        }
+        compose.onNodeWithTag("topbar-color").performClick()
+        compose.onNodeWithTag("topbar-color").performTouchInput { longClick() }
+        assertEquals(1, taps)
+        assertEquals(1, holds)
     }
 }

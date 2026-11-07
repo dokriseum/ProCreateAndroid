@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <iterator>
+#include <utility>
 
 #include "atelier/renderer.h"
 
@@ -401,9 +402,24 @@ void Engine::renderLoop() {
         renderRequested_ = false;
 
         if (device) {
+            const std::optional<SampleRequest> sample = std::exchange(sampleRequest_, std::nullopt);
             // Ohne Sperre zeichnen; ein Oberflächenwechsel wartet über deviceReleased_ auf das Frame-Ende.
             lock.unlock();
             const SurfaceSize drawn = renderer.renderFrame(*device, size);
+            if (sample) {
+                // Pipette nach dem Frame: das fertige Bild ist dann zusammengesetzt.
+                const rhi::Transform2D toCanvas = renderer.layoutFor(size).inverse();
+                const float cx = toCanvas.mapX(sample->x, sample->y);
+                const float cy = toCanvas.mapY(sample->x, sample->y);
+                const std::optional<rhi::Color> c =
+                    renderer.sampleColor(*device, cx, cy, sample->activeLayerOnly, sample->size);
+                ColorSample result;
+                result.serial = sample->serial;
+                result.inside = c.has_value();
+                if (c && c->a > 0.0f) result.color = {c->r / c->a, c->g / c->a, c->b / c->a, c->a};
+                std::lock_guard sampleLock(sampleMutex_);
+                sampleResult_ = result;
+            }
             historyBytes_.store(renderer.historyBytes(), std::memory_order_relaxed);
             if (!drawn.isEmpty()) {
                 latency_.frameSubmitted(device->lastFrameId(), frameInputNanos, monotonicNanos());
@@ -424,6 +440,22 @@ void Engine::renderLoop() {
             }
         }
     }
+}
+
+uint64_t Engine::requestColorSample(float x, float y, bool activeLayerOnly, int32_t size) {
+    std::lock_guard lock(mutex_);
+    sampleRequest_ = SampleRequest{x, y, activeLayerOnly, size, ++sampleSerial_};
+    if (surface_) renderRequested_ = true;
+    wake_.notify_all();
+    return sampleSerial_;
+}
+
+bool Engine::takeColorSample(ColorSample& out) {
+    std::lock_guard lock(sampleMutex_);
+    if (!sampleResult_) return false;
+    out = *sampleResult_;
+    sampleResult_.reset();
+    return true;
 }
 
 }  // namespace atelier

@@ -41,6 +41,15 @@ import app.atelier.canvas.CanvasSidebar
 import app.atelier.canvas.CanvasTopBar
 import app.atelier.canvas.HistoryBanner
 import app.atelier.canvas.Tool
+import app.atelier.color.ColorPanel
+import app.atelier.color.ColorState
+import app.atelier.color.Eyedropper
+import app.atelier.color.EyedropperLoupe
+import app.atelier.color.Hsb
+import androidx.compose.foundation.layout.offset
+import androidx.compose.material3.Text
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import app.atelier.canvas.ToolState
 import app.atelier.canvas.historyBannerText
 import app.atelier.core.document.Document
@@ -104,6 +113,15 @@ class MainActivity : ComponentActivity() {
     private var librarySave: Job? = null
     private var libraryDirty = false
     private lateinit var previews: BrushPreviews
+
+    /** Farben (Spec 05 §1); die Primärfarbe malt. Verlauf pro Leinwand, bis M1-IO-01 nur im Speicher. */
+    private var colors by mutableStateOf(ColorState())
+    private var colorOpen by mutableStateOf(false)
+
+    /** Pipette (Spec 05 §2): Modify getippt (nächste Berührung) bzw. gehalten (jede Berührung). */
+    private var eyedropperArmed by mutableStateOf(false)
+    private var modifyHeld = false
+    private lateinit var eyedropper: Eyedropper
     private var sidebarOffset by mutableFloatStateOf(0f)
 
     /** Ansicht der Leinwand aus den Gesten; null = eingepasst (der Kern rechnet selbst). */
@@ -167,6 +185,11 @@ class MainActivity : ComponentActivity() {
         viewport = next
         viewportHudVisible = true
         if (!engine.isClosed) engine.setView(next.scale, next.rotation, next.originX, next.originY)
+    }
+
+    private fun updateColors(next: ColorState) {
+        colors = next
+        tools = tools.copy(colorArgb = next.primary.argb)
     }
 
     /** Neue Bibliothek übernehmen: Seitenleiste angleichen und verzögert speichern. */
@@ -258,6 +281,10 @@ class MainActivity : ComponentActivity() {
             }
         }
         previews = BrushPreviews(lifecycleScope) { brushImages.await() }
+        eyedropper = Eyedropper { x, y, layerOnly ->
+            if (engine.isClosed) 0L else engine.requestColorSample(x, y, layerOnly, EYEDROPPER_SAMPLE_SIZE)
+        }
+        tools = tools.copy(colorArgb = colors.primary.argb)
         libraryStore = BrushLibraryStore(File(filesDir, LIBRARY_FILE))
         lifecycleScope.launch {
             val loaded = withContext(Dispatchers.IO) { libraryStore.load() }
@@ -300,7 +327,12 @@ class MainActivity : ComponentActivity() {
                             var tick = 0
                             while (true) {
                                 if (!engine.isClosed) {
-                                    engine.drainStrokeEvents(controller::onStrokeCommitted)
+                                    engine.drainStrokeEvents { record, layer ->
+                                        controller.onStrokeCommitted(record, layer)
+                                        // Verlauf: Farben, mit denen gemalt wurde (Spec 05 §1).
+                                        if (tools.tool == Tool.Paint) updateColors(colors.used(colors.primary.argb))
+                                    }
+                                    engine.takeColorSample()?.let(eyedropper::onSample)
                                     if (++tick % BUDGET_CHECK_TICKS == 0) {
                                         controller.enforceBudget(engine.historyBytes(), HISTORY_BUDGET_BYTES)
                                     }
@@ -351,6 +383,9 @@ class MainActivity : ComponentActivity() {
                                 onRedo = ::redo,
                                 offsetY = sidebarOffset,
                                 onMove = { sidebarOffset = (sidebarOffset + it).coerceIn(-sidebarLimit, sidebarLimit) },
+                                eyedropperArmed = eyedropperArmed,
+                                onModifyTap = { eyedropperArmed = !eyedropperArmed },
+                                onModifyHold = { modifyHeld = it },
                                 modifier = Modifier.align(Alignment.CenterStart),
                             )
                             CanvasTopBar(
@@ -359,12 +394,31 @@ class MainActivity : ComponentActivity() {
                                 onSelectTool = ::onToolTap,
                                 onToggleLayers = {
                                     layersOpen = !layersOpen
-                                    if (layersOpen) libraryOpen = false
+                                    if (layersOpen) {
+                                        libraryOpen = false
+                                        colorOpen = false
+                                    }
                                 },
+                                colorOpen = colorOpen,
+                                onColorTap = {
+                                    colorOpen = !colorOpen
+                                    if (colorOpen) {
+                                        layersOpen = false
+                                        libraryOpen = false
+                                    }
+                                },
+                                onColorHold = { updateColors(colors.swapPrevious()) },
                                 modifier = Modifier.align(Alignment.TopCenter),
                                 libraryOpen = libraryOpen,
                                 onHoldTool = ::onToolHold,
                             )
+                            if (colorOpen) {
+                                ColorPanel(
+                                    colors = colors,
+                                    onChange = ::updateColors,
+                                    modifier = Modifier.align(Alignment.TopEnd).padding(top = BAR_HEIGHT + 8.dp, end = 12.dp),
+                                )
+                            }
                             val lib = library
                             if (libraryOpen && lib != null) {
                                 val previewArgb = MaterialTheme.colorScheme.onSurface.toArgb()
@@ -390,6 +444,25 @@ class MainActivity : ComponentActivity() {
                             FullscreenExitButton(
                                 onClick = { fullscreen = false },
                                 modifier = Modifier.align(Alignment.TopStart).padding(12.dp),
+                            )
+                        }
+                        if (eyedropper.active) {
+                            val density = LocalDensity.current
+                            val half = with(density) { (LOUPE_SIZE / 2).toPx() }
+                            val lift = with(density) { LOUPE_LIFT.toPx() }
+                            EyedropperLoupe(
+                                sampled = eyedropper.sampled,
+                                current = colors.primary.argb,
+                                modifier = Modifier.offset {
+                                    IntOffset((eyedropper.x - half).roundToInt(), (eyedropper.y - half - lift).roundToInt())
+                                },
+                            )
+                            Text(
+                                stringResource(
+                                    if (eyedropper.activeLayerOnly) R.string.color_eyedropper_layer else R.string.color_eyedropper_canvas,
+                                ),
+                                style = MaterialTheme.typography.labelMedium,
+                                modifier = Modifier.align(Alignment.TopCenter).padding(top = BAR_HEIGHT + 16.dp),
                             )
                         }
                         val view = viewport
@@ -424,16 +497,80 @@ class MainActivity : ComponentActivity() {
      */
     private inner class CanvasTouchListener(private val input: EngineInputListener) : View.OnTouchListener {
         private var closingPanel = false
+        private var picking = false
+        private var holdView: View? = null
+        private var downX = 0f
+        private var downY = 0f
+        private var lastX = 0f
+        private var lastY = 0f
+        private var downTime = 0L
+
+        /** Finger ruhig gehalten: der begonnene Strich wird verworfen und die Pipette übernimmt (Spec 05 §2). */
+        private val hold = Runnable {
+            val view = holdView ?: return@Runnable
+            holdView = null
+            val now = android.os.SystemClock.uptimeMillis()
+            val cancel = MotionEvent.obtain(downTime, now, MotionEvent.ACTION_CANCEL, lastX, lastY, 0)
+            input.onTouch(view, cancel)
+            cancel.recycle()
+            picking = true
+            eyedropper.start(lastX, lastY)
+        }
 
         // Striche sind keine Klicks (siehe EngineInputListener).
         @SuppressLint("ClickableViewAccessibility")
         override fun onTouch(view: View, event: MotionEvent): Boolean {
             if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-                closingPanel = layersOpen || libraryOpen
+                closingPanel = layersOpen || libraryOpen || colorOpen
                 layersOpen = false
                 libraryOpen = false
+                colorOpen = false
+                if (!closingPanel && (eyedropperArmed || modifyHeld)) {
+                    picking = true
+                    eyedropper.start(event.x, event.y)
+                    return true
+                }
+                picking = false
+                if (!closingPanel && event.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER) {
+                    holdView = view
+                    downX = event.x
+                    downY = event.y
+                    lastX = event.x
+                    lastY = event.y
+                    downTime = event.downTime
+                    view.postDelayed(hold, EYEDROPPER_HOLD_MS)
+                }
             }
-            return if (closingPanel) true else input.onTouch(view, event)
+            if (closingPanel) return true
+            if (picking) return pick(event)
+            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) holdView = null
+            when (event.actionMasked) {
+                MotionEvent.ACTION_MOVE -> {
+                    lastX = event.x
+                    lastY = event.y
+                    val slop = android.view.ViewConfiguration.get(view.context).scaledTouchSlop
+                    if (kotlin.math.hypot(event.x - downX, event.y - downY) > slop) view.removeCallbacks(hold)
+                }
+                MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> view.removeCallbacks(hold)
+            }
+            return input.onTouch(view, event)
+        }
+
+        private fun pick(event: MotionEvent): Boolean {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_MOVE -> eyedropper.move(event.x, event.y)
+                MotionEvent.ACTION_POINTER_DOWN -> eyedropper.toggleSource()  // zweiter Finger: Ebene ↔ Gesamtbild
+                MotionEvent.ACTION_UP -> {
+                    eyedropper.finish()?.let { updateColors(colors.pick(Hsb.of(it, colors.primary.h))) }
+                    picking = false
+                    if (!modifyHeld) eyedropperArmed = false
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    eyedropper.cancel()
+                    picking = false
+                }
+            }
+            return true
         }
     }
 
@@ -454,6 +591,16 @@ class MainActivity : ComponentActivity() {
 
         /** Undo-Snapshots im Native-Kern (Spec 10 §3: Speicherbudget; Auslagerung auf Disk folgt). */
         const val HISTORY_BUDGET_BYTES = 256L * 1024 * 1024
+
+        /** Finger so lange ruhig halten, bis die Pipette erscheint (Spec 02 §3, Standard des Referenzprodukts). */
+        const val EYEDROPPER_HOLD_MS = 500L
+
+        /** Pipette mittelt über 1 × 1 Pixel (Spec 05 §2: Standard). */
+        const val EYEDROPPER_SAMPLE_SIZE = 1
+
+        /** Lupe: Größe und Abstand über dem Finger, damit er sie nicht verdeckt. */
+        val LOUPE_SIZE = 110.dp
+        val LOUPE_LIFT = 90.dp
 
         /** Pinselbibliothek im App-Speicher. */
         const val LIBRARY_FILE = "pinsel/bibliothek.json"

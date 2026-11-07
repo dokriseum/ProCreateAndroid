@@ -147,6 +147,11 @@ public:
 
     /// Diagnose und Tests: RGBA8 des Tiles einer Ebene (leer, wenn nicht belegt).
     std::vector<uint8_t> readLayerTile(rhi::Device& device, int64_t layerId, size_t tile);
+    /// Pipette (Spec 05 §2): Mittelwert von size × size Leinwandpixeln um (canvasX, canvasY), premultiplied 0..1 –
+    /// aus dem fertigen Bild (mit Hintergrund) oder nur aus der aktiven Ebene. Außerhalb der Leinwand nullopt;
+    /// Pixel außerhalb zählen nicht mit.
+    std::optional<rhi::Color> sampleColor(rhi::Device& device, float canvasX, float canvasY, bool activeLayerOnly,
+                                          int32_t size);
     /// Das fertig zusammengesetzte Bild der ganzen Leinwand als RGBA8 premultiplied, Zeile 0 oben (Golden-Tests).
     std::vector<uint8_t> readCanvas(rhi::Device& device);
 

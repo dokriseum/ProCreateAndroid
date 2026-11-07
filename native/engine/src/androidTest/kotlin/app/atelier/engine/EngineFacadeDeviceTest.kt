@@ -97,4 +97,37 @@ class EngineFacadeDeviceTest {
             assertTrue(json.contains("[9000,180,120,0.699999988,0,0,0,2,2,0]"))
         }
     }
+
+    @Test
+    fun pipetteLiestDenWeissenHintergrund() {
+        val texture = SurfaceTexture(false).apply { setDefaultBufferSize(640, 480) }
+        val surface = Surface(texture)
+        val engine = EngineFacade()
+        try {
+            assertTrue(engine.attachSurface(surface))
+            assertTrue(engine.resize(640, 480))
+            val serial = engine.requestColorSample(320f, 240f)
+            var sample: ColorSample? = null
+            val deadline = System.currentTimeMillis() + 3000
+            while (sample == null && System.currentTimeMillis() < deadline) {
+                sample = engine.takeColorSample()
+                if (sample == null) Thread.sleep(10)
+            }
+            assertTrue("Antwort der Pipette", sample != null)
+            assertEquals(serial, sample!!.serial)
+            assertTrue(sample.usable)
+            assertEquals(0xFFFFFFFF.toInt(), sample.argb)
+            engine.requestColorSample(1f, 1f)
+            var outside: ColorSample? = null
+            while (outside == null && System.currentTimeMillis() < deadline + 3000) {
+                outside = engine.takeColorSample()
+                if (outside == null) Thread.sleep(10)
+            }
+            assertFalse(outside!!.inside)
+        } finally {
+            engine.close()
+            surface.release()
+            texture.release()
+        }
+    }
 }

@@ -158,4 +158,22 @@
     <string name="brushes_invalid_name">Names must not be empty, must not start with a dot and must not contain / \\ : * ? \" &lt; &gt; |</string>
     <string name="brushes_confirm">OK</string>
     <string name="brushes_cancel">Cancel</string>
+    <!-- Colour panel and eyedropper (M1-CL-01) -->
+    <string name="color_title">Colour</string>
+    <string name="color_primary">Primary colour</string>
+    <string name="color_secondary">Secondary colour (tap to swap)</string>
+    <string name="color_tab_disc">Disc</string>
+    <string name="color_tab_classic">Classic</string>
+    <string name="color_tab_values">Value</string>
+    <string name="color_disc">Colour disc</string>
+    <string name="color_hue">H</string>
+    <string name="color_saturation">S</string>
+    <string name="color_brightness">B</string>
+    <string name="color_red">R</string>
+    <string name="color_green">G</string>
+    <string name="color_blue">B</string>
+    <string name="color_hex">Hex</string>
+    <string name="color_eyedropper">Eyedropper</string>
+    <string name="color_eyedropper_layer">Active layer</string>
+    <string name="color_eyedropper_canvas">Canvas</string>
 </resources>

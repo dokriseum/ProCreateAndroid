@@ -156,4 +156,22 @@
     <string name="brushes_invalid_name">Namen dürfen nicht leer sein, nicht mit einem Punkt beginnen und keines der Zeichen / \\ : * ? \" &lt; &gt; | enthalten.</string>
     <string name="brushes_confirm">OK</string>
     <string name="brushes_cancel">Abbrechen</string>
+    <!-- Farbpanel und Pipette (M1-CL-01) -->
+    <string name="color_title">Farbe</string>
+    <string name="color_primary">Primärfarbe</string>
+    <string name="color_secondary">Sekundärfarbe (Tippen tauscht)</string>
+    <string name="color_tab_disc">Scheibe</string>
+    <string name="color_tab_classic">Klassisch</string>
+    <string name="color_tab_values">Werte</string>
+    <string name="color_disc">Farbscheibe</string>
+    <string name="color_hue">H</string>
+    <string name="color_saturation">S</string>
+    <string name="color_brightness">B</string>
+    <string name="color_red">R</string>
+    <string name="color_green">G</string>
+    <string name="color_blue">B</string>
+    <string name="color_hex">Hex</string>
+    <string name="color_eyedropper">Pipette</string>
+    <string name="color_eyedropper_layer">Aktive Ebene</string>
+    <string name="color_eyedropper_canvas">Gesamtbild</string>
 </resources>

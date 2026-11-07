@@ -176,6 +176,30 @@ class EngineFacade internal constructor(private val native: EngineNative) : Auto
         return native.stopRecording(handle)
     }
 
+    /**
+     * Pipette (Spec 05 §2): fragt die Farbe am Oberflächenpunkt ([x], [y]) an – aus dem fertigen Bild oder nur der
+     * aktiven Ebene, gemittelt über [size] × [size] Leinwandpixel. Das Ergebnis kommt nach dem nächsten Frame über
+     * [takeColorSample]; eine neue Anfrage ersetzt eine noch offene. Liefert die Nummer der Anfrage.
+     */
+    fun requestColorSample(x: Float, y: Float, activeLayerOnly: Boolean = false, size: Int = 1): Long {
+        checkUsable()
+        return native.requestColorSample(handle, x, y, activeLayerOnly, size.coerceIn(1, 64))
+    }
+
+    /** Jüngstes, noch nicht abgeholtes Ergebnis der Pipette; null, wenn keins da ist. */
+    fun takeColorSample(): ColorSample? {
+        if (isClosed) return null
+        val result = native.takeColorSample(handle, sampleBuffer)
+        if (result < 0L) return null
+        if (result == 0L) return ColorSample(0, 0f, inside = false)
+        val channel = { v: Float -> (v.coerceIn(0f, 1f) * 255f + 0.5f).toInt() }
+        val argb = (0xFF shl 24) or (channel(sampleBuffer[0]) shl 16) or (channel(sampleBuffer[1]) shl 8) or
+            channel(sampleBuffer[2])
+        return ColorSample(argb, sampleBuffer[3].coerceIn(0f, 1f), inside = true, serial = result)
+    }
+
+    private val sampleBuffer = FloatArray(4)
+
     /** Entfernt das Bild [id]; Pinsel, die darauf verweisen, malen danach rund bzw. ohne Körnung. */
     fun removeBrushImage(id: Int) {
         checkUsable()

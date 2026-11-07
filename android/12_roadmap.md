@@ -38,7 +38,7 @@ Bereiche: `SET` Setup · `IN` Eingabe · `RD` Rendering · `BR` Pinsel · `LY` E
 | M1-BR-05 ✅ | Radieren + Wischen mit Form, Körnung und Rendering-Modus des Pinsels; Stift-Rückseite radiert. Eigene Pinsel je Werkzeug und „mit aktuellem Pinsel übernehmen" folgen mit BR-06, Alpha-Sperre mit M2-LY-04, Wisch-Zug und Nassmischung mit dem Pinselstudio | BR-03 | 03 §5–6 |
 | M1-BR-06 ✅ | Pinselbibliothek UI + 30 eigene Startpinsel in sechs Sets (Form- und Körnungsbilder errechnet, `:core:brushes`); Zuletzt verwendet, Anheften, Duplizieren, Umbenennen, Verschieben, Sets; Pinsel und Slider-Werte je Werkzeug. Suche, Ziehen zum Umsortieren, Teilen/Import, zweite Bibliothek, Bibliotheken als Ordner und Dual Brush folgen | BR-03 | 03 §1 |
 | M1-BR-07 ✅ | Modulationssystem: Größe, Fluss, Rundheit, Körnungstiefe und Jitter je Basiswert × Kopplung an Druck (Kurve), Neigung (Schwelle) und Drehung; Neigung und Drehung laufen durch Eingabe, Glättung und Aufzeichnung. Kopplung weiterer Parameter (Härte, Rendering-Werte, Nassmischung) und die Bedienung im Pinselstudio folgen mit M2-BR-07 | BR-02 | 03 §3.0 |
-| M1-CL-01 | Farbpanel: Disc, Classic, Value, letzte Farben; Pipette | UI-02 | 05 §1–2 |
+| M1-CL-01 ✅ | Farbpanel: Scheibe, Klassisch, Werte (HSB, RGB, Hex), Primär/Sekundär, letzte 10 Farben; Pipette (Finger halten, Modify tippen oder halten; zweiter Finger: Ebene ↔ Gesamtbild). Harmonie, Paletten, schwebendes Panel, Pinch-Zoom in der Scheibe, Pipetten-Optionen und Verlauf in der Datei folgen | UI-02 | 05 §1–2 |
 | M1-CL-02 | ColorDrop + Schwellwert | LY-01 | 05 §3 |
 | M1-IO-01 | `.atelier`-Format, Autosave, Laden | LY-01 | 09 §1 |
 | M1-IO-02 | Galerie (Raster, Neue Leinwand, Vorlagen, Umbenennen, Löschen, Duplizieren) | IO-01 | 01 |

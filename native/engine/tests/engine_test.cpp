@@ -354,3 +354,27 @@ TEST(EngineLayers, NurDerJuengsteStapelZaehlt) {
     }
     ASSERT_TRUE(waitUntil([&] { return r.engine.appliedLayerCount() == 20; }));
 }
+
+// --- Pipette (Spec 05 §2) ---------------------------------------------------------------
+
+TEST(EngineColorSample, AnfrageWirdNachDemFrameBeantwortet) {
+    RenderingEngine r;
+    r.engine.attachSurface(std::make_unique<LoggingSurface>(&r.log));
+    ASSERT_TRUE(waitUntil([&] { return r.engine.framesRendered() >= 1; }));
+    atelier::Engine::ColorSample sample;
+    EXPECT_FALSE(r.engine.takeColorSample(sample)) << "ohne Anfrage kein Ergebnis";
+
+    // Mitte der Oberfläche liegt auf der eingepassten Leinwand; die Attrappe liest überall 0x7F.
+    const uint64_t first = r.engine.requestColorSample(320.0f, 240.0f, false, 3);
+    ASSERT_TRUE(waitUntil([&] { return r.engine.takeColorSample(sample); }));
+    EXPECT_EQ(sample.serial, first);
+    EXPECT_TRUE(sample.inside);
+    EXPECT_NEAR(sample.color.a, 127.0f / 255.0f, 1e-3f);
+    EXPECT_NEAR(sample.color.r, 1.0f, 1e-3f) << "nicht premultiplied";
+    EXPECT_FALSE(r.engine.takeColorSample(sample)) << "nur einmal abholbar";
+
+    const uint64_t outside = r.engine.requestColorSample(1.0f, 1.0f, true, 1);
+    ASSERT_TRUE(waitUntil([&] { return r.engine.takeColorSample(sample); }));
+    EXPECT_EQ(sample.serial, outside);
+    EXPECT_FALSE(sample.inside);
+}
