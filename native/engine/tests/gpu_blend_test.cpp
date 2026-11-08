@@ -10,7 +10,7 @@
 #include <vector>
 
 #include "atelier/blend.h"
-#include "render/gles/gles_device.h"
+#include "gpu_device.h"
 
 using atelier::BlendMode;
 using Pixel = std::array<uint8_t, 4>;
@@ -69,7 +69,7 @@ bool illConditioned(BlendMode mode, const Pixel& src, const Pixel& dst, const Pi
 }
 
 struct GpuFixture {
-    std::unique_ptr<atelier::gles::GlesDevice> device = atelier::gles::GlesDevice::createOffscreen();
+    std::unique_ptr<atelier::rhi::Device> device = atelier::testing::createGpuTestDevice();
     std::unique_ptr<atelier::rhi::Texture> source;
     std::unique_ptr<atelier::rhi::Texture> backdrop;
     std::unique_ptr<atelier::rhi::Texture> overlay;

@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import app.atelier.R
 import app.atelier.engine.LatencyStats
 import app.atelier.engine.LatencySummary
+import app.atelier.engine.RenderBackend
 import kotlinx.coroutines.delay
 
 /** Aktualisierungsintervall des Overlays; schneller wäre nicht lesbar. */
@@ -67,6 +68,9 @@ fun LatencyOverlay(engineVersion: String, stats: () -> LatencyStats?, modifier: 
             style = style,
             color = Color.LightGray,
         )
+        if (shown.backend != RenderBackend.None) {
+            Text(stringResource(R.string.latency_backend, shown.backend.name), style = style, color = Color.LightGray)
+        }
         if (shown.droppedSamples > 0) {
             Text(stringResource(R.string.latency_dropped, shown.droppedSamples), style = style, color = Color(0xFFFF8A80))
         }

@@ -1,6 +1,6 @@
 #include "gles_device.h"
 
-#include "composite_shader.h"
+#include "shaders_gles.h"
 
 #include <EGL/eglext.h>
 #include <android/log.h>
@@ -17,130 +17,10 @@ namespace atelier::gles {
 
 namespace {
 
-// Pixel in normierte Gerätekoordinaten; uYSign wählt die Zeilenrichtung des Ziels (siehe GlesDevice).
-#define ATELIER_TO_NDC "vec4(p.x / uViewport.x * 2.0 - 1.0, (p.y / uViewport.y * 2.0 - 1.0) * uYSign, 0.0, 1.0)"
-
-// aCorner läuft über die Ecken des Einheitsquadrats; uRect positioniert in Pixeln (Ursprung oben links),
-// uSource wählt den Texturausschnitt (UV: Ursprung, Größe).
-constexpr const char* kQuadVertexShader = R"(#version 300 es
-layout(location = 0) in vec2 aCorner;
-uniform vec4 uRect;
-uniform vec4 uSource;
-uniform vec2 uViewport;
-uniform float uYSign;
-uniform vec3 uMapX;
-uniform vec3 uMapY;
-out vec2 vUv;
-void main() {
-    vec3 q = vec3(uRect.xy + aCorner * uRect.zw, 1.0);
-    vec2 p = vec2(dot(uMapX, q), dot(uMapY, q));
-    gl_Position = )" ATELIER_TO_NDC R"(;
-    vUv = uSource.xy + aCorner * uSource.zw;
-}
-)";
-
-// uClamp (UV min, max) liegt einen halben Texel innerhalb des Ausschnitts: die lineare Filterung greift
-// so nie auf benachbarte Atlasplätze zu.
-constexpr const char* kQuadFragmentShader = R"(#version 300 es
-precision highp float;
-in vec2 vUv;
-uniform sampler2D uTexture;
-uniform vec4 uClamp;
-uniform float uOpacity;
-out vec4 outColor;
-void main() {
-    vec4 c = texture(uTexture, clamp(vUv, uClamp.xy, uClamp.zw));
-    outColor = c / max(c.a, 1.0) * uOpacity;  // additiv gesammelte Puffer auf Alpha 1 begrenzen
-}
-)";
-
-// Eine Instanz pro Dab (rhi::DabInstance): aDab = (x, y, Radius, Deckkraft), aShape = (Drehung, scaleX, scaleY,
-// Körnungstiefe), aGrain = (Körnung x, y, Drehung). vSmudge ist die Lage in der Wisch-Quelle (Texturkoordinaten). vLocal ist die ungedrehte Lage im Dab-Quadrat; die runde Form
-// bekommt uMargin = 1 px Rand, damit die Kantenglättung nicht abgeschnitten wird. Die Körnungskoordinate ist affin
-// in der Fläche und wird daher pro Ecke gerechnet.
-constexpr const char* kDabVertexShader = R"(#version 300 es
-layout(location = 0) in vec2 aCorner;
-layout(location = 1) in vec4 aDab;
-layout(location = 2) in vec4 aShape;
-layout(location = 3) in vec4 aGrain;
-uniform vec2 uViewport;
-uniform float uYSign;
-uniform float uMargin;
-uniform vec3 uToCanvasX;
-uniform vec3 uToCanvasY;
-uniform vec3 uToSmudgeX;
-uniform vec3 uToSmudgeY;
-uniform vec2 uSmudgeSize;
-out vec2 vLocal;
-out vec2 vSmudge;
-out vec2 vGrain;
-out float vRadius;
-out float vOpacity;
-out float vDepth;
-vec2 rotate(vec2 v, float angle) {
-    float c = cos(angle);
-    float s = sin(angle);
-    return vec2(c * v.x - s * v.y, s * v.x + c * v.y);
-}
-void main() {
-    vLocal = (aCorner * 2.0 - 1.0) * (aDab.z + uMargin);
-    vec2 offset = rotate(vLocal * aShape.yz, aShape.x);
-    vec2 p = aDab.xy + offset;
-    gl_Position = )" ATELIER_TO_NDC R"(;
-    vec2 canvasOffset = vec2(dot(uToCanvasX.xy, offset), dot(uToCanvasY.xy, offset));
-    vGrain = aGrain.xy + rotate(canvasOffset, aGrain.z);
-    vRadius = aDab.z;
-    vOpacity = aDab.w;
-    vDepth = aShape.w;
-    vSmudge = vec2(dot(uToSmudgeX, vec3(p, 1.0)), dot(uToSmudgeY, vec3(p, 1.0))) / uSmudgeSize;
-}
-)";
-
-// uShapeMode: 0 = rund mit weichem Rand ab uHardness des Radius (mindestens 1 px, Kantenglättung), 1 = Formbild,
-// 2 = Formbild umgekehrt. Körnung wirkt als mix(1, Körnung, Tiefe). Ausgabe premultiplied. uPass beim Wischen:
-// 1 = nur Deckung (Ziel wird abgeschwächt), 2 = Wisch-Quelle mal Deckung (wird addiert).
-constexpr const char* kDabFragmentShader = R"(#version 300 es
-precision highp float;
-in vec2 vLocal;
-in vec2 vGrain;
-in float vRadius;
-in float vOpacity;
-in float vDepth;
-in vec2 vSmudge;
-uniform vec4 uColor;
-uniform float uHardness;
-uniform int uShapeMode;
-uniform sampler2D uShape;
-uniform bool uHasGrain;
-uniform sampler2D uGrain;
-uniform vec2 uGrainSize;
-uniform bool uHarden;
-uniform int uPass;
-uniform sampler2D uSmudge;
-out vec4 outColor;
-void main() {
-    float coverage;
-    if (uShapeMode == 0) {
-        float edge = max(vRadius * (1.0 - uHardness), 1.0);
-        coverage = 1.0 - smoothstep(vRadius - edge, vRadius, length(vLocal));
-    } else {
-        coverage = texture(uShape, vLocal / (2.0 * vRadius) + 0.5).r;
-        if (uShapeMode == 2) coverage = 1.0 - coverage;
-    }
-    if (uHasGrain) {
-        coverage *= mix(1.0, texture(uGrain, vGrain / uGrainSize).r, vDepth);
-    }
-    if (uHarden) coverage = smoothstep(0.0, 1.0, coverage);
-    float alpha = coverage * vOpacity * uColor.a;
-    if (uPass == 2) {
-        outColor = texture(uSmudge, vSmudge) * alpha;
-    } else {
-        outColor = vec4(uColor.rgb * alpha, alpha);
-    }
-}
-)";
-
-#undef ATELIER_TO_NDC
+// Shader-Quellen liegen gemeinsam mit Vulkan in native/engine/shaders (siehe common.glsl); jede Datei enthält
+// beide Stufen, getrennt über VERTEX bzw. FRAGMENT.
+constexpr const char* kVertexPrefix = "#version 300 es\n#define VERTEX 1\n";
+constexpr const char* kFragmentPrefix = "#version 300 es\n#define FRAGMENT 1\n";
 
 #ifndef EGL_MUTABLE_RENDER_BUFFER_BIT_KHR
 #define EGL_MUTABLE_RENDER_BUFFER_BIT_KHR 0x1000
@@ -163,7 +43,8 @@ constexpr size_t kMaxDabsPerDraw = 8192;
 
 GLuint compileShader(GLenum type, const char* source) {
     GLuint shader = glCreateShader(type);
-    glShaderSource(shader, 1, &source, nullptr);
+    const char* parts[2] = {type == GL_VERTEX_SHADER ? kVertexPrefix : kFragmentPrefix, source};
+    glShaderSource(shader, 2, parts, nullptr);
     glCompileShader(shader);
     GLint ok = GL_FALSE;
     glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
@@ -177,9 +58,9 @@ GLuint compileShader(GLenum type, const char* source) {
     return shader;
 }
 
-GLuint linkProgram(const char* vertexSource, const char* fragmentSource) {
-    GLuint vs = compileShader(GL_VERTEX_SHADER, vertexSource);
-    GLuint fs = compileShader(GL_FRAGMENT_SHADER, fragmentSource);
+GLuint linkProgram(const char* source) {
+    GLuint vs = compileShader(GL_VERTEX_SHADER, source);
+    GLuint fs = compileShader(GL_FRAGMENT_SHADER, source);
     if (vs == 0 || fs == 0) {
         glDeleteShader(vs);
         glDeleteShader(fs);
@@ -355,9 +236,9 @@ bool GlesDevice::initPipelines() {
     const auto* glExtensions = reinterpret_cast<const char*>(glGetString(GL_EXTENSIONS));
     halfFloatTargets_ = hasExtension(glExtensions, "GL_EXT_color_buffer_half_float") ||
                         hasExtension(glExtensions, "GL_EXT_color_buffer_float");
-    quadProgram_ = linkProgram(kQuadVertexShader, kQuadFragmentShader);
-    dabProgram_ = linkProgram(kDabVertexShader, kDabFragmentShader);
-    compositeProgram_ = linkProgram(kCompositeVertexShader, kCompositeFragmentShader);
+    quadProgram_ = linkProgram(shaders::k_quad);
+    dabProgram_ = linkProgram(shaders::k_dab);
+    compositeProgram_ = linkProgram(shaders::k_composite);
     if (quadProgram_ == 0 || dabProgram_ == 0 || compositeProgram_ == 0) {
         return false;
     }

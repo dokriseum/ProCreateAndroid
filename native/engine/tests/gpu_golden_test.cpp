@@ -25,7 +25,7 @@
 
 #include "atelier/recording.h"
 #include "golden_image.h"
-#include "render/gles/gles_device.h"
+#include "gpu_device.h"
 
 using atelier::BrushImage;
 using atelier::BrushParams;
@@ -329,7 +329,7 @@ std::vector<std::string> recordingsIn(const std::string& dir) {
 
 /// Spielt die Aufzeichnung auf einem frischen Renderer ab und liefert das fertige Bild.
 atelier::testing::Image render(const Recording& recording) {
-    auto device = atelier::gles::GlesDevice::createOffscreen();
+    auto device = atelier::testing::createGpuTestDevice();
     if (!device) return {};
     Renderer renderer(recording.canvas);
     renderer.init(*device);

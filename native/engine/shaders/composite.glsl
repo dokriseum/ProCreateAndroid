@@ -1,48 +1,41 @@
-#pragma once
-
-// Shader für Device::drawComposite: dieselben Formeln wie die CPU-Referenz in src/core/blend.cpp.
-// Änderungen nur paarweise; der Golden-Test (tests/gpu_blend_test.cpp) vergleicht beide pixelweise.
-
-namespace atelier::gles {
-
+// Zusammensetzen mit Füllmethode (Device::drawComposite): dieselben Formeln wie die CPU-Referenz in
+// src/core/blend.cpp. Änderungen nur paarweise; tests/gpu_blend_test.cpp vergleicht beide pixelweise.
 // Ziel in Pixeln (uRect), drei Texturausschnitte als UV (Ursprung, Größe).
-inline constexpr const char* kCompositeVertexShader = R"(#version 300 es
+
+PARAMS
+    PARAM vec4 uRect;
+    PARAM vec4 uSourceUv;
+    PARAM vec4 uBackdropUv;
+    PARAM vec4 uOverlayUv;
+    PARAM vec2 uViewport;
+    PARAM float uYSign;
+    PARAM int uHasSource;
+    PARAM int uHasBackdrop;
+    PARAM int uHasOverlay;
+    PARAM int uMode;
+    PARAM float uOpacity;
+    PARAM float uOverlayOpacity;
+    PARAM int uOverlayErase;
+END_PARAMS
+
+LOC(0) VARYING vec2 vSource;
+LOC(1) VARYING vec2 vBackdrop;
+LOC(2) VARYING vec2 vOverlay;
+
+#ifdef VERTEX
 layout(location = 0) in vec2 aCorner;
-uniform vec4 uRect;
-uniform vec2 uViewport;
-uniform float uYSign;
-uniform vec4 uSourceUv;
-uniform vec4 uBackdropUv;
-uniform vec4 uOverlayUv;
-out vec2 vSource;
-out vec2 vBackdrop;
-out vec2 vOverlay;
 void main() {
     vec2 p = uRect.xy + aCorner * uRect.zw;
-    gl_Position = vec4(p.x / uViewport.x * 2.0 - 1.0, (p.y / uViewport.y * 2.0 - 1.0) * uYSign, 0.0, 1.0);
+    gl_Position = TO_NDC(p);
     vSource = uSourceUv.xy + aCorner * uSourceUv.zw;
     vBackdrop = uBackdropUv.xy + aCorner * uBackdropUv.zw;
     vOverlay = uOverlayUv.xy + aCorner * uOverlayUv.zw;
 }
-)";
-
-inline constexpr const char* kCompositeFragmentShader = R"(#version 300 es
-precision highp float;
-precision highp int;
-in vec2 vSource;
-in vec2 vBackdrop;
-in vec2 vOverlay;
-uniform sampler2D uSource;
-uniform sampler2D uBackdrop;
-uniform sampler2D uOverlay;
-uniform int uHasSource;
-uniform int uHasBackdrop;
-uniform int uHasOverlay;
-uniform int uMode;
-uniform float uOpacity;
-uniform float uOverlayOpacity;
-uniform int uOverlayErase;
-out vec4 outColor;
+#else
+SAMPLER(0) uniform sampler2D uSource;
+SAMPLER(1) uniform sampler2D uBackdrop;
+SAMPLER(2) uniform sampler2D uOverlay;
+layout(location = 0) out vec4 outColor;
 
 float colorBurn(float cb, float cs) {
     if (cb >= 1.0) return 1.0;
@@ -139,6 +132,4 @@ void main() {
     vec3 co = s.rgb * (1.0 - b.a) + b.rgb * (1.0 - s.a) + s.a * b.a * m;
     outColor = vec4(co, s.a + b.a * (1.0 - s.a));
 }
-)";
-
-}  // namespace atelier::gles
+#endif

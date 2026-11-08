@@ -318,6 +318,7 @@ void Engine::renderLoop() {
         deviceGeneration = 0;
         latency_.dropPending();
         frontBufferActive_.store(false, std::memory_order_relaxed);
+        backend_.store(0, std::memory_order_relaxed);
     };
 
     std::unique_lock lock(mutex_);
@@ -464,6 +465,7 @@ void Engine::renderLoop() {
             device = deviceFactory_(*surface_);
             deviceGeneration = generation_;
             if (device) {
+                backend_.store(static_cast<int32_t>(device->backend()), std::memory_order_relaxed);
                 renderer.init(*device);
             }
         }

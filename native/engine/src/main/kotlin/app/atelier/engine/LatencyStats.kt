@@ -1,5 +1,17 @@
 package app.atelier.engine
 
+/** Grafik-Backend des Geräts (Architektur §4.1); Codes wie rhi::Backend. */
+enum class RenderBackend(val code: Int) {
+    None(0),
+    Gles(1),
+    Vulkan(2),
+    ;
+
+    companion object {
+        fun fromCode(code: Int): RenderBackend = entries.firstOrNull { it.code == code } ?: None
+    }
+}
+
 /** Kennzahlen über die letzten Messungen (gleitendes Fenster, rund 1 s) in Millisekunden. */
 data class LatencySummary(
     val count: Int,
@@ -23,9 +35,11 @@ data class LatencyStats(
     val frontBuffer: Boolean,
     /** Seit Start verworfene Eingabe-Samples (volle Warteschlange). */
     val droppedSamples: Long,
+    /** Backend des aktuellen Geräts (M1-RD-02); None ohne Gerät. */
+    val backend: RenderBackend = RenderBackend.None,
 ) {
     companion object {
-        const val FIELD_COUNT = 11
+        const val FIELD_COUNT = 12
 
         /** Liest das Feld-Array des Native-Kerns; Reihenfolge wie in nativeLatencyStats (engine_jni.cpp). */
         fun fromArray(values: DoubleArray): LatencyStats {
@@ -37,6 +51,7 @@ data class LatencyStats(
                 toPresent = present.takeIf { values[8] != 0.0 },
                 frontBuffer = values[9] != 0.0,
                 droppedSamples = values[10].toLong(),
+                backend = RenderBackend.fromCode(values[11].toInt()),
             )
         }
     }

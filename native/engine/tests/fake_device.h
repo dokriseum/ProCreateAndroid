@@ -89,6 +89,7 @@ public:
         lastFrameSize = size;
         return size;
     }
+    rhi::Backend backend() const override { return rhi::Backend::None; }
     bool frameContentsPreserved() const override { return preserveContents; }
     void setScissor(const rhi::Rect* rect) override {
         log_->add(rect ? "scissor" : "scissor:off");

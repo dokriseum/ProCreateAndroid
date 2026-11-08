@@ -20,8 +20,8 @@ using atelier::testing::GpuRenderer;
 using atelier::testing::kGpuSurface;
 
 TEST(GpuUndo, AusschnittSchreibenUndLesenIstBitgleich) {
-    auto device = atelier::gles::GlesDevice::createOffscreen();
-    ASSERT_TRUE(device) << "Kein GLES-Kontext verfügbar";
+    auto device = atelier::testing::createGpuTestDevice();
+    ASSERT_TRUE(device) << "Kein GPU-Gerät verfügbar";
     auto texture = device->createTexture({64, 64, atelier::rhi::TextureFormat::RGBA8, atelier::rhi::TextureFilter::Linear,
                                           /* renderTarget = */ true},
                                          nullptr);

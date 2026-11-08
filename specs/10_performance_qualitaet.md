@@ -27,7 +27,7 @@
 **Messung in der App (Latenz-Overlay, nur Debug-Builds):** Pro Frame die Zeit vom Zeitstempel des jüngsten gezeichneten MotionEvents bis zur Übergabe (`eglSwapBuffers`) und – wo das Gerät `EGL_ANDROID_get_frame_timestamps` unterstützt – bis zur tatsächlichen Anzeige; jeweils letzter Wert, Mittel und Maximum über rund eine Sekunde, eingefärbt nach den Budgets oben. Die Latenz des Digitizers vor dem Event-Zeitstempel ist nicht enthalten: die Werte sind eine Untergrenze der Kameramessung und ersetzen sie nicht.
 
 ## 3. Techniken (verbindlich)
-- **Front-Buffer-Rendering** für den aktuellen Strich (Umsetzung: nativ über `EGL_KHR_mutable_render_buffer` bzw. Vulkan-Äquivalent, siehe Architektur §4.2)
+- **Front-Buffer-Rendering** für den aktuellen Strich (Umsetzung: nativ über `EGL_KHR_mutable_render_buffer` bzw. `VK_KHR_shared_presentable_image`, siehe Architektur §4.2)
 - **Motion Prediction**: `androidx.input:input-motionprediction`
 - `View.requestUnbufferedDispatch()` für Stylus-Events
 - Tile-basiertes Ebenenmodell (256²), Dirty-Rect-Rendering, Komposit-Cache „unter aktiver Ebene" und „über aktiver Ebene"

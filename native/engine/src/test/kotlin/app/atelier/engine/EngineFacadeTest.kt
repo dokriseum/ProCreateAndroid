@@ -304,10 +304,11 @@ class EngineFacadeTest {
     @Test
     fun `latencyStats liest die Werte des Native-Kerns`() {
         val native = FakeNative()
-        native.latency = doubleArrayOf(1.0, 7.0, 7.0, 7.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0)
+        native.latency = doubleArrayOf(1.0, 7.0, 7.0, 7.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0)
         val stats = EngineFacade(native).latencyStats()
         assertEquals(7.0, stats.toSwap.lastMs)
         assertTrue(stats.frontBuffer)
+        assertEquals(RenderBackend.Gles, stats.backend)
         assertEquals(listOf("create", "latency"), native.calls)
     }
 

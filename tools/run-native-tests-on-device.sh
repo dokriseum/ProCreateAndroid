@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Baut die C++-Tests der Engine für Android und führt sie per adb auf einem
-# angeschlossenen Gerät oder Emulator aus: Kern-Tests und GPU-Tests (GLES) samt Golden-Images.
+# angeschlossenen Gerät oder Emulator aus: Kern-Tests und GPU-Tests samt Golden-Images, die GPU-Tests
+# einmal mit GLES und einmal mit Vulkan (Parität der Backends, M1-RD-02).
 #
 # Aufruf:  tools/run-native-tests-on-device.sh [ABI]   (Standard: ABI des Geräts)
 # Benötigt: ANDROID_HOME (oder ANDROID_SDK_ROOT) mit NDK und CMake laut libs.versions.toml.
@@ -35,13 +36,18 @@ for f in "$GOLDEN"/*; do
 done
 GOLDEN_ENV="ATELIER_GOLDEN_DIR=/data/local/tmp/golden ATELIER_GOLDEN_OUT=/data/local/tmp/golden-out"
 
-# Kern-Tests (plattformunabhängig) und GPU-Tests (echter GLES-Kontext) nacheinander.
-status=0
 for test in atelier_core_tests atelier_gpu_tests; do
     LOCAL="$BUILD/$test"
     command -v cygpath >/dev/null && LOCAL="$(cygpath -m "$LOCAL")"
     adb push "$LOCAL" "/data/local/tmp/$test" >/dev/null
     adb shell chmod 755 "/data/local/tmp/$test"
-    adb shell "$GOLDEN_ENV /data/local/tmp/$test --gtest_color=no" || status=1
+done
+
+# Kern-Tests (plattformunabhängig), dann GPU-Tests je Backend.
+status=0
+adb shell "/data/local/tmp/atelier_core_tests --gtest_color=no" || status=1
+for backend in gles vulkan; do
+    echo "=== GPU-Tests mit $backend ==="
+    adb shell "ATELIER_GPU_BACKEND=$backend $GOLDEN_ENV /data/local/tmp/atelier_gpu_tests --gtest_color=no" || status=1
 done
 exit $status

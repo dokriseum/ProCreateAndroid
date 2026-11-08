@@ -8,6 +8,7 @@
 #include <memory>
 
 #include "atelier/blend.h"
+#include "atelier/rhi/backend.h"
 #include "atelier/types.h"
 
 namespace atelier::rhi {
@@ -148,6 +149,9 @@ public:
 class Device {
 public:
     virtual ~Device() = default;
+
+    /// Welches Backend dahintersteht (Anzeige im Latenz-Overlay, Protokolle).
+    virtual Backend backend() const = 0;
 
     /// `pixels`: width × height Pixel im angegebenen Format, Zeilen ohne Padding; nullptr = uninitialisiert.
     virtual std::unique_ptr<Texture> createTexture(const TextureDesc& desc, const void* pixels) = 0;

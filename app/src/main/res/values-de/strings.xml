@@ -91,6 +91,7 @@
     <string name="latency_to_present_unsupported">Eingabe → Anzeige: vom Gerät nicht unterstützt</string>
     <string name="latency_front_buffer_on">Front-Buffer: aktiv</string>
     <string name="latency_front_buffer_off">Front-Buffer: aus (Doppelpufferung)</string>
+    <string name="latency_backend">Renderer: %1$s</string>
     <string name="latency_dropped">Verworfene Samples: %1$d</string>
     <string name="latency_unavailable">Keine Werte verfügbar</string>
 

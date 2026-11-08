@@ -1,12 +1,12 @@
 #pragma once
 
-// Gemeinsame Hilfen der GPU-Tests: Renderer mit echtem GLES-Kontext ohne Fenster.
+// Gemeinsame Hilfen der GPU-Tests: Renderer mit echtem Gerät ohne Fenster (Backend siehe gpu_device.h).
 
 #include <memory>
 #include <vector>
 
 #include "atelier/renderer.h"
-#include "render/gles/gles_device.h"
+#include "gpu_device.h"
 
 namespace atelier::testing {
 
@@ -31,7 +31,7 @@ inline bool anyInk(const std::vector<uint8_t>& rgba) {
 
 /// Renderer mit 512²-Leinwand (2×2 Tiles) auf einem Offscreen-Gerät.
 struct GpuRenderer {
-    std::unique_ptr<gles::GlesDevice> device = gles::GlesDevice::createOffscreen();
+    std::unique_ptr<rhi::Device> device = createGpuTestDevice();
     Renderer renderer{SurfaceSize{512, 512}};
     std::vector<uint64_t> strokes;
 

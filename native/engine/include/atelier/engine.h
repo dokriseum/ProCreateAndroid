@@ -174,6 +174,9 @@ public:
     /// true, solange das aktuelle Gerät im Front-Buffer-Betrieb zeichnet (Diagnose).
     bool frontBufferActive() const { return frontBufferActive_.load(std::memory_order_relaxed); }
 
+    /// Backend des aktuellen Geräts; None ohne Gerät (Diagnose).
+    rhi::Backend backend() const { return static_cast<rhi::Backend>(backend_.load(std::memory_order_relaxed)); }
+
     /// Plätze der Eingabe-Warteschlange: rund 16 s Stifteingabe bei 500 Hz.
     static constexpr size_t kInputCapacity = 8192;
 
@@ -252,6 +255,7 @@ private:
 
     LatencyTracker latency_;
     std::atomic<bool> frontBufferActive_{false};
+    std::atomic<int32_t> backend_{0};
     std::atomic<size_t> appliedLayers_{1};
     std::atomic<size_t> historyBytes_{0};
     mutable std::mutex eventMutex_;

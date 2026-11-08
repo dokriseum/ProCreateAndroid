@@ -8,7 +8,7 @@
 #include <vector>
 
 #include "atelier/brush_preview.h"
-#include "render/gles/gles_device.h"
+#include "gpu_device.h"
 
 using atelier::BrushImage;
 using atelier::BrushParams;
@@ -51,7 +51,7 @@ BrushParams pen() {
 }  // namespace
 
 TEST(GpuBrushPreview, SKurveAufTransparentemGrundInnerhalbDerFlaeche) {
-    auto device = atelier::gles::GlesDevice::createOffscreen();
+    auto device = atelier::testing::createGpuTestDevice();
     ASSERT_TRUE(device);
     const std::vector<uint8_t> rgba = atelier::renderBrushPreview(*device, pen(), {}, kSize);
     ASSERT_EQ(rgba.size(), static_cast<size_t>(kSize.width) * kSize.height * 4);
@@ -66,7 +66,7 @@ TEST(GpuBrushPreview, SKurveAufTransparentemGrundInnerhalbDerFlaeche) {
 }
 
 TEST(GpuBrushPreview, GleicherPinselGleichesBildUndRadierenMaltTrotzdem) {
-    auto device = atelier::gles::GlesDevice::createOffscreen();
+    auto device = atelier::testing::createGpuTestDevice();
     ASSERT_TRUE(device);
     BrushParams brush = pen();
     brush.scatter = 1.0f;
@@ -79,7 +79,7 @@ TEST(GpuBrushPreview, GleicherPinselGleichesBildUndRadierenMaltTrotzdem) {
 }
 
 TEST(GpuBrushPreview, FormbildWirdVerwendet) {
-    auto device = atelier::gles::GlesDevice::createOffscreen();
+    auto device = atelier::testing::createGpuTestDevice();
     ASSERT_TRUE(device);
     // Schmaler senkrechter Balken als Form: deutlich weniger Fläche als der runde Pinsel.
     BrushImage bar{32, 32, std::vector<uint8_t>(32 * 32, 0)};
@@ -98,7 +98,7 @@ TEST(GpuBrushPreview, FormbildWirdVerwendet) {
 }
 
 TEST(GpuBrushPreview, LeereFlaecheErgibtNichts) {
-    auto device = atelier::gles::GlesDevice::createOffscreen();
+    auto device = atelier::testing::createGpuTestDevice();
     ASSERT_TRUE(device);
     EXPECT_TRUE(atelier::renderBrushPreview(*device, pen(), {}, SurfaceSize{0, 10}).empty());
 }

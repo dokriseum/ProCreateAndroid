@@ -16,7 +16,7 @@
 #include "atelier/brush_preview.h"
 #include "atelier/engine.h"
 #include "atelier/version.h"
-#include "render/gles/gles_device.h"
+#include "render/device_factory.h"
 
 namespace {
 
@@ -24,10 +24,10 @@ atelier::Engine* fromHandle(jlong handle) {
     return reinterpret_cast<atelier::Engine*>(handle);
 }
 
-// Vulkan folgt in M1-RD-02; bis dahin ist GLES das einzige Backend.
+// Backend nach Prüfung und Blockliste, Rückfall auf GLES (Architektur §4.1).
 std::unique_ptr<atelier::rhi::Device> createDevice(atelier::RenderSurface& surface) {
     auto& window = static_cast<atelier::android::AndroidWindowSurface&>(surface);
-    return atelier::gles::GlesDevice::create(window.window());
+    return atelier::render::createWindowDevice(window.window());
 }
 
 // Pinselstil über die JNI-Grenze: Reihenfolge wie app.atelier.engine.BrushStyle.pack(). Änderungen nur paarweise.
@@ -111,7 +111,7 @@ atelier::BrushParams brushFromJava(JNIEnv* env, jfloat diameter, jfloat opacity,
 
 /// Vorschau-Kontext der Pinselbibliothek: eigenes Gerät ohne Fenster, nur auf dem erzeugenden Thread nutzbar.
 struct PreviewContext {
-    std::unique_ptr<atelier::gles::GlesDevice> device;
+    std::unique_ptr<atelier::rhi::Device> device;
     std::map<int32_t, atelier::BrushImage> images;
 };
 
@@ -505,10 +505,11 @@ Java_app_atelier_engine_JniEngineNative_nativeThumbnail(JNIEnv* env, jobject /* 
 }
 
 // Füllt out (Länge kLatencyFields, Reihenfolge wie LatencyStats.fromArray in Kotlin):
-// Übergabe Anzahl/letzte/Mittel/Max, Anzeige Anzahl/letzte/Mittel/Max, Anzeige unterstützt, Front-Buffer, verworfene Samples.
+// Übergabe Anzahl/letzte/Mittel/Max, Anzeige Anzahl/letzte/Mittel/Max, Anzeige unterstützt, Front-Buffer, verworfene Samples,
+// Backend (rhi::Backend).
 JNIEXPORT jboolean JNICALL
 Java_app_atelier_engine_JniEngineNative_nativeLatencyStats(JNIEnv* env, jobject /* this */, jlong handle, jdoubleArray out) {
-    constexpr jsize kLatencyFields = 11;
+    constexpr jsize kLatencyFields = 12;
     if (out == nullptr || env->GetArrayLength(out) < kLatencyFields) {
         return JNI_FALSE;
     }
@@ -526,6 +527,7 @@ Java_app_atelier_engine_JniEngineNative_nativeLatencyStats(JNIEnv* env, jobject 
         stats.presentSupported ? 1.0 : 0.0,
         engine->frontBufferActive() ? 1.0 : 0.0,
         static_cast<jdouble>(engine->inputStats().dropped),
+        static_cast<jdouble>(engine->backend()),
     };
     env->SetDoubleArrayRegion(out, 0, kLatencyFields, values);
     return JNI_TRUE;
@@ -535,7 +537,7 @@ Java_app_atelier_engine_JniEngineNative_nativeLatencyStats(JNIEnv* env, jobject 
 
 JNIEXPORT jlong JNICALL
 Java_app_atelier_engine_BrushPreviewRenderer_nativeCreate(JNIEnv* /* env */, jclass /* clazz */) {
-    auto device = atelier::gles::GlesDevice::createOffscreen();
+    auto device = atelier::render::createOffscreenDevice();
     if (!device) return 0;
     auto* context = new PreviewContext{std::move(device), {}};
     return reinterpret_cast<jlong>(context);

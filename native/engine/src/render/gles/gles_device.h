@@ -28,6 +28,7 @@ public:
     GlesDevice(const GlesDevice&) = delete;
     GlesDevice& operator=(const GlesDevice&) = delete;
 
+    rhi::Backend backend() const override { return rhi::Backend::Gles; }
     std::unique_ptr<rhi::Texture> createTexture(const rhi::TextureDesc& desc, const void* pixels) override;
     SurfaceSize beginFrame(SurfaceSize requested) override;
     bool frameContentsPreserved() const override { return singleBuffer_; }

@@ -55,12 +55,17 @@ Dünne Abstraktion mit zwei Backends:
 - **Vulkan 1.1** (Standard ab Android 10 auf fast allen Tablets), SPIR-V-Shader aus GLSL (glslang zur Build-Zeit)
 - **GLES 3.2** Fallback (gleiche GLSL-Quellen mit Präprozessor)
 - Auswahl beim Start per Feature-Check + Blockliste problematischer Treiber
+- Stand M1-RD-02:
+  - Die Shader liegen einmal in `native/engine/shaders/` (ein Programm je Datei, beide Stufen über `VERTEX`/`FRAGMENT`). `common.glsl` gleicht die Unterschiede per Präprozessor aus: GLES nutzt lose Uniforms, Vulkan Push-Konstanten (höchstens 128 Byte) und Deskriptorsatz 0. Für GLES bettet CMake den Text ein (GLSL ES 3.00 genügt), für Vulkan übersetzt `glslc` aus dem NDK zur Build-Zeit nach SPIR-V.
+  - Vulkan-Gerät: Befehle laufen in einen Command Buffer, übergeben wird beim Frame-Ende oder vor dem Zurücklesen (bis zu drei Übergaben gleichzeitig). Texturen liegen dauerhaft im Layout `GENERAL`; zwischen Render-Passes und Kopien steht eine globale Barriere. Das bildet die Reihenfolge-Garantie von GLES nach, auf die der Renderer baut. Pipelines je Programm, Mischart und Zielformat werden beim Anlegen des Geräts erzeugt.
+  - Auswahl (`render/device_factory`): Systemeigenschaft `debug.atelier.renderer` (`auto`, `vulkan`, `gles`), dann Vulkan-Prüfung (1.1, Grafik-Queue, RGBA8 als gemischtes Zeichenziel, 128 Byte Push-Konstanten) und Blockliste (`rhi::defaultBlocklist`, Hersteller + Gerätename + höchste betroffene Treiberversion; noch leer bis zu den Gerätetests auf Mali/Adreno/Xclipse). Ein Vulkan-Wunsch übergeht die Blockliste, nicht die Prüfung. Scheitert das Anlegen trotzdem, nimmt der Prozess ab dann GLES. Das Latenz-Overlay zeigt das aktive Backend.
+  - Parität: Die GPU-Tests laufen je Backend (`ATELIER_GPU_BACKEND`), samt Golden-Images und CPU-Referenz der Füllmethoden. `gpu_backend_test` vergleicht beide Backends direkt pixelweise (Toleranz 2/255, bei Verkleinerungsstufen 6/255).
 
 ### 4.2 Oberflächen
 - `SurfaceView` für die Leinwand (nicht `TextureView` – geringere Latenz)
 - Front-Buffer für den aktiven Strich, nativ im Render-Thread (seit M0-RD-02):
   - **GLES:** `EGL_KHR_mutable_render_buffer` (Single-Buffer-Modus). Der Renderer zeichnet dann nur geänderte Bereiche (neue Dabs, alte/neue Vorhersage, Cursor) per Scissor neu; ohne Erweiterung bleibt es bei Doppelpufferung mit vollständigen Frames.
-  - **Vulkan:** `VK_KHR_shared_presentable_image` sofern verfügbar, sonst Mailbox-Präsentation.
+  - **Vulkan:** `VK_KHR_shared_presentable_image` sofern verfügbar (Modus „Demand Refresh“, sonst „Continuous Refresh“), sonst Mailbox-Präsentation, notfalls FIFO. Der Inhalt gilt erst nach der ersten Präsentation des geteilten Bildes als erhalten. Anzeigezeitpunkte über `VK_GOOGLE_display_timing`.
   - **Warum nicht `androidx.graphics` `GLFrontBufferedRenderer`:** Die Bibliothek bringt einen eigenen GL-Thread mit eigenem EGL-Kontext und ruft die App zurück. Das widerspricht dem Grundsatz, dass der native Render-Thread das GPU-Gerät besitzt (§3), und hätte für Vulkan ohnehin nicht gegolten.
 - Compose-UI liegt als Overlay darüber (normales View-Hierarchie-Fenster)
 

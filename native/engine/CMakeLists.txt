@@ -28,6 +28,7 @@ set_target_properties(atelier_lz4 PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # Plattformunabhängiger Kern: wird für Android und für die Host-Tests gebaut.
 add_library(atelier_core STATIC
+    src/core/backend.cpp
     src/core/blend.cpp
     src/core/brush.cpp
     src/core/brush_preview.cpp
@@ -54,15 +55,22 @@ else()
     target_compile_options(atelier_core PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
-# JNI-Brücke, nur im Android-Build.
+# Grafik-Backends (Vulkan, GLES) und JNI-Brücke, nur im Android-Build.
 if(ANDROID)
+    include(cmake/shaders.cmake)
+    set(atelier_render_sources
+        src/render/device_factory.cpp
+        src/render/gles/gles_device.cpp
+        src/render/vulkan/vulkan_device.cpp
+    )
     add_library(atelier_engine SHARED
         src/jni/engine_jni.cpp
         src/jni/android_window_surface.cpp
-        src/render/gles/gles_device.cpp
+        ${atelier_render_sources}
     )
-    target_include_directories(atelier_engine PRIVATE src)
-    target_link_libraries(atelier_engine PRIVATE atelier_core android log EGL GLESv3)
+    target_include_directories(atelier_engine PRIVATE src ${ATELIER_SHADER_INCLUDE_DIR})
+    target_link_libraries(atelier_engine PRIVATE atelier_core android log EGL GLESv3 vulkan)
+    add_dependencies(atelier_engine atelier_shaders)
 endif()
 
 # Unit-Tests (GoogleTest), z. B. auf dem Host:
@@ -82,6 +90,7 @@ if(ATELIER_BUILD_TESTS)
 
     enable_testing()
     add_executable(atelier_core_tests
+        tests/backend_test.cpp
         tests/blend_test.cpp
         tests/brush_test.cpp
         tests/modulation_test.cpp
@@ -103,9 +112,10 @@ if(ATELIER_BUILD_TESTS)
         gtest_discover_tests(atelier_core_tests)
     endif()
 
-    # GPU-Tests mit echtem GLES-Kontext, nur für Gerät oder Emulator.
+    # GPU-Tests mit echtem Gerät (GLES oder Vulkan, siehe tests/gpu_device.h), nur für Gerät oder Emulator.
     if(ANDROID)
         add_executable(atelier_gpu_tests
+            tests/gpu_backend_test.cpp
             tests/gpu_blend_test.cpp
             tests/gpu_brush_test.cpp
             tests/gpu_color_test.cpp
@@ -116,10 +126,11 @@ if(ATELIER_BUILD_TESTS)
             tests/gpu_preview_test.cpp
             tests/gpu_undo_test.cpp
             tests/golden_image.cpp
-            src/render/gles/gles_device.cpp
+            ${atelier_render_sources}
         )
-        target_include_directories(atelier_gpu_tests PRIVATE src)
+        target_include_directories(atelier_gpu_tests PRIVATE src ${ATELIER_SHADER_INCLUDE_DIR})
         # zlib aus dem NDK für PNG der Golden-Images.
-        target_link_libraries(atelier_gpu_tests PRIVATE atelier_core GTest::gtest_main android log EGL GLESv3 z)
+        target_link_libraries(atelier_gpu_tests PRIVATE atelier_core GTest::gtest_main android log EGL GLESv3 vulkan z)
+        add_dependencies(atelier_gpu_tests atelier_shaders)
     endif()
 endif()
