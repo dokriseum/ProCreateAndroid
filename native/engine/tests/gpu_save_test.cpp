@@ -86,3 +86,23 @@ TEST(GpuSave, OhneGeraetAusDenGesichertenSeiten) {
     EXPECT_EQ(back, pixels);
     g.renderer.init(*g.device);
 }
+
+TEST(GpuSave, VorschaubildMitteltUndBehaeltDasSeitenverhaeltnis) {
+    GpuRenderer g;
+    ASSERT_TRUE(g.device);
+    g.renderer.setBrush(pen());
+    g.stroke(0, 256, 512, 256);
+    int32_t w = 0, h = 0;
+    const std::vector<uint8_t> thumb = g.renderer.readThumbnail(*g.device, 64, w, h);
+    ASSERT_EQ(w, 64);
+    ASSERT_EQ(h, 64);
+    ASSERT_EQ(thumb.size(), 64u * 64u * 4u);
+    // Oben weißer Hintergrund, in der Mitte die blaue Linie (gemittelt), deckend.
+    const uint8_t* top = &thumb[(5 * 64 + 32) * 4];
+    EXPECT_EQ(top[0], 255);
+    EXPECT_EQ(top[3], 255);
+    const uint8_t* mid = &thumb[(32 * 64 + 32) * 4];
+    EXPECT_LT(mid[0], 200);
+    EXPECT_GT(mid[2], mid[0]);
+    EXPECT_EQ(g.renderer.readThumbnail(*g.device, 2048, w, h).size(), 512u * 512u * 4u) << "nicht vergrößern";
+}

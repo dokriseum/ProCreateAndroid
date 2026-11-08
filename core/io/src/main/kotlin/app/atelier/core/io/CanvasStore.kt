@@ -19,8 +19,17 @@ class LoadedCanvas(
     val tiles: List<TileBlob>,
 )
 
-/** Kurzinfo für die Auswahl der zuletzt bearbeiteten Leinwand (Galerie folgt mit M1-IO-02). */
-data class CanvasInfo(val id: DocumentId, val name: String, val modified: Long)
+/** Kachel der Galerie (Spec 01): Name, Maße, Zeiten und das Vorschaubild, falls es schon eins gibt. */
+data class CanvasInfo(
+    val id: DocumentId,
+    val name: String,
+    val modified: Long,
+    val width: Int = 0,
+    val height: Int = 0,
+    val created: Long = 0,
+    val dpi: Int = CanvasManifest.DEFAULT_DPI,
+    val thumbnail: File? = null,
+)
 
 /** Grund, warum eine Leinwand nicht geladen werden kann. */
 class CanvasLoadException(message: String, cause: Throwable? = null) : IOException(message, cause)
@@ -43,8 +52,54 @@ class CanvasStore(private val root: File, private val appVersion: String = "") {
     fun list(): List<CanvasInfo> =
         root.listFiles { f -> f.isDirectory }.orEmpty().mapNotNull { dir ->
             val manifest = runCatching { readManifest(File(dir, MANIFEST)) }.getOrNull() ?: return@mapNotNull null
-            runCatching { CanvasInfo(DocumentId(manifest.id), manifest.name, manifest.modified) }.getOrNull()
+            if (dir.name != manifest.id) return@mapNotNull null  // halbe Kopie oder fremder Ordner
+            runCatching {
+                CanvasInfo(
+                    id = DocumentId(manifest.id),
+                    name = manifest.name,
+                    modified = manifest.modified,
+                    width = manifest.width,
+                    height = manifest.height,
+                    created = manifest.created,
+                    dpi = manifest.dpi,
+                    thumbnail = File(dir, THUMBNAIL).takeIf { it.isFile },
+                )
+            }.getOrNull()
         }.sortedByDescending { it.modified }
+
+    fun thumbnailFile(id: DocumentId) = File(directory(id), THUMBNAIL)
+
+    /** Reste abgebrochener Kopien entfernen; nur aufrufen, solange keine Leinwand gespeichert oder kopiert wird. */
+    fun cleanUp() {
+        root.listFiles { f -> f.isDirectory && f.name.endsWith(TEMP_SUFFIX) }.orEmpty().forEach { it.deleteRecursively() }
+    }
+
+    /** Neue, leere Leinwand anlegen (Galerie: „+"). */
+    fun create(document: Document, name: String, dpi: Int, now: Long) =
+        save(document, name, colors = null, tiles = emptyList(), now = now, dpi = dpi)
+
+    /** Nur den Namen ändern; Änderungszeit und Inhalt bleiben. */
+    fun rename(id: DocumentId, name: String) {
+        val manifest = storedManifest(id) ?: throw CanvasLoadException("Leinwand fehlt: $id")
+        writeManifest(directory(id), manifest.copy(name = name))
+    }
+
+    /**
+     * Unabhängige Kopie unter [newId] mit Namen [name] (Spec 01 §3: Duplizieren). Erst in einen Nachbarordner kopiert
+     * und dann umbenannt: eine halbe Kopie taucht nie in der Liste auf.
+     */
+    fun duplicate(id: DocumentId, newId: DocumentId, name: String, now: Long) {
+        val manifest = storedManifest(id) ?: throw CanvasLoadException("Leinwand fehlt: $id")
+        val temp = File(root, newId.value + TEMP_SUFFIX)
+        temp.deleteRecursively()
+        if (!directory(id).copyRecursively(temp, overwrite = true)) throw IOException("Kopieren fehlgeschlagen: $id")
+        File(temp, MANIFEST + TEMP_SUFFIX).delete()
+        writeManifest(temp, manifest.copy(id = newId.value, name = name, created = now, modified = now))
+        if (!temp.renameTo(directory(newId))) {
+            temp.deleteRecursively()
+            throw IOException("Kopie konnte nicht abgelegt werden: $newId")
+        }
+    }
 
     /** Ebenen des Dokuments, für die noch keine Tiles gespeichert sind: die müssen vollständig übergeben werden. */
     fun layersWithoutTiles(document: Document): List<LayerId> {
@@ -56,7 +111,17 @@ class CanvasStore(private val root: File, private val appVersion: String = "") {
      * Speichert Dokument, Name und Farben samt der geänderten [tiles] (leer = Tile entfernen). Ebenen, die das
      * Dokument nicht mehr hat, verschwinden aus der Datei.
      */
-    fun save(document: Document, name: String, colors: CanvasColors?, tiles: List<TileBlob>, now: Long, created: Long = now) {
+    fun save(
+        document: Document,
+        name: String,
+        colors: CanvasColors?,
+        tiles: List<TileBlob>,
+        now: Long,
+        created: Long = now,
+        /** Vorschaubild (fertig kodiert); null = das bisherige behalten. */
+        thumbnail: ByteArray? = null,
+        dpi: Int? = null,
+    ) {
         val dir = directory(document.id)
         dir.mkdirs()
         val previous = storedManifest(document.id)
@@ -87,6 +152,7 @@ class CanvasStore(private val root: File, private val appVersion: String = "") {
             revision = revision,
             width = document.width,
             height = document.height,
+            dpi = dpi ?: previous?.dpi ?: CanvasManifest.DEFAULT_DPI,
             background = ManifestBackground(document.background.color, document.background.visible),
             layers = document.layers.map { layer ->
                 ManifestLayer(
@@ -104,8 +170,8 @@ class CanvasStore(private val root: File, private val appVersion: String = "") {
             nextLayerId = document.nextLayerId,
             colors = colors,
         )
-        writeAtomically(File(dir, MANIFEST), json.encodeToString(CanvasManifest.serializer(), manifest).toByteArray())
-        cache[document.id] = manifest
+        if (thumbnail != null) writeAtomically(File(dir, THUMBNAIL), thumbnail)
+        writeManifest(dir, manifest)
         removeUnreferenced(dir, manifest)
     }
 
@@ -150,6 +216,11 @@ class CanvasStore(private val root: File, private val appVersion: String = "") {
     private fun storedManifest(id: DocumentId): CanvasManifest? =
         cache[id] ?: runCatching { readManifest(File(directory(id), MANIFEST)) }.getOrNull()?.also { cache[id] = it }
 
+    private fun writeManifest(dir: File, manifest: CanvasManifest) {
+        writeAtomically(File(dir, MANIFEST), json.encodeToString(CanvasManifest.serializer(), manifest).toByteArray())
+        if (dir == directory(DocumentId(manifest.id))) cache[DocumentId(manifest.id)] = manifest
+    }
+
     private fun readManifest(file: File): CanvasManifest = json.decodeFromString(CanvasManifest.serializer(), file.readText())
 
     private fun tilesDir(dir: File, layerId: Long) = File(dir, "layers/$layerId/tiles")
@@ -171,6 +242,7 @@ class CanvasStore(private val root: File, private val appVersion: String = "") {
 
     companion object {
         const val MANIFEST = "manifest.json"
+        const val THUMBNAIL = "thumbnail.webp"
         private const val TEMP_SUFFIX = ".neu"
 
         private val json = Json {

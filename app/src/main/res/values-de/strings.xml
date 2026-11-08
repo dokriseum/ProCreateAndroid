@@ -180,4 +180,32 @@
     <string name="colordrop_continue">Füllung fortsetzen</string>
     <string name="colordrop_continuing">Tippen füllt</string>
     <string name="colordrop_end">Beenden</string>
+    <!-- Galerie (M1-IO-02) -->
+    <string name="gallery_title">Galerie</string>
+    <string name="gallery_untitled">Unbenanntes Kunstwerk</string>
+    <string name="gallery_copy_name">%1$s Kopie</string>
+    <string name="gallery_empty">Noch keine Leinwand. Mit + legst du eine an.</string>
+    <string name="gallery_new_canvas">Neue Leinwand</string>
+    <string name="gallery_custom">Eigene Größe …</string>
+    <string name="gallery_size">%1$d × %2$d px</string>
+    <string name="gallery_size_invalid">Jede Seite muss zwischen 1 und %1$d px liegen.</string>
+    <string name="gallery_dpi">%1$d DPI</string>
+    <string name="gallery_dpi_label">DPI</string>
+    <string name="gallery_width">Breite</string>
+    <string name="gallery_height">Höhe</string>
+    <string name="gallery_create">Anlegen</string>
+    <string name="gallery_rename">Umbenennen</string>
+    <string name="gallery_duplicate">Duplizieren</string>
+    <string name="gallery_delete">Löschen</string>
+    <string name="gallery_delete_title">Leinwand löschen?</string>
+    <string name="gallery_delete_text">„%1$s“ wird endgültig gelöscht.</string>
+    <string name="gallery_ok">OK</string>
+    <string name="gallery_cancel">Abbrechen</string>
+    <string name="gallery_error">Die Leinwand konnte nicht geöffnet werden.</string>
+    <string name="template_screen">Bildschirmgröße</string>
+    <string name="template_square">Quadrat</string>
+    <string name="template_4k">4K</string>
+    <string name="template_a4">A4</string>
+    <string name="template_photo">Foto 4 × 6</string>
+    <string name="template_letter">US-Papier</string>
 </resources>

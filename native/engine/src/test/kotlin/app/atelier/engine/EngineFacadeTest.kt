@@ -26,8 +26,9 @@ class EngineFacadeTest {
         var live = 0
 
         override fun version() = "0.0.0"
-        override fun create(): Long {
-            calls += "create"; live++; return 42L
+        var createdSize = 0 to 0
+        override fun create(width: Int, height: Int): Long {
+            calls += "create"; live++; createdSize = width to height; return 42L
         }
         override fun destroy(handle: Long) {
             calls += "destroy($handle)"; live--
@@ -124,7 +125,7 @@ class EngineFacadeTest {
         }
         var exportReply: Array<Any>? = null
         var exportedFull: List<Long> = emptyList()
-        override fun exportTiles(handle: Long, fullLayers: LongArray): Array<Any>? {
+        override fun exportTiles(handle: Long, fullLayers: LongArray, thumbnailSide: Int): Array<Any>? {
             exportedFull = fullLayers.toList()
             return exportReply
         }
@@ -254,7 +255,7 @@ class EngineFacadeTest {
     @Test
     fun `Handle 0 beim Erzeugen wirft`() {
         val native = object : EngineNative by FakeNative() {
-            override fun create(): Long = 0L
+            override fun create(width: Int, height: Int): Long = 0L
         }
         assertThrows<IllegalStateException> { EngineFacade(native) }
     }
@@ -427,6 +428,20 @@ class EngineFacadeTest {
         assertEquals(0.5f, Modulation(roll = 0.5f).factor(1f, roll = Math.PI.toFloat()), 1e-6f)
         assertThrows<IllegalArgumentException> { Curve(listOf(0f, 0f, 0.6f, 1f, 0.5f, 1f)) }
         assertThrows<IllegalArgumentException> { Curve(listOf(0f, 0f)) }
+    }
+
+    @Test
+    fun `Leinwandgroesse geht an die Engine, Vorschaubild kommt mit`() {
+        val native = FakeNative()
+        val engine = EngineFacade(native, 2480, 3508)
+        assertEquals(2480 to 3508, native.createdSize)
+        assertEquals(2480, engine.canvasWidth)
+        native.exportReply = arrayOf(LongArray(0), IntArray(0), arrayOf<ByteArray>(), intArrayOf(2, 1), ByteArray(8) { 1 })
+        val export = engine.exportForSave(emptyList(), 512)!!
+        assertEquals(2, export.thumbnail!!.width)
+        assertEquals(1, export.thumbnail!!.height)
+        native.exportReply = arrayOf(LongArray(0), IntArray(0), arrayOf<ByteArray>(), intArrayOf(0, 0), ByteArray(0))
+        assertEquals(null, engine.exportForSave(emptyList(), 512)!!.thumbnail, "ohne GPU kein Vorschaubild")
     }
 
     @Test

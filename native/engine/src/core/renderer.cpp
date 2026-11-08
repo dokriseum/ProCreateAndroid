@@ -1255,6 +1255,35 @@ std::vector<TileData> Renderer::exportTiles(rhi::Device* device, const std::vect
     return out;
 }
 
+std::vector<uint8_t> Renderer::readThumbnail(rhi::Device& device, int32_t maxSide, int32_t& width, int32_t& height) {
+    const SurfaceSize canvas = canvasSize();
+    const float scale = std::min(1.0f, static_cast<float>(maxSide) / static_cast<float>(std::max(canvas.width, canvas.height)));
+    width = std::max(1, static_cast<int32_t>(std::lround(static_cast<float>(canvas.width) * scale)));
+    height = std::max(1, static_cast<int32_t>(std::lround(static_cast<float>(canvas.height) * scale)));
+    const std::vector<uint8_t> full = readCanvas(device);
+    std::vector<uint8_t> out(static_cast<size_t>(width) * static_cast<size_t>(height) * 4);
+    // Flächenmittel: jedes Zielpixel mittelt die Quellpixel, die es überdeckt.
+    for (int32_t y = 0; y < height; ++y) {
+        const int32_t y0 = y * canvas.height / height;
+        const int32_t y1 = std::max(y0 + 1, (y + 1) * canvas.height / height);
+        for (int32_t x = 0; x < width; ++x) {
+            const int32_t x0 = x * canvas.width / width;
+            const int32_t x1 = std::max(x0 + 1, (x + 1) * canvas.width / width);
+            uint32_t sum[4] = {0, 0, 0, 0};
+            for (int32_t sy = y0; sy < y1; ++sy) {
+                const uint8_t* row = &full[(static_cast<size_t>(sy) * static_cast<size_t>(canvas.width) + static_cast<size_t>(x0)) * 4];
+                for (int32_t sx = x0; sx < x1; ++sx, row += 4) {
+                    for (int c = 0; c < 4; ++c) sum[c] += row[c];
+                }
+            }
+            const auto n = static_cast<uint32_t>((x1 - x0) * (y1 - y0));
+            uint8_t* p = &out[(static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x)) * 4];
+            for (int c = 0; c < 4; ++c) p[c] = static_cast<uint8_t>((sum[c] + n / 2) / n);
+        }
+    }
+    return out;
+}
+
 size_t Renderer::unsavedTileCount() const {
     size_t n = 0;
     for (const auto& [layer, tiles] : unsaved_) {

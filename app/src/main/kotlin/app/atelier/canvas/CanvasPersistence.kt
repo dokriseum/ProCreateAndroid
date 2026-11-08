@@ -13,6 +13,9 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.IOException
 
+/** Was der Kern zum Speichern liefert: geänderte Tiles und, wenn möglich, ein kodiertes Vorschaubild. */
+class SaveData(val tiles: List<TileBlob>, val thumbnail: ByteArray? = null)
+
 /** Was zu einem Zeitpunkt gespeichert wird (auf dem Main-Thread erfasst). */
 data class CanvasSnapshot(val document: Document, val name: String, val colors: ColorState)
 
@@ -25,8 +28,8 @@ data class CanvasSnapshot(val document: Document, val name: String, val colors: 
  */
 class CanvasPersistence(
     private val store: CanvasStore,
-    /** Geänderte Tiles und alle Tiles der übergebenen Ebenen; blockiert, null bei Fehler. */
-    private val exportTiles: (List<LayerId>) -> List<TileBlob>?,
+    /** Geänderte Tiles und alle Tiles der übergebenen Ebenen samt Vorschaubild; blockiert, null bei Fehler. */
+    private val exportTiles: (List<LayerId>) -> SaveData?,
     private val io: CoroutineDispatcher,
     private val clock: () -> Long = System::currentTimeMillis,
     private val created: Long = clock(),
@@ -54,9 +57,12 @@ class CanvasPersistence(
             mutex.withLock {
                 val document = snapshot.document
                 val full = if (exportEverything) document.layers.map { it.id } else store.layersWithoutTiles(document)
-                val tiles = exportTiles(full) ?: return@withLock false
+                val data = exportTiles(full) ?: return@withLock false
                 try {
-                    store.save(document, snapshot.name, snapshot.colors.toCanvasColors(), tiles, now = clock(), created = created)
+                    store.save(
+                        document, snapshot.name, snapshot.colors.toCanvasColors(), data.tiles,
+                        now = clock(), created = created, thumbnail = data.thumbnail,
+                    )
                     exportEverything = false
                     true
                 } catch (e: IOException) {

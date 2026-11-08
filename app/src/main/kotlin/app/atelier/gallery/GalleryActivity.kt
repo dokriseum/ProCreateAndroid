@@ -1,0 +1,162 @@
+package app.atelier.gallery
+
+import android.content.Intent
+import android.graphics.BitmapFactory
+import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Scaffold
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import app.atelier.BuildConfigInfo
+import app.atelier.MainActivity
+import app.atelier.R
+import app.atelier.core.document.Document
+import app.atelier.core.document.DocumentId
+import app.atelier.core.io.CanvasInfo
+import app.atelier.core.io.CanvasStore
+import app.atelier.core.ui.theme.AtelierTheme
+import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.IOException
+
+/**
+ * Startbildschirm (Spec 01): alle Leinwände als Raster. Öffnet eine Leinwand in [MainActivity] und liest die Liste
+ * beim Zurückkehren neu ein – das Vorschaubild schreibt die Leinwand beim Verlassen im Hintergrund, deshalb wird
+ * die Liste, solange die Galerie sichtbar ist, alle zwei Sekunden aufgefrischt.
+ */
+@AndroidEntryPoint
+class GalleryActivity : ComponentActivity() {
+
+    private lateinit var store: CanvasStore
+
+    /** Alle Dateizugriffe der Galerie nacheinander (der Store ist nicht thread-sicher). */
+    private val storeDispatcher = Dispatchers.IO.limitedParallelism(1)
+
+    private var canvases by mutableStateOf<List<CanvasInfo>>(emptyList())
+    private val thumbnails = mutableStateMapOf<String, ImageBitmap>()
+    private val loading = mutableSetOf<String>()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        store = CanvasStore(File(filesDir, MainActivity.CANVAS_DIR), BuildConfigInfo.versionName(this))
+        lifecycleScope.launch(storeDispatcher) { store.cleanUp() }
+        val metrics = resources.displayMetrics
+        val templates = CanvasTemplates.all(
+            maxOf(metrics.widthPixels, metrics.heightPixels),
+            minOf(metrics.widthPixels, metrics.heightPixels),
+        )
+        setContent {
+            AtelierTheme {
+                Scaffold { padding ->
+                    GalleryScreen(
+                        canvases = canvases,
+                        thumbnail = ::thumbnail,
+                        templates = templates,
+                        actions = actions,
+                        modifier = Modifier.fillMaxSize().padding(padding),
+                    )
+                }
+            }
+        }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (true) {
+                    reload()
+                    delay(REFRESH_MS)
+                }
+            }
+        }
+    }
+
+    private suspend fun reload() {
+        canvases = withContext(storeDispatcher) { store.list() }
+    }
+
+    /** Vorschaubild aus dem Speicher; neu dekodiert, wenn die Leinwand sich geändert hat. */
+    private fun thumbnail(info: CanvasInfo): ImageBitmap? {
+        val file = info.thumbnail ?: return null
+        val key = "${info.id.value}@${file.lastModified()}"
+        thumbnails[key]?.let { return it }
+        if (loading.add(key)) {
+            lifecycleScope.launch {
+                val bitmap = withContext(Dispatchers.IO) { BitmapFactory.decodeFile(file.path)?.asImageBitmap() }
+                if (bitmap != null) {
+                    thumbnails.keys.removeAll { it.startsWith(info.id.value + "@") }
+                    thumbnails[key] = bitmap
+                }
+                loading.remove(key)
+            }
+        }
+        // Bis das neue da ist, das alte zeigen.
+        return thumbnails.entries.firstOrNull { it.key.startsWith(info.id.value + "@") }?.value
+    }
+
+    private val actions = object : GalleryActions {
+        override fun open(id: DocumentId) {
+            startActivity(Intent(this@GalleryActivity, MainActivity::class.java).putExtra(MainActivity.EXTRA_CANVAS_ID, id.value))
+        }
+
+        override fun create(width: Int, height: Int, dpi: Int) {
+            lifecycleScope.launch {
+                val id = DocumentId.random()
+                val ok = withContext(storeDispatcher) {
+                    runCatching {
+                        val document = Document.create(id, width, height, getString(R.string.layer_default_name, 1))
+                        store.create(document, "", dpi, System.currentTimeMillis())
+                    }.isSuccess
+                }
+                if (ok) open(id) else showError()
+                reload()
+            }
+        }
+
+        override fun rename(id: DocumentId, name: String) = mutate { store.rename(id, name) }
+
+        override fun duplicate(id: DocumentId) {
+            val source = canvases.firstOrNull { it.id == id } ?: return
+            val name = getString(R.string.gallery_copy_name, source.name.ifBlank { getString(R.string.gallery_untitled) })
+            mutate { store.duplicate(id, DocumentId.random(), name, System.currentTimeMillis()) }
+        }
+
+        override fun delete(id: DocumentId) = mutate { store.delete(id) }
+    }
+
+    private fun mutate(change: () -> Unit) {
+        lifecycleScope.launch {
+            val ok = withContext(storeDispatcher) {
+                try {
+                    change()
+                    true
+                } catch (e: IOException) {
+                    false
+                }
+            }
+            if (!ok) showError()
+            reload()
+        }
+    }
+
+    private fun showError() = Toast.makeText(this, R.string.gallery_error, Toast.LENGTH_SHORT).show()
+
+    private companion object {
+        const val REFRESH_MS = 2000L
+    }
+}

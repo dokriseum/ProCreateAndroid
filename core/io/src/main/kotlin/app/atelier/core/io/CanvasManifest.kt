@@ -31,6 +31,8 @@ data class CanvasManifest(
     val revision: Long = 0,
     val width: Int,
     val height: Int,
+    /** Auflösung für Druck und Maße in mm/in (Spec 01 §2); ändert keine Pixel. */
+    val dpi: Int = DEFAULT_DPI,
     val tileSize: Int = TILE_SIZE,
     val background: ManifestBackground = ManifestBackground(),
     /** Von unten nach oben. */
@@ -55,6 +57,7 @@ data class CanvasManifest(
         const val FORMAT = "atelier-canvas"
         const val VERSION = 1
         const val TILE_SIZE = 256
+        const val DEFAULT_DPI = 132
     }
 }
 

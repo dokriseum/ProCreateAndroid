@@ -25,7 +25,7 @@ class CanvasPersistenceTest {
     private var reply: List<TileBlob>? = emptyList()
     private val store by lazy { CanvasStore(root) }
     private val persistence by lazy {
-        CanvasPersistence(store, { full -> exports += full; reply }, Dispatchers.Unconfined, clock = { 42 })
+        CanvasPersistence(store, { full -> exports += full; reply?.let { SaveData(it, byteArrayOf(9)) } }, Dispatchers.Unconfined, clock = { 42 })
     }
     private val doc = Document.create(DocumentId.random(), 512, 512, "Ebene 1")
     private val colors = ColorState(primary = Hsb(200f, 0.5f, 0.7f)).used(0xFF00FF00.toInt())
@@ -49,6 +49,7 @@ class CanvasPersistenceTest {
         val loaded = store.load(doc.id)
         assertEquals(colors, loaded.colors!!.toColorState())
         assertEquals(listOf(TileBlob(LayerId(1), 0, byteArrayOf(1, 2))), loaded.tiles)
+        assertTrue(store.thumbnailFile(doc.id).readBytes().contentEquals(byteArrayOf(9)), "Vorschaubild geschrieben")
     }
 
     @Test

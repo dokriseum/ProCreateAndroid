@@ -387,7 +387,13 @@ TEST(EngineSave, ExportWartetAufDenRenderThread) {
     ASSERT_TRUE(waitUntil([&] { return r.engine.framesRendered() >= 1; }));
     const auto empty = r.engine.exportTiles({});
     ASSERT_TRUE(empty.has_value());
-    EXPECT_TRUE(empty->empty()) << "nichts gemalt";
+    EXPECT_TRUE(empty->tiles.empty()) << "nichts gemalt";
+    EXPECT_TRUE(empty->thumbnail.empty()) << "keins verlangt";
+    const auto withThumb = r.engine.exportTiles({}, 32);
+    ASSERT_TRUE(withThumb.has_value());
+    EXPECT_EQ(withThumb->thumbnailWidth, 32);
+    EXPECT_EQ(withThumb->thumbnailHeight, 32);
+    EXPECT_EQ(withThumb->thumbnail.size(), 32u * 32u * 4u);
     atelier::Engine host;  // ohne Render-Thread
     EXPECT_FALSE(host.exportTiles({}).has_value());
 }

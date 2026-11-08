@@ -138,8 +138,10 @@ Java_app_atelier_engine_JniEngineNative_nativeVersion(JNIEnv* env, jobject /* th
 }
 
 JNIEXPORT jlong JNICALL
-Java_app_atelier_engine_JniEngineNative_nativeCreate(JNIEnv* /* env */, jobject /* this */) {
-    return reinterpret_cast<jlong>(new atelier::Engine(&createDevice));
+Java_app_atelier_engine_JniEngineNative_nativeCreate(JNIEnv* /* env */, jobject /* this */, jint width,
+                                                     jint height) {
+    if (width <= 0 || height <= 0) return 0;
+    return reinterpret_cast<jlong>(new atelier::Engine(&createDevice, atelier::SurfaceSize{width, height}));
 }
 
 JNIEXPORT void JNICALL
@@ -268,15 +270,18 @@ Java_app_atelier_engine_JniEngineNative_nativeClearLayer(JNIEnv* /* env */, jobj
 
 // --- Speichern und Laden (Spec 09 §1) ---
 
-// Ergebnis: Object[3] = { long[] Ebenen, int[] Tiles, byte[][] Daten (leer = Tile leer) }; null bei Zeitüberschreitung.
+// Ergebnis: Object[5] = { long[] Ebenen, int[] Tiles, byte[][] Daten (leer = Tile leer), int[] {Breite, Höhe}
+// des Vorschaubilds, byte[] RGBA8 premultiplied (leer ohne Vorschaubild) }; null bei Zeitüberschreitung.
 JNIEXPORT jobjectArray JNICALL
 Java_app_atelier_engine_JniEngineNative_nativeExportTiles(JNIEnv* env, jobject /* this */, jlong handle,
-                                                          jlongArray fullLayers) {
+                                                          jlongArray fullLayers, jint thumbnailSide) {
     const jsize n = env->GetArrayLength(fullLayers);
     std::vector<jlong> raw(static_cast<size_t>(n));
     env->GetLongArrayRegion(fullLayers, 0, n, raw.data());
-    const auto result = fromHandle(handle)->exportTiles(std::vector<int64_t>(raw.begin(), raw.end()));
-    if (!result) return nullptr;
+    const auto exported =
+        fromHandle(handle)->exportTiles(std::vector<int64_t>(raw.begin(), raw.end()), thumbnailSide);
+    if (!exported) return nullptr;
+    const std::vector<atelier::TileData>* result = &exported->tiles;
     const auto count = static_cast<jsize>(result->size());
     jlongArray layers = env->NewLongArray(count);
     jintArray tiles = env->NewIntArray(count);
@@ -293,10 +298,18 @@ Java_app_atelier_engine_JniEngineNative_nativeExportTiles(JNIEnv* env, jobject /
         env->SetObjectArrayElement(data, i, bytes);
         env->DeleteLocalRef(bytes);
     }
-    jobjectArray out = env->NewObjectArray(3, env->FindClass("java/lang/Object"), nullptr);
+    jintArray size = env->NewIntArray(2);
+    const jint dims[2] = {exported->thumbnailWidth, exported->thumbnailHeight};
+    env->SetIntArrayRegion(size, 0, 2, dims);
+    jbyteArray thumb = env->NewByteArray(static_cast<jsize>(exported->thumbnail.size()));
+    env->SetByteArrayRegion(thumb, 0, static_cast<jsize>(exported->thumbnail.size()),
+                            reinterpret_cast<const jbyte*>(exported->thumbnail.data()));
+    jobjectArray out = env->NewObjectArray(5, env->FindClass("java/lang/Object"), nullptr);
     env->SetObjectArrayElement(out, 0, layers);
     env->SetObjectArrayElement(out, 1, tiles);
     env->SetObjectArrayElement(out, 2, data);
+    env->SetObjectArrayElement(out, 3, size);
+    env->SetObjectArrayElement(out, 4, thumb);
     return out;
 }
 

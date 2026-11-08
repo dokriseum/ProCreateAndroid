@@ -132,7 +132,16 @@ public:
     /// Speichern (Spec 09 §1): geänderte Tiles seit dem letzten Aufruf und alle Tiles der Ebenen in fullLayers, sobald
     /// alles vorher Übergebene angewendet ist (Renderer::exportTiles). Blockiert; nicht auf dem Main-Thread aufrufen.
     /// nullopt, wenn der Render-Thread nicht rechtzeitig antwortet oder die Engine endet – dann bleibt alles vorgemerkt.
-    std::optional<std::vector<TileData>> exportTiles(std::vector<int64_t> fullLayers, int timeoutMillis = 15000);
+    struct Export {
+        std::vector<TileData> tiles;
+        /// Vorschaubild des fertigen Bilds (RGBA8 premultiplied), lange Kante höchstens thumbnailSide; leer ohne
+        /// Gerät (App im Hintergrund) oder wenn keins verlangt war.
+        std::vector<uint8_t> thumbnail;
+        int32_t thumbnailWidth = 0;
+        int32_t thumbnailHeight = 0;
+    };
+    std::optional<Export> exportTiles(std::vector<int64_t> fullLayers, int32_t thumbnailSide = 0,
+                                      int timeoutMillis = 15000);
 
     /// Übernommener Strich: Pixel-Eintrag für Rückgängig und betroffene Ebene.
     struct StrokeEvent {
@@ -207,8 +216,9 @@ private:
     bool recordStop_ = false;
     bool recordDone_ = false;
     std::optional<std::vector<int64_t>> exportRequest_;
+    int32_t exportThumbnailSide_ = 0;
     bool exportDone_ = false;
-    std::vector<TileData> exportResult_;
+    Export exportResult_;
     std::string recordResult_;
 
     struct Thumbnail {

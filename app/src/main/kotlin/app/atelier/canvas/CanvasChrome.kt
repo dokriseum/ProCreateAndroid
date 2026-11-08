@@ -109,6 +109,7 @@ fun CanvasTopBar(
     onColorTap: () -> Unit = {},
     onColorHold: () -> Unit = {},
     onColorDrag: (ColorDrag) -> Unit = {},
+    onGallery: () -> Unit = {},
 ) {
     Row(
         modifier = modifier
@@ -120,7 +121,7 @@ fun CanvasTopBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        BarTextButton(stringResource(R.string.toolbar_gallery), enabled = false, onClick = {})
+        BarTextButton(stringResource(R.string.toolbar_gallery), enabled = true, onClick = onGallery, tag = "topbar-gallery")
         BarIconButton(ChromeIcon.Actions, stringResource(R.string.toolbar_actions), enabled = false)
         BarIconButton(ChromeIcon.Adjustments, stringResource(R.string.toolbar_adjustments), enabled = false)
         BarIconButton(ChromeIcon.Selection, stringResource(R.string.toolbar_selection), enabled = false)
@@ -156,7 +157,7 @@ fun CanvasTopBar(
 }
 
 @Composable
-private fun BarTextButton(text: String, enabled: Boolean, onClick: () -> Unit) {
+private fun BarTextButton(text: String, enabled: Boolean, onClick: () -> Unit, tag: String = "") {
     val color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.38f)
     Box(
         modifier = Modifier
@@ -166,6 +167,7 @@ private fun BarTextButton(text: String, enabled: Boolean, onClick: () -> Unit) {
                 if (!enabled) disabled()
             }
             .clickable(enabled = enabled, onClick = onClick)
+            .then(if (tag.isNotEmpty()) Modifier.testTag(tag) else Modifier)
             .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
         Text(text, color = color, style = MaterialTheme.typography.titleSmall)

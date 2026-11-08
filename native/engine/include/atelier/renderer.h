@@ -156,6 +156,9 @@ public:
     /// alle belegten Tiles der Ebenen in fullLayers. Leere data = Tile ist jetzt leer. Ohne Gerät aus den beim
     /// Freigeben gesicherten Seiten; Tiles, die sich nicht lesen lassen, bleiben für den nächsten Aufruf vorgemerkt.
     std::vector<TileData> exportTiles(rhi::Device* device, const std::vector<int64_t>& fullLayers);
+    /// Vorschaubild für die Galerie: das fertige Bild, flächengemittelt verkleinert auf höchstens maxSide (lange
+    /// Kante), RGBA8 premultiplied, Zeile 0 oben.
+    std::vector<uint8_t> readThumbnail(rhi::Device& device, int32_t maxSide, int32_t& width, int32_t& height);
     /// Tiles mit Änderungen seit dem letzten exportTiles (Diagnose und Tests).
     size_t unsavedTileCount() const;
     /// Das fertig zusammengesetzte Bild der ganzen Leinwand als RGBA8 premultiplied, Zeile 0 oben (Golden-Tests).

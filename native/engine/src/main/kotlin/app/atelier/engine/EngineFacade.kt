@@ -20,12 +20,18 @@ import app.atelier.core.input.InputSampleBatch
  *
  * Nach [close] ist die Instanz unbrauchbar; jeder weitere Aufruf außer [close] wirft.
  */
-class EngineFacade internal constructor(private val native: EngineNative) : AutoCloseable, DocumentRenderer {
+class EngineFacade internal constructor(
+    private val native: EngineNative,
+    /** Leinwandgröße in Pixeln; muss zum Dokument passen ([setDocument]). */
+    val canvasWidth: Int = DEFAULT_CANVAS_SIZE,
+    val canvasHeight: Int = DEFAULT_CANVAS_SIZE,
+) : AutoCloseable, DocumentRenderer {
 
-    constructor() : this(JniEngineNative)
+    constructor(canvasWidth: Int = DEFAULT_CANVAS_SIZE, canvasHeight: Int = DEFAULT_CANVAS_SIZE) :
+        this(JniEngineNative, canvasWidth, canvasHeight)
 
     private val ownerThread: Thread = Thread.currentThread()
-    private var handle: Long = native.create()
+    private var handle: Long = native.create(canvasWidth, canvasHeight)
 
     init {
         check(handle != 0L) { "Native-Engine konnte nicht erzeugt werden" }
@@ -115,14 +121,27 @@ class EngineFacade internal constructor(private val native: EngineNative) : Auto
      * [fullLayers] (z. B. neu im Dokument). Blockiert, bis der Render-Thread alles vorher Übergebene angewendet hat –
      * nicht auf dem Main-Thread aufrufen. null, wenn das nicht gelang; die Änderungen bleiben dann vorgemerkt.
      */
-    fun exportTiles(fullLayers: Collection<LayerId> = emptyList()): List<TileBlob>? {
+    fun exportTiles(fullLayers: Collection<LayerId> = emptyList()): List<TileBlob>? = exportForSave(fullLayers, 0)?.tiles
+
+    /**
+     * Wie [exportTiles], dazu ein Vorschaubild des fertigen Bilds mit langer Kante höchstens [thumbnailSide] (0 = keins;
+     * ohne GPU, z. B. im Hintergrund, ebenfalls keins).
+     */
+    fun exportForSave(fullLayers: Collection<LayerId>, thumbnailSide: Int): SaveExport? {
         if (isClosed) return null
-        val result = native.exportTiles(handle, fullLayers.map { it.value }.toLongArray()) ?: return null
+        val result = native.exportTiles(handle, fullLayers.map { it.value }.toLongArray(), thumbnailSide) ?: return null
         val layers = result[0] as LongArray
         val tiles = result[1] as IntArray
         @Suppress("UNCHECKED_CAST")
         val data = result[2] as Array<ByteArray>
-        return layers.indices.map { TileBlob(LayerId(layers[it]), tiles[it], data[it]) }
+        val size = result.getOrNull(3) as? IntArray
+        val pixels = result.getOrNull(4) as? ByteArray
+        val thumbnail = if (size != null && pixels != null && pixels.isNotEmpty()) {
+            Thumbnail(size[0], size[1], pixels)
+        } else {
+            null
+        }
+        return SaveExport(layers.indices.map { TileBlob(LayerId(layers[it]), tiles[it], data[it]) }, thumbnail)
     }
 
     /** Laden: gespeicherte Tiles in die (schon übergebenen) Ebenen schreiben; leere werden übergangen. */
@@ -330,6 +349,9 @@ class EngineFacade internal constructor(private val native: EngineNative) : Auto
     data class ThumbnailInfo(val version: Long, val width: Int, val height: Int)
 
     companion object {
+        /** Leinwandgröße, wenn keine angegeben ist. */
+        const val DEFAULT_CANVAS_SIZE = 2048
+
         /** Größtes Vorschaubild: 128 × 128 RGBA8 (Renderer::kThumbnailSize). */
         const val THUMBNAIL_BYTES = 128 * 128 * 4
 

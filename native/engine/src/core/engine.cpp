@@ -206,10 +206,12 @@ std::string Engine::stopRecording() {
     return std::move(recordResult_);
 }
 
-std::optional<std::vector<TileData>> Engine::exportTiles(std::vector<int64_t> fullLayers, int timeoutMillis) {
+std::optional<Engine::Export> Engine::exportTiles(std::vector<int64_t> fullLayers, int32_t thumbnailSide,
+                                                  int timeoutMillis) {
     std::unique_lock lock(mutex_);
     if (!renderThread_.joinable()) return std::nullopt;
     exportRequest_ = std::move(fullLayers);
+    exportThumbnailSide_ = thumbnailSide;
     exportDone_ = false;
     wake_.notify_all();
     if (!wake_.wait_for(lock, std::chrono::milliseconds(timeoutMillis), [this] { return exportDone_ || quit_; }) ||
@@ -351,9 +353,14 @@ void Engine::renderLoop() {
         if (exportRequest_ && settled) {
             // Speichern: ohne Gerät aus den gesicherten Seiten (Renderer::exportTiles).
             const std::vector<int64_t> full = std::move(*exportRequest_);
+            const int32_t side = exportThumbnailSide_;
             exportRequest_.reset();
             lock.unlock();
-            std::vector<TileData> result = renderer.exportTiles(device.get(), full);
+            Export result;
+            result.tiles = renderer.exportTiles(device.get(), full);
+            if (side > 0 && device) {
+                result.thumbnail = renderer.readThumbnail(*device, side, result.thumbnailWidth, result.thumbnailHeight);
+            }
             lock.lock();
             exportResult_ = std::move(result);
             exportDone_ = true;
