@@ -127,6 +127,7 @@
     <string name="history_move_layer">Ebene verschieben</string>
     <string name="history_merge_layers">Ebenen zusammenführen</string>
     <string name="history_clear_layer">Ebene leeren</string>
+    <string name="history_fill">Füllen</string>
     <string name="history_visibility">Ebenensichtbarkeit</string>
     <string name="history_opacity">Ebenendeckkraft</string>
     <string name="history_blend_mode">Füllmethode</string>
@@ -174,4 +175,9 @@
     <string name="color_eyedropper">Pipette</string>
     <string name="color_eyedropper_layer">Aktive Ebene</string>
     <string name="color_eyedropper_canvas">Gesamtbild</string>
+    <!-- ColorDrop (M1-CL-02) -->
+    <string name="colordrop_threshold">ColorDrop-Schwellwert: %1$d %%</string>
+    <string name="colordrop_continue">Füllung fortsetzen</string>
+    <string name="colordrop_continuing">Tippen füllt</string>
+    <string name="colordrop_end">Beenden</string>
 </resources>

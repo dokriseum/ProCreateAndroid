@@ -35,6 +35,15 @@ class CanvasControllerTest {
             val local = if (record >= CanvasController.FIRST_DOCUMENT_RECORD) "#${record - CanvasController.FIRST_DOCUMENT_RECORD}" else "s$record"
             calls += "swap($local)"
         }
+        override fun fillPreview(id: LayerId, x: Float, y: Float, argb: Int, threshold: Float) {
+            calls += "fill($id,$x,$y,$threshold)"
+        }
+        override fun fillCommit(record: Long) {
+            calls += "fillCommit(#${record - CanvasController.FIRST_DOCUMENT_RECORD})"
+        }
+        override fun fillCancel() {
+            calls += "fillCancel"
+        }
         override fun retainHistory(layers: Set<LayerId>, records: Set<Long>) {
             retainedLayers = layers
             retainedRecords = records
@@ -92,6 +101,34 @@ class CanvasControllerTest {
         c.redo()
         assertEquals(listOf("doc(1)", "swap(#0)"), renderer.calls)
         assertEquals(1, c.document.layers.size)
+    }
+
+    @Test
+    fun `Fuellen ist ein Schritt mit gesicherten Pixeln`() {
+        val c = controller()
+        renderer.calls.clear()
+        assertTrue(c.previewFill(10f, 20f, 0xFFFF0000.toInt(), 0.2f))
+        assertTrue(c.previewFill(10f, 20f, 0xFFFF0000.toInt(), 0.4f))
+        assertFalse(c.canUndo, "Vorschau ist noch kein Schritt")
+        c.commitFill()
+        c.commitFill()  // ohne Vorschau wirkungslos
+        assertEquals(listOf("fill(1,10.0,20.0,0.2)", "fill(1,10.0,20.0,0.4)", "fillCommit(#0)"), renderer.calls)
+        assertEquals(HistoryLabel.Fill, c.undo()!!.label)
+        assertEquals("swap(#0)", renderer.calls.last())
+
+        renderer.calls.clear()
+        c.previewFill(1f, 1f, 0, 0f)
+        c.cancelFill()
+        c.cancelFill()
+        assertEquals(listOf("fill(1,1.0,1.0,0.0)", "fillCancel"), renderer.calls)
+
+        c.setLocked(LayerId(1), true)
+        renderer.calls.clear()
+        assertFalse(c.previewFill(1f, 1f, 0, 0f), "gesperrte Ebene")
+        c.setLocked(LayerId(1), false)
+        c.setVisible(LayerId(1), false)
+        assertFalse(c.previewFill(1f, 1f, 0, 0f), "ausgeblendete Ebene")
+        assertTrue(renderer.calls.none { it.startsWith("fill") })
     }
 
     @Test

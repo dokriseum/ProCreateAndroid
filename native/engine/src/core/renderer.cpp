@@ -1,5 +1,7 @@
 #include "atelier/renderer.h"
 
+#include "atelier/flood_fill.h"
+
 #include <algorithm>
 #include <cmath>
 #include <chrono>
@@ -936,6 +938,8 @@ bool Renderer::needsDevice(const DocumentCommand& command) const {
         case DocumentCommand::Type::CopyLayer:
         case DocumentCommand::Type::MergeLayers:
         case DocumentCommand::Type::SwapPixels:
+        case DocumentCommand::Type::FillPreview:
+        case DocumentCommand::Type::FillCancel:
             return true;
         case DocumentCommand::Type::ClearLayer:
             return command.record != 0;  // Sichern liest die Tiles zurück
@@ -979,6 +983,15 @@ void Renderer::execute(const DocumentCommand& command, rhi::Device* device) {
             break;
         case DocumentCommand::Type::RetainHistory:
             retainHistory(command.sources, command.records);
+            break;
+        case DocumentCommand::Type::FillPreview:
+            if (device != nullptr) fillPreview(*device, command);
+            break;
+        case DocumentCommand::Type::FillCommit:
+            fillCommit(command.record);
+            break;
+        case DocumentCommand::Type::FillCancel:
+            if (device != nullptr) fillCancel(*device);
             break;
     }
 }
@@ -1053,6 +1066,127 @@ void Renderer::clearLayer(rhi::Device* device, int64_t layer, uint64_t record) {
     }
     thumbnailsDirty_.insert(layer);
     fullRedraw_ = true;
+}
+
+// --- ColorDrop (Spec 05 §3) -----------------------------------------------------
+
+void Renderer::writeCanvasTile(rhi::Device& device, size_t index, size_t tile, const std::vector<uint8_t>& canvas) {
+    TileLayer& layer = layers_[index];
+    const rhi::Rect rect = grid_.tileRect(tile);
+    const auto w = static_cast<size_t>(rect.width);
+    const auto h = static_cast<size_t>(rect.height);
+    const auto stride = static_cast<size_t>(canvasSize().width) * 4;
+    tilePixels_.resize(w * h * 4);
+    bool any = false;
+    for (size_t y = 0; y < h; ++y) {
+        const uint8_t* src = canvas.data() + (static_cast<size_t>(rect.y) + y) * stride + static_cast<size_t>(rect.x) * 4;
+        std::copy_n(src, w * 4, tilePixels_.begin() + static_cast<std::ptrdiff_t>(y * w * 4));
+        for (size_t x = 0; x < w && !any; ++x) any = src[x * 4 + 3] != 0;
+    }
+    if (!any) {
+        if (layer.has(tile)) layerAtlas_.release(layer.take(tile));
+    } else {
+        if (!layer.has(tile)) layer.set(tile, allocateSlot(device, layerAtlas_, layerPages_));
+        device.writeRegion(*pageOf(layerPages_, layer.slot(tile)), slotRegion(layer.slot(tile), tile), tilePixels_.data());
+    }
+    markLayerChanged(index, tile);
+}
+
+void Renderer::fillPreview(rhi::Device& device, const DocumentCommand& command) {
+    const size_t index = layerIndex(command.target);
+    if (index >= layers_.size() || layers_[index].locked || !layers_[index].visible) return;
+    if (fill_ && fill_->layer != command.target) fillCancel(device);
+    const SurfaceSize canvas = canvasSize();
+    const auto stride = static_cast<size_t>(canvas.width) * 4;
+    if (!fill_) {
+        // Inhalt davor einmal zurücklesen: jede weitere Vorschau rechnet von hier aus neu.
+        FillState state;
+        state.layer = command.target;
+        state.base.assign(stride * static_cast<size_t>(canvas.height), 0);
+        state.baseEmpty.assign(grid_.tileCount(), true);
+        TileLayer& layer = layers_[index];
+        for (size_t tile : layer.allocatedTiles()) {
+            const rhi::Rect rect = grid_.tileRect(tile);
+            const auto w = static_cast<size_t>(rect.width);
+            tilePixels_.resize(w * static_cast<size_t>(rect.height) * 4);
+            if (!device.readRegion(*pageOf(layerPages_, layer.slot(tile)), slotRegion(layer.slot(tile), tile),
+                                   tilePixels_.data())) {
+                continue;
+            }
+            state.baseEmpty[tile] = false;
+            for (size_t y = 0; y < static_cast<size_t>(rect.height); ++y) {
+                std::copy_n(tilePixels_.begin() + static_cast<std::ptrdiff_t>(y * w * 4), w * 4,
+                            state.base.begin() +
+                                static_cast<std::ptrdiff_t>((static_cast<size_t>(rect.y) + y) * stride +
+                                                            static_cast<size_t>(rect.x) * 4));
+            }
+        }
+        fill_ = std::move(state);
+    }
+    // Oberflächen- → Leinwandpunkt wie bei der Eingabe: mit der zuletzt gemeldeten Oberflächengröße.
+    const rhi::Transform2D toCanvas = layoutFor(lastSurface_.isEmpty() ? canvas : lastSurface_).inverse();
+    const auto cx = static_cast<int32_t>(std::floor(toCanvas.mapX(command.x, command.y)));
+    const auto cy = static_cast<int32_t>(std::floor(toCanvas.mapY(command.x, command.y)));
+    std::vector<uint8_t> result = fill_->base;
+    const FillMask mask = floodFill(fill_->base.data(), canvas.width, canvas.height, cx, cy, command.threshold);
+    const rhi::Color c = command.color;
+    const auto to8 = [](float v) { return static_cast<uint8_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
+    const float a = std::clamp(c.a, 0.0f, 1.0f);
+    const uint8_t color[4] = {to8(c.r * a), to8(c.g * a), to8(c.b * a), to8(a)};
+    applyFill(result.data(), mask, color);
+
+    std::set<size_t> changed;
+    if (!mask.empty()) {
+        const rhi::Rect area{static_cast<float>(mask.left), static_cast<float>(mask.top),
+                             static_cast<float>(mask.right - mask.left), static_cast<float>(mask.bottom - mask.top)};
+        for (size_t tile : grid_.tilesIn(area)) changed.insert(tile);
+    }
+    // Tiles der vorigen Vorschau, die jetzt nicht mehr betroffen sind, kehren zum Inhalt davor zurück.
+    for (size_t tile : fill_->written) {
+        if (changed.count(tile) == 0) writeCanvasTile(device, index, tile, fill_->base);
+    }
+    for (size_t tile : changed) writeCanvasTile(device, index, tile, result);
+    fill_->written.insert(changed.begin(), changed.end());
+    thumbnailsDirty_.insert(command.target);
+    device.setRenderTarget(nullptr);
+}
+
+void Renderer::fillCommit(uint64_t record) {
+    if (!fill_) return;
+    // Rückgängig: der Inhalt davor der beschriebenen Tiles, komprimiert wie zurückgelesene Strich-Snapshots.
+    std::vector<TileSnapshot> before;
+    const auto stride = static_cast<size_t>(canvasSize().width) * 4;
+    for (size_t tile : fill_->written) {
+        TileSnapshot snapshot;
+        snapshot.layerId = fill_->layer;
+        snapshot.tile = tile;
+        snapshot.empty = fill_->baseEmpty[tile];
+        if (!snapshot.empty) {
+            const rhi::Rect rect = grid_.tileRect(tile);
+            const auto w = static_cast<size_t>(rect.width);
+            std::vector<uint8_t> pixels(w * static_cast<size_t>(rect.height) * 4);
+            for (size_t y = 0; y < static_cast<size_t>(rect.height); ++y) {
+                std::copy_n(fill_->base.begin() + static_cast<std::ptrdiff_t>((static_cast<size_t>(rect.y) + y) * stride +
+                                                                             static_cast<size_t>(rect.x) * 4),
+                            w * 4, pixels.begin() + static_cast<std::ptrdiff_t>(y * w * 4));
+            }
+            snapshot.data = PixelRecords::compress(pixels.data(), pixels.size());
+        }
+        before.push_back(std::move(snapshot));
+    }
+    if (record != 0) records_.put(record, std::move(before));
+    fill_.reset();
+}
+
+void Renderer::fillCancel(rhi::Device& device) {
+    if (!fill_) return;
+    const size_t index = layerIndex(fill_->layer);
+    if (index < layers_.size()) {
+        for (size_t tile : fill_->written) writeCanvasTile(device, index, tile, fill_->base);
+        thumbnailsDirty_.insert(fill_->layer);
+    }
+    fill_.reset();
+    device.setRenderTarget(nullptr);
 }
 
 // --- Rückgängig/Wiederholen -------------------------------------------------------
@@ -1463,6 +1597,7 @@ SurfaceSize Renderer::renderFrame(rhi::Device& device, SurfaceSize requested) {
     if (requested.isEmpty()) {
         return {};
     }
+    lastSurface_ = requested;
     const SurfaceSize size = device.beginFrame(requested);
     if (size.isEmpty()) {
         return {};

@@ -144,7 +144,13 @@ size_t Engine::pushInput(const InputSample* samples, size_t count) {
 void Engine::submit(DocumentCommand command) {
     {
         std::lock_guard lock(mutex_);
-        commands_.push_back(std::move(command));
+        // ColorDrop-Vorschau beim Ziehen des Schwellwerts: nur die jüngste zählt.
+        if (command.type == DocumentCommand::Type::FillPreview && !commands_.empty() &&
+            commands_.back().type == DocumentCommand::Type::FillPreview) {
+            commands_.back() = std::move(command);
+        } else {
+            commands_.push_back(std::move(command));
+        }
     }
     wake_.notify_all();
 }

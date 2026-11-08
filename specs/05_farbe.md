@@ -55,6 +55,8 @@ Unten Tabs:
 - Toleranz: Euklidische Distanz in RGBA (gamma) gegen Startpixel, skaliert mit Schwellwert
 - Akzeptanz: 4K-Fläche füllen < 150 ms auf Referenzgerät
 
+> **Stand M1-CL-02:** Farbknopf auf die Leinwand ziehen: ein Farbtropfen folgt dem Finger, Loslassen füllt dort die aktive Ebene. Bleibt der Finger 400 ms ruhig, erscheint eine Vorschau und oben der Schwellwert; seitliches Ziehen ändert ihn (600 px für die ganze Spanne), die Vorschau rechnet live nach, Loslassen übernimmt. Der Schwellwert bleibt gemerkt (Start 25 %), 100 % wirkt als 97,6 %. Danach „Füllung fortsetzen" (4 s): angetippt füllt jeder Tipp auf die Leinwand mit derselben Farbe und demselben Schwellwert, bis ein Knopf der Leisten oder „Beenden" getippt wird. Algorithmus: Scanline-Füllung (4er-Nachbarschaft) auf der CPU, Abstand euklidisch in RGBA (premultiplied) zum Startpixel, normiert auf 0..1; ein 1 px breiter Saum außen herum wird hinter das Vorhandene gefüllt, so bleiben an weichen Linien keine hellen Ränder. Eine nicht geschlossene Fläche füllt die ganze Ebene. Der Kern liest die Ebene einmal zurück und rechnet jede Vorschau von diesem Stand aus (Vorschauen beim Ziehen werden zusammengefasst); Übernehmen legt die vorigen Tiles als Rückgängig-Schritt „Füllen" ab, Verwerfen stellt sie wieder her. Gesperrte und ausgeblendete Ebenen werden nicht gefüllt. Referenz-Ebene, Füllen einer Auswahl, Alpha-Lock, der Sekundärfarben-Tropfen und ColorDrop mit Hover folgen mit ihren Paketen.
+
 ## 4. Farbmanagement
 - Leinwandfarbprofil bei Erstellung (Spec 01)
 - Anzeige: Konvertierung Leinwand-Profil → Display-Profil (Android `ColorSpace`, Wide-Color-Gamut-Modus `ActivityInfo.COLOR_MODE_WIDE_COLOR_GAMUT` bei P3-Leinwand)

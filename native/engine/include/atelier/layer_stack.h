@@ -42,6 +42,11 @@ struct DocumentCommand {
         ClearLayer,   ///< alle Pixel von target entfernen
         SwapPixels,   ///< Pixel-Eintrag record mit dem aktuellen Inhalt tauschen (Rückgängig = Wiederholen)
         RetainHistory,  ///< nur noch sources (Ebenen) und records erreichbar halten, den Rest freigeben
+        /// ColorDrop (Spec 05 §3): Fläche um den Oberflächenpunkt (x, y) auf target mit color füllen – als Vorschau,
+        /// die eine weitere FillPreview ersetzt (z. B. mit anderem threshold).
+        FillPreview,
+        FillCommit,  ///< Vorschau übernehmen; der vorige Inhalt wird unter record gesichert
+        FillCancel,  ///< Vorschau verwerfen
     };
     Type type = Type::SyncLayers;
     LayerStack stack;
@@ -50,6 +55,10 @@ struct DocumentCommand {
     /// Pixel-Eintrag, unter dem MergeLayers/ClearLayer den vorigen Inhalt sichern (0 = nicht sichern).
     uint64_t record = 0;
     std::vector<uint64_t> records;  ///< nur RetainHistory
+    float x = 0.0f;          ///< nur FillPreview: Oberflächenpunkt
+    float y = 0.0f;
+    float threshold = 0.0f;  ///< nur FillPreview: 0..1
+    rhi::Color color;        ///< nur FillPreview: nicht premultiplied
 
     static DocumentCommand sync(LayerStack s) { return {Type::SyncLayers, std::move(s), {}, 0, 0, {}}; }
     static DocumentCommand copy(int64_t from, int64_t to) { return {Type::CopyLayer, {}, {from}, to, 0, {}}; }
@@ -60,6 +69,27 @@ struct DocumentCommand {
         return {Type::ClearLayer, {}, {}, layer, record, {}};
     }
     static DocumentCommand swap(uint64_t record) { return {Type::SwapPixels, {}, {}, 0, record, {}}; }
+    static DocumentCommand fillPreview(int64_t layer, float x, float y, rhi::Color color, float threshold) {
+        DocumentCommand c;
+        c.type = Type::FillPreview;
+        c.target = layer;
+        c.x = x;
+        c.y = y;
+        c.color = color;
+        c.threshold = threshold;
+        return c;
+    }
+    static DocumentCommand fillCommit(uint64_t record) {
+        DocumentCommand c;
+        c.type = Type::FillCommit;
+        c.record = record;
+        return c;
+    }
+    static DocumentCommand fillCancel() {
+        DocumentCommand c;
+        c.type = Type::FillCancel;
+        return c;
+    }
     static DocumentCommand retain(std::vector<int64_t> layers, std::vector<uint64_t> records) {
         return {Type::RetainHistory, {}, std::move(layers), 0, 0, std::move(records)};
     }

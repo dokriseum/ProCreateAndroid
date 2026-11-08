@@ -94,6 +94,37 @@ class CanvasController(
         return true
     }
 
+    // --- ColorDrop (Spec 05 §3) ---
+
+    private var fillActive = false
+
+    /**
+     * Vorschau einer Füllung der aktiven Ebene am Oberflächenpunkt; ersetzt eine laufende. false (und nichts
+     * geschieht), wenn die Ebene gesperrt oder ausgeblendet ist.
+     */
+    fun previewFill(x: Float, y: Float, argb: Int, threshold: Float): Boolean {
+        val layer = document.activeLayer
+        if (layer.locked || !layer.visible) return false
+        renderer.fillPreview(layer.id, x, y, argb, threshold)
+        fillActive = true
+        return true
+    }
+
+    /** Laufende Vorschau als Schritt „Füllen" übernehmen. */
+    fun commitFill() {
+        if (!fillActive) return
+        fillActive = false
+        val record = nextRecord++
+        renderer.fillCommit(record)
+        push(DocumentStep(HistoryLabel.Fill, document, document, record))
+    }
+
+    fun cancelFill() {
+        if (!fillActive) return
+        fillActive = false
+        renderer.fillCancel()
+    }
+
     override fun canMergeDown(id: LayerId): Boolean {
         val below = document.layerBelow(id) ?: return false
         return !isLocked(id) && !below.locked

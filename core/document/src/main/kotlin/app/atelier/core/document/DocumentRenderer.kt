@@ -20,6 +20,18 @@ interface DocumentRenderer {
     /** Alle Pixel der Ebene entfernen und unter [record] sichern; Name und Eigenschaften bleiben. */
     fun clearLayerPixels(id: LayerId, record: Long)
 
+    /**
+     * ColorDrop (Spec 05 §3): Fläche um den Oberflächenpunkt ([x], [y]) auf [id] mit [argb] füllen, als Vorschau –
+     * eine weitere ersetzt sie (z. B. mit anderem Schwellwert 0..1).
+     */
+    fun fillPreview(id: LayerId, x: Float, y: Float, argb: Int, threshold: Float) {}
+
+    /** Vorschau übernehmen; den Inhalt davor unter [record] sichern. */
+    fun fillCommit(record: Long) {}
+
+    /** Vorschau verwerfen. */
+    fun fillCancel() {}
+
     /** Gesicherte Pixel des Eintrags mit dem aktuellen Inhalt tauschen: Rückgängig und Wiederholen zugleich. */
     fun swapPixels(record: Long)
 

@@ -129,6 +129,7 @@
     <string name="history_move_layer">Move layer</string>
     <string name="history_merge_layers">Merge layers</string>
     <string name="history_clear_layer">Clear layer</string>
+    <string name="history_fill">Fill</string>
     <string name="history_visibility">Layer visibility</string>
     <string name="history_opacity">Layer opacity</string>
     <string name="history_blend_mode">Blend mode</string>
@@ -176,4 +177,9 @@
     <string name="color_eyedropper">Eyedropper</string>
     <string name="color_eyedropper_layer">Active layer</string>
     <string name="color_eyedropper_canvas">Canvas</string>
+    <!-- ColorDrop (M1-CL-02) -->
+    <string name="colordrop_threshold">ColorDrop threshold: %1$d %%</string>
+    <string name="colordrop_continue">Continue filling</string>
+    <string name="colordrop_continuing">Tap to fill</string>
+    <string name="colordrop_end">Done</string>
 </resources>

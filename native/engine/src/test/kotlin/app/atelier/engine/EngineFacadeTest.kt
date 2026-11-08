@@ -113,6 +113,15 @@ class EngineFacadeTest {
         override fun clearLayer(handle: Long, layer: Long, record: Long) {
             calls += "clear($layer#$record)"
         }
+        override fun fillPreview(handle: Long, layer: Long, x: Float, y: Float, argb: Int, threshold: Float) {
+            calls += "fill($layer,$x,$y,${Integer.toHexString(argb)},$threshold)"
+        }
+        override fun fillCommit(handle: Long, record: Long) {
+            calls += "fillCommit($record)"
+        }
+        override fun fillCancel(handle: Long) {
+            calls += "fillCancel"
+        }
         override fun swapPixels(handle: Long, record: Long) {
             calls += "swap($record)"
         }
@@ -409,6 +418,16 @@ class EngineFacadeTest {
         assertEquals(0.5f, Modulation(roll = 0.5f).factor(1f, roll = Math.PI.toFloat()), 1e-6f)
         assertThrows<IllegalArgumentException> { Curve(listOf(0f, 0f, 0.6f, 1f, 0.5f, 1f)) }
         assertThrows<IllegalArgumentException> { Curve(listOf(0f, 0f)) }
+    }
+
+    @Test
+    fun `ColorDrop wird mit begrenztem Schwellwert weitergereicht`() {
+        val native = FakeNative()
+        val engine = EngineFacade(native)
+        engine.fillPreview(app.atelier.core.document.LayerId(3), 10f, 20f, 0xFF102030.toInt(), 1.5f)
+        engine.fillCommit(42L)
+        engine.fillCancel()
+        assertEquals(listOf("fill(3,10.0,20.0,ff102030,1.0)", "fillCommit(42)", "fillCancel"), native.calls.takeLast(3))
     }
 
     @Test

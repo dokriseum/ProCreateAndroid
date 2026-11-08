@@ -31,6 +31,7 @@ add_library(atelier_core STATIC
     src/core/blend.cpp
     src/core/brush.cpp
     src/core/brush_preview.cpp
+    src/core/flood_fill.cpp
     src/core/modulation.cpp
     src/core/latency.cpp
     src/core/tiles.cpp
@@ -83,6 +84,7 @@ if(ATELIER_BUILD_TESTS)
         tests/blend_test.cpp
         tests/brush_test.cpp
         tests/modulation_test.cpp
+        tests/flood_fill_test.cpp
         tests/stroke_filter_test.cpp
         tests/recording_test.cpp
         tests/engine_test.cpp
@@ -105,6 +107,7 @@ if(ATELIER_BUILD_TESTS)
             tests/gpu_blend_test.cpp
             tests/gpu_brush_test.cpp
             tests/gpu_color_test.cpp
+            tests/gpu_fill_test.cpp
             tests/gpu_erase_smudge_test.cpp
             tests/gpu_golden_test.cpp
             tests/gpu_preview_test.cpp

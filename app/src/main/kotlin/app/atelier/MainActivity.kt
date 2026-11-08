@@ -41,7 +41,22 @@ import app.atelier.canvas.CanvasSidebar
 import app.atelier.canvas.CanvasTopBar
 import app.atelier.canvas.HistoryBanner
 import app.atelier.canvas.Tool
+import app.atelier.color.ColorDrop
 import app.atelier.color.ColorPanel
+import app.atelier.color.ContinueFillBanner
+import app.atelier.color.ThresholdBar
+import app.atelier.canvas.ColorDrag
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.testTag
 import app.atelier.color.ColorState
 import app.atelier.color.Eyedropper
 import app.atelier.color.EyedropperLoupe
@@ -122,6 +137,14 @@ class MainActivity : ComponentActivity() {
     private var eyedropperArmed by mutableStateOf(false)
     private var modifyHeld = false
     private lateinit var eyedropper: Eyedropper
+
+    /** ColorDrop (Spec 05 §3): Ziehen vom Farbknopf, danach „Füllung fortsetzen". */
+    private lateinit var colorDrop: ColorDrop
+    private var boxOrigin = Offset.Zero
+    private var continueOffer by mutableStateOf(false)
+    private var continueOfferToken by mutableIntStateOf(0)
+    private var continueFill by mutableStateOf(false)
+    private var barHeightPx = 0f
     private var sidebarOffset by mutableFloatStateOf(0f)
 
     /** Ansicht der Leinwand aus den Gesten; null = eingepasst (der Kern rechnet selbst). */
@@ -214,8 +237,32 @@ class MainActivity : ComponentActivity() {
         false
     }
 
+    /** Farbknopf gezogen: Punkte kommen in Root-Koordinaten, die Leinwand liegt bei [boxOrigin]. */
+    private fun onColorDrag(event: ColorDrag) {
+        val now = android.os.SystemClock.uptimeMillis()
+        when (event) {
+            is ColorDrag.Start -> {
+                endContinueFill()
+                colorOpen = false
+                colorDrop.start(event.position.x - boxOrigin.x, event.position.y - boxOrigin.y, now)
+            }
+            is ColorDrag.Move -> colorDrop.move(event.position.x - boxOrigin.x, event.position.y - boxOrigin.y, now)
+            ColorDrag.End -> if (colorDrop.end(onCanvas = colorDrop.y > barHeightPx)) {
+                continueOffer = true
+                continueOfferToken++
+            }
+            ColorDrag.Cancel -> colorDrop.cancel()
+        }
+    }
+
+    private fun endContinueFill() {
+        continueFill = false
+        continueOffer = false
+    }
+
     /** Werkzeug antippen: wählt es; ist es schon aktiv, öffnet oder schließt es die Pinselbibliothek. */
     private fun onToolTap(tool: Tool) {
+        endContinueFill()
         if (tool == tools.tool) {
             libraryOpen = !libraryOpen
             if (libraryOpen) layersOpen = false
@@ -285,6 +332,15 @@ class MainActivity : ComponentActivity() {
             if (engine.isClosed) 0L else engine.requestColorSample(x, y, layerOnly, EYEDROPPER_SAMPLE_SIZE)
         }
         tools = tools.copy(colorArgb = colors.primary.argb)
+        colorDrop = ColorDrop(object : ColorDrop.Actions {
+            override fun preview(x: Float, y: Float, threshold: Float) =
+                !engine.isClosed && controller.previewFill(x, y, colors.primary.argb, threshold)
+            override fun commit() {
+                controller.commitFill()
+                updateColors(colors.used(colors.primary.argb))
+            }
+            override fun cancel() = controller.cancelFill()
+        })
         libraryStore = BrushLibraryStore(File(filesDir, LIBRARY_FILE))
         lifecycleScope.launch {
             val loaded = withContext(Dispatchers.IO) { libraryStore.load() }
@@ -297,7 +353,13 @@ class MainActivity : ComponentActivity() {
         setContent {
             AtelierTheme {
                 Scaffold { padding ->
-                    BoxWithConstraints(modifier = Modifier.fillMaxSize().padding(padding)) {
+                    BoxWithConstraints(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(padding)
+                            .onGloballyPositioned { boxOrigin = it.positionInRoot() },
+                    ) {
+                        barHeightPx = with(LocalDensity.current) { BAR_HEIGHT.toPx() }
                         val canvasDescription = stringResource(R.string.canvas_description)
                         // Leinwand-Oberfläche des Native-Kerns: zeichnet und nimmt Stift-/Touch-Eingabe an.
                         AndroidView(
@@ -333,6 +395,7 @@ class MainActivity : ComponentActivity() {
                                         if (tools.tool == Tool.Paint) updateColors(colors.used(colors.primary.argb))
                                     }
                                     engine.takeColorSample()?.let(eyedropper::onSample)
+                                    colorDrop.poll(android.os.SystemClock.uptimeMillis(), colorDrop.y > barHeightPx)
                                     if (++tick % BUDGET_CHECK_TICKS == 0) {
                                         controller.enforceBudget(engine.historyBytes(), HISTORY_BUDGET_BYTES)
                                     }
@@ -344,6 +407,12 @@ class MainActivity : ComponentActivity() {
                             if (viewportHudToken == 0) return@LaunchedEffect
                             delay(VIEWPORT_HUD_MS)
                             viewportHudVisible = false
+                        }
+                        LaunchedEffect(continueOfferToken) {
+                            if (continueOffer) {
+                                delay(CONTINUE_OFFER_MS)
+                                continueOffer = false
+                            }
                         }
                         LaunchedEffect(bannerToken) {
                             if (bannerStep != null) {
@@ -384,7 +453,10 @@ class MainActivity : ComponentActivity() {
                                 offsetY = sidebarOffset,
                                 onMove = { sidebarOffset = (sidebarOffset + it).coerceIn(-sidebarLimit, sidebarLimit) },
                                 eyedropperArmed = eyedropperArmed,
-                                onModifyTap = { eyedropperArmed = !eyedropperArmed },
+                                onModifyTap = {
+                                    endContinueFill()
+                                    eyedropperArmed = !eyedropperArmed
+                                },
                                 onModifyHold = { modifyHeld = it },
                                 modifier = Modifier.align(Alignment.CenterStart),
                             )
@@ -393,6 +465,7 @@ class MainActivity : ComponentActivity() {
                                 layersOpen = layersOpen,
                                 onSelectTool = ::onToolTap,
                                 onToggleLayers = {
+                                    endContinueFill()
                                     layersOpen = !layersOpen
                                     if (layersOpen) {
                                         libraryOpen = false
@@ -400,7 +473,9 @@ class MainActivity : ComponentActivity() {
                                     }
                                 },
                                 colorOpen = colorOpen,
+                                onColorDrag = ::onColorDrag,
                                 onColorTap = {
+                                    endContinueFill()
                                     colorOpen = !colorOpen
                                     if (colorOpen) {
                                         layersOpen = false
@@ -444,6 +519,36 @@ class MainActivity : ComponentActivity() {
                             FullscreenExitButton(
                                 onClick = { fullscreen = false },
                                 modifier = Modifier.align(Alignment.TopStart).padding(12.dp),
+                            )
+                        }
+                        if (colorDrop.dragging) {
+                            val density = LocalDensity.current
+                            val half = with(density) { (DROP_SIZE / 2).toPx() }
+                            Box(
+                                modifier = Modifier
+                                    .offset { IntOffset((colorDrop.x - half).roundToInt(), (colorDrop.y - half).roundToInt()) }
+                                    .size(DROP_SIZE)
+                                    .clip(CircleShape)
+                                    .background(Color(colors.primary.argb))
+                                    .border(2.dp, Color.White, CircleShape)
+                                    .testTag("colordrop-dot"),
+                            )
+                        }
+                        if (colorDrop.adjusting) {
+                            ThresholdBar(
+                                colorDrop.threshold,
+                                Modifier.align(Alignment.TopCenter).padding(top = BAR_HEIGHT + 12.dp),
+                            )
+                        }
+                        if (continueOffer || continueFill) {
+                            ContinueFillBanner(
+                                active = continueFill,
+                                onContinue = {
+                                    continueFill = true
+                                    continueOffer = false
+                                },
+                                onEnd = ::endContinueFill,
+                                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp),
                             )
                         }
                         if (eyedropper.active) {
@@ -498,6 +603,7 @@ class MainActivity : ComponentActivity() {
     private inner class CanvasTouchListener(private val input: EngineInputListener) : View.OnTouchListener {
         private var closingPanel = false
         private var picking = false
+        private var filling = false
         private var holdView: View? = null
         private var downX = 0f
         private var downY = 0f
@@ -507,6 +613,12 @@ class MainActivity : ComponentActivity() {
 
         /** Finger ruhig gehalten: der begonnene Strich wird verworfen und die Pipette übernimmt (Spec 05 §2). */
         private val hold = Runnable {
+            // Erst nach der Eingabe des nächsten Frames entscheiden: hängt der Main-Thread, könnten noch Bewegungen
+            // in der Warteschlange liegen, die das Halten aufheben (sonst würde ein laufender Strich verworfen).
+            holdView?.postOnAnimation(confirmHold)
+        }
+
+        private val confirmHold = Runnable {
             val view = holdView ?: return@Runnable
             holdView = null
             val now = android.os.SystemClock.uptimeMillis()
@@ -525,6 +637,13 @@ class MainActivity : ComponentActivity() {
                 layersOpen = false
                 libraryOpen = false
                 colorOpen = false
+                if (!closingPanel && continueFill) {
+                    filling = true
+                    downX = event.x
+                    downY = event.y
+                    return true
+                }
+                filling = false
                 if (!closingPanel && (eyedropperArmed || modifyHeld)) {
                     picking = true
                     eyedropper.start(event.x, event.y)
@@ -542,6 +661,18 @@ class MainActivity : ComponentActivity() {
                 }
             }
             if (closingPanel) return true
+            if (filling) {
+                // Füllung fortsetzen: jeder Tipp füllt mit derselben Farbe und demselben Schwellwert.
+                if (event.actionMasked == MotionEvent.ACTION_UP &&
+                    kotlin.math.hypot(event.x - downX, event.y - downY) <
+                    android.view.ViewConfiguration.get(view.context).scaledTouchSlop &&
+                    controller.previewFill(event.x, event.y, colors.primary.argb, colorDrop.threshold)
+                ) {
+                    controller.commitFill()
+                    updateColors(colors.used(colors.primary.argb))
+                }
+                return true
+            }
             if (picking) return pick(event)
             if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) holdView = null
             when (event.actionMasked) {
@@ -549,9 +680,15 @@ class MainActivity : ComponentActivity() {
                     lastX = event.x
                     lastY = event.y
                     val slop = android.view.ViewConfiguration.get(view.context).scaledTouchSlop
-                    if (kotlin.math.hypot(event.x - downX, event.y - downY) > slop) view.removeCallbacks(hold)
+                    if (kotlin.math.hypot(event.x - downX, event.y - downY) > slop) {
+                        view.removeCallbacks(hold)
+                        holdView = null
+                    }
                 }
-                MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> view.removeCallbacks(hold)
+                MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    view.removeCallbacks(hold)
+                    holdView = null
+                }
             }
             return input.onTouch(view, event)
         }
@@ -601,6 +738,10 @@ class MainActivity : ComponentActivity() {
         /** Lupe: Größe und Abstand über dem Finger, damit er sie nicht verdeckt. */
         val LOUPE_SIZE = 110.dp
         val LOUPE_LIFT = 90.dp
+
+        /** ColorDrop: Größe des gezogenen Farbtropfens; so lange bleibt „Füllung fortsetzen" stehen. */
+        val DROP_SIZE = 34.dp
+        const val CONTINUE_OFFER_MS = 4000L
 
         /** Pinselbibliothek im App-Speicher. */
         const val LIBRARY_FILE = "pinsel/bibliothek.json"

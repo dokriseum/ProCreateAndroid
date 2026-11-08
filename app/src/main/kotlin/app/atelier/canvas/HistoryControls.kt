@@ -126,6 +126,7 @@ fun historyBannerText(label: HistoryLabel, undone: Boolean): String {
             HistoryLabel.MoveLayer -> R.string.history_move_layer
             HistoryLabel.MergeLayers -> R.string.history_merge_layers
             HistoryLabel.ClearLayer -> R.string.history_clear_layer
+            HistoryLabel.Fill -> R.string.history_fill
             HistoryLabel.Visibility -> R.string.history_visibility
             HistoryLabel.Opacity -> R.string.history_opacity
             HistoryLabel.BlendMode -> R.string.history_blend_mode

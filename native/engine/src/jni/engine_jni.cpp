@@ -266,6 +266,29 @@ Java_app_atelier_engine_JniEngineNative_nativeClearLayer(JNIEnv* /* env */, jobj
     fromHandle(handle)->submit(atelier::DocumentCommand::clear(layer, static_cast<uint64_t>(record)));
 }
 
+// ColorDrop (Spec 05 §3): Farbe als ARGB (deckend), Punkt in Oberflächenpixeln.
+JNIEXPORT void JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeFillPreview(JNIEnv* /* env */, jobject /* this */, jlong handle,
+                                                          jlong layer, jfloat x, jfloat y, jint argb,
+                                                          jfloat threshold) {
+    const auto channel = [argb](int shift) {
+        return static_cast<float>((static_cast<uint32_t>(argb) >> shift) & 0xFFu) / 255.0f;
+    };
+    fromHandle(handle)->submit(atelier::DocumentCommand::fillPreview(
+        layer, x, y, atelier::rhi::Color{channel(16), channel(8), channel(0), 1.0f}, threshold));
+}
+
+JNIEXPORT void JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeFillCommit(JNIEnv* /* env */, jobject /* this */, jlong handle,
+                                                         jlong record) {
+    fromHandle(handle)->submit(atelier::DocumentCommand::fillCommit(static_cast<uint64_t>(record)));
+}
+
+JNIEXPORT void JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeFillCancel(JNIEnv* /* env */, jobject /* this */, jlong handle) {
+    fromHandle(handle)->submit(atelier::DocumentCommand::fillCancel());
+}
+
 JNIEXPORT void JNICALL
 Java_app_atelier_engine_JniEngineNative_nativeSetView(JNIEnv* /* env */, jobject /* this */, jlong handle,
                                                       jboolean fit, jfloat scale, jfloat rotation, jfloat originX,

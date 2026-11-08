@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -47,6 +48,8 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -74,6 +77,14 @@ private val BarHeight = 52.dp
 private val SliderLength = 180.dp
 private val SliderWidth = 36.dp
 
+/** Ziehen der Farbe vom Farbknopf (ColorDrop, Spec 05 §3); Punkte in Root-Koordinaten. */
+sealed interface ColorDrag {
+    data class Start(val position: Offset) : ColorDrag
+    data class Move(val position: Offset) : ColorDrag
+    data object End : ColorDrag
+    data object Cancel : ColorDrag
+}
+
 /** Symbole der Leisten, als einfache Vektorzeichnungen (keine fremden Symbolsätze). */
 enum class ChromeIcon { Actions, Adjustments, Selection, Transform, Paint, Smudge, Erase, Layers }
 
@@ -97,6 +108,7 @@ fun CanvasTopBar(
     colorOpen: Boolean = false,
     onColorTap: () -> Unit = {},
     onColorHold: () -> Unit = {},
+    onColorDrag: (ColorDrag) -> Unit = {},
 ) {
     Row(
         modifier = modifier
@@ -139,7 +151,7 @@ fun CanvasTopBar(
             selected = layersOpen, onClick = onToggleLayers,
             modifier = Modifier.testTag("topbar-layers"),
         )
-        ColorButton(tools.colorArgb, colorOpen, onColorTap, onColorHold)
+        ColorButton(tools.colorArgb, colorOpen, onColorTap, onColorHold, onColorDrag)
     }
 }
 
@@ -197,14 +209,32 @@ private fun BarIconButton(
     }
 }
 
-/** Aktive Farbe (R03 §1.1): Tippen öffnet das Farbpanel, Halten wechselt zur vorigen Farbe. */
+/**
+ * Aktive Farbe (R03 §1.1): Tippen öffnet das Farbpanel, Halten wechselt zur vorigen Farbe, Ziehen auf die Leinwand
+ * füllt (ColorDrop, Spec 05 §3).
+ */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ColorButton(argb: Int, open: Boolean, onTap: () -> Unit, onHold: () -> Unit) {
+private fun ColorButton(argb: Int, open: Boolean, onTap: () -> Unit, onHold: () -> Unit, onDrag: (ColorDrag) -> Unit) {
     val description = stringResource(R.string.tool_color)
+    var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val drag by rememberUpdatedState(onDrag)
     Box(
         modifier = Modifier
             .size(44.dp)
+            .onGloballyPositioned { coordinates = it }
+            .pointerInput(Unit) {
+                fun root(p: Offset) = coordinates?.localToRoot(p) ?: p
+                detectDragGestures(
+                    onDragStart = { drag(ColorDrag.Start(root(it))) },
+                    onDragEnd = { drag(ColorDrag.End) },
+                    onDragCancel = { drag(ColorDrag.Cancel) },
+                    onDrag = { change, _ ->
+                        change.consume()
+                        drag(ColorDrag.Move(root(change.position)))
+                    },
+                )
+            }
             .clip(CircleShape)
             .semantics {
                 contentDescription = description

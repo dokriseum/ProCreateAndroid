@@ -179,6 +179,8 @@ public:
     const BrushImage* brushImage(int32_t id) const;
     /// Seed des zuletzt begonnenen Strichs (Spec 03 §2: Zeitraffer und Wiederholung reproduzierbar).
     uint64_t lastStrokeSeed() const { return strokeSeed_; }
+    /// Läuft eine ColorDrop-Vorschau?
+    bool fillPreviewActive() const { return fill_.has_value(); }
     /// Seitenlänge der Wisch-Textur (0 = noch nicht angelegt).
     int32_t smudgeTextureSize() const { return smudgeTexture_ ? smudgeTexture_->desc().width : 0; }
     /// Strich-Puffer in 16-Bit-Gleitkomma (sonst RGBA8, wenn das Gerät nicht in Gleitkomma zeichnen kann).
@@ -221,6 +223,12 @@ private:
     void mergeLayers(rhi::Device& device, const std::vector<int64_t>& sources, int64_t target, uint64_t record);
     void clearLayer(rhi::Device* device, int64_t layer, uint64_t record);
     void swapRecord(rhi::Device& device, uint64_t record);
+    /// ColorDrop: Vorschau rechnen und in die Tiles schreiben; Übernehmen sichert den Inhalt davor.
+    void fillPreview(rhi::Device& device, const DocumentCommand& command);
+    void fillCommit(uint64_t record);
+    void fillCancel(rhi::Device& device);
+    /// Schreibt RGBA8 der ganzen Leinwand (canvas) für ein Tile in die Ebene; ganz leer = Tile freigeben.
+    void writeCanvasTile(rhi::Device& device, size_t layerIndex, size_t tile, const std::vector<uint8_t>& canvas);
     void retainHistory(const std::vector<int64_t>& layers, const std::vector<uint64_t>& records);
     /// Ebene per Id, auch unter den entfernten; nullptr ohne Treffer. index = layerCount() bei entfernten.
     TileLayer* findLayer(int64_t id, size_t& index);
@@ -304,6 +312,14 @@ private:
     std::map<size_t, TileSnapshot> directSnapshots_;  ///< Tile → Stand vor dem ersten direkten Dab
     std::vector<rhi::DabInstance> tileDabs_;          ///< wiederverwendeter Zwischenspeicher
     std::optional<rhi::DabInstance> smudgePrev_;      ///< Wischen: voriger Dab des Strichs
+    /// ColorDrop-Vorschau: Ebene, ihr Inhalt davor (RGBA8 der ganzen Leinwand) und die bisher beschriebenen Tiles.
+    struct FillState {
+        int64_t layer = 0;
+        std::vector<uint8_t> base;
+        std::vector<bool> baseEmpty;  ///< je Tile: vorher nicht belegt
+        std::set<size_t> written;
+    };
+    std::optional<FillState> fill_;
     std::unique_ptr<rhi::Texture> smudgeTexture_;     ///< Wischen: mitgenommene Pixel, wächst bei Bedarf
     uint64_t strokeCount_ = 0;  ///< Striche seit Erzeugung; daraus der Seed
 
@@ -369,6 +385,7 @@ private:
     rhi::Rect lastOverlay_;   ///< Vorhersage und Cursor im letzten Frame (Bildschirm)
     rhi::Rect lastDirty_;
     SurfaceSize lastFrameSize_;
+    SurfaceSize lastSurface_;  ///< zuletzt gemeldete Oberflächengröße (für Punkte aus Dokument-Befehlen)
     bool lastFramePreserved_ = false;
     bool fullRedraw_ = true;
 };

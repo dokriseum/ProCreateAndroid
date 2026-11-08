@@ -109,6 +109,21 @@ class EngineFacade internal constructor(private val native: EngineNative) : Auto
         }
     }
 
+    override fun fillPreview(id: LayerId, x: Float, y: Float, argb: Int, threshold: Float) {
+        checkUsable()
+        native.fillPreview(handle, id.value, x, y, argb, threshold.coerceIn(0f, 1f))
+    }
+
+    override fun fillCommit(record: Long) {
+        checkUsable()
+        native.fillCommit(handle, record)
+    }
+
+    override fun fillCancel() {
+        checkUsable()
+        native.fillCancel(handle)
+    }
+
     override fun clearLayerPixels(id: LayerId, record: Long) {
         checkUsable()
         native.clearLayer(handle, id.value, record)
