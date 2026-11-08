@@ -94,6 +94,15 @@ class CanvasController(
         return true
     }
 
+    /**
+     * Bild einfügen (Spec 09 §2): neue Ebene [name] über der aktiven mit [canvasPixels] (Leinwandgröße, RGBA8
+     * premultiplied). Rückgängig entfernt die Ebene; Wiederholen belebt sie samt Pixeln wieder.
+     */
+    fun insertImage(name: String, canvasPixels: ByteArray) {
+        change(HistoryLabel.InsertImage, document.addLayer(name))
+        renderer.placeImage(document.activeLayerId, canvasPixels)
+    }
+
     // --- ColorDrop (Spec 05 §3) ---
 
     private var fillActive = false

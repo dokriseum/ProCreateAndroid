@@ -136,6 +136,7 @@
     <string name="history_lock">Lock layer</string>
     <string name="history_rename">Rename layer</string>
     <string name="history_background">Background colour</string>
+    <string name="history_insert_image">Insert image</string>
     <!-- Brush library (M1-BR-06) -->
     <string name="brushes_title">Brush Library</string>
     <string name="brushes_recent">Recently used</string>
@@ -210,4 +211,21 @@
     <string name="template_a4">A4</string>
     <string name="template_photo">4 × 6 photo</string>
     <string name="template_letter">US Letter</string>
+    <!-- Aktionen, Einfügen und Teilen (M1-IO-03) -->
+    <string name="actions_tab_add">Add</string>
+    <string name="actions_tab_share">Share</string>
+    <string name="actions_insert_file">Insert a file</string>
+    <string name="actions_insert_photo">Insert a photo</string>
+    <string name="actions_format">Image format</string>
+    <string name="actions_quality">Quality: %1$d %%</string>
+    <string name="actions_share">Share</string>
+    <string name="actions_save_as">Save as …</string>
+    <string name="actions_busy">Preparing image …</string>
+    <string name="actions_share_title">Share image</string>
+    <string name="actions_saved">Image saved.</string>
+    <string name="actions_export_error">The image could not be created.</string>
+    <string name="actions_import_error">The image could not be read.</string>
+    <string name="layer_inserted_image">Inserted image</string>
+    <string name="gallery_import">Import</string>
+    <string name="gallery_photo">Photo</string>
 </resources>

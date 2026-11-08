@@ -7,6 +7,11 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import android.net.Uri
+import app.atelier.share.ImageCodec
+import app.atelier.share.ImageFit
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
@@ -49,6 +54,13 @@ class GalleryActivity : ComponentActivity() {
     /** Alle Dateizugriffe der Galerie nacheinander (der Store ist nicht thread-sicher). */
     private val storeDispatcher = Dispatchers.IO.limitedParallelism(1)
 
+    private val pickFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let(::importImage)
+    }
+    private val pickPhoto = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        uri?.let(::importImage)
+    }
+
     private var canvases by mutableStateOf<List<CanvasInfo>>(emptyList())
     private val thumbnails = mutableStateMapOf<String, ImageBitmap>()
     private val loading = mutableSetOf<String>()
@@ -76,6 +88,8 @@ class GalleryActivity : ComponentActivity() {
                 }
             }
         }
+        // Teilen-Ziel (Spec 01 §5): ein geteiltes Bild wird eine neue Leinwand.
+        if (savedInstanceState == null) sharedImage(intent)?.let(::importImage)
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 while (true) {
@@ -83,6 +97,51 @@ class GalleryActivity : ComponentActivity() {
                     delay(REFRESH_MS)
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        sharedImage(intent)?.let(::importImage)
+    }
+
+    private fun sharedImage(intent: Intent): Uri? {
+        if (intent.action != Intent.ACTION_SEND) return null
+        @Suppress("DEPRECATION")
+        return intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+    }
+
+    /**
+     * Bild als neue Leinwand (Spec 01 §5): Größe aus dem Bild (lange Kante höchstens [CanvasTemplates.MAX_SIDE]),
+     * Name aus dem Dateinamen. Die Pixel liest die Leinwand selbst ein.
+     */
+    private fun importImage(uri: Uri) {
+        lifecycleScope.launch {
+            val id = DocumentId.random()
+            val ok = withContext(storeDispatcher) {
+                try {
+                    val (imageWidth, imageHeight) = ImageCodec.imageSize(contentResolver, uri)
+                    val (width, height) = ImageFit.canvasSize(imageWidth, imageHeight, CanvasTemplates.MAX_SIDE)
+                    val document = Document.create(id, width, height, getString(R.string.layer_default_name, 1))
+                    store.create(document, ImageCodec.displayName(contentResolver, uri).orEmpty(), DEFAULT_IMPORT_DPI, System.currentTimeMillis())
+                    true
+                } catch (e: IOException) {
+                    false
+                } catch (e: SecurityException) {
+                    false
+                }
+            }
+            if (ok) {
+                startActivity(
+                    Intent(this@GalleryActivity, MainActivity::class.java)
+                        .putExtra(MainActivity.EXTRA_CANVAS_ID, id.value)
+                        .setData(uri)
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+                )
+            } else {
+                Toast.makeText(this@GalleryActivity, R.string.actions_import_error, Toast.LENGTH_SHORT).show()
+            }
+            reload()
         }
     }
 
@@ -137,6 +196,11 @@ class GalleryActivity : ComponentActivity() {
         }
 
         override fun delete(id: DocumentId) = mutate { store.delete(id) }
+
+        override fun importFile() = pickFile.launch(arrayOf("image/*"))
+
+        override fun importPhoto() =
+            pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
     }
 
     private fun mutate(change: () -> Unit) {
@@ -158,5 +222,8 @@ class GalleryActivity : ComponentActivity() {
 
     private companion object {
         const val REFRESH_MS = 2000L
+
+        /** Bildschirm-Auflösung wie bei den Vorlagen (Spec 01 §2); Bilddateien tragen meist keine verlässliche. */
+        const val DEFAULT_IMPORT_DPI = 132
     }
 }

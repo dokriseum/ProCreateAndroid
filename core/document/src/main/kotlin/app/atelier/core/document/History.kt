@@ -16,6 +16,7 @@ enum class HistoryLabel {
     Lock,
     Rename,
     Background,
+    InsertImage,
 }
 
 /** Ein Schritt der Historie (Architektur §6). */

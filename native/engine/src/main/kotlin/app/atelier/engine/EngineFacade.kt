@@ -157,6 +157,26 @@ class EngineFacade internal constructor(
         )
     }
 
+    /** Bild einfügen (Spec 09 §2): [canvasPixels] in Leinwandgröße, RGBA8 premultiplied, Zeile 0 oben. */
+    override fun placeImage(id: LayerId, canvasPixels: ByteArray) {
+        checkUsable()
+        require(canvasPixels.size == canvasWidth * canvasHeight * 4) { "Pixel müssen die Leinwand abdecken" }
+        native.placeImage(handle, id.value, canvasPixels)
+    }
+
+    /**
+     * Das fertige Bild in voller Größe zum Teilen (Spec 09 §3), sobald alles vorher Übergebene angewendet ist.
+     * Blockiert – nicht auf dem Main-Thread aufrufen. null ohne Antwort oder ohne GPU (App im Hintergrund).
+     */
+    fun readImage(): CanvasImage? {
+        if (isClosed) return null
+        val result = native.readImage(handle) ?: return null
+        val size = result[0] as IntArray
+        val rgba = result[1] as ByteArray
+        if (size[0] <= 0 || size[1] <= 0 || rgba.size != size[0] * size[1] * 4) return null
+        return CanvasImage(size[0], size[1], rgba)
+    }
+
     override fun fillPreview(id: LayerId, x: Float, y: Float, argb: Int, threshold: Float) {
         checkUsable()
         native.fillPreview(handle, id.value, x, y, argb, threshold.coerceIn(0f, 1f))

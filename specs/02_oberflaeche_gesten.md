@@ -114,6 +114,8 @@ Tabs:
 5. **Einstellungen** (im Referenzprodukt „Prefs"): Helle Oberfläche, Rechtshändige Oberfläche, Pinselcursor, Dynamisches Pinselskalieren, Projekt-Leinwand (externes Display), Druck- und Glättungseinstellungen, Gestensteuerung, Schnelles Rückgängig-Verzögerung, Auswahlmasken-Sichtbarkeit
 6. **Hilfe:** Erweiterte Einstellungen (App-Systemeinstellungen), Neuigkeiten, Handbuch (eigenes!), Support
 
+> **Stand M1-IO-03:** Der Schraubenschlüssel öffnet ein Panel unter der oberen Leiste mit den Tabs `Hinzufügen` (Datei einfügen, Foto einfügen) und `Teilen` (Bildformat PNG/JPEG, Qualität bei JPEG, `Teilen`, `Speichern unter …`); Tippen auf die Leinwand schließt es wie die anderen Panels. Übrige Tabs und Einträge folgen mit ihren Paketen.
+
 ### 4.1 Leinwandinformationen
 Abmessungen, Ebenenanzahl/Max., Farbprofil, Video-Einstellungen, Statistik (Anzahl Striche, Zeit gezeichnet, Erstellungsdatum), Autor/Signatur, Dateigröße.
 

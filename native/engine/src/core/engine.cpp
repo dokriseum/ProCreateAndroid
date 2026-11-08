@@ -223,6 +223,21 @@ std::optional<Engine::Export> Engine::exportTiles(std::vector<int64_t> fullLayer
     return std::move(exportResult_);
 }
 
+std::optional<Engine::Image> Engine::readImage(int timeoutMillis) {
+    std::unique_lock lock(mutex_);
+    if (!renderThread_.joinable()) return std::nullopt;
+    imageRequest_ = true;
+    imageDone_ = false;
+    wake_.notify_all();
+    if (!wake_.wait_for(lock, std::chrono::milliseconds(timeoutMillis), [this] { return imageDone_ || quit_; }) ||
+        !imageDone_) {
+        imageRequest_ = false;
+        return std::nullopt;
+    }
+    imageDone_ = false;
+    return std::move(imageResult_);
+}
+
 std::vector<Engine::StrokeEvent> Engine::takeStrokeEvents(size_t maxCount) {
     std::lock_guard lock(eventMutex_);
     const size_t count = std::min(maxCount, strokeEvents_.size());
@@ -312,7 +327,7 @@ void Engine::renderLoop() {
             // Während eines Oberflächenwechsels nur die Freigabe bestätigen, nichts erzeugen.
             if (surfaceChanging_) return !deviceReleased_;
             return !commands_.empty() || inputPending_ || brushPending_ || viewPending_ || !brushImages_.empty() ||
-                   recordStart_ || recordStop_ || exportRequest_.has_value() ||
+                   recordStart_ || recordStop_ || exportRequest_.has_value() || imageRequest_ ||
                    (surface_ && (renderRequested_ || generation_ != deviceGeneration));
         };
         if (device && renderer.hasGpuSnapshots()) {
@@ -364,6 +379,21 @@ void Engine::renderLoop() {
             lock.lock();
             exportResult_ = std::move(result);
             exportDone_ = true;
+            wake_.notify_all();
+            continue;
+        }
+        if (imageRequest_ && settled) {
+            imageRequest_ = false;
+            lock.unlock();
+            Image result;
+            if (device) {
+                result.rgba = renderer.readCanvas(*device);
+                result.width = renderer.canvasSize().width;
+                result.height = renderer.canvasSize().height;
+            }
+            lock.lock();
+            imageResult_ = std::move(result);
+            imageDone_ = true;
             wake_.notify_all();
             continue;
         }

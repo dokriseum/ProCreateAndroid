@@ -32,6 +32,12 @@ interface DocumentRenderer {
     /** Vorschau verwerfen. */
     fun fillCancel() {}
 
+    /**
+     * Bild einfügen (Spec 09 §2): [canvasPixels] (RGBA8 premultiplied in Leinwandgröße, Zeile 0 oben) ersetzen den
+     * Inhalt von [id], wo sie etwas zeigen. Ohne eigenen Pixel-Eintrag: gedacht für eine gerade angelegte Ebene.
+     */
+    fun placeImage(id: LayerId, canvasPixels: ByteArray) {}
+
     /** Gesicherte Pixel des Eintrags mit dem aktuellen Inhalt tauschen: Rückgängig und Wiederholen zugleich. */
     fun swapPixels(record: Long)
 

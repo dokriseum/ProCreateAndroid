@@ -133,6 +133,7 @@ fun historyBannerText(label: HistoryLabel, undone: Boolean): String {
             HistoryLabel.Lock -> R.string.history_lock
             HistoryLabel.Rename -> R.string.history_rename
             HistoryLabel.Background -> R.string.history_background
+            HistoryLabel.InsertImage -> R.string.history_insert_image
         },
     )
     return stringResource(if (undone) R.string.history_undone else R.string.history_redone, action)

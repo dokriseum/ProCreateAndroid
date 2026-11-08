@@ -134,6 +134,7 @@
     <string name="history_lock">Ebene sperren</string>
     <string name="history_rename">Ebene umbenennen</string>
     <string name="history_background">Hintergrundfarbe</string>
+    <string name="history_insert_image">Bild einfügen</string>
     <!-- Pinselbibliothek (M1-BR-06) -->
     <string name="brushes_title">Pinselbibliothek</string>
     <string name="brushes_recent">Zuletzt verwendet</string>
@@ -208,4 +209,21 @@
     <string name="template_a4">A4</string>
     <string name="template_photo">Foto 4 × 6</string>
     <string name="template_letter">US-Papier</string>
+    <!-- Aktionen, Einfügen und Teilen (M1-IO-03) -->
+    <string name="actions_tab_add">Hinzufügen</string>
+    <string name="actions_tab_share">Teilen</string>
+    <string name="actions_insert_file">Datei einfügen</string>
+    <string name="actions_insert_photo">Foto einfügen</string>
+    <string name="actions_format">Bildformat</string>
+    <string name="actions_quality">Qualität: %1$d %%</string>
+    <string name="actions_share">Teilen</string>
+    <string name="actions_save_as">Speichern unter …</string>
+    <string name="actions_busy">Bild wird erstellt …</string>
+    <string name="actions_share_title">Bild teilen</string>
+    <string name="actions_saved">Bild gespeichert.</string>
+    <string name="actions_export_error">Das Bild konnte nicht erstellt werden.</string>
+    <string name="actions_import_error">Das Bild konnte nicht gelesen werden.</string>
+    <string name="layer_inserted_image">Eingefügtes Bild</string>
+    <string name="gallery_import">Importieren</string>
+    <string name="gallery_photo">Foto</string>
 </resources>

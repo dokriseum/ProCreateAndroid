@@ -143,6 +143,16 @@ public:
     std::optional<Export> exportTiles(std::vector<int64_t> fullLayers, int32_t thumbnailSide = 0,
                                       int timeoutMillis = 15000);
 
+    /// Das fertige Bild in voller Größe (Teilen, Spec 09 §3): RGBA8 premultiplied, Zeile 0 oben, sobald alles vorher
+    /// Übergebene angewendet ist. Ändert nichts am Speicherstand. Blockiert; nicht auf dem Main-Thread aufrufen.
+    /// nullopt ohne Antwort; leere Pixel ohne Gerät (App im Hintergrund).
+    struct Image {
+        std::vector<uint8_t> rgba;
+        int32_t width = 0;
+        int32_t height = 0;
+    };
+    std::optional<Image> readImage(int timeoutMillis = 15000);
+
     /// Übernommener Strich: Pixel-Eintrag für Rückgängig und betroffene Ebene.
     struct StrokeEvent {
         uint64_t record = 0;
@@ -219,6 +229,9 @@ private:
     int32_t exportThumbnailSide_ = 0;
     bool exportDone_ = false;
     Export exportResult_;
+    bool imageRequest_ = false;
+    bool imageDone_ = false;
+    Image imageResult_;
     std::string recordResult_;
 
     struct Thumbnail {

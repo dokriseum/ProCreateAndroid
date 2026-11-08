@@ -944,6 +944,7 @@ bool Renderer::needsDevice(const DocumentCommand& command) const {
         case DocumentCommand::Type::FillPreview:
         case DocumentCommand::Type::FillCancel:
         case DocumentCommand::Type::ImportTiles:
+        case DocumentCommand::Type::PlaceImage:
             return true;
         case DocumentCommand::Type::ClearLayer:
             return command.record != 0;  // Sichern liest die Tiles zurück
@@ -999,6 +1000,9 @@ void Renderer::execute(const DocumentCommand& command, rhi::Device* device) {
             break;
         case DocumentCommand::Type::ImportTiles:
             if (device != nullptr && command.tiles) importTiles(*device, *command.tiles);
+            break;
+        case DocumentCommand::Type::PlaceImage:
+            if (device != nullptr && command.pixels) placeImage(*device, command.target, *command.pixels);
             break;
     }
 }
@@ -1311,6 +1315,32 @@ void Renderer::importTiles(rhi::Device& device, const std::vector<TileData>& til
         thumbnailsDirty_.insert(layer.id);
     }
     device.setRenderTarget(nullptr);
+}
+
+void Renderer::placeImage(rhi::Device& device, int64_t layer, const std::vector<uint8_t>& canvasPixels) {
+    const size_t index = layerIndex(layer);
+    const SurfaceSize canvas = canvasSize();
+    if (index >= layers_.size() ||
+        canvasPixels.size() != static_cast<size_t>(canvas.width) * static_cast<size_t>(canvas.height) * 4) {
+        return;
+    }
+    const auto stride = static_cast<size_t>(canvas.width) * 4;
+    for (size_t tile = 0; tile < grid_.tileCount(); ++tile) {
+        if (!layers_[index].has(tile)) {
+            // Nur Tiles anfassen, in denen das Bild etwas zeigt: die Ebene bleibt sparsam belegt.
+            const rhi::Rect rect = grid_.tileRect(tile);
+            bool any = false;
+            for (size_t y = 0; y < static_cast<size_t>(rect.height) && !any; ++y) {
+                const uint8_t* row = canvasPixels.data() + (static_cast<size_t>(rect.y) + y) * stride +
+                                     static_cast<size_t>(rect.x) * 4;
+                for (size_t x = 0; x < static_cast<size_t>(rect.width) && !any; ++x) any = row[x * 4 + 3] != 0;
+            }
+            if (!any) continue;
+        }
+        writeCanvasTile(device, index, tile, canvasPixels);
+    }
+    device.setRenderTarget(nullptr);
+    thumbnailsDirty_.insert(layer);
 }
 
 // --- Rückgängig/Wiederholen -------------------------------------------------------

@@ -28,6 +28,10 @@ internal interface EngineNative {
     /** Object[3] = { long[], int[], byte[][] } oder null bei Zeitüberschreitung. */
     fun exportTiles(handle: Long, fullLayers: LongArray, thumbnailSide: Int): Array<Any>?
     fun importTiles(handle: Long, layers: LongArray, tiles: IntArray, data: Array<ByteArray>)
+    /** Pixel in Leinwandgröße (RGBA8 premultiplied) ersetzen den Inhalt der Ebene, wo sie etwas zeigen. */
+    fun placeImage(handle: Long, layer: Long, rgba: ByteArray)
+    /** Object[2] = { int[]{Breite, Höhe}, byte[] RGBA } oder null ohne Antwort. */
+    fun readImage(handle: Long): Array<Any>?
     fun fillPreview(handle: Long, layer: Long, x: Float, y: Float, argb: Int, threshold: Float)
     fun fillCommit(handle: Long, record: Long)
     fun fillCancel(handle: Long)
@@ -85,6 +89,8 @@ internal object JniEngineNative : EngineNative {
         nativeExportTiles(handle, fullLayers, thumbnailSide)
     override fun importTiles(handle: Long, layers: LongArray, tiles: IntArray, data: Array<ByteArray>) =
         nativeImportTiles(handle, layers, tiles, data)
+    override fun placeImage(handle: Long, layer: Long, rgba: ByteArray) = nativePlaceImage(handle, layer, rgba)
+    override fun readImage(handle: Long): Array<Any>? = nativeReadImage(handle)
     override fun fillPreview(handle: Long, layer: Long, x: Float, y: Float, argb: Int, threshold: Float) =
         nativeFillPreview(handle, layer, x, y, argb, threshold)
     override fun fillCommit(handle: Long, record: Long) = nativeFillCommit(handle, record)
@@ -143,6 +149,8 @@ internal object JniEngineNative : EngineNative {
     private external fun nativeStopRecording(handle: Long): String
     private external fun nativeExportTiles(handle: Long, fullLayers: LongArray, thumbnailSide: Int): Array<Any>?
     private external fun nativeImportTiles(handle: Long, layers: LongArray, tiles: IntArray, data: Array<ByteArray>)
+    private external fun nativePlaceImage(handle: Long, layer: Long, rgba: ByteArray)
+    private external fun nativeReadImage(handle: Long): Array<Any>?
     private external fun nativeFillPreview(handle: Long, layer: Long, x: Float, y: Float, argb: Int, threshold: Float)
     private external fun nativeFillCommit(handle: Long, record: Long)
     private external fun nativeFillCancel(handle: Long)

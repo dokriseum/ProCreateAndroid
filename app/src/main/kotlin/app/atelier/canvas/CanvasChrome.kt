@@ -110,6 +110,8 @@ fun CanvasTopBar(
     onColorHold: () -> Unit = {},
     onColorDrag: (ColorDrag) -> Unit = {},
     onGallery: () -> Unit = {},
+    actionsOpen: Boolean = false,
+    onActions: () -> Unit = {},
 ) {
     Row(
         modifier = modifier
@@ -122,7 +124,11 @@ fun CanvasTopBar(
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         BarTextButton(stringResource(R.string.toolbar_gallery), enabled = true, onClick = onGallery, tag = "topbar-gallery")
-        BarIconButton(ChromeIcon.Actions, stringResource(R.string.toolbar_actions), enabled = false)
+        BarIconButton(
+            ChromeIcon.Actions, stringResource(R.string.toolbar_actions),
+            selected = actionsOpen, onClick = onActions,
+            modifier = Modifier.testTag("topbar-actions"),
+        )
         BarIconButton(ChromeIcon.Adjustments, stringResource(R.string.toolbar_adjustments), enabled = false)
         BarIconButton(ChromeIcon.Selection, stringResource(R.string.toolbar_selection), enabled = false)
         BarIconButton(ChromeIcon.Transform, stringResource(R.string.toolbar_transform), enabled = false)

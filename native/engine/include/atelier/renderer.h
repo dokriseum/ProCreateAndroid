@@ -239,6 +239,7 @@ private:
     /// Schreibt RGBA8 der ganzen Leinwand (canvas) für ein Tile in die Ebene; ganz leer = Tile freigeben.
     void writeCanvasTile(rhi::Device& device, size_t layerIndex, size_t tile, const std::vector<uint8_t>& canvas);
     void importTiles(rhi::Device& device, const std::vector<TileData>& tiles);
+    void placeImage(rhi::Device& device, int64_t layer, const std::vector<uint8_t>& canvasPixels);
     /// Merkt ein Tile einer Ebene zum Speichern vor.
     void markUnsaved(int64_t layer, size_t tile) { unsaved_[layer].insert(tile); }
     void retainHistory(const std::vector<int64_t>& layers, const std::vector<uint64_t>& records);

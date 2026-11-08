@@ -52,6 +52,9 @@ struct DocumentCommand {
         FillCancel,  ///< Vorschau verwerfen
         /// Gespeicherte Tiles in die Ebenen schreiben (Laden, Spec 09 §1); die Ebenen müssen abgeglichen sein.
         ImportTiles,
+        /// Bild einfügen (Spec 09 §2): pixels (RGBA8 premultiplied in Leinwandgröße, Zeile 0 oben) ersetzen den
+        /// Inhalt von target in allen Tiles, die das Bild berührt; leere Tiles bleiben unbelegt.
+        PlaceImage,
     };
     Type type = Type::SyncLayers;
     LayerStack stack;
@@ -65,6 +68,7 @@ struct DocumentCommand {
     float threshold = 0.0f;  ///< nur FillPreview: 0..1
     rhi::Color color;        ///< nur FillPreview: nicht premultiplied
     std::shared_ptr<const std::vector<TileData>> tiles;  ///< nur ImportTiles
+    std::shared_ptr<const std::vector<uint8_t>> pixels;  ///< nur PlaceImage
 
     static DocumentCommand sync(LayerStack s) { return {Type::SyncLayers, std::move(s), {}, 0, 0, {}}; }
     static DocumentCommand copy(int64_t from, int64_t to) { return {Type::CopyLayer, {}, {from}, to, 0, {}}; }
@@ -89,6 +93,13 @@ struct DocumentCommand {
         DocumentCommand c;
         c.type = Type::ImportTiles;
         c.tiles = std::make_shared<const std::vector<TileData>>(std::move(data));
+        return c;
+    }
+    static DocumentCommand placeImage(int64_t layer, std::vector<uint8_t> canvasPixels) {
+        DocumentCommand c;
+        c.type = Type::PlaceImage;
+        c.target = layer;
+        c.pixels = std::make_shared<const std::vector<uint8_t>>(std::move(canvasPixels));
         return c;
     }
     static DocumentCommand fillCommit(uint64_t record) {

@@ -397,3 +397,27 @@ TEST(EngineSave, ExportWartetAufDenRenderThread) {
     atelier::Engine host;  // ohne Render-Thread
     EXPECT_FALSE(host.exportTiles({}).has_value());
 }
+
+TEST(EngineSave, BildLesenLaesstDenSpeicherstandUnberuehrt) {
+    RenderingEngine r;
+    r.engine.attachSurface(std::make_unique<LoggingSurface>(&r.log));
+    ASSERT_TRUE(waitUntil([&] { return r.engine.framesRendered() >= 1; }));
+    const auto image = r.engine.readImage();
+    ASSERT_TRUE(image.has_value());
+    ASSERT_GT(image->width, 0);
+    ASSERT_GT(image->height, 0);
+    EXPECT_EQ(image->rgba.size(), static_cast<size_t>(image->width) * static_cast<size_t>(image->height) * 4u);
+
+    // Ein eingefügtes Bild mit einem Pixel oben links belegt genau Tile 0 – auch nach dem Lesen noch ungespeichert.
+    std::vector<uint8_t> pixels(image->rgba.size(), 0);
+    pixels[(10u * static_cast<size_t>(image->width) + 10u) * 4u + 3u] = 255;
+    r.engine.submit(atelier::DocumentCommand::placeImage(1, std::move(pixels)));
+    ASSERT_TRUE(r.engine.readImage().has_value());
+    const auto saved = r.engine.exportTiles({});
+    ASSERT_TRUE(saved.has_value());
+    ASSERT_EQ(saved->tiles.size(), 1u);
+    EXPECT_EQ(saved->tiles[0].layer, 1);
+    EXPECT_EQ(saved->tiles[0].tile, 0);
+    atelier::Engine host;
+    EXPECT_FALSE(host.readImage().has_value());
+}

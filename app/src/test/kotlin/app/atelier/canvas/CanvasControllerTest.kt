@@ -44,6 +44,9 @@ class CanvasControllerTest {
         override fun fillCancel() {
             calls += "fillCancel"
         }
+        override fun placeImage(id: LayerId, canvasPixels: ByteArray) {
+            calls += "place($id,${canvasPixels.size})"
+        }
         override fun retainHistory(layers: Set<LayerId>, records: Set<Long>) {
             retainedLayers = layers
             retainedRecords = records
@@ -129,6 +132,21 @@ class CanvasControllerTest {
         c.setVisible(LayerId(1), false)
         assertFalse(c.previewFill(1f, 1f, 0, 0f), "ausgeblendete Ebene")
         assertTrue(renderer.calls.none { it.startsWith("fill") })
+    }
+
+    @Test
+    fun `Bild einfuegen legt eine Ebene an, Rueckgaengig nimmt sie wieder weg`() {
+        val c = controller()
+        renderer.calls.clear()
+        c.insertImage("Eingefügtes Bild", ByteArray(12))
+        assertEquals(listOf("doc(1,2)", "place(2,12)"), renderer.calls)
+        assertEquals("Eingefügtes Bild", c.document.activeLayer.name)
+        renderer.calls.clear()
+        assertEquals(HistoryLabel.InsertImage, c.undo()!!.label)
+        assertEquals(listOf("doc(1)"), renderer.calls)
+        renderer.calls.clear()
+        c.redo()
+        assertEquals(listOf("doc(1,2)"), renderer.calls, "der Kern belebt die Ebene samt Pixeln")
     }
 
     @Test

@@ -135,6 +135,11 @@ class EngineFacadeTest {
         override fun swapPixels(handle: Long, record: Long) {
             calls += "swap($record)"
         }
+        var imageReply: Array<Any>? = null
+        override fun placeImage(handle: Long, layer: Long, rgba: ByteArray) {
+            calls += "place($layer,${rgba.size})"
+        }
+        override fun readImage(handle: Long): Array<Any>? = imageReply
         override fun retainHistory(handle: Long, layers: LongArray, records: LongArray) {
             calls += "retain(${layers.joinToString()}|${records.joinToString()})"
         }
@@ -442,6 +447,25 @@ class EngineFacadeTest {
         assertEquals(1, export.thumbnail!!.height)
         native.exportReply = arrayOf(LongArray(0), IntArray(0), arrayOf<ByteArray>(), intArrayOf(0, 0), ByteArray(0))
         assertEquals(null, engine.exportForSave(emptyList(), 512)!!.thumbnail, "ohne GPU kein Vorschaubild")
+    }
+
+    @Test
+    fun `Bild einfuegen verlangt Leinwandgroesse, Bild lesen packt aus`() {
+        val native = FakeNative()
+        val engine = EngineFacade(native, 4, 2)
+        engine.placeImage(app.atelier.core.document.LayerId(3), ByteArray(4 * 2 * 4))
+        assertTrue(native.calls.contains("place(3,32)"))
+        assertThrows<IllegalArgumentException> {
+            engine.placeImage(app.atelier.core.document.LayerId(3), ByteArray(8))
+        }
+        assertEquals(null, engine.readImage(), "ohne Antwort")
+        native.imageReply = arrayOf(intArrayOf(4, 2), ByteArray(32) { 7 })
+        val image = engine.readImage()!!
+        assertEquals(4, image.width)
+        assertEquals(2, image.height)
+        assertEquals(7, image.rgba[31].toInt())
+        native.imageReply = arrayOf(intArrayOf(0, 0), ByteArray(0))
+        assertEquals(null, engine.readImage(), "ohne GPU kein Bild")
     }
 
     @Test

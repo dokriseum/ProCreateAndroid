@@ -65,6 +65,9 @@ interface GalleryActions {
     fun rename(id: DocumentId, name: String)
     fun duplicate(id: DocumentId)
     fun delete(id: DocumentId)
+    /** Bild aus einer Datei (SAF) bzw. aus der Fotoauswahl als neue Leinwand (Spec 01 §5). */
+    fun importFile() {}
+    fun importPhoto() {}
 }
 
 private val SwipeThreshold = 48.dp
@@ -99,6 +102,12 @@ fun GalleryScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(stringResource(R.string.gallery_title), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+            TextButton(onClick = actions::importFile, modifier = Modifier.testTag("gallery-import")) {
+                Text(stringResource(R.string.gallery_import))
+            }
+            TextButton(onClick = actions::importPhoto, modifier = Modifier.testTag("gallery-photo")) {
+                Text(stringResource(R.string.gallery_photo))
+            }
             Box {
                 TextButton(onClick = { menuOpen = true }, modifier = Modifier.testTag("gallery-new")) {
                     Text("+", style = MaterialTheme.typography.headlineSmall)

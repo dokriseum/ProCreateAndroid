@@ -336,6 +336,33 @@ Java_app_atelier_engine_JniEngineNative_nativeImportTiles(JNIEnv* env, jobject /
     fromHandle(handle)->submit(atelier::DocumentCommand::importTiles(std::move(out)));
 }
 
+// Bild einfügen (Spec 09 §2): Pixel in Leinwandgröße, RGBA8 premultiplied.
+JNIEXPORT void JNICALL
+Java_app_atelier_engine_JniEngineNative_nativePlaceImage(JNIEnv* env, jobject /* this */, jlong handle, jlong layer,
+                                                         jbyteArray rgba) {
+    std::vector<uint8_t> pixels(static_cast<size_t>(env->GetArrayLength(rgba)));
+    env->GetByteArrayRegion(rgba, 0, static_cast<jsize>(pixels.size()), reinterpret_cast<jbyte*>(pixels.data()));
+    fromHandle(handle)->submit(atelier::DocumentCommand::placeImage(layer, std::move(pixels)));
+}
+
+// Teilen (Spec 09 §3): Object[]{int[]{Breite, Höhe}, byte[] RGBA}; null ohne Antwort.
+JNIEXPORT jobjectArray JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeReadImage(JNIEnv* env, jobject /* this */, jlong handle) {
+    const auto image = fromHandle(handle)->readImage();
+    if (!image) return nullptr;
+    jintArray size = env->NewIntArray(2);
+    const jint dims[2] = {image->width, image->height};
+    env->SetIntArrayRegion(size, 0, 2, dims);
+    jbyteArray rgba = env->NewByteArray(static_cast<jsize>(image->rgba.size()));
+    if (rgba == nullptr) return nullptr;  // zu groß für den Java-Heap
+    env->SetByteArrayRegion(rgba, 0, static_cast<jsize>(image->rgba.size()),
+                            reinterpret_cast<const jbyte*>(image->rgba.data()));
+    jobjectArray out = env->NewObjectArray(2, env->FindClass("java/lang/Object"), nullptr);
+    env->SetObjectArrayElement(out, 0, size);
+    env->SetObjectArrayElement(out, 1, rgba);
+    return out;
+}
+
 // ColorDrop (Spec 05 §3): Farbe als ARGB (deckend), Punkt in Oberflächenpixeln.
 JNIEXPORT void JNICALL
 Java_app_atelier_engine_JniEngineNative_nativeFillPreview(JNIEnv* /* env */, jobject /* this */, jlong handle,

@@ -87,6 +87,40 @@ TEST(GpuSave, OhneGeraetAusDenGesichertenSeiten) {
     g.renderer.init(*g.device);
 }
 
+TEST(GpuSave, BildEinfuegenBelegtNurBeruehrteTilesUndErscheintImFertigenBild) {
+    GpuRenderer g;
+    ASSERT_TRUE(g.device);
+    std::vector<uint8_t> pixels(512u * 512u * 4u, 0);
+    for (size_t y = 300; y < 400; ++y) {
+        for (size_t x = 10; x < 100; ++x) {
+            uint8_t* p = &pixels[(y * 512u + x) * 4u];
+            p[0] = 128;  // halb deckendes Rot, premultiplied
+            p[3] = 128;
+        }
+    }
+    g.submit(DocumentCommand::placeImage(1, pixels));
+    g.renderer.renderFrame(*g.device, atelier::testing::kGpuSurface);
+    const std::vector<TileData> saved = g.renderer.exportTiles(g.device.get(), {});
+    EXPECT_EQ(tilesOf(saved), (std::vector<int32_t>{2})) << "nur das Tile unten links";
+    const std::vector<uint8_t> tile = g.tile(2);
+    const uint8_t* inside = &tile[((350u - 256u) * 256u + 50u) * 4u];
+    EXPECT_EQ(inside[0], 128);
+    EXPECT_EQ(inside[3], 128);
+    EXPECT_EQ(atelier::testing::alphaAt(tile, 150, 94), 0) << "außerhalb des Bilds leer";
+
+    // Im fertigen Bild über weißem Hintergrund: Rot deckend, Grün/Blau halb.
+    const std::vector<uint8_t> canvas = g.renderer.readCanvas(*g.device);
+    const uint8_t* p = &canvas[(350u * 512u + 50u) * 4u];
+    EXPECT_EQ(p[3], 255);
+    EXPECT_NEAR(p[0], 255, 1);
+    EXPECT_NEAR(p[1], 127, 2);
+    EXPECT_NEAR(p[2], 127, 2);
+
+    std::vector<uint8_t> wrong(16, 0);
+    g.submit(DocumentCommand::placeImage(1, wrong));  // falsche Größe: wirkungslos
+    EXPECT_TRUE(g.renderer.exportTiles(g.device.get(), {}).empty());
+}
+
 TEST(GpuSave, VorschaubildMitteltUndBehaeltDasSeitenverhaeltnis) {
     GpuRenderer g;
     ASSERT_TRUE(g.device);

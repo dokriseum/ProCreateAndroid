@@ -63,6 +63,8 @@ history/                             # optional: Undo-Historie (nicht persistier
 - ICC-Profil wird bei allen Formaten eingebettet, die es unterstützen
 - Teilen über Android Sharesheet oder „Speichern unter" (SAF `ACTION_CREATE_DOCUMENT`)
 
+> **Stand M1-IO-03:** Import von PNG, JPEG, WebP, HEIF, BMP und GIF (erstes Bild) über den System-Decoder (EXIF-Drehung berücksichtigt, Bilder mit großem Farbraum auf 8 Bit). Als neue Leinwand aus der Galerie (`Importieren` per SAF, `Foto` per Fotoauswahl, Teilen-Ziel für `image/*`): Originalgröße, lange Kante höchstens 4096 px, Name aus dem Dateinamen, 132 DPI; das Bild liegt in Ebene 1. Als Ebene über Aktionen › Hinzufügen (`Datei einfügen`, `Foto einfügen`): neue Ebene „Eingefügtes Bild" über der aktiven, mittig, nur verkleinert, wenn es nicht passt; ein Rückgängig-Schritt. Export über Aktionen › Teilen: PNG (Transparenz bei ausgeblendetem Hintergrund) oder JPEG (Qualität 0–100, Voreinstellung 90, Weiß unter transparenten Stellen), jeweils das fertige Bild in Leinwandgröße; `Teilen` über das Sharesheet (Datei kurz im Cache, FileProvider), `Speichern unter …` über SAF; Dateiname = Name der Leinwand. Ein PNG lässt sich verlustfrei importieren und wieder exportieren. Noch offen: `.atelier`, PSD, PDF, TIFF, WebP-Export, PNG 16 Bit, ICC-Profile, Ebenen als Dateien, Foto aufnehmen.
+
 ## 4. Pinsel-, Paletten-, Verlaufsformat
 - `.atbrush`: ZIP mit `brush.json` (alle Parameter aus Spec 03, Schema versioniert) + `shape.png`, `grain.png`, `preview.png`, optional `signature.png`
 - `.atbrushset`: ZIP mit mehreren `.atbrush` + `set.json`

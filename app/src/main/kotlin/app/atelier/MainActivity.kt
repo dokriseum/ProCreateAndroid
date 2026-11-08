@@ -7,6 +7,15 @@ import android.view.MotionEvent
 import android.view.SurfaceView
 import android.view.View
 import androidx.activity.ComponentActivity
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import android.net.Uri
+import app.atelier.canvas.ActionsPanel
+import app.atelier.canvas.CanvasActions
+import app.atelier.share.ExportFormat
+import app.atelier.share.ImageCodec
+import app.atelier.share.ImageFit
+import app.atelier.share.ImageShare
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -101,7 +110,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import app.atelier.canvas.CanvasPersistence
 import app.atelier.canvas.SaveData
@@ -130,6 +138,107 @@ class MainActivity : ComponentActivity() {
     /** Werkzeug, Größe, Deckkraft und Farbe aus oberer Leiste und Seitenleiste. */
     private var tools by mutableStateOf(ToolState())
     private var layersOpen by mutableStateOf(false)
+
+    /** Aktionen-Menü (Spec 02 §4); [exporting], solange ein Bild zum Teilen entsteht. */
+    private var actionsOpen by mutableStateOf(false)
+    private var exporting by mutableStateOf(false)
+
+    /** Fertige Datei für „Speichern unter", bis das Ziel gewählt ist (dann ist die GPU womöglich gerade weg). */
+    private var pendingSave: ByteArray? = null
+
+    private val pickFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let(::insertImage)
+    }
+    private val pickPhoto = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        uri?.let(::insertImage)
+    }
+    private val createPng = registerForActivityResult(ActivityResultContracts.CreateDocument(ExportFormat.Png.mimeType)) {
+        writePendingSave(it)
+    }
+    private val createJpeg = registerForActivityResult(ActivityResultContracts.CreateDocument(ExportFormat.Jpeg.mimeType)) {
+        writePendingSave(it)
+    }
+
+    private val canvasActions = object : CanvasActions {
+        override fun insertFile() = pickFile.launch(arrayOf("image/*"))
+
+        override fun insertPhoto() =
+            pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+
+        override fun share(format: ExportFormat, quality: Int) = exportImage(format, quality) { name, bytes ->
+            val file = withContext(Dispatchers.IO) { ImageShare.writeFile(this@MainActivity, name, bytes) }
+            startActivity(ImageShare.chooser(this@MainActivity, file, format, getString(R.string.actions_share_title)))
+        }
+
+        override fun saveAs(format: ExportFormat, quality: Int) = exportImage(format, quality) { name, bytes ->
+            pendingSave = bytes
+            (if (format == ExportFormat.Png) createPng else createJpeg).launch(name)
+        }
+    }
+
+    /** Fertiges Bild erstellen (Spec 09 §3) und an [deliver] geben; das Lesen blockiert, daher im Hintergrund. */
+    private fun exportImage(format: ExportFormat, quality: Int, deliver: suspend (String, ByteArray) -> Unit) {
+        if (exporting || engine.isClosed) return
+        exporting = true
+        lifecycleScope.launch {
+            val bytes = withContext(Dispatchers.IO) {
+                runCatching { engine.readImage()?.let { ImageCodec.encode(it, format, quality) } }.getOrNull()
+            }
+            exporting = false
+            if (bytes == null) {
+                Toast.makeText(this@MainActivity, R.string.actions_export_error, Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            deliver(ImageFit.fileName(canvasName, getString(R.string.gallery_untitled), format.extension), bytes)
+        }
+    }
+
+    private fun writePendingSave(uri: Uri?) {
+        val bytes = pendingSave ?: return
+        pendingSave = null
+        if (uri == null) return
+        lifecycleScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching { contentResolver.openOutputStream(uri, "wt")?.use { it.write(bytes) } != null }.getOrDefault(false)
+            }
+            Toast.makeText(
+                this@MainActivity, if (ok) R.string.actions_saved else R.string.actions_export_error, Toast.LENGTH_SHORT,
+            ).show()
+        }
+    }
+
+    /**
+     * Bild einfügen (Spec 09 §2): als neue Ebene über der aktiven, mittig, verkleinert, wenn es nicht passt. Mit
+     * [asFirstLayer] landet es ohne Rückgängig-Schritt in der aktiven Ebene (Import als neue Leinwand aus der Galerie).
+     */
+    private fun insertImage(uri: Uri) = insertImage(uri, asFirstLayer = false)
+
+    private fun insertImage(uri: Uri, asFirstLayer: Boolean) {
+        actionsOpen = false
+        val doc = controller.document
+        lifecycleScope.launch {
+            val pixels = withContext(Dispatchers.IO) {
+                try {
+                    val bitmap = ImageCodec.decode(contentResolver, uri, maxOf(doc.width, doc.height))
+                    ImageCodec.canvasPixels(bitmap, doc.width, doc.height).also { bitmap.recycle() }
+                } catch (e: IOException) {
+                    null
+                } catch (e: SecurityException) {
+                    null
+                }
+            }
+            if (pixels == null || engine.isClosed) {
+                Toast.makeText(this@MainActivity, R.string.actions_import_error, Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            if (asFirstLayer) {
+                engine.placeImage(controller.document.activeLayerId, pixels)
+                persistence.markChanged()
+            } else {
+                controller.insertImage(getString(R.string.layer_inserted_image), pixels)
+            }
+        }
+    }
 
     /** Pinselbibliothek (Spec 03 §1); null, bis sie geladen ist. */
     private var library by mutableStateOf<BrushLibrary?>(null)
@@ -313,7 +422,10 @@ class MainActivity : ComponentActivity() {
         endContinueFill()
         if (tool == tools.tool) {
             libraryOpen = !libraryOpen
-            if (libraryOpen) layersOpen = false
+            if (libraryOpen) {
+                layersOpen = false
+                actionsOpen = false
+            }
         } else {
             tools = tools.select(tool)
         }
@@ -409,6 +521,9 @@ class MainActivity : ComponentActivity() {
             // Neue Leinwand: gleich anlegen, damit sie nach einem Neustart wieder da ist (nicht, wenn das Öffnen scheiterte).
             if (!openFailed) persistence.markChanged()
         }
+        // Aus der Galerie importiert (Spec 01 §5): das Bild füllt die frisch angelegte Leinwand.
+        val importUri = intent.data
+        if (savedInstanceState == null && importUri != null && !openFailed) insertImage(importUri, asFirstLayer = true)
 
         // Pinselbilder einmal errechnen; Engine und Vorschau bekommen dieselben Ids.
         val brushImages = lifecycleScope.async(Dispatchers.Default) {
@@ -568,17 +683,29 @@ class MainActivity : ComponentActivity() {
                                     if (layersOpen) {
                                         libraryOpen = false
                                         colorOpen = false
+                                        actionsOpen = false
                                     }
                                 },
                                 colorOpen = colorOpen,
                                 onColorDrag = ::onColorDrag,
                                 onGallery = ::closeToGallery,
+                                actionsOpen = actionsOpen,
+                                onActions = {
+                                    endContinueFill()
+                                    actionsOpen = !actionsOpen
+                                    if (actionsOpen) {
+                                        layersOpen = false
+                                        libraryOpen = false
+                                        colorOpen = false
+                                    }
+                                },
                                 onColorTap = {
                                     endContinueFill()
                                     colorOpen = !colorOpen
                                     if (colorOpen) {
                                         layersOpen = false
                                         libraryOpen = false
+                                        actionsOpen = false
                                     }
                                 },
                                 onColorHold = { updateColors(colors.swapPrevious()) },
@@ -586,6 +713,13 @@ class MainActivity : ComponentActivity() {
                                 libraryOpen = libraryOpen,
                                 onHoldTool = ::onToolHold,
                             )
+                            if (actionsOpen) {
+                                ActionsPanel(
+                                    actions = canvasActions,
+                                    busy = exporting,
+                                    modifier = Modifier.align(Alignment.TopStart).padding(top = BAR_HEIGHT + 8.dp, start = 72.dp),
+                                )
+                            }
                             if (colorOpen) {
                                 ColorPanel(
                                     colors = colors,
@@ -732,7 +866,8 @@ class MainActivity : ComponentActivity() {
         @SuppressLint("ClickableViewAccessibility")
         override fun onTouch(view: View, event: MotionEvent): Boolean {
             if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-                closingPanel = layersOpen || libraryOpen || colorOpen
+                closingPanel = layersOpen || libraryOpen || colorOpen || actionsOpen
+                actionsOpen = false
                 layersOpen = false
                 libraryOpen = false
                 colorOpen = false
@@ -904,11 +1039,17 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         previews.close()
-        // Ein laufendes Speichern braucht die Engine noch: kurz darauf warten.
-        saveJob?.let { job ->
-            runBlocking { withTimeoutOrNull(SAVE_ON_EXIT_MS) { job.join() } }
+        // Ein laufendes Speichern braucht die Engine noch: sie wird erst danach geschlossen. Nicht blockierend warten –
+        // das Speichern setzt nach dem Schreiben auf dem Main-Thread fort und käme sonst nie an (ANR beim Zurück).
+        val job = saveJob
+        if (job == null || job.isCompleted) {
+            engine.close()
+        } else {
+            saveScope.launch {
+                job.join()
+                engine.close()
+            }
         }
-        engine.close()
         super.onDestroy()
     }
 }
