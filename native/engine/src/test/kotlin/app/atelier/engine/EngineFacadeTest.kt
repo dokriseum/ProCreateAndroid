@@ -122,6 +122,15 @@ class EngineFacadeTest {
         override fun fillCancel(handle: Long) {
             calls += "fillCancel"
         }
+        var exportReply: Array<Any>? = null
+        var exportedFull: List<Long> = emptyList()
+        override fun exportTiles(handle: Long, fullLayers: LongArray): Array<Any>? {
+            exportedFull = fullLayers.toList()
+            return exportReply
+        }
+        override fun importTiles(handle: Long, layers: LongArray, tiles: IntArray, data: Array<ByteArray>) {
+            calls += "import(${layers.toList()},${tiles.toList()},${data.map { it.size }})"
+        }
         override fun swapPixels(handle: Long, record: Long) {
             calls += "swap($record)"
         }
@@ -418,6 +427,22 @@ class EngineFacadeTest {
         assertEquals(0.5f, Modulation(roll = 0.5f).factor(1f, roll = Math.PI.toFloat()), 1e-6f)
         assertThrows<IllegalArgumentException> { Curve(listOf(0f, 0f, 0.6f, 1f, 0.5f, 1f)) }
         assertThrows<IllegalArgumentException> { Curve(listOf(0f, 0f)) }
+    }
+
+    @Test
+    fun `Tiles werden fuer Speichern und Laden umgepackt`() {
+        val native = FakeNative()
+        val engine = EngineFacade(native)
+        assertEquals(null, engine.exportTiles(listOf(app.atelier.core.document.LayerId(2))))
+        assertEquals(listOf(2L), native.exportedFull)
+        native.exportReply = arrayOf(longArrayOf(1, 2), intArrayOf(0, 5), arrayOf(byteArrayOf(1, 2, 3), ByteArray(0)))
+        val blobs = engine.exportTiles()!!
+        assertEquals(2, blobs.size)
+        assertEquals(app.atelier.core.document.LayerId(2), blobs[1].layer)
+        assertEquals(5, blobs[1].tile)
+        assertEquals(true, blobs[1].empty)
+        engine.importTiles(blobs)
+        assertEquals("import([1],[0],[3])", native.calls.last())
     }
 
     @Test

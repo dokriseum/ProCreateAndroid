@@ -6,7 +6,10 @@
 #include <cstdint>
 #include <vector>
 
+#include <memory>
+
 #include "atelier/blend.h"
+#include "atelier/tile_codec.h"
 #include "atelier/rhi/rhi.h"
 
 namespace atelier {
@@ -47,6 +50,8 @@ struct DocumentCommand {
         FillPreview,
         FillCommit,  ///< Vorschau übernehmen; der vorige Inhalt wird unter record gesichert
         FillCancel,  ///< Vorschau verwerfen
+        /// Gespeicherte Tiles in die Ebenen schreiben (Laden, Spec 09 §1); die Ebenen müssen abgeglichen sein.
+        ImportTiles,
     };
     Type type = Type::SyncLayers;
     LayerStack stack;
@@ -59,6 +64,7 @@ struct DocumentCommand {
     float y = 0.0f;
     float threshold = 0.0f;  ///< nur FillPreview: 0..1
     rhi::Color color;        ///< nur FillPreview: nicht premultiplied
+    std::shared_ptr<const std::vector<TileData>> tiles;  ///< nur ImportTiles
 
     static DocumentCommand sync(LayerStack s) { return {Type::SyncLayers, std::move(s), {}, 0, 0, {}}; }
     static DocumentCommand copy(int64_t from, int64_t to) { return {Type::CopyLayer, {}, {from}, to, 0, {}}; }
@@ -77,6 +83,12 @@ struct DocumentCommand {
         c.y = y;
         c.color = color;
         c.threshold = threshold;
+        return c;
+    }
+    static DocumentCommand importTiles(std::vector<TileData> data) {
+        DocumentCommand c;
+        c.type = Type::ImportTiles;
+        c.tiles = std::make_shared<const std::vector<TileData>>(std::move(data));
         return c;
     }
     static DocumentCommand fillCommit(uint64_t record) {

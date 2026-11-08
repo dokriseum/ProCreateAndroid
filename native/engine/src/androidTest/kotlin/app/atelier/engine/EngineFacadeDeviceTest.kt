@@ -130,4 +130,39 @@ class EngineFacadeDeviceTest {
             texture.release()
         }
     }
+
+    @Test
+    fun tilesGehenUeberDieJniBrueckeHinUndZurueck() {
+        val batch = InputSampleBatch(3)
+        batch.add(1_000_000L, 300f, 200f, 1f, 0f, 0f, 0, ToolType.Stylus, InputPhase.Down, 0)
+        batch.add(9_000_000L, 340f, 240f, 1f, 0f, 0f, 0, ToolType.Stylus, InputPhase.Move, 0)
+        batch.add(17_000_000L, 380f, 280f, 1f, 0f, 0f, 0, ToolType.Stylus, InputPhase.Up, 0)
+        fun withSurface(block: (EngineFacade) -> Unit) {
+            val texture = SurfaceTexture(false).apply { setDefaultBufferSize(640, 480) }
+            val surface = Surface(texture)
+            val engine = EngineFacade()
+            try {
+                assertTrue(engine.attachSurface(surface))
+                assertTrue(engine.resize(640, 480))
+                block(engine)
+            } finally {
+                engine.close()
+                surface.release()
+                texture.release()
+            }
+        }
+        var saved: List<app.atelier.core.document.TileBlob> = emptyList()
+        withSurface { engine ->
+            engine.setBrush(40f, 1f, 0xFF336699.toInt())
+            assertEquals(3, engine.pushInput(batch))
+            saved = engine.exportTiles()!!
+            assertTrue("gemalte Tiles", saved.isNotEmpty() && saved.none { it.empty })
+            assertEquals("danach nichts mehr geändert", 0, engine.exportTiles()!!.size)
+        }
+        withSurface { engine ->
+            engine.importTiles(saved)
+            val again = engine.exportTiles(listOf(app.atelier.core.document.LayerId(1)))!!
+            assertEquals(saved.toSet(), again.toSet())
+        }
+    }
 }

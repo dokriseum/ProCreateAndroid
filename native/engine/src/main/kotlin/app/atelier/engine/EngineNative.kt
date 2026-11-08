@@ -25,6 +25,9 @@ internal interface EngineNative {
     fun copyLayer(handle: Long, from: Long, to: Long)
     fun mergeLayers(handle: Long, sources: LongArray, target: Long, record: Long): Boolean
     fun clearLayer(handle: Long, layer: Long, record: Long)
+    /** Object[3] = { long[], int[], byte[][] } oder null bei Zeitüberschreitung. */
+    fun exportTiles(handle: Long, fullLayers: LongArray): Array<Any>?
+    fun importTiles(handle: Long, layers: LongArray, tiles: IntArray, data: Array<ByteArray>)
     fun fillPreview(handle: Long, layer: Long, x: Float, y: Float, argb: Int, threshold: Float)
     fun fillCommit(handle: Long, record: Long)
     fun fillCancel(handle: Long)
@@ -78,6 +81,9 @@ internal object JniEngineNative : EngineNative {
     override fun mergeLayers(handle: Long, sources: LongArray, target: Long, record: Long): Boolean =
         nativeMergeLayers(handle, sources, target, record)
     override fun clearLayer(handle: Long, layer: Long, record: Long) = nativeClearLayer(handle, layer, record)
+    override fun exportTiles(handle: Long, fullLayers: LongArray): Array<Any>? = nativeExportTiles(handle, fullLayers)
+    override fun importTiles(handle: Long, layers: LongArray, tiles: IntArray, data: Array<ByteArray>) =
+        nativeImportTiles(handle, layers, tiles, data)
     override fun fillPreview(handle: Long, layer: Long, x: Float, y: Float, argb: Int, threshold: Float) =
         nativeFillPreview(handle, layer, x, y, argb, threshold)
     override fun fillCommit(handle: Long, record: Long) = nativeFillCommit(handle, record)
@@ -134,6 +140,8 @@ internal object JniEngineNative : EngineNative {
     private external fun nativeDefineBrushImage(handle: Long, id: Int, width: Int, height: Int, gray: ByteArray?)
     private external fun nativeStartRecording(handle: Long)
     private external fun nativeStopRecording(handle: Long): String
+    private external fun nativeExportTiles(handle: Long, fullLayers: LongArray): Array<Any>?
+    private external fun nativeImportTiles(handle: Long, layers: LongArray, tiles: IntArray, data: Array<ByteArray>)
     private external fun nativeFillPreview(handle: Long, layer: Long, x: Float, y: Float, argb: Int, threshold: Float)
     private external fun nativeFillCommit(handle: Long, record: Long)
     private external fun nativeFillCancel(handle: Long)

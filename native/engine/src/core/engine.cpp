@@ -206,6 +206,21 @@ std::string Engine::stopRecording() {
     return std::move(recordResult_);
 }
 
+std::optional<std::vector<TileData>> Engine::exportTiles(std::vector<int64_t> fullLayers, int timeoutMillis) {
+    std::unique_lock lock(mutex_);
+    if (!renderThread_.joinable()) return std::nullopt;
+    exportRequest_ = std::move(fullLayers);
+    exportDone_ = false;
+    wake_.notify_all();
+    if (!wake_.wait_for(lock, std::chrono::milliseconds(timeoutMillis), [this] { return exportDone_ || quit_; }) ||
+        !exportDone_) {
+        exportRequest_.reset();
+        return std::nullopt;
+    }
+    exportDone_ = false;
+    return std::move(exportResult_);
+}
+
 std::vector<Engine::StrokeEvent> Engine::takeStrokeEvents(size_t maxCount) {
     std::lock_guard lock(eventMutex_);
     const size_t count = std::min(maxCount, strokeEvents_.size());
@@ -295,7 +310,7 @@ void Engine::renderLoop() {
             // Während eines Oberflächenwechsels nur die Freigabe bestätigen, nichts erzeugen.
             if (surfaceChanging_) return !deviceReleased_;
             return !commands_.empty() || inputPending_ || brushPending_ || viewPending_ || !brushImages_.empty() ||
-                   recordStart_ || recordStop_ ||
+                   recordStart_ || recordStop_ || exportRequest_.has_value() ||
                    (surface_ && (renderRequested_ || generation_ != deviceGeneration));
         };
         if (device && renderer.hasGpuSnapshots()) {
@@ -332,6 +347,18 @@ void Engine::renderLoop() {
             recordStart_ = false;
             recorder_.start(renderer);
             wake_.notify_all();
+        }
+        if (exportRequest_ && settled) {
+            // Speichern: ohne Gerät aus den gesicherten Seiten (Renderer::exportTiles).
+            const std::vector<int64_t> full = std::move(*exportRequest_);
+            exportRequest_.reset();
+            lock.unlock();
+            std::vector<TileData> result = renderer.exportTiles(device.get(), full);
+            lock.lock();
+            exportResult_ = std::move(result);
+            exportDone_ = true;
+            wake_.notify_all();
+            continue;
         }
         if (recordStop_ && settled) {
             recordStop_ = false;

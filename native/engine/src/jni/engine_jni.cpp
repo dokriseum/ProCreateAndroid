@@ -266,6 +266,63 @@ Java_app_atelier_engine_JniEngineNative_nativeClearLayer(JNIEnv* /* env */, jobj
     fromHandle(handle)->submit(atelier::DocumentCommand::clear(layer, static_cast<uint64_t>(record)));
 }
 
+// --- Speichern und Laden (Spec 09 §1) ---
+
+// Ergebnis: Object[3] = { long[] Ebenen, int[] Tiles, byte[][] Daten (leer = Tile leer) }; null bei Zeitüberschreitung.
+JNIEXPORT jobjectArray JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeExportTiles(JNIEnv* env, jobject /* this */, jlong handle,
+                                                          jlongArray fullLayers) {
+    const jsize n = env->GetArrayLength(fullLayers);
+    std::vector<jlong> raw(static_cast<size_t>(n));
+    env->GetLongArrayRegion(fullLayers, 0, n, raw.data());
+    const auto result = fromHandle(handle)->exportTiles(std::vector<int64_t>(raw.begin(), raw.end()));
+    if (!result) return nullptr;
+    const auto count = static_cast<jsize>(result->size());
+    jlongArray layers = env->NewLongArray(count);
+    jintArray tiles = env->NewIntArray(count);
+    jclass bytesClass = env->FindClass("[B");
+    jobjectArray data = env->NewObjectArray(count, bytesClass, nullptr);
+    for (jsize i = 0; i < count; ++i) {
+        const atelier::TileData& t = (*result)[static_cast<size_t>(i)];
+        const jlong layer = t.layer;
+        const jint tile = t.tile;
+        env->SetLongArrayRegion(layers, i, 1, &layer);
+        env->SetIntArrayRegion(tiles, i, 1, &tile);
+        jbyteArray bytes = env->NewByteArray(static_cast<jsize>(t.data.size()));
+        env->SetByteArrayRegion(bytes, 0, static_cast<jsize>(t.data.size()), reinterpret_cast<const jbyte*>(t.data.data()));
+        env->SetObjectArrayElement(data, i, bytes);
+        env->DeleteLocalRef(bytes);
+    }
+    jobjectArray out = env->NewObjectArray(3, env->FindClass("java/lang/Object"), nullptr);
+    env->SetObjectArrayElement(out, 0, layers);
+    env->SetObjectArrayElement(out, 1, tiles);
+    env->SetObjectArrayElement(out, 2, data);
+    return out;
+}
+
+JNIEXPORT void JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeImportTiles(JNIEnv* env, jobject /* this */, jlong handle,
+                                                          jlongArray layers, jintArray tiles, jobjectArray data) {
+    const jsize n = env->GetArrayLength(layers);
+    std::vector<jlong> layerIds(static_cast<size_t>(n));
+    std::vector<jint> tileIds(static_cast<size_t>(n));
+    env->GetLongArrayRegion(layers, 0, n, layerIds.data());
+    env->GetIntArrayRegion(tiles, 0, n, tileIds.data());
+    std::vector<atelier::TileData> out(static_cast<size_t>(n));
+    for (jsize i = 0; i < n; ++i) {
+        auto bytes = static_cast<jbyteArray>(env->GetObjectArrayElement(data, i));
+        atelier::TileData& t = out[static_cast<size_t>(i)];
+        t.layer = layerIds[static_cast<size_t>(i)];
+        t.tile = tileIds[static_cast<size_t>(i)];
+        if (bytes != nullptr) {
+            t.data.resize(static_cast<size_t>(env->GetArrayLength(bytes)));
+            env->GetByteArrayRegion(bytes, 0, static_cast<jsize>(t.data.size()), reinterpret_cast<jbyte*>(t.data.data()));
+            env->DeleteLocalRef(bytes);
+        }
+    }
+    fromHandle(handle)->submit(atelier::DocumentCommand::importTiles(std::move(out)));
+}
+
 // ColorDrop (Spec 05 §3): Farbe als ARGB (deckend), Punkt in Oberflächenpixeln.
 JNIEXPORT void JNICALL
 Java_app_atelier_engine_JniEngineNative_nativeFillPreview(JNIEnv* /* env */, jobject /* this */, jlong handle,

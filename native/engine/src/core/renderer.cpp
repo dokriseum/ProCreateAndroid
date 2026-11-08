@@ -1,6 +1,7 @@
 #include "atelier/renderer.h"
 
 #include "atelier/flood_fill.h"
+#include "atelier/tile_codec.h"
 
 #include <algorithm>
 #include <cmath>
@@ -516,6 +517,7 @@ void Renderer::commitStroke(rhi::Device& device) {
         if (!layer.has(tile)) {
             layer.set(tile, allocateSlot(device, layerAtlas_, layerPages_));
         }
+        markUnsaved(layer.id, tile);
         rhi::Texture* target = pageOf(layerPages_, layer.slot(tile));
         if (target == nullptr) continue;
         device.setRenderTarget(target);
@@ -821,6 +823,7 @@ void Renderer::composeIndices(rhi::Device& device, size_t tile, const std::vecto
 }
 
 void Renderer::storeScratchInLayer(rhi::Device& device, TileLayer& layer, size_t tile, int current) {
+    markUnsaved(layer.id, tile);
     if (!layer.has(tile)) {
         layer.set(tile, allocateSlot(device, layerAtlas_, layerPages_));
     }
@@ -940,6 +943,7 @@ bool Renderer::needsDevice(const DocumentCommand& command) const {
         case DocumentCommand::Type::SwapPixels:
         case DocumentCommand::Type::FillPreview:
         case DocumentCommand::Type::FillCancel:
+        case DocumentCommand::Type::ImportTiles:
             return true;
         case DocumentCommand::Type::ClearLayer:
             return command.record != 0;  // Sichern liest die Tiles zurück
@@ -992,6 +996,9 @@ void Renderer::execute(const DocumentCommand& command, rhi::Device* device) {
             break;
         case DocumentCommand::Type::FillCancel:
             if (device != nullptr) fillCancel(*device);
+            break;
+        case DocumentCommand::Type::ImportTiles:
+            if (device != nullptr && command.tiles) importTiles(*device, *command.tiles);
             break;
     }
 }
@@ -1059,6 +1066,7 @@ void Renderer::clearLayer(rhi::Device* device, int64_t layer, uint64_t record) {
         records_.put(record, std::move(before));
     }
     for (size_t tile : layers_[index].allocatedTiles()) {
+        markUnsaved(layer, tile);
         layerAtlas_.release(layers_[index].take(tile));
         finalDirty_[tile] = true;
         if (index < active_) belowDirty_[tile] = true;
@@ -1189,6 +1197,93 @@ void Renderer::fillCancel(rhi::Device& device) {
     device.setRenderTarget(nullptr);
 }
 
+// --- Speichern und Laden (Spec 09 §1) ---------------------------------------------
+
+std::vector<TileData> Renderer::exportTiles(rhi::Device* device, const std::vector<int64_t>& fullLayers) {
+    // Ausstehende Befehle und abgesetzte Striche erst in die Ebenen schreiben (sonst erst im nächsten Frame).
+    if (device != nullptr && strokeTexture_) {
+        flushCommands(*device);
+        executeOps(*device);
+    }
+    std::vector<TileData> out;
+    const SurfaceSize canvas = canvasSize();
+    for (const TileLayer& layer : layers_) {
+        const bool full = std::find(fullLayers.begin(), fullLayers.end(), layer.id) != fullLayers.end();
+        std::set<size_t>& pending = unsaved_[layer.id];
+        std::set<size_t> tiles = pending;
+        if (full) {
+            for (size_t tile : layer.allocatedTiles()) tiles.insert(tile);
+        }
+        std::set<size_t> failed;
+        for (size_t tile : tiles) {
+            TileData data;
+            data.layer = layer.id;
+            data.tile = static_cast<int32_t>(tile);
+            if (layer.has(tile)) {
+                const rhi::Rect region = slotRegion(layer.slot(tile), tile);
+                const auto w = static_cast<size_t>(region.width);
+                const auto h = static_cast<size_t>(region.height);
+                tilePixels_.resize(w * h * 4);
+                bool ok = false;
+                if (device != nullptr && static_cast<size_t>(layer.slot(tile).page) < layerPages_.size() &&
+                    layerPages_[static_cast<size_t>(layer.slot(tile).page)]) {
+                    ok = device->readRegion(*pageOf(layerPages_, layer.slot(tile)), region, tilePixels_.data());
+                } else if (static_cast<size_t>(layer.slot(tile).page) < savedPages_.size() &&
+                           savedPages_[static_cast<size_t>(layer.slot(tile).page)].size() == kPageBytes) {
+                    // Ohne Gerät: aus der beim Freigeben gesicherten Atlasseite.
+                    const std::vector<uint8_t>& page = savedPages_[static_cast<size_t>(layer.slot(tile).page)];
+                    const size_t stride = static_cast<size_t>(TileAtlas::kPageSize) * 4;
+                    for (size_t y = 0; y < h; ++y) {
+                        std::copy_n(page.begin() + static_cast<std::ptrdiff_t>((static_cast<size_t>(region.y) + y) * stride +
+                                                                             static_cast<size_t>(region.x) * 4),
+                                    w * 4, tilePixels_.begin() + static_cast<std::ptrdiff_t>(y * w * 4));
+                    }
+                    ok = true;
+                }
+                if (!ok) {
+                    failed.insert(tile);
+                    continue;
+                }
+                data.data = encodeTile(tilePixels_.data(), static_cast<int32_t>(w), static_cast<int32_t>(h));
+            }
+            out.push_back(std::move(data));
+        }
+        pending = std::move(failed);
+    }
+    if (device != nullptr) device->setRenderTarget(nullptr);
+    (void)canvas;
+    return out;
+}
+
+size_t Renderer::unsavedTileCount() const {
+    size_t n = 0;
+    for (const auto& [layer, tiles] : unsaved_) {
+        if (layerIndex(layer) < layers_.size()) n += tiles.size();
+    }
+    return n;
+}
+
+void Renderer::importTiles(rhi::Device& device, const std::vector<TileData>& tiles) {
+    std::vector<uint8_t> rgba;
+    for (const TileData& data : tiles) {
+        const size_t index = layerIndex(data.layer);
+        const auto tile = static_cast<size_t>(data.tile);
+        if (index >= layers_.size() || data.tile < 0 || tile >= grid_.tileCount()) continue;
+        TileLayer& layer = layers_[index];
+        const rhi::Rect rect = grid_.tileRect(tile);
+        if (data.data.empty() ||
+            !decodeTile(data.data, static_cast<int32_t>(rect.width), static_cast<int32_t>(rect.height), rgba)) {
+            continue;
+        }
+        if (!layer.has(tile)) layer.set(tile, allocateSlot(device, layerAtlas_, layerPages_));
+        device.writeRegion(*pageOf(layerPages_, layer.slot(tile)), slotRegion(layer.slot(tile), tile), rgba.data());
+        markLayerChanged(index, tile);
+        unsaved_[layer.id].erase(tile);  // steht genau so in der Datei
+        thumbnailsDirty_.insert(layer.id);
+    }
+    device.setRenderTarget(nullptr);
+}
+
 // --- Rückgängig/Wiederholen -------------------------------------------------------
 
 TileLayer* Renderer::findLayer(int64_t id, size_t& index) {
@@ -1246,6 +1341,7 @@ size_t Renderer::spillSnapshots(rhi::Device& device, size_t maxTiles) {
 }
 
 void Renderer::restoreTile(rhi::Device& device, TileLayer& layer, size_t tile, const TileSnapshot& snapshot) {
+    markUnsaved(layer.id, tile);
     if (snapshot.empty) {
         layerAtlas_.release(layer.take(tile));
         return;
@@ -1266,6 +1362,7 @@ void Renderer::restoreTile(rhi::Device& device, TileLayer& layer, size_t tile, c
 
 void Renderer::markLayerChanged(size_t index, size_t tile) {
     if (index >= layers_.size()) return;  // entfernte Ebene: nicht sichtbar
+    markUnsaved(layers_[index].id, tile);
     finalDirty_[tile] = true;
     if (index < active_) belowDirty_[tile] = true;
     if (index > active_) aboveDirty_[tile] = true;

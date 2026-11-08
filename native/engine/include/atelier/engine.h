@@ -129,6 +129,11 @@ public:
     /// Holt das jüngste noch nicht abgeholte Ergebnis; false, wenn keins da ist.
     bool takeColorSample(ColorSample& out);
 
+    /// Speichern (Spec 09 §1): geänderte Tiles seit dem letzten Aufruf und alle Tiles der Ebenen in fullLayers, sobald
+    /// alles vorher Übergebene angewendet ist (Renderer::exportTiles). Blockiert; nicht auf dem Main-Thread aufrufen.
+    /// nullopt, wenn der Render-Thread nicht rechtzeitig antwortet oder die Engine endet – dann bleibt alles vorgemerkt.
+    std::optional<std::vector<TileData>> exportTiles(std::vector<int64_t> fullLayers, int timeoutMillis = 15000);
+
     /// Übernommener Strich: Pixel-Eintrag für Rückgängig und betroffene Ebene.
     struct StrokeEvent {
         uint64_t record = 0;
@@ -201,6 +206,9 @@ private:
     bool recordStart_ = false;
     bool recordStop_ = false;
     bool recordDone_ = false;
+    std::optional<std::vector<int64_t>> exportRequest_;
+    bool exportDone_ = false;
+    std::vector<TileData> exportResult_;
     std::string recordResult_;
 
     struct Thumbnail {

@@ -378,3 +378,16 @@ TEST(EngineColorSample, AnfrageWirdNachDemFrameBeantwortet) {
     EXPECT_EQ(sample.serial, outside);
     EXPECT_FALSE(sample.inside);
 }
+
+// --- Speichern (Spec 09 §1) ---------------------------------------------------------------
+
+TEST(EngineSave, ExportWartetAufDenRenderThread) {
+    RenderingEngine r;
+    r.engine.attachSurface(std::make_unique<LoggingSurface>(&r.log));
+    ASSERT_TRUE(waitUntil([&] { return r.engine.framesRendered() >= 1; }));
+    const auto empty = r.engine.exportTiles({});
+    ASSERT_TRUE(empty.has_value());
+    EXPECT_TRUE(empty->empty()) << "nichts gemalt";
+    atelier::Engine host;  // ohne Render-Thread
+    EXPECT_FALSE(host.exportTiles({}).has_value());
+}

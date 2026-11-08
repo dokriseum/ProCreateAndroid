@@ -99,6 +99,14 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
+import app.atelier.canvas.CanvasPersistence
+import app.atelier.canvas.CanvasSnapshot
+import app.atelier.canvas.toColorState
+import app.atelier.core.io.CanvasStore
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
@@ -128,6 +136,25 @@ class MainActivity : ComponentActivity() {
     private var librarySave: Job? = null
     private var libraryDirty = false
     private lateinit var previews: BrushPreviews
+
+    /** Speichern der Leinwand (Spec 09 §1): Autosave alle 30 s bei Änderungen, beim Pausieren und Beenden. */
+    private lateinit var canvasStore: CanvasStore
+    private lateinit var persistence: CanvasPersistence
+    private var canvasName = ""
+    private var saveJob: Job? = null
+
+    /** Speichern läuft im Hintergrund weiter, auch wenn die Activity endet. */
+    private val saveScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private fun saveCanvas(force: Boolean = false) {
+        if (engine.isClosed) return
+        val snapshot = CanvasSnapshot(controller.document, canvasName, colors)
+        val previous = saveJob
+        saveJob = saveScope.launch {
+            previous?.join()
+            persistence.save(snapshot, force)
+        }
+    }
 
     /** Farben (Spec 05 §1); die Primärfarbe malt. Verlauf pro Leinwand, bis M1-IO-01 nur im Speicher. */
     private var colors by mutableStateOf(ColorState())
@@ -211,6 +238,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun updateColors(next: ColorState) {
+        if (next != colors && ::persistence.isInitialized) persistence.markChanged()
         colors = next
         tools = tools.copy(colorArgb = next.primary.argb)
     }
@@ -309,14 +337,42 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         engine = EngineFacade()
+        // Bis zur Galerie (M1-IO-02): die zuletzt bearbeitete Leinwand öffnen, sonst eine neue anlegen.
+        canvasStore = CanvasStore(File(filesDir, CANVAS_DIR), BuildConfigInfo.versionName(this))
+        val loaded = canvasStore.list().firstNotNullOfOrNull { info ->
+            try {
+                canvasStore.load(info.id)
+            } catch (e: IOException) {
+                null  // unlesbar oder aus einer neueren Version: unangetastet liegen lassen
+            }
+        }
         controller = CanvasController(
-            Document.create(DocumentId.random(), 2048, 2048, getString(R.string.layer_default_name, 1)),
+            loaded?.document ?: Document.create(DocumentId.random(), 2048, 2048, getString(R.string.layer_default_name, 1)),
             engine,
             layerName = { getString(R.string.layer_default_name, it) },
-            onChange = { document = it },
-            onHistoryChange = { historyVersion++ },
+            onChange = {
+                document = it
+                persistence.markChanged()
+            },
+            onHistoryChange = {
+                historyVersion++
+                persistence.markChanged()
+            },
         )
         document = controller.document
+        canvasName = loaded?.name.orEmpty()
+        persistence = CanvasPersistence(
+            canvasStore,
+            exportTiles = { full -> engine.exportTiles(full) },
+            io = Dispatchers.IO,
+            created = loaded?.created ?: System.currentTimeMillis(),
+        )
+        if (loaded != null) {
+            engine.importTiles(loaded.tiles)
+            loaded.colors?.let { colors = it.toColorState() }
+        } else {
+            persistence.markChanged()  // neue Leinwand: gleich anlegen, damit sie nach einem Neustart wieder da ist
+        }
 
         // Pinselbilder einmal errechnen; Engine und Vorschau bekommen dieselben Ids.
         val brushImages = lifecycleScope.async(Dispatchers.Default) {
@@ -407,6 +463,12 @@ class MainActivity : ComponentActivity() {
                             if (viewportHudToken == 0) return@LaunchedEffect
                             delay(VIEWPORT_HUD_MS)
                             viewportHudVisible = false
+                        }
+                        LaunchedEffect(Unit) {
+                            while (true) {
+                                delay(AUTOSAVE_MS)
+                                if (persistence.dirty) saveCanvas()
+                            }
                         }
                         LaunchedEffect(continueOfferToken) {
                             if (continueOffer) {
@@ -743,6 +805,11 @@ class MainActivity : ComponentActivity() {
         val DROP_SIZE = 34.dp
         const val CONTINUE_OFFER_MS = 4000L
 
+        /** Leinwände im App-Speicher (Spec 09 §1); Autosave-Abstand; Warten auf ein laufendes Speichern beim Beenden. */
+        const val CANVAS_DIR = "canvases"
+        const val AUTOSAVE_MS = 30_000L
+        const val SAVE_ON_EXIT_MS = 5_000L
+
         /** Pinselbibliothek im App-Speicher. */
         const val LIBRARY_FILE = "pinsel/bibliothek.json"
 
@@ -762,6 +829,11 @@ class MainActivity : ComponentActivity() {
         val SIDEBAR_HEIGHT = 560.dp
     }
 
+    override fun onPause() {
+        super.onPause()
+        if (persistence.dirty) saveCanvas()
+    }
+
     override fun onStop() {
         super.onStop()
         // Beim Verlassen nichts Ungespeichertes zurücklassen (kleine Datei, einmaliges Schreiben).
@@ -774,6 +846,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         previews.close()
+        // Ein laufendes Speichern braucht die Engine noch: kurz darauf warten.
+        saveJob?.let { job ->
+            runBlocking { withTimeoutOrNull(SAVE_ON_EXIT_MS) { job.join() } }
+        }
         engine.close()
         super.onDestroy()
     }

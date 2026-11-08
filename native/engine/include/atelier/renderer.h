@@ -152,6 +152,12 @@ public:
     /// Pixel außerhalb zählen nicht mit.
     std::optional<rhi::Color> sampleColor(rhi::Device& device, float canvasX, float canvasY, bool activeLayerOnly,
                                           int32_t size);
+    /// Speichern (Spec 09 §1): Tiles der Ebenen des Dokuments, die sich seit dem letzten Aufruf geändert haben, und
+    /// alle belegten Tiles der Ebenen in fullLayers. Leere data = Tile ist jetzt leer. Ohne Gerät aus den beim
+    /// Freigeben gesicherten Seiten; Tiles, die sich nicht lesen lassen, bleiben für den nächsten Aufruf vorgemerkt.
+    std::vector<TileData> exportTiles(rhi::Device* device, const std::vector<int64_t>& fullLayers);
+    /// Tiles mit Änderungen seit dem letzten exportTiles (Diagnose und Tests).
+    size_t unsavedTileCount() const;
     /// Das fertig zusammengesetzte Bild der ganzen Leinwand als RGBA8 premultiplied, Zeile 0 oben (Golden-Tests).
     std::vector<uint8_t> readCanvas(rhi::Device& device);
 
@@ -229,6 +235,9 @@ private:
     void fillCancel(rhi::Device& device);
     /// Schreibt RGBA8 der ganzen Leinwand (canvas) für ein Tile in die Ebene; ganz leer = Tile freigeben.
     void writeCanvasTile(rhi::Device& device, size_t layerIndex, size_t tile, const std::vector<uint8_t>& canvas);
+    void importTiles(rhi::Device& device, const std::vector<TileData>& tiles);
+    /// Merkt ein Tile einer Ebene zum Speichern vor.
+    void markUnsaved(int64_t layer, size_t tile) { unsaved_[layer].insert(tile); }
     void retainHistory(const std::vector<int64_t>& layers, const std::vector<uint64_t>& records);
     /// Ebene per Id, auch unter den entfernten; nullptr ohne Treffer. index = layerCount() bei entfernten.
     TileLayer* findLayer(int64_t id, size_t& index);
@@ -320,6 +329,7 @@ private:
         std::set<size_t> written;
     };
     std::optional<FillState> fill_;
+    std::unordered_map<int64_t, std::set<size_t>> unsaved_;  ///< Ebene → seit dem letzten Speichern geänderte Tiles
     std::unique_ptr<rhi::Texture> smudgeTexture_;     ///< Wischen: mitgenommene Pixel, wächst bei Bedarf
     uint64_t strokeCount_ = 0;  ///< Striche seit Erzeugung; daraus der Seed
 

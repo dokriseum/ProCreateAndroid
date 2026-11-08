@@ -1,8 +1,9 @@
 plugins {
     id("atelier.android.library")
+    id("atelier.kotlin.serialization")
 }
 
 dependencies {
-    implementation(project(":core:document"))
+    api(project(":core:document"))
     implementation(libs.kotlinx.coroutines.android)
 }

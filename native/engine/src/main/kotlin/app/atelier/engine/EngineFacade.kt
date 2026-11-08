@@ -4,6 +4,7 @@ import android.view.Surface
 import app.atelier.core.document.Document
 import app.atelier.core.document.DocumentRenderer
 import app.atelier.core.document.LayerId
+import app.atelier.core.document.TileBlob
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import app.atelier.core.input.InputSampleBatch
@@ -107,6 +108,34 @@ class EngineFacade internal constructor(private val native: EngineNative) : Auto
         check(native.mergeLayers(handle, LongArray(sources.size) { sources[it].value }, target.value, record)) {
             "Zusammenführen braucht mindestens zwei Ebenen"
         }
+    }
+
+    /**
+     * Speichern (Spec 09 §1): Tiles, die sich seit dem letzten Aufruf geändert haben, und alle Tiles der Ebenen in
+     * [fullLayers] (z. B. neu im Dokument). Blockiert, bis der Render-Thread alles vorher Übergebene angewendet hat –
+     * nicht auf dem Main-Thread aufrufen. null, wenn das nicht gelang; die Änderungen bleiben dann vorgemerkt.
+     */
+    fun exportTiles(fullLayers: Collection<LayerId> = emptyList()): List<TileBlob>? {
+        if (isClosed) return null
+        val result = native.exportTiles(handle, fullLayers.map { it.value }.toLongArray()) ?: return null
+        val layers = result[0] as LongArray
+        val tiles = result[1] as IntArray
+        @Suppress("UNCHECKED_CAST")
+        val data = result[2] as Array<ByteArray>
+        return layers.indices.map { TileBlob(LayerId(layers[it]), tiles[it], data[it]) }
+    }
+
+    /** Laden: gespeicherte Tiles in die (schon übergebenen) Ebenen schreiben; leere werden übergangen. */
+    fun importTiles(tiles: List<TileBlob>) {
+        checkUsable()
+        val present = tiles.filterNot { it.empty }
+        if (present.isEmpty()) return
+        native.importTiles(
+            handle,
+            present.map { it.layer.value }.toLongArray(),
+            present.map { it.tile }.toIntArray(),
+            present.map { it.data }.toTypedArray(),
+        )
     }
 
     override fun fillPreview(id: LayerId, x: Float, y: Float, argb: Int, threshold: Float) {
