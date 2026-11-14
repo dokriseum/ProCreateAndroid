@@ -131,6 +131,8 @@ Im Referenz-Handbuch heißt der Block Fluss … Alpha-Schwelle „Blending" und 
 
 Implementierung: Pinsel hat einen „Reservoir"-Farbzustand, der pro Dab mit dem darunterliegenden Pixel-Mittelwert (Sampling im Dab-Bereich, GPU-Reduktion auf 4×4) gemischt wird.
 
+> **Stand M2-BR-08:** Statt eines Reservoirs mischt jeder Dab auf der GPU mit der Quelle = Ebeneninhalt unter dem vorigen Dab (wie beim Wischen, §5): Farbton = mix(Pinselfarbe, Farbton der Quelle, m) mit m = 1 − (1 − Zug) · L, Deckung = mix(1, Deckung der Quelle, 1 − L), L = verbleibende Ladung (1 ohne Ladung). Über leeren Stellen behält die nasse Farbe so ihre volle Deckung; erst wenn die Farbe ausgeht, zieht der Pinsel auch Transparenz mit wie beim Wischen. Die Dabs sammeln im Strich-Puffer, die Ebene bleibt bis zum Absetzen unverändert: so zieht der Pinsel vorhandene Farbe mit, ohne von seiner eigenen frischen Farbe überdeckt zu werden; Rückgängig, Vorschau und Absetzen laufen wie bei den Lasuren. Verdünnung: Dabs bis zu 90 % durchsichtiger. Ladung: die Farbe geht über (2 + 60 · Ladung) Durchmesser aus, 0 = geht nie aus. Angriff (Standard 100 %): Deckung · Angriff, koppelbar an Druck, Neigung und Drehung. Abstufung: Deckung über smoothstep(0,4·a; 1 − 0,4·a), klumpiger. Unschärfe: die mitgenommene Farbe wird über fünf Abtastpunkte im Abstand bis zu einem halben Radius gemittelt, Unschärfe-Jitter pro Dab. Nässe-Jitter: Verdünnung und Zug sinken pro Strich zufällig. Mit Zug, Ladung oder Unschärfe nimmt der Pinsel Farbe mit; Verdünnung, Angriff und Abstufung wirken immer. Alle Zufallswerte ziehen nur, wenn der Parameter aktiv ist: bestehende Pinsel bleiben bitgleich.
+
 ### 3.8 Farbdynamik
 - **Stempelfarben-Jitter:** Farbton, Sättigung, Helligkeit, Dunkelheit, Sekundärfarbe (0–100 %)
 - **Strichfarben-Jitter:** gleiche Werte, aber einmal pro Strich
@@ -139,9 +141,13 @@ Implementierung: Pinsel hat einen „Reservoir"-Farbzustand, der pro Dab mit dem
 - **Farbe bei Stiftdrehung (Barrel Roll):** Farbton, Sättigung, Helligkeit (nur wenn Stift Drehung meldet)
 - Sekundärfarbe = zuletzt gewählte zweite Farbe aus Farbpanel
 
+> **Stand M2-BR-08:** Jeder Dab trägt bei aktiver Farbdynamik seine eigene Farbe (`DabInstance`, fünf vec4); Schwere Lasur sättigt sie wie die Pinselfarbe. Stempel- und Strich-Jitter: Farbton um bis zu ± einen halben Kreis, Sättigung sinkt, Helligkeit Richtung Weiß, Dunkelheit Richtung Schwarz; Sekundärfarbe pro Stempel als Wahrscheinlichkeit, pro Strich als Mischung. Druck, Neigung und Drehung wirken mit q = 1 − Druck bzw. Neigung (0 senkrecht … 1 flach) bzw. (1 − cos Drehung)/2: Farbton verschiebt sich (−100…+100 %), Sättigung und Helligkeit sinken, Sekundärfarbe mischt sich ein. Sekundärfarbe ist die zweite Farbe des Farbpanels. Nur beim Malen.
+
 ### 3.9 Dynamik
 - **Geschwindigkeit:** Größe (−/+), Deckkraft (−/+), Abstand (−/+)
 - **Jitter:** Größe, Deckkraft (pro Dab)
+
+> **Stand M2-BR-08:** Geschwindigkeit aus den ungefilterten Stiftpunkten (Leinwandpixel pro Sekunde, Zeitkonstante 50 ms, 2500 px/s = schnell), läuft durch Glättung und Kurve. Größe und Deckkraft −100…+100 %: positiv = schnell bis zu diesem Anteil kleiner bzw. durchsichtiger, negativ = langsam. Abstand: schnell bis zum Vierfachen (negativ: langsam). Jitter von Größe und Deckkraft verkleinern pro Dab zufällig um bis zu diesen Anteil.
 
 ### 3.10 Stift-Eigenschaften (im Referenzprodukt „Apple Pencil")
 - **Druckgraph:** Größe, Deckkraft, Fluss, Ausblutung (Bleed); Druckglättung liegt unter Stabilisierung (§3.2)
@@ -150,6 +156,8 @@ Implementierung: Pinsel hat einen „Reservoir"-Farbzustand, der pro Dab mit dem
 - **Cursor-Umriss:** Keiner / Kontrast / Aktive Farbe
 - **Hover:** „Geschätzter Druck" (Vorschau mit angenommenem Druck), Hover-Füllung: Keine / Form / Alles
 - Für Geräte ohne Neigung/Hover/Drehung: Parameter ausgegraut mit Hinweis
+
+> **Stand M2-BR-08:** Deckkraft und Angriff (Nassmischung) sind wie Größe, Fluss und Co. an Druck (Kurve), Neigung (Schwelle) und Drehung koppelbar (`PenDynamics`, jetzt zehn Kopplungen; „Stift-Eigenschaften" im Studio). Ausblutung, Abstufung und Größenkompression bei Neigung, Cursor-Umriss und Hover folgen.
 
 **Android-Hinweis Barrel Roll:** Android hat keine Standard-Achse für die Drehung um die Stiftachse; die meisten S-Pen-/USI-Stifte melden sie nicht. Umsetzen über eine Abstraktion `StylusCapabilities.barrelRoll`, die nur bei erkannten Geräten/SDKs aktiv ist. Ohne Unterstützung verhalten sich alle Barrel-Roll-Parameter wie 0.
 
@@ -174,6 +182,8 @@ Implementierung: Pinsel hat einen „Reservoir"-Farbzustand, der pro Dab mit dem
 ### 3.14 Dual Brush (Kombination)
 - Zwei Pinsel; Primär- und Sekundärpinsel, Kombinationsmodus = Füllmethode (Multiplizieren, Subtrahieren, Überlagern …)
 - Jeder Teilpinsel einzeln editierbar
+
+> **Stand M2-BR-08:** Lange drücken auf einen Einzelpinsel: „Kombinieren mit …" listet die übrigen Einzelpinsel desselben Sets; der neue Pinsel heißt wie der erste und liegt direkt unter ihm, beide Teile bleiben. Im Studio wählt eine Leiste oben Teil 1 oder 2 (Pinsel-Einstellungen gelten für diesen Teil; Stabilisierung, Eigenschaften, Vorschau und „Über diesen Pinsel" für den ganzen Pinsel) und die Kombination (Füllmethode des zweiten Teils auf dem ersten, Standard Normal). „Trennen" (lange drücken) macht den zweiten Teil zu einem eigenen Pinsel direkt darunter. Engine: zweiter StrokeBuilder entlang derselben Punkte mit Größe, Deckkraft, Farben und Werkzeug des ersten; beide Teile sammeln in eigenen Puffern, ihre Kombination per drawComposite tile-weise im Strich-Puffer (Füllmethoden-Shader begrenzen Eingänge über Alpha 1). Dual Brushes malen immer mit Strich-Puffer, ohne Nassmischung. Die Vorschau in der Bibliothek zeigt vorerst nur den ersten Teil; Mehrfachauswahl per Wischen und Dual Brushes als Teil eines Dual Brush sind nicht vorgesehen bzw. folgen.
 
 ## 4. Rendering-Modi (Implementierungsdefinition)
 

@@ -70,6 +70,11 @@ struct TextureDesc {
 /// gedreht (Bogenmaß, im Uhrzeigersinn bei Zeile 0 oben) und je Achse mit scaleX/scaleY skaliert (negativ =
 /// gespiegelt). Körnung: ein Pixel p des Dabs liest die Körnung an grain + Drehung(grainAngle)·(p − Mitte), in
 /// Leinwandpixeln; so liegt sie mit grain = Mitte fest auf der Leinwand und wandert mit grain = konstant mit.
+/// Farbe: mit tinted > 0.5 trägt der Dab seine eigene Farbe (r, g, b, nicht premultiplied) statt DabStyle::color
+/// (Farbdynamik); Alpha bleibt color.a. Wischen (DabAccumulate::Smudge): mix = Anteil der mitgenommenen Farbe am
+/// Farbton, mixAlpha = Anteil ihrer Deckung (beide 1 = reines Wischen, Transparenz wird mitgezogen; Nassmischung
+/// behält mit mixAlpha 0 die volle Deckung der Farbe), blur = Weichzeichnung der mitgenommenen Farbe in Pixeln der
+/// Wisch-Quelle.
 struct DabInstance {
     float x = 0.0f;
     float y = 0.0f;
@@ -82,7 +87,14 @@ struct DabInstance {
     float grainX = 0.0f;
     float grainY = 0.0f;
     float grainAngle = 0.0f;
-    float reserved = 0.0f;  ///< hält die Größe bei drei vec4 für die Instanzattribute
+    float blur = 0.0f;
+    float r = 0.0f;
+    float g = 0.0f;
+    float b = 0.0f;
+    float tinted = 0.0f;
+    float mix = 1.0f;
+    float mixAlpha = 1.0f;
+    float reserved[2] = {0.0f, 0.0f};  ///< hält die Größe bei fünf vec4 für die Instanzattribute
 
     bool operator==(const DabInstance&) const = default;
 };
@@ -124,6 +136,8 @@ struct DabStyle {
     Transform2D toCanvas;  ///< Zielpixel → Leinwandpixel, in denen die Körnung liegt (Vorschau auf dem Bildschirm)
     const Texture* smudge = nullptr;  ///< nur Smudge: mitgenommene Pixel (premultiplied)
     Transform2D toSmudge;             ///< nur Smudge: Zielpixel → Pixel in smudge
+    /// Abstufung (Nassmischung): Deckung über smoothstep(0.4·grade, 1 − 0.4·grade) klumpiger; 0 = aus.
+    float grade = 0.0f;
 };
 
 struct CompositeInput {

@@ -127,6 +127,52 @@ data class BrushLibrary(
         ) to id
     }
 
+    /**
+     * Kombiniert zwei Einzelpinsel desselben Sets zu einem Dual Brush (Spec 03 §3.14, R02 §5): neuer Pinsel mit dem
+     * Namen des ersten direkt unter ihm, zweiter Teil = [secondaryId]. Liefert die neue Bibliothek und die neue Id;
+     * null, wenn es nicht geht (verschiedene Sets, schon kombiniert, gleicher Pinsel).
+     */
+    fun combine(primaryId: String, secondaryId: String, ids: IdSource = IdSource.Random): Pair<BrushLibrary, String>? {
+        if (!canCombine(primaryId, secondaryId)) return null
+        val primary = brushes.getValue(primaryId)
+        val secondary = brushes.getValue(secondaryId)
+        val id = ids.next()
+        val combined = primary.copy(id = id, dual = BrushPart(secondary.style, secondary.shape, secondary.grain), resetPoint = null)
+        val set = findSet(primaryId)!!
+        return copy(
+            brushes = brushes + (id to combined),
+            sets = sets.map { s ->
+                if (s.id != set.id) s else s.copy(brushIds = s.brushIds.toMutableList().apply { add(indexOf(primaryId) + 1, id) })
+            },
+        ) to id
+    }
+
+    fun canCombine(primaryId: String, secondaryId: String): Boolean {
+        val primary = brushes[primaryId] ?: return false
+        val secondary = brushes[secondaryId] ?: return false
+        return primaryId != secondaryId && !primary.isDual && !secondary.isDual &&
+            findSet(primaryId) != null && findSet(primaryId) == findSet(secondaryId)
+    }
+
+    /**
+     * Trennt einen Dual Brush (R02 §5): der Pinsel verliert seinen zweiten Teil, der als eigener Pinsel direkt
+     * darunter erscheint (Name mit Nummer). Liefert die Bibliothek und die Id des neuen Pinsels.
+     */
+    fun split(brushId: String, ids: IdSource = IdSource.Random): Pair<BrushLibrary, String>? {
+        val brush = brushes[brushId] ?: return null
+        val part = brush.secondaryView() ?: return null
+        val set = findSet(brushId) ?: return null
+        val id = ids.next()
+        val name = BrushNames.numbered(brush.name, brushes.values.map { it.name })
+        val second = part.copy(id = id, name = name, resetPoint = null)
+        return copy(
+            brushes = brushes + (brushId to brush.copy(dual = null)) + (id to second),
+            sets = sets.map { s ->
+                if (s.id != set.id) s else s.copy(brushIds = s.brushIds.toMutableList().apply { add(indexOf(brushId) + 1, id) })
+            },
+        ) to id
+    }
+
     /** Ursprünglicher Stand eines Startpinsels („Pinsel zurücksetzen"); null für eigene Pinsel. */
     fun original(brushId: String): Brush? = StarterBrushes.brushes[brushId]
 

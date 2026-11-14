@@ -165,8 +165,58 @@ class BrushStudioTest {
     @Test
     fun nochFehlendeKategorienSagenEs() {
         open(starter)
-        category("WetMix")
+        category("Materials")
         val text = InstrumentationRegistry.getInstrumentation().targetContext.getString(R.string.studio_later)
         compose.onNodeWithText(text).assertExists()
     }
+
+    @Test
+    fun nassmischungFarbdynamikUndDynamik() {
+        open(starter)
+        category("WetMix")
+        slide("wet-pull", 0.6f)
+        slide("wet-attack", 0.5f)
+        category("ColorDynamics")
+        slide("color-stamp-hue", 0.4f)
+        slide("color-pressure-hue", -0.5f)
+        category("Dynamics")
+        slide("speed-size", -0.3f)
+        slide("jitter-opacity", 0.2f)
+        val b = shown!!.style
+        assertEquals(0.6f, b.wetMix.pull, 1e-3f)
+        assertEquals(0.5f, b.wetMix.attack, 1e-3f)
+        assertEquals(0.4f, b.colorDynamics.stamp.hue, 1e-3f)
+        assertEquals(-0.5f, b.colorDynamics.pressure.hue, 1e-3f)
+        assertEquals(-0.3f, b.speedDynamics.size, 1e-3f)
+        assertEquals(0.2f, b.speedDynamics.jitterOpacity, 1e-3f)
+        // Deckkraft und Angriff sind koppelbar.
+        category("Pencil")
+        compose.onNodeWithTag("studio-coupling-Opacity").performScrollTo().performClick()
+        slide("mod-pressure", 0.7f)
+        compose.onNodeWithTag("studio-modulation-done").performClick()
+        assertEquals(0.7f, shown!!.style.dynamics.opacity.pressure, 1e-3f)
+    }
+
+    @Test
+    fun dualBrushBearbeitetDenGewaehltenTeil() {
+        val library = app.atelier.core.brushes.StarterBrushes.library()
+        val set = library.sets.first()
+        val (combined, id) = library.combine(set.brushIds[0], set.brushIds[1])!!
+        val dual = combined.brush(id)!!
+        open(dual)
+        compose.onNodeWithTag("studio-dual").assertExists()
+        compose.onNodeWithTag("studio-part-1").performClick()
+        category("Shape")
+        slide("count", 5f)
+        assertEquals(5, shown!!.dual!!.style.count)
+        assertEquals(dual.style.count, shown!!.style.count)
+        compose.onNodeWithTag("studio-part-0").performClick()
+        slide("count", 3f)
+        assertEquals(3, shown!!.style.count)
+        assertEquals(5, shown!!.dual!!.style.count)
+        compose.onNodeWithTag("studio-dual-mode").performClick()
+        compose.onNodeWithTag("studio-dual-mode-1").performClick()
+        assertEquals(1, shown!!.dual!!.combineMode)
+    }
+
 }

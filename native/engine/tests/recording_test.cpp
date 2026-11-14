@@ -149,7 +149,33 @@ TEST(Recording, PinselGehtVerlustfreiHinUndZurueck) {
     b.touchTaper.tip = 0.25f;
     b.smoothing.motionExpression = 0.8f;
     b.grainOffsetJitter = 0.125f;
+    b.colorDynamics.stamp.hue = 0.25f;
+    b.colorDynamics.roll.secondary = 0.5f;
+    b.secondaryColor = {0.25f, 0.5f, 0.75f, 1.0f};
+    b.speed.spacing = -0.5f;
+    b.wetMix.pull = 0.375f;
+    b.wetMix.attack = 0.5f;
+    b.dynamics.opacity.pressure = 0.75f;
     const Json json = atelier::brushToJson(b);
+    const BrushParams back = atelier::brushFromJson(json);
+    EXPECT_EQ(back.colorDynamics, b.colorDynamics);
+    EXPECT_EQ(back.secondaryColor, b.secondaryColor);
+    EXPECT_EQ(back.speed, b.speed);
+    EXPECT_EQ(back.wetMix, b.wetMix);
+    EXPECT_EQ(back.dynamics, b.dynamics);
+
+    BrushParams dual = b;
+    auto part = std::make_shared<BrushParams>();
+    part->spacing = 0.75f;
+    part->scatter = 0.5f;
+    dual.secondary = part;
+    dual.combineMode = atelier::BlendMode::Multiply;
+    const BrushParams dualBack = atelier::brushFromJson(atelier::brushToJson(dual));
+    ASSERT_TRUE(dualBack.secondary);
+    EXPECT_EQ(dualBack.secondary->spacing, 0.75f);
+    EXPECT_EQ(dualBack.secondary->scatter, 0.5f);
+    EXPECT_EQ(dualBack.combineMode, atelier::BlendMode::Multiply);
+    EXPECT_EQ(atelier::brushToJson(dualBack).dump(), atelier::brushToJson(dual).dump());
     EXPECT_EQ(atelier::brushToJson(atelier::brushFromJson(json)).dump(), json.dump());
     // Fehlende Felder behalten die Standardwerte.
     const BrushParams defaults = atelier::brushFromJson(Json(Json::Object{}));

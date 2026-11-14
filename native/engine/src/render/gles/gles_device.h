@@ -91,6 +91,7 @@ private:
     GLint dabToSmudgeX_ = -1;
     GLint dabToSmudgeY_ = -1;
     GLint dabSmudgeSize_ = -1;
+    GLint dabGrade_ = -1;
     bool halfFloatTargets_ = false;  ///< RGBA16F als Zeichenziel (Strich-Puffer der Rendering-Modi)
 
     // Zusammensetzen mit Füllmethode

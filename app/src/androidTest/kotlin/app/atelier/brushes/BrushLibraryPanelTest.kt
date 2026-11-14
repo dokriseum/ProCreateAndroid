@@ -168,4 +168,24 @@ class BrushLibraryPanelTest {
         assertNull(replacement.brush(active))
         assertTrue(replacement.selected[BrushTool.Paint] in replacement.brushes)
     }
+
+    @Test
+    fun kombinierenUndTrennen() {
+        val set = library.sets.first()
+        val first = set.brushIds[0]
+        val second = set.brushIds[1]
+        compose.onNodeWithTag("brush-set-${set.id}").performClick()
+        row(first).performTouchInput { longClick() }
+        compose.onNodeWithTag("brush-menu-combine").performClick()
+        compose.onNodeWithTag("brush-combine-target-$second").performClick()
+        val ids = library.set(set.id)!!.brushIds
+        val dualId = ids[1]
+        assertTrue(library.brush(dualId)!!.isDual)
+        assertEquals(library.brush(first)!!.name, library.brush(dualId)!!.name)
+        row(dualId).performTouchInput { longClick() }
+        compose.onNodeWithTag("brush-menu-split").performClick()
+        assertFalse(library.brush(dualId)!!.isDual)
+        assertEquals(ids.size + 1, library.set(set.id)!!.brushIds.size)
+    }
+
 }

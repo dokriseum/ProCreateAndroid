@@ -39,14 +39,17 @@ enum BrushFloat {
     // Je Kopplung (PenDynamics-Reihenfolge): Druck, Neigung, Neigungsschwelle, Drehung, Kurvenpunkte, 6 × (x, y).
     kModulationStride = 5 + 2 * atelier::Curve::kMaxPoints,
     kFallOff = kDynamics + atelier::PenDynamics::kCount * kModulationStride,
-    kBrushFloatCount
+    kColorDynamics,
+    kSpeedDynamics = kColorDynamics + atelier::kColorDynamicsFloats,
+    kWetMix = kSpeedDynamics + atelier::kSpeedDynamicsFloats,
+    kBrushFloatCount = kWetMix + atelier::kWetMixFloats
 };
 enum BrushInt { kShape, kGrain, kShapeInput, kGrainMode, kCount, kFlags, kRenderMode, kBrushIntCount };
 enum BrushFlag { kInvertShape = 1, kRandomized = 2, kFlipX = 4, kFlipY = 8 };
 
 /// Pinsel aus den Werten von EngineFacade.setBrush bzw. BrushPreviewRenderer.render.
 atelier::BrushParams brushFromJava(JNIEnv* env, jfloat diameter, jfloat opacity, jint argb, jint tool,
-                                   jfloatArray floats, jintArray ints) {
+                                   jfloatArray floats, jintArray ints, jint secondaryArgb = -1) {
     const auto channel = [argb](int shift) {
         return static_cast<float>((static_cast<uint32_t>(argb) >> shift) & 0xFFu) / 255.0f;
     };
@@ -55,6 +58,10 @@ atelier::BrushParams brushFromJava(JNIEnv* env, jfloat diameter, jfloat opacity,
     brush.opacity = opacity;
     if (tool >= 0 && tool <= static_cast<jint>(atelier::BrushTool::Erase)) brush.tool = static_cast<atelier::BrushTool>(tool);
     brush.color = {channel(16), channel(8), channel(0), 1.0f};  // Farbe deckend; die Deckkraft regelt opacity
+    const auto secondary = [secondaryArgb](int shift) {
+        return static_cast<float>((static_cast<uint32_t>(secondaryArgb) >> shift) & 0xFFu) / 255.0f;
+    };
+    brush.secondaryColor = {secondary(16), secondary(8), secondary(0), 1.0f};  // Farbdynamik (§3.8)
     if (env->GetArrayLength(floats) == kBrushFloatCount && env->GetArrayLength(ints) == kBrushIntCount) {
         float f[kBrushFloatCount];
         jint i[kBrushIntCount];
@@ -78,6 +85,9 @@ atelier::BrushParams brushFromJava(JNIEnv* env, jfloat diameter, jfloat opacity,
         brush.grainDepthJitter = f[kGrainDepthJitter];
         brush.grainOffsetJitter = f[kGrainOffsetJitter];
         brush.fallOff = f[kFallOff];
+        atelier::unpack(f + kColorDynamics, brush.colorDynamics);
+        atelier::unpack(f + kSpeedDynamics, brush.speed);
+        atelier::unpack(f + kWetMix, brush.wetMix);
         brush.smoothing = {f[kStreamLine], f[kStreamLinePressure], f[kStabilization], f[kMotionFilter],
                            f[kMotionExpression]};
         // Je Verjüngung: Anfang, Ende, Größe, Deckkraft, Spitze.
@@ -403,8 +413,17 @@ Java_app_atelier_engine_JniEngineNative_nativeSetView(JNIEnv* /* env */, jobject
 JNIEXPORT void JNICALL
 Java_app_atelier_engine_JniEngineNative_nativeSetBrush(JNIEnv* env, jobject /* this */, jlong handle,
                                                        jfloat diameter, jfloat opacity, jint argb, jint tool,
-                                                       jfloatArray floats, jintArray ints) {
-    fromHandle(handle)->setBrush(brushFromJava(env, diameter, opacity, argb, tool, floats, ints));
+                                                       jfloatArray floats, jintArray ints, jint secondaryArgb,
+                                                       jfloatArray dualFloats, jintArray dualInts, jint combineMode) {
+    atelier::BrushParams brush = brushFromJava(env, diameter, opacity, argb, tool, floats, ints, secondaryArgb);
+    // Dual Brush (Spec 03 §3.14): zweiter Teil mit eigenen Parametern; Größe, Farben und Werkzeug ergänzt die Engine.
+    if (dualFloats != nullptr && dualInts != nullptr) {
+        brush.secondary = std::make_shared<const atelier::BrushParams>(
+            brushFromJava(env, diameter, opacity, argb, tool, dualFloats, dualInts, secondaryArgb));
+        brush.combineMode = static_cast<atelier::BlendMode>(
+            std::clamp(static_cast<int32_t>(combineMode), 0, static_cast<int32_t>(atelier::BlendMode::Luminosity)));
+    }
+    fromHandle(handle)->setBrush(brush);
 }
 
 JNIEXPORT jlong JNICALL

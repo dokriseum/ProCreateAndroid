@@ -359,8 +359,10 @@ void Engine::renderLoop() {
 
         // Aufzeichnung beginnen und beenden erst, wenn alles vorher Übergebene angewendet ist (sonst läuft die
         // Schleife noch einmal): so gehört es zum Startzustand bzw. noch in die Aufzeichnung.
-        const bool settled =
-            !inputPending_ && commands_.empty() && !brushPending_ && !viewPending_ && brushImages_.empty();
+        // Mit Oberfläche muss auch das Gerät dazu stehen: sonst warten Striche noch auf ihr Zeichnen und ein Export
+        // käme ohne sie (die Geräteerzeugung kann dauern, z. B. Vulkan-Swapchain).
+        const bool settled = !inputPending_ && commands_.empty() && !brushPending_ && !viewPending_ &&
+                             brushImages_.empty() && !(surface_ && generation_ != deviceGeneration);
         if (recordStart_ && settled) {
             recordStart_ = false;
             recorder_.start(renderer);

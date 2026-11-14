@@ -62,13 +62,16 @@ Modulation& PenDynamics::at(int32_t i) {
         case 4: return spacingJitter;
         case 5: return jitterLateral;
         case 6: return jitterLinear;
-        default: return scatter;
+        case 7: return scatter;
+        case 8: return opacity;
+        default: return attack;
     }
 }
 
 const char* PenDynamics::name(int32_t i) {
     static constexpr const char* kNames[kCount] = {"size",          "flow",          "roundness",    "grainDepth",
-                                                   "spacingJitter", "jitterLateral", "jitterLinear", "scatter"};
+                                                   "spacingJitter", "jitterLateral", "jitterLinear", "scatter",
+                                                   "opacity",       "attack"};
     return i >= 0 && i < kCount ? kNames[i] : "";
 }
 

@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include <memory>
 #include <vector>
 
 #include "gpu_fixture.h"
@@ -190,4 +191,74 @@ TEST(GpuSmudge, GrosserPinselUeberTileGrenzenNimmtAlleNachbarnMit) {
         if (p[3] > strongest && p[2] > p[0]) strongest = p[3];
     }
     EXPECT_GT(strongest, 30);
+}
+
+TEST(GpuWetMix, ZugMischtVorhandeneFarbeIn) {
+    GpuRenderer g;
+    if (!g.device) GTEST_SKIP() << "Kein GPU-Gerät";
+    paintBand(g, {0.9f, 0.1f, 0.1f, 1.0f});
+    BrushParams wet = solid({0.1f, 0.1f, 0.9f, 1.0f}, 40.0f);
+    wet.wetMix.pull = 0.5f;
+    g.renderer.setBrush(wet);
+    g.stroke(40, 100, 220, 100);
+    const std::vector<uint8_t> after = g.tile(0);
+    const uint8_t* p = pixel(after, 160, 100);
+    EXPECT_GT(p[0], 70) << "Rot wird mitgenommen: " << int(p[0]) << "," << int(p[1]) << "," << int(p[2]) << "," << int(p[3]);
+    EXPECT_GT(p[2], 70) << "Blau kommt dazu";
+    EXPECT_EQ(p[3], 255);
+    EXPECT_EQ(g.strokes.size(), 2u) << "eigener Rückgängig-Schritt";
+
+    // Auf leerer Ebene behält die nasse Farbe ihre Deckung und ihren Ton.
+    GpuRenderer h;
+    h.renderer.setBrush(wet);
+    h.stroke(40, 100, 220, 100);
+    const std::vector<uint8_t> empty = h.tile(0);
+    const uint8_t* q = pixel(empty, 160, 100);
+    EXPECT_EQ(q[3], 255);
+    EXPECT_LT(q[0], 40);
+    EXPECT_GT(q[2], 200);
+}
+
+TEST(GpuColorDynamics, DabsMalenInIhrerEigenenFarbe) {
+    GpuRenderer g;
+    if (!g.device) GTEST_SKIP() << "Kein GPU-Gerät";
+    for (RenderMode mode : {RenderMode::UniformGlaze, RenderMode::UniformBlending}) {
+        BrushParams brush = solid({1.0f, 0.0f, 0.0f, 1.0f}, 40.0f);
+        brush.renderMode = mode;
+        brush.secondaryColor = {0.0f, 0.8f, 0.0f, 1.0f};
+        brush.colorDynamics.stamp.secondary = 1.0f;
+        g.renderer.setBrush(brush);
+        g.stroke(40, 100, 220, 100);
+        const std::vector<uint8_t> t = g.tile(0);
+        ASSERT_FALSE(t.empty());
+        const uint8_t* p = pixel(t, 128, 100);
+        EXPECT_LT(p[0], 10) << "Modus " << static_cast<int>(mode) << ": " << int(p[0]) << "," << int(p[1]) << "," << int(p[2]) << "," << int(p[3]);
+        EXPECT_GT(p[1], 190);
+    }
+}
+
+TEST(GpuDualBrush, ZweiterTeilLiegtPerFuellmethodeAufDemErsten) {
+    GpuRenderer g;
+    if (!g.device) GTEST_SKIP() << "Kein GPU-Gerät";
+    BrushParams brush = solid({0.9f, 0.2f, 0.1f, 1.0f}, 40.0f);
+    auto part = std::make_shared<BrushParams>(solid({0.0f, 0.0f, 1.0f, 1.0f}, 10.0f));  // Farbe und Größe zählen nicht
+    part->renderMode = RenderMode::UniformBlending;  // Teil malt trotzdem in seinen Puffer
+    brush.secondary = part;
+    brush.combineMode = atelier::BlendMode::Difference;
+    g.renderer.setBrush(brush);
+    g.stroke(40, 100, 220, 100);
+    const std::vector<uint8_t> t = g.tile(0);
+    ASSERT_FALSE(t.empty());
+    const uint8_t* p = pixel(t, 128, 100);
+    EXPECT_EQ(p[3], 255);
+    EXPECT_LT(p[0], 10) << "gleiche Farbe per Differenz: schwarz, " << int(p[0]) << "," << int(p[1]) << "," << int(p[2]);
+    EXPECT_EQ(g.strokes.size(), 1u) << "ein Rückgängig-Schritt";
+
+    brush.combineMode = atelier::BlendMode::Normal;
+    g.renderer.setBrush(brush);
+    g.stroke(40, 180, 220, 180);
+    const std::vector<uint8_t> u = g.tile(0);
+    const uint8_t* q = pixel(u, 128, 180);
+    EXPECT_GT(q[0], 210);
+    EXPECT_EQ(q[3], 255);
 }

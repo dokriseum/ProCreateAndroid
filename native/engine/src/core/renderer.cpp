@@ -230,6 +230,9 @@ void Renderer::release(rhi::Device* device) {
 
     // Ohne Strich-Puffer kann ein laufender Strich nicht fortgesetzt werden.
     stroke_.end();
+    secondaryStroke_.end();
+    dualPrimary_.reset();
+    dualSecondary_.reset();
     strokePointer_ = -1;
     strokeVisible_ = false;
     dabs_.clear();
@@ -294,6 +297,7 @@ size_t Renderer::layerIndex(int64_t id) const {
 void Renderer::cancelStroke() {
     if (!stroke_.active()) return;
     stroke_.end();
+    secondaryStroke_.end();
     strokePointer_ = -1;
     predictionDabs_.clear();
     ops_.push_back({OpType::CancelStroke});
@@ -379,15 +383,15 @@ void Renderer::syncLayers(const LayerStack& stack) {
 
 // --- Eingabe -------------------------------------------------------------------
 
-void Renderer::appendDabs(size_t firstNewDab) {
+void Renderer::appendDabs(size_t firstNewDab, OpType type) {
     const size_t added = dabs_.size() - firstNewDab;
     if (added == 0) {
         return;
     }
-    if (!ops_.empty() && ops_.back().type == OpType::Dabs && ops_.back().first + ops_.back().count == firstNewDab) {
+    if (!ops_.empty() && ops_.back().type == type && ops_.back().first + ops_.back().count == firstNewDab) {
         ops_.back().count += added;
     } else {
-        ops_.push_back({OpType::Dabs, firstNewDab, added});
+        ops_.push_back({type, firstNewDab, added});
     }
 }
 
@@ -409,7 +413,16 @@ void Renderer::applyInput(const InputSample* samples, size_t count, SurfaceSize 
         }
         if (s.phase == InputPhase::Down) predictionDabs_.clear();
 
-        const size_t before = dabs_.size();
+        size_t before = dabs_.size();
+        // Dual Brush (§3.14): der zweite Teil folgt denselben Punkten; seine Dabs bekommen eigene Ops.
+        const auto secondary = [&](auto&& step) {
+            if (!secondaryStroke_.active()) return;
+            appendDabs(before);
+            const size_t mid = dabs_.size();
+            step();
+            appendDabs(mid, OpType::SecondaryDabs);
+            before = dabs_.size();
+        };
         switch (s.phase) {
             case InputPhase::Down:
                 // Ein weiterer Finger während eines Strichs malt nicht mit (Gesten folgen in M1-IN-02);
@@ -426,6 +439,15 @@ void Renderer::applyInput(const InputSample* samples, size_t count, SurfaceSize 
                 filtered_.clear();
                 filter_.begin(point, s.timestampNanos, filtered_);
                 stroke_.begin(filtered_.front(), dabs_, strokeSeed_, s.tool == ToolType::Finger);
+                if (brush.dual()) {
+                    appendDabs(before);
+                    const size_t mid = dabs_.size();
+                    secondaryStroke_.setBrush(secondaryFor(brush));
+                    secondaryStroke_.begin(filtered_.front(), dabs_, strokeSeed_ * 0x9E3779B97F4A7C15ull + 1,
+                                           s.tool == ToolType::Finger);
+                    appendDabs(mid, OpType::SecondaryDabs);
+                    before = dabs_.size();
+                }
                 updatePreview(nullptr, s.timestampNanos);
                 hover_.visible = false;
                 break;
@@ -435,6 +457,7 @@ void Renderer::applyInput(const InputSample* samples, size_t count, SurfaceSize 
                 filtered_.clear();
                 filter_.add(point, s.timestampNanos, filtered_);
                 for (const StrokePoint& p : filtered_) stroke_.moveTo(p, dabs_);
+                secondary([&] { for (const StrokePoint& p : filtered_) secondaryStroke_.moveTo(p, dabs_); });
                 updatePreview(nullptr, s.timestampNanos);
                 break;
             case InputPhase::Up: {
@@ -448,6 +471,10 @@ void Renderer::applyInput(const InputSample* samples, size_t count, SurfaceSize 
                 filter_.finish(end, filtered_);
                 for (const StrokePoint& p : filtered_) stroke_.moveTo(p, dabs_);
                 stroke_.finish(dabs_);
+                secondary([&] {
+                    for (const StrokePoint& p : filtered_) secondaryStroke_.moveTo(p, dabs_);
+                    secondaryStroke_.finish(dabs_);
+                });
                 predictionDabs_.clear();
                 appendDabs(before);
                 strokePointer_ = -1;
@@ -458,6 +485,7 @@ void Renderer::applyInput(const InputSample* samples, size_t count, SurfaceSize 
                 if (!owner) break;
                 predictionDabs_.clear();
                 stroke_.end();
+                secondaryStroke_.end();
                 strokePointer_ = -1;
                 ops_.push_back({OpType::CancelStroke});
                 break;
@@ -570,7 +598,23 @@ void Renderer::executeOps(rhi::Device& device) {
             case OpType::BeginStroke:
                 drawnBrush_ = op.brush;
                 strokeBounds_ = {};
-                direct_ = paintsDirectly(op.brush.renderMode) || op.brush.tool == BrushTool::Smudge;
+                dual_ = op.brush.dual();
+                if (dual_) {
+                    // Beide Teile sammeln in eigenen Puffern; Mischungen und Nassmischung malen hier mit Puffer.
+                    const rhi::TextureDesc desc = strokeTexture_->desc();
+                    if (!dualPrimary_ || !(dualPrimary_->desc() == desc)) dualPrimary_ = device.createTexture(desc, nullptr);
+                    if (!dualSecondary_ || !(dualSecondary_->desc() == desc)) dualSecondary_ = device.createTexture(desc, nullptr);
+                    dual_ = dualPrimary_ && dualSecondary_;
+                    for (rhi::Texture* t : {dualPrimary_.get(), dualSecondary_.get()}) {
+                        if (t == nullptr) continue;
+                        device.setRenderTarget(t);
+                        device.clear(kTransparent);
+                    }
+                }
+                // Mischungen und Wischen malen ohne Strich-Puffer direkt auf die Ebene. Nassmischung sammelt im
+                // Strich-Puffer und nimmt Farbe aus der unveränderten Ebene mit.
+                direct_ = !dual_ && !op.brush.wetPaint() &&
+                          (paintsDirectly(op.brush.renderMode) || op.brush.tool == BrushTool::Smudge);
                 smudgePrev_.reset();
                 if (direct_) {
                     directLayer_ = layers_[active_].id;
@@ -582,9 +626,41 @@ void Renderer::executeOps(rhi::Device& device) {
                 device.clear(kTransparent);
                 strokeVisible_ = true;
                 break;
+            case OpType::SecondaryDabs: {
+                if (!dual_) break;
+                const BrushParams part = secondaryFor(brush);
+                const rhi::DabStyle style = dabStyle(device, part);
+                if (part.renderMode == RenderMode::HeavyGlaze) {
+                    for (size_t i = op.first; i < op.first + op.count; ++i) saturateTint(dabs_[i]);
+                }
+                device.setRenderTarget(dualSecondary_.get());
+                device.drawDabs(dabs_.data() + op.first, op.count, style);
+                rhi::Rect bounds;
+                for (size_t i = op.first; i < op.first + op.count; ++i) {
+                    bounds = rhi::unite(bounds, dabBounds(dabs_[i], style.shape != nullptr));
+                }
+                combineDual(device, bounds);
+                dirtyCanvas_ = rhi::unite(dirtyCanvas_, bounds);
+                strokeBounds_ = rhi::unite(strokeBounds_, bounds);
+                break;
+            }
             case OpType::Dabs: {
                 const rhi::DabStyle style = dabStyle(device, brush);
-                if (brush.tool == BrushTool::Smudge) {
+                if (brush.tool == BrushTool::Paint && brush.renderMode == RenderMode::HeavyGlaze) {
+                    // Eigene Dab-Farben (Farbdynamik) so sättigen wie die Pinselfarbe in dabStyle.
+                    for (size_t i = op.first; i < op.first + op.count; ++i) saturateTint(dabs_[i]);
+                }
+                if (dual_) {
+                    device.setRenderTarget(dualPrimary_.get());
+                    device.drawDabs(dabs_.data() + op.first, op.count, style);
+                    rhi::Rect bounds;
+                    for (size_t i = op.first; i < op.first + op.count; ++i) {
+                        bounds = rhi::unite(bounds, dabBounds(dabs_[i], style.shape != nullptr));
+                    }
+                    combineDual(device, bounds);
+                } else if (brush.wetPaint()) {
+                    drawWet(device, op.first, op.count, style);
+                } else if (brush.tool == BrushTool::Smudge) {
                     drawSmudge(device, op.first, op.count, style);
                 } else if (direct_) {
                     drawDirect(device, op.first, op.count, style);
@@ -688,37 +764,68 @@ void Renderer::pickUp(rhi::Device& device, const TileLayer& layer, const rhi::Re
     }
 }
 
+bool Renderer::smudgeSource(rhi::Device& device, const rhi::DabInstance& dab, const rhi::DabInstance& prev, bool shaped,
+                            rhi::Rect& source) {
+    const SurfaceSize canvas = canvasSize();
+    const rhi::Rect bounds = dabBounds(dab, shaped);
+    if (bounds.x >= static_cast<float>(canvas.width) || bounds.y >= static_cast<float>(canvas.height) ||
+        bounds.x + bounds.width <= 0.0f || bounds.y + bounds.height <= 0.0f) {
+        return false;
+    }
+    const float shiftX = dab.x - prev.x;
+    const float shiftY = dab.y - prev.y;
+    // Quelle: was unter dem Dab liegt, um die Verschiebung zurückversetzt; ganze Pixel plus einer für die Filterung.
+    const float left = std::floor(bounds.x - shiftX) - 1.0f;
+    const float top = std::floor(bounds.y - shiftY) - 1.0f;
+    source = {left, top, std::ceil(bounds.x + bounds.width - shiftX) + 1.0f - left,
+              std::ceil(bounds.y + bounds.height - shiftY) + 1.0f - top};
+    const auto needed = static_cast<int32_t>(std::max(source.width, source.height));
+    if (smudgeTextureSize() < needed) {
+        int32_t size = TileGrid::kTileSize;
+        while (size < needed) size *= 2;
+        smudgeTexture_ = device.createTexture(
+            {size, size, rhi::TextureFormat::RGBA8, rhi::TextureFilter::Linear, /* renderTarget = */ true}, nullptr);
+        if (!smudgeTexture_) return false;
+    }
+    return true;
+}
+
+void Renderer::drawWet(rhi::Device& device, size_t first, size_t count, const rhi::DabStyle& style) {
+    // Nassmischung (Spec 03 §3.7): jeder Dab mischt seine Farbe mit dem, was unter dem vorigen Dab in der Ebene
+    // liegt (DabInstance::mix), und landet im Strich-Puffer. Die Ebene ändert sich erst beim Absetzen; so zieht der
+    // Pinsel vorhandene Farbe mit, ohne von seiner eigenen frischen Farbe überdeckt zu werden.
+    const TileLayer& layer = layers_[active_];
+    const bool shaped = style.shape != nullptr;
+    for (size_t i = first; i < first + count; ++i) {
+        const rhi::DabInstance dab = dabs_[i];
+        const rhi::DabInstance prev = smudgePrev_.value_or(dab);
+        smudgePrev_ = dab;
+        rhi::Rect source;
+        if (!smudgeSource(device, dab, prev, shaped, source)) continue;
+        pickUp(device, layer, source);
+        rhi::DabStyle wetStyle = style;
+        wetStyle.smudge = smudgeTexture_.get();
+        wetStyle.toSmudge = {1.0f, 0.0f, 0.0f, 1.0f, -(dab.x - prev.x) - source.x, -(dab.y - prev.y) - source.y};
+        device.setRenderTarget(strokeTexture_.get());
+        device.drawDabs(&dab, 1, wetStyle);
+    }
+}
+
 void Renderer::drawSmudge(rhi::Device& device, size_t first, size_t count, const rhi::DabStyle& style) {
     size_t index = 0;
     TileLayer* layer = findLayer(directLayer_, index);
     if (layer == nullptr) return;
     const bool shaped = style.shape != nullptr;
-    const SurfaceSize canvas = canvasSize();
     for (size_t i = first; i < first + count; ++i) {
         const rhi::DabInstance dab = dabs_[i];
         const std::optional<rhi::DabInstance> prev = smudgePrev_;
         smudgePrev_ = dab;
         if (!prev) continue;  // erster Dab: noch nichts mitzunehmen
         const rhi::Rect bounds = dabBounds(dab, shaped);
-        if (bounds.x >= static_cast<float>(canvas.width) || bounds.y >= static_cast<float>(canvas.height) ||
-            bounds.x + bounds.width <= 0.0f || bounds.y + bounds.height <= 0.0f) {
-            continue;
-        }
         const float shiftX = dab.x - prev->x;
         const float shiftY = dab.y - prev->y;
-        // Quelle: was unter dem Dab liegt, um die Verschiebung zurückversetzt; ganze Pixel plus einer für die Filterung.
-        const float left = std::floor(bounds.x - shiftX) - 1.0f;
-        const float top = std::floor(bounds.y - shiftY) - 1.0f;
-        const rhi::Rect source{left, top, std::ceil(bounds.x + bounds.width - shiftX) + 1.0f - left,
-                               std::ceil(bounds.y + bounds.height - shiftY) + 1.0f - top};
-        const auto needed = static_cast<int32_t>(std::max(source.width, source.height));
-        if (smudgeTextureSize() < needed) {
-            int32_t size = TileGrid::kTileSize;
-            while (size < needed) size *= 2;
-            smudgeTexture_ = device.createTexture(
-                {size, size, rhi::TextureFormat::RGBA8, rhi::TextureFilter::Linear, /* renderTarget = */ true}, nullptr);
-            if (!smudgeTexture_) return;
-        }
+        rhi::Rect source;
+        if (!smudgeSource(device, dab, *prev, shaped, source)) continue;
         pickUp(device, *layer, source);
 
         for (size_t tile : grid_.tilesIn(bounds)) {
@@ -1630,6 +1737,24 @@ const rhi::Texture* Renderer::brushTexture(rhi::Device& device, int32_t id, bool
     return texture.get();
 }
 
+void Renderer::combineDual(rhi::Device& device, const rhi::Rect& bounds) {
+    device.setRenderTarget(strokeTexture_.get());
+    for (size_t tile : grid_.tilesIn(bounds)) {
+        const rhi::Rect r = grid_.tileRect(tile);
+        // Zweiter Teil per Füllmethode auf den ersten, wie eine Ebene auf die darunter (§3.14).
+        device.drawComposite(r, {dualSecondary_.get(), r}, {dualPrimary_.get(), r}, {}, drawnBrush_.combineMode, 1.0f);
+    }
+}
+
+void Renderer::saturateTint(rhi::DabInstance& dab) {
+    if (dab.tinted <= 0.5f) return;
+    const float gray = 0.299f * dab.r + 0.587f * dab.g + 0.114f * dab.b;
+    const auto saturate = [gray](float v) { return std::clamp(gray + (v - gray) * kHeavySaturation, 0.0f, 1.0f); };
+    dab.r = saturate(dab.r);
+    dab.g = saturate(dab.g);
+    dab.b = saturate(dab.b);
+}
+
 rhi::DabStyle Renderer::dabStyle(rhi::Device& device, const BrushParams& brush) {
     rhi::DabStyle style;
     style.color = brush.color;
@@ -1644,6 +1769,7 @@ rhi::DabStyle Renderer::dabStyle(rhi::Device& device, const BrushParams& brush) 
         style.harden = brush.renderMode == RenderMode::HeavyGlaze || brush.renderMode == RenderMode::IntenseBlending;
         if (brush.tool == BrushTool::Smudge) {
             style.accumulate = rhi::DabAccumulate::Smudge;
+            style.grade = brush.wetMix.grade;
         } else if (paintsDirectly(brush.renderMode)) {
             style.accumulate = rhi::DabAccumulate::Erase;
         } else if (brush.renderMode == RenderMode::LightGlaze) {
@@ -1651,6 +1777,13 @@ rhi::DabStyle Renderer::dabStyle(rhi::Device& device, const BrushParams& brush) 
         } else if (brush.renderMode == RenderMode::IntenseGlaze || brush.renderMode == RenderMode::HeavyGlaze) {
             style.accumulate = rhi::DabAccumulate::Add;
         }
+        return style;
+    }
+    style.grade = brush.wetMix.grade;
+    if (brush.wetPaint()) {
+        // Nassmischung: wie Wischen in zwei Durchgängen, die Dab-Farbe mischt sich mit der mitgenommenen (DabInstance::mix).
+        style.accumulate = rhi::DabAccumulate::Smudge;
+        style.harden = brush.renderMode == RenderMode::HeavyGlaze || brush.renderMode == RenderMode::IntenseBlending;
         return style;
     }
     switch (brush.renderMode) {

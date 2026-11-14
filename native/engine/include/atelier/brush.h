@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <deque>
+#include <memory>
 #include <vector>
 
 #include "atelier/modulation.h"
@@ -77,6 +78,84 @@ struct TaperParams {
     bool active() const { return start > 0.0f || end > 0.0f; }
 };
 
+/// Farbschwankung (Spec 03 §3.8), Anteile 0..1. Pro Dab (Stempel) bzw. einmal pro Strich.
+struct ColorJitter {
+    float hue = 0.0f;         ///< Farbton um bis zu ± halben Kreis
+    float saturation = 0.0f;  ///< Sättigung sinkt um bis zu diesen Anteil
+    float brightness = 0.0f;  ///< heller, bis Weiß
+    float darkness = 0.0f;    ///< dunkler, bis Schwarz
+    float secondary = 0.0f;   ///< pro Dab: Wahrscheinlichkeit der Sekundärfarbe; pro Strich: Mischung bis zu diesem Anteil
+
+    bool active() const { return hue > 0.0f || saturation > 0.0f || brightness > 0.0f || darkness > 0.0f || secondary > 0.0f; }
+    bool operator==(const ColorJitter&) const = default;
+};
+
+/// Farbe abhängig von einer Stifteingabe (Druck, Neigung, Drehung). Wirkung w = Anteil · q mit q = 1 − Druck bzw.
+/// Neigung (0 senkrecht … 1 flach) bzw. (1 − cos Drehung)/2: Farbton verschiebt sich um w/2 Kreis (negativ
+/// gegenläufig), Sättigung sinkt um w, Helligkeit sinkt um w, die Sekundärfarbe mischt sich zu w ein.
+struct ColorResponse {
+    float hue = 0.0f;  ///< −1..1
+    float saturation = 0.0f;
+    float brightness = 0.0f;
+    float secondary = 0.0f;
+
+    bool active() const { return hue != 0.0f || saturation > 0.0f || brightness > 0.0f || secondary > 0.0f; }
+    bool operator==(const ColorResponse&) const = default;
+};
+
+/// Farbdynamik (Spec 03 §3.8).
+struct ColorDynamics {
+    ColorJitter stamp;
+    ColorJitter stroke;
+    ColorResponse pressure;
+    ColorResponse tilt;
+    ColorResponse roll;
+
+    bool active() const { return stamp.active() || stroke.active() || pressure.active() || tilt.active() || roll.active(); }
+    bool operator==(const ColorDynamics&) const = default;
+};
+
+/// Dynamik (Spec 03 §3.9). Geschwindigkeit −1..1: positiv = schnell kleiner/durchsichtiger bzw. größerer Abstand,
+/// negativ = langsam. Jitter 0..1 pro Dab.
+struct SpeedDynamics {
+    float size = 0.0f;
+    float opacity = 0.0f;
+    float spacing = 0.0f;
+    float jitterSize = 0.0f;
+    float jitterOpacity = 0.0f;
+
+    bool operator==(const SpeedDynamics&) const = default;
+};
+
+/// Nassmischung (Spec 03 §3.7), Anteile 0..1. Mit Zug, Ladung oder Unschärfe malt der Pinsel direkt und nimmt
+/// dabei vorhandene Farbe mit wie beim Wischen.
+struct WetMix {
+    float dilution = 0.0f;  ///< Wasser: Dabs werden bis zu 90 % durchsichtiger
+    float charge = 0.0f;    ///< Ladung: Farbe geht über (2 + 60 · charge) Durchmesser aus, danach wird nur noch gewischt; 0 = nie
+    float attack = 1.0f;    ///< wie stark Farbe haftet (Deckung · attack)
+    float pull = 0.0f;      ///< Anteil der mitgezogenen Leinwandfarbe
+    float grade = 0.0f;     ///< Klumpigkeit der Deckung (rhi::DabStyle::grade)
+    float blur = 0.0f;      ///< Weichzeichnung der mitgenommenen Farbe, bis zu einem halben Radius
+    float blurJitter = 0.0f;     ///< Unschärfe schwankt pro Dab
+    float wetnessJitter = 0.0f;  ///< Verdünnung und Zug schwanken pro Strich
+
+    /// Nimmt der Pinsel Leinwandfarbe mit (malt dann direkt)?
+    bool picksUp() const { return pull > 0.0f || charge > 0.0f || blur > 0.0f; }
+    bool operator==(const WetMix&) const = default;
+};
+
+/// Flache Wertefolgen der Gruppen aus §3.7–3.9 für JNI und Aufzeichnungen; Reihenfolge wie die Felder,
+/// bei der Farbdynamik stamp, stroke (je 5), pressure, tilt, roll (je 4). Änderungen nur paarweise mit BrushStyle.kt.
+inline constexpr int32_t kColorDynamicsFloats = 22;
+inline constexpr int32_t kSpeedDynamicsFloats = 5;
+inline constexpr int32_t kWetMixFloats = 8;
+void pack(const ColorDynamics& d, float* out);
+void unpack(const float* in, ColorDynamics& d);
+void pack(const SpeedDynamics& d, float* out);
+void unpack(const float* in, SpeedDynamics& d);
+void pack(const WetMix& w, float* out);
+void unpack(const float* in, WetMix& w);
+
 /// Parameter eines Pinsels; Größen in Leinwandpixeln, Anteile 0..1 sofern nicht anders angegeben.
 struct BrushParams {
     float maxDiameter = 24.0f;     ///< Durchmesser ohne Abschwächung durch Druck, Neigung oder Drehung
@@ -101,6 +180,22 @@ struct BrushParams {
     /// Abfall: Deckkraft nimmt über die Strichlänge ab. 0 = aus; sonst ist der Strich nach
     /// (1 + kFallOffDiameters · (1 − fallOff)) Pinseldurchmessern ausgeblendet, linear.
     float fallOff = 0.0f;
+
+    ColorDynamics colorDynamics;            ///< §3.8, nur beim Malen
+    rhi::Color secondaryColor{1.0f, 1.0f, 1.0f, 1.0f};  ///< Sekundärfarbe (zweite Farbe des Farbpanels)
+    SpeedDynamics speed;                    ///< §3.9
+    WetMix wetMix;                          ///< §3.7
+
+    /// Dual Brush (§3.14): zweiter Pinsel entlang desselben Pfads, mit combineMode auf den ersten gelegt. Größe,
+    /// Deckkraft, Farben und Werkzeug kommen vom ersten (secondaryFor). Nur beim Malen.
+    std::shared_ptr<const BrushParams> secondary;
+    BlendMode combineMode = BlendMode::Normal;
+
+    /// Ist das ein Dual Brush, der gerade malt?
+    bool dual() const { return secondary != nullptr && tool == BrushTool::Paint; }
+
+    /// Malt der Pinsel mit Nassmischung (nimmt Farbe der Ebene mit)?
+    bool wetPaint() const { return tool == BrushTool::Paint && wetMix.picksUp() && secondary == nullptr; }
 
     // Form (§3.4)
     int32_t shape = 0;           ///< Id eines Bilds (Renderer::defineBrushImage); 0 = runde Form mit hardness
@@ -142,6 +237,9 @@ struct BrushParams {
     }
 };
 
+/// Zweiter Teil eines Dual Brush mit den Werten des ersten (Größe, Deckkraft, Farben, Werkzeug).
+BrushParams secondaryFor(const BrushParams& primary);
+
 /// Ein Abtastpunkt des Strichs in Leinwandpixeln.
 struct StrokePoint {
     float x = 0.0f;
@@ -150,6 +248,7 @@ struct StrokePoint {
     float azimuth = 0.0f;   ///< Bogenmaß im Uhrzeigersinn, 0 = Stift zeigt nach oben (in Leinwandrichtung)
     float tilt = 0.0f;      ///< Neigung, Bogenmaß: 0 = senkrecht, π/2 = flach
     float roll = 0.0f;      ///< Drehung um die Stiftachse, Bogenmaß (0, wenn nicht gemeldet)
+    float speed = 0.0f;     ///< Geschwindigkeit 0 (ruhig) … 1 (schnell), geglättet (StrokeFilter)
 
     PenInput pen() const { return {pressure, tilt, roll}; }
 };
@@ -158,6 +257,7 @@ struct StrokePoint {
 StrokePoint interpolate(const StrokePoint& a, const StrokePoint& b, float t);
 /// Übernimmt die Stift-Werte (alles außer der Lage).
 inline void takePen(StrokePoint& target, const StrokePoint& source) {
+    target.speed = source.speed;
     target.pressure = source.pressure;
     target.azimuth = source.azimuth;
     target.tilt = source.tilt;
@@ -242,7 +342,9 @@ private:
     void walkTo(StrokePoint point, std::vector<rhi::DabInstance>& out);
     /// Hängt die Dabs einer Position an (s = Pfadlänge); liefert den verwendeten Durchmesser.
     float emit(StrokePoint point, float direction, float s, std::vector<rhi::DabInstance>& out);
-    float nextSpacing(float diameter, const PenInput& pen);
+    float nextSpacing(float diameter, const StrokePoint& point);
+    /// Farbe eines Dabs mit Farbdynamik (§3.8); zieht Zufall nur für aktive Schwankungen.
+    rhi::Color dabColor(const StrokePoint& point);
 
     BrushParams brush_;
     StrokePoint last_;   ///< Ende des ausgegebenen Pfads
@@ -253,6 +355,8 @@ private:
     float startAngle_ = 0.0f;  ///< zufällige Startdrehung (randomized)
     float grainOffsetX_ = 0.0f;
     float grainOffsetY_ = 0.0f;
+    rhi::Color strokeColor_;   ///< Pinselfarbe nach der Schwankung pro Strich (§3.8)
+    float wetness_ = 1.0f;     ///< Nässe dieses Strichs (§3.7 Nässe-Jitter)
     float distanceToNext_ = 0.0f;
     float total_ = 0.0f;      ///< Pfadlänge bis input_
     float head_ = 0.0f;       ///< Pfadlänge bis last_

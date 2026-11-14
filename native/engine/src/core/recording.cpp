@@ -142,6 +142,33 @@ Json brushToJson(const BrushParams& b) {
         if (!(b.dynamics.at(i) == defaults.at(i))) dynamics[PenDynamics::name(i)] = modulationToJson(b.dynamics.at(i));
     }
     if (!dynamics.empty()) json.object()["dynamics"] = Json(std::move(dynamics));
+    // Farbdynamik, Dynamik und Nassmischung (§3.7–3.9) als flache Reihen, nur wenn nicht Standard.
+    const auto group = [&json](const char* key, const float* values, int32_t count) {
+        Json::Array a;
+        for (int32_t k = 0; k < count; ++k) a.emplace_back(values[k]);
+        json.object()[key] = Json(std::move(a));
+    };
+    const BrushParams standard;
+    if (!(b.colorDynamics == standard.colorDynamics)) {
+        float v[kColorDynamicsFloats];
+        pack(b.colorDynamics, v);
+        group("colorDynamics", v, kColorDynamicsFloats);
+        json.object()["secondaryColor"] = colorToJson(b.secondaryColor);
+    }
+    if (!(b.speed == standard.speed)) {
+        float v[kSpeedDynamicsFloats];
+        pack(b.speed, v);
+        group("speedDynamics", v, kSpeedDynamicsFloats);
+    }
+    if (!(b.wetMix == standard.wetMix)) {
+        float v[kWetMixFloats];
+        pack(b.wetMix, v);
+        group("wetMix", v, kWetMixFloats);
+    }
+    if (b.secondary) {
+        json.object()["secondary"] = brushToJson(*b.secondary);
+        json.object()["combineMode"] = static_cast<int32_t>(b.combineMode);
+    }
     return json;
 }
 
@@ -179,6 +206,23 @@ BrushParams brushFromJson(const Json& json) {
     b.jitterLateral = f("jitterLateral", b.jitterLateral);
     b.jitterLinear = f("jitterLinear", b.jitterLinear);
     b.fallOff = f("fallOff", b.fallOff);
+    const auto group = [&json](const char* key, float* values, int32_t count) {
+        if (!json[key].isArray() || json[key].array().size() != static_cast<size_t>(count)) return false;
+        for (int32_t k = 0; k < count; ++k) values[k] = static_cast<float>(json[key].array()[static_cast<size_t>(k)].number());
+        return true;
+    };
+    float colorValues[kColorDynamicsFloats];
+    if (group("colorDynamics", colorValues, kColorDynamicsFloats)) unpack(colorValues, b.colorDynamics);
+    b.secondaryColor = colorFromJson(json["secondaryColor"], b.secondaryColor);
+    float speedValues[kSpeedDynamicsFloats];
+    if (group("speedDynamics", speedValues, kSpeedDynamicsFloats)) unpack(speedValues, b.speed);
+    float wetValues[kWetMixFloats];
+    if (group("wetMix", wetValues, kWetMixFloats)) unpack(wetValues, b.wetMix);
+    if (json["secondary"].isObject()) {
+        b.secondary = std::make_shared<const BrushParams>(brushFromJson(json["secondary"]));
+        b.combineMode = static_cast<BlendMode>(
+            std::clamp(i("combineMode", 0), 0, static_cast<int32_t>(BlendMode::Luminosity)));
+    }
     b.shape = i("shape", b.shape);
     b.invertShape = json["invertShape"].boolean(b.invertShape);
     b.shapeInput = static_cast<ShapeInput>(i("shapeInput", static_cast<int32_t>(b.shapeInput)));

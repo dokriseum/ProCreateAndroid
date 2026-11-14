@@ -142,3 +142,27 @@ TEST(StrokeFilter, WinzigeBewegungenWerdenZusammengefasst) {
     for (const StrokePoint& p : out) EXPECT_FALSE(std::isnan(p.x));
     EXPECT_FLOAT_EQ(out.back().x, 5.0f);
 }
+
+TEST(StrokeFilter, GeschwindigkeitSteigtMitDemTempoUndFaelltImStillstand) {
+    StrokeFilter filter;
+    std::vector<StrokePoint> out;
+    filter.begin({0, 0, 1.0f}, 0, out);
+    EXPECT_EQ(out.front().speed, 0.0f);
+    // 10 px alle 4 ms = 2500 px/s = schnell.
+    float x = 0.0f;
+    for (int i = 1; i <= 60; ++i) {
+        x += 10.0f;
+        out.clear();
+        filter.add({x, 0, 1.0f}, i * kStep, out);
+    }
+    ASSERT_FALSE(out.empty());
+    EXPECT_GT(out.back().speed, 0.9f);
+    for (int i = 61; i <= 200; ++i) {
+        out.clear();
+        filter.add({x, 0.0f, 1.0f}, i * kStep, out);
+    }
+    std::vector<StrokePoint> tail;
+    filter.finish({x + 1.0f, 0, 1.0f}, tail);
+    ASSERT_FALSE(tail.empty());
+    EXPECT_LT(tail.back().speed, 0.05f) << "nach dem Stillstand langsam";
+}

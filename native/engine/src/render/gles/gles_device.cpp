@@ -283,6 +283,7 @@ bool GlesDevice::initPipelines() {
     dabToSmudgeX_ = glGetUniformLocation(dabProgram_, "uToSmudgeX");
     dabToSmudgeY_ = glGetUniformLocation(dabProgram_, "uToSmudgeY");
     dabSmudgeSize_ = glGetUniformLocation(dabProgram_, "uSmudgeSize");
+    dabGrade_ = glGetUniformLocation(dabProgram_, "uGrade");
     glUseProgram(dabProgram_);
     glUniform1i(glGetUniformLocation(dabProgram_, "uSmudge"), 2);  // Textureinheit 2
     glUniform1i(glGetUniformLocation(dabProgram_, "uShape"), 0);  // Textureinheit 0
@@ -305,8 +306,9 @@ bool GlesDevice::initPipelines() {
     glGenBuffers(1, &dabInstances_);
     glBindBuffer(GL_ARRAY_BUFFER, dabInstances_);
     // Drei vec4 pro Instanz, siehe rhi::DabInstance.
-    static_assert(sizeof(rhi::DabInstance) == 12 * sizeof(float), "Instanzlayout des Dab-Shaders");
-    for (GLuint attribute = 1; attribute <= 3; ++attribute) {
+    // Fünf vec4 pro Instanz, siehe rhi::DabInstance.
+    static_assert(sizeof(rhi::DabInstance) == 20 * sizeof(float), "Instanzlayout des Dab-Shaders");
+    for (GLuint attribute = 1; attribute <= 5; ++attribute) {
         glEnableVertexAttribArray(attribute);
         glVertexAttribPointer(attribute, 4, GL_FLOAT, GL_FALSE, sizeof(rhi::DabInstance),
                               reinterpret_cast<const void*>(static_cast<uintptr_t>((attribute - 1) * 4 * sizeof(float))));
@@ -522,6 +524,7 @@ void GlesDevice::drawDabs(const rhi::DabInstance* dabs, size_t count, const rhi:
         glBindTexture(GL_TEXTURE_2D, static_cast<const GlesTexture*>(style.shape)->id());
     }
     glUniform1i(dabHarden_, style.harden ? 1 : 0);
+    glUniform1f(dabGrade_, std::clamp(style.grade, 0.0f, 1.0f));
     glUniform1i(dabHasGrain_, style.grain != nullptr ? 1 : 0);
     if (style.grain != nullptr) {
         const rhi::TextureDesc& d = style.grain->desc();

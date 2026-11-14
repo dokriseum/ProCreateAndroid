@@ -551,3 +551,157 @@ TEST(StrokeBuilderTool, WischenSkaliertDieDeckungMitDemDruck) {
     eraser.begin({0.0f, 0.0f, 0.5f}, dabs);
     EXPECT_FLOAT_EQ(dabs[0].opacity, 0.8f);
 }
+
+// --- Farbdynamik, Dynamik und Nassmischung (Spec 03 §3.7–3.10, M2-BR-08) ---
+
+namespace {
+
+std::vector<DabInstance> straight(const BrushParams& brush, float pressure = 1.0f, float speed = 0.0f, uint64_t seed = 7) {
+    StrokeBuilder stroke(brush);
+    std::vector<DabInstance> dabs;
+    StrokePoint a{0, 0, pressure};
+    a.speed = speed;
+    StrokePoint b{200, 0, pressure};
+    b.speed = speed;
+    stroke.begin(a, dabs, seed);
+    stroke.moveTo(b, dabs);
+    stroke.finish(dabs);
+    return dabs;
+}
+
+}  // namespace
+
+TEST(StrokeBuilderColor, OhneFarbdynamikTragenDabsKeineEigeneFarbe) {
+    for (const DabInstance& d : straight(testBrush())) EXPECT_EQ(d.tinted, 0.0f);
+}
+
+TEST(StrokeBuilderColor, StempelJitterVariiertDenFarbtonReproduzierbar) {
+    BrushParams brush = testBrush();
+    brush.color = {0.9f, 0.1f, 0.1f, 1.0f};
+    brush.colorDynamics.stamp.hue = 1.0f;
+    const auto dabs = straight(brush);
+    ASSERT_GT(dabs.size(), 10u);
+    float minG = 1.0f, maxG = 0.0f;
+    for (const DabInstance& d : dabs) {
+        EXPECT_EQ(d.tinted, 1.0f);
+        minG = std::min(minG, d.g);
+        maxG = std::max(maxG, d.g);
+    }
+    EXPECT_GT(maxG - minG, 0.3f) << "Farbtöne streuen";
+    EXPECT_EQ(straight(brush), dabs) << "gleicher Seed, gleiche Farben";
+}
+
+TEST(StrokeBuilderColor, DruckNimmtSaettigungUndSekundaerfarbeMischtSichEin) {
+    BrushParams brush = testBrush();
+    brush.color = {1.0f, 0.0f, 0.0f, 1.0f};
+    brush.colorDynamics.pressure.saturation = 1.0f;
+    for (const DabInstance& d : straight(brush, 1.0f)) EXPECT_NEAR(d.g, 0.0f, 1e-5f) << "voller Druck: volle Sättigung";
+    for (const DabInstance& d : straight(brush, 0.0f)) {
+        EXPECT_NEAR(d.r, d.g, 1e-5f) << "ohne Druck: grau";
+        EXPECT_NEAR(d.r, 1.0f, 1e-5f);
+    }
+    BrushParams second = testBrush();
+    second.color = {1.0f, 0.0f, 0.0f, 1.0f};
+    second.secondaryColor = {0.0f, 0.0f, 1.0f, 1.0f};
+    second.colorDynamics.stamp.secondary = 1.0f;
+    for (const DabInstance& d : straight(second)) {
+        EXPECT_NEAR(d.b, 1.0f, 1e-5f);
+        EXPECT_NEAR(d.r, 0.0f, 1e-5f);
+    }
+}
+
+TEST(StrokeBuilderDynamics, GeschwindigkeitUndJitterVeraendernGroesseUndDeckkraft) {
+    BrushParams brush = testBrush();
+    brush.flow = 1.0f;
+    brush.speed.size = 0.5f;
+    brush.speed.opacity = -1.0f;  // langsam durchsichtig
+    const auto fast = straight(brush, 1.0f, 1.0f);
+    const auto slow = straight(brush, 1.0f, 0.0f);
+    EXPECT_NEAR(fast[3].radius, 5.0f, 1e-4f) << "schnell halb so groß";
+    EXPECT_NEAR(slow[3].radius, 10.0f, 1e-4f);
+    EXPECT_NEAR(fast[3].opacity, 1.0f, 1e-4f);
+    EXPECT_NEAR(slow[3].opacity, 0.0f, 1e-4f);
+
+    BrushParams spaced = testBrush();
+    spaced.speed.spacing = 1.0f;
+    EXPECT_LT(straight(spaced, 1.0f, 1.0f).size() * 3, straight(spaced, 1.0f, 0.0f).size()) << "schnell: weiter Abstand";
+
+    BrushParams jitter = testBrush();
+    jitter.speed.jitterSize = 0.5f;
+    float smallest = 10.0f;
+    for (const DabInstance& d : straight(jitter)) {
+        EXPECT_LE(d.radius, 10.0f + 1e-4f);
+        EXPECT_GE(d.radius, 5.0f - 1e-4f);
+        smallest = std::min(smallest, d.radius);
+    }
+    EXPECT_LT(smallest, 7.0f);
+}
+
+TEST(StrokeBuilderDynamics, DeckkraftFolgtDemDruck) {
+    BrushParams brush = testBrush();
+    brush.flow = 1.0f;
+    brush.dynamics.opacity.pressure = 1.0f;  // Diagonale: Deckkraft = Druck
+    for (const DabInstance& d : straight(brush, 0.25f)) EXPECT_NEAR(d.opacity, 0.25f, 1e-4f);
+}
+
+TEST(StrokeBuilderWetMix, VerduennungAngriffUndZug) {
+    BrushParams brush = testBrush();
+    brush.flow = 1.0f;
+    brush.wetMix.dilution = 1.0f;
+    brush.wetMix.attack = 0.5f;
+    for (const DabInstance& d : straight(brush)) {
+        EXPECT_NEAR(d.opacity, 0.05f, 1e-4f) << "90 % Wasser, halber Angriff";
+        EXPECT_EQ(d.mix, 1.0f) << "ohne Zug kein Mitnehmen";
+    }
+    EXPECT_FALSE(brush.wetPaint());
+
+    brush.wetMix.pull = 0.4f;
+    EXPECT_TRUE(brush.wetPaint());
+    for (const DabInstance& d : straight(brush)) {
+        EXPECT_NEAR(d.mix, 0.4f, 1e-5f);
+        EXPECT_EQ(d.mixAlpha, 0.0f) << "mit Farbe volle Deckung";
+    }
+
+    brush.wetMix.charge = 0.0001f;  // geht nach gut zwei Durchmessern aus
+    const auto running = straight(brush);
+    EXPECT_NEAR(running.front().mix, 0.4f, 1e-3f);
+    EXPECT_NEAR(running.back().mix, 1.0f, 1e-5f) << "ohne Farbe nur noch Mitnehmen";
+    EXPECT_NEAR(running.back().mixAlpha, 1.0f, 1e-5f);
+    for (size_t i = 1; i < running.size(); ++i) EXPECT_GE(running[i].mix, running[i - 1].mix - 1e-6f);
+}
+
+TEST(StrokeBuilderWetMix, UnschaerfeNurBeimMitnehmen) {
+    BrushParams brush = testBrush();
+    brush.wetMix.blur = 1.0f;
+    brush.tool = atelier::BrushTool::Smudge;
+    for (const DabInstance& d : straight(brush)) EXPECT_NEAR(d.blur, d.radius * 0.5f, 1e-4f);
+    brush.tool = atelier::BrushTool::Paint;
+    EXPECT_TRUE(brush.wetPaint()) << "Unschärfe nimmt Farbe mit";
+    brush.wetMix.blur = 0.0f;
+    for (const DabInstance& d : straight(brush)) EXPECT_EQ(d.blur, 0.0f);
+}
+
+TEST(BrushGroups, PackenUndEntpackenSindUmkehrbar) {
+    atelier::ColorDynamics c;
+    c.stamp.hue = 0.1f;
+    c.stroke.darkness = 0.2f;
+    c.pressure.secondary = 0.3f;
+    c.tilt.hue = -0.4f;
+    c.roll.brightness = 0.5f;
+    float v[atelier::kColorDynamicsFloats];
+    atelier::pack(c, v);
+    EXPECT_EQ(v[0], 0.1f);
+    EXPECT_EQ(v[8], 0.2f);
+    EXPECT_EQ(v[13], 0.3f);
+    EXPECT_EQ(v[14], -0.4f);
+    EXPECT_EQ(v[20], 0.5f);
+    atelier::ColorDynamics back;
+    atelier::unpack(v, back);
+    EXPECT_EQ(back, c);
+    atelier::WetMix w;
+    w.wetnessJitter = 0.7f;
+    float wv[atelier::kWetMixFloats];
+    atelier::pack(w, wv);
+    EXPECT_EQ(wv[2], 1.0f) << "Angriff steht an dritter Stelle, Standard 1";
+    EXPECT_EQ(wv[7], 0.7f);
+}

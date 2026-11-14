@@ -70,7 +70,8 @@ private val RowHeight = 72.dp
  * - Pinsel antippen wählt ihn für das aktive Werkzeug; den gewählten erneut antippen öffnet das Pinselstudio
  *   ([onOpenStudio]), ebenso „+ Neuer Pinsel" unter den Pinseln eines Sets ([onNewBrush] mit der Set-Id).
  * - Wischen nach links: Duplizieren · Löschen; in „Zuletzt verwendet" Finden · Anheften/Lösen · Entfernen.
- * - Lange drücken: Umbenennen, Duplizieren, Verschieben nach …, Löschen. Set lange drücken: Umbenennen, Löschen.
+ * - Lange drücken: Umbenennen, Duplizieren, Verschieben nach …, Kombinieren mit … bzw. Trennen (Dual Brush, §3.14),
+ *   Löschen. Set lange drücken: Umbenennen, Löschen.
  *
  * Alle Änderungen gehen als neue Bibliothek an [onChange]; die Auswahl an [onSelect].
  */
@@ -99,6 +100,7 @@ fun BrushLibraryPanel(
     var naming by remember { mutableStateOf<Naming?>(null) }
     var deleting by remember { mutableStateOf<Deleting?>(null) }
     var moving by remember { mutableStateOf<String?>(null) }
+    var combining by remember { mutableStateOf<String?>(null) }
 
     Surface(
         modifier = modifier.width(620.dp).heightIn(max = 560.dp).testTag("brush-library"),
@@ -227,9 +229,34 @@ fun BrushLibraryPanel(
                                 brushMenu = null
                                 moving = id
                             }
+                            if (brush.isDual) {
+                                MenuItem(R.string.brushes_split, "brush-menu-split") {
+                                    brushMenu = null
+                                    library.split(id)?.let { (next, _) -> onChange(next) }
+                                }
+                            } else {
+                                val partners = library.findSet(id)?.brushIds.orEmpty().filter { library.canCombine(id, it) }
+                                MenuItem(R.string.brushes_combine, "brush-menu-combine", partners.isNotEmpty()) {
+                                    brushMenu = null
+                                    combining = id
+                                }
+                            }
                             MenuItem(R.string.brushes_delete, "brush-menu-delete", library.canDelete(id)) {
                                 brushMenu = null
                                 deleting = Deleting.Brush(id, brush.name)
+                            }
+                        }
+                        // Dual Brush: zweiter Teil aus demselben Set; der neue Pinsel heißt wie dieser (R02 §5).
+                        DropdownMenu(expanded = combining == id, onDismissRequest = { combining = null }) {
+                            for (partner in library.findSet(id)?.brushIds.orEmpty().filter { library.canCombine(id, it) }) {
+                                DropdownMenuItem(
+                                    text = { Text(library.brush(partner)?.name.orEmpty()) },
+                                    onClick = {
+                                        combining = null
+                                        library.combine(id, partner)?.let { (next, _) -> onChange(next) }
+                                    },
+                                    modifier = Modifier.testTag("brush-combine-target-$partner"),
+                                )
                             }
                         }
                         DropdownMenu(expanded = moving == id, onDismissRequest = { moving = null }) {

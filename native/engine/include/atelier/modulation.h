@@ -61,8 +61,10 @@ struct PenDynamics {
     Modulation jitterLateral;
     Modulation jitterLinear;
     Modulation scatter;
+    Modulation opacity;  ///< Deckkraft pro Dab (Spec 03 §3.10: Druck, Neigung, Drehung → Deckkraft)
+    Modulation attack;   ///< Angriff der Nassmischung (§3.7, koppelbar an Neigung und Drehung)
 
-    static constexpr int32_t kCount = 8;
+    static constexpr int32_t kCount = 10;
     /// Feste Reihenfolge für Dateien und die JNI-Grenze.
     Modulation& at(int32_t i);
     const Modulation& at(int32_t i) const { return const_cast<PenDynamics*>(this)->at(i); }

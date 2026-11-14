@@ -40,6 +40,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import app.atelier.R
 import app.atelier.canvas.ToolState
 import app.atelier.core.brushes.Brush
+import app.atelier.core.brushes.engineDual
 import app.atelier.core.brushes.engineStyle
 import app.atelier.engine.BrushImage
 import app.atelier.engine.BrushTool
@@ -63,7 +64,13 @@ private const val PAD_HEIGHT = 1000
  * [images] sind die Form- und Körnungsbilder nach Id (null, solange sie noch errechnet werden).
  */
 @Composable
-internal fun Testpad(brush: Brush, colorArgb: Int, images: Map<Int, BrushImage>?, modifier: Modifier = Modifier) {
+internal fun Testpad(
+    brush: Brush,
+    colorArgb: Int,
+    images: Map<Int, BrushImage>?,
+    modifier: Modifier = Modifier,
+    secondaryArgb: Int = 0xFFFFFFFF.toInt(),
+) {
     var generation by remember { mutableIntStateOf(0) }
     var size by remember(brush.id) { mutableFloatStateOf(brush.size) }
     var opacity by remember(brush.id) { mutableFloatStateOf(brush.opacity) }
@@ -88,7 +95,7 @@ internal fun Testpad(brush: Brush, colorArgb: Int, images: Map<Int, BrushImage>?
                 LaunchedEffect(engine, images) {
                     images?.forEach { (id, image) -> if (!engine.isClosed) engine.defineBrushImage(id, image) }
                 }
-                LaunchedEffect(engine, brush, size, opacity, color, images) {
+                LaunchedEffect(engine, brush, size, opacity, color, secondaryArgb, images) {
                     if (engine.isClosed || images == null) return@LaunchedEffect
                     engine.setBrush(
                         ToolState.brushDiameter(brush.limits.size(size)),
@@ -96,6 +103,8 @@ internal fun Testpad(brush: Brush, colorArgb: Int, images: Map<Int, BrushImage>?
                         color,
                         style = brush.engineStyle(),
                         tool = BrushTool.Paint,
+                        secondaryArgb = secondaryArgb,
+                        dual = brush.engineDual(),
                     )
                 }
                 AndroidView(

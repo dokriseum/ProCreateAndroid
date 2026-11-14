@@ -74,11 +74,18 @@ class EngineFacadeTest {
         var brushFloats = FloatArray(0)
         var brushInts = IntArray(0)
         var brushTool = -1
+        var brushSecondary = 0
+        var brushDual: FloatArray? = null
+        var brushCombine = -1
         override fun setBrush(
             handle: Long, diameter: Float, opacity: Float, argb: Int, tool: Int, floats: FloatArray, ints: IntArray,
+            secondaryArgb: Int, dualFloats: FloatArray?, dualInts: IntArray?, combineMode: Int,
         ) {
             calls += "brush($diameter,$opacity,${Integer.toHexString(argb)})"
             brushTool = tool
+            brushSecondary = secondaryArgb
+            brushDual = dualFloats
+            brushCombine = combineMode
             brushFloats = floats
             brushInts = ints
         }
@@ -392,7 +399,7 @@ class EngineFacadeTest {
         )
         val f = native.brushFloats
         assertEquals(BrushStyle.FLOAT_COUNT, f.size)
-        assertEquals(1f, f.last())   // Abfall begrenzt, hinter den Kopplungen
+        assertEquals(1f, f[BrushStyle.FLOAT_COUNT - 36])   // Abfall begrenzt, hinter den Kopplungen
         assertEquals(0.3f, f[0])     // Abstand
         assertEquals(-1f, f[6])      // Drehung begrenzt
         assertEquals(0.5f, f[7])     // Streuung
@@ -573,4 +580,28 @@ class EngineFacadeTest {
         assertEquals((1L..70L).toList(), seen)
         assertEquals(1234L, engine.historyBytes())
     }
+
+    @Test
+    fun `Farbdynamik, Nassmischung und Dual Brush gehen an den Native-Kern`() {
+        val native = FakeNative()
+        val engine = EngineFacade(native)
+        engine.setBrush(
+            10f, 1f, 0,
+            BrushStyle(wetMix = WetMix(pull = 0.5f), colorDynamics = ColorDynamics(stamp = ColorJitter(hue = 2f))),
+            secondaryArgb = 0xFF00FF00.toInt(),
+            dual = DualStyle(BrushStyle(count = 3), combineMode = 1),
+        )
+        val f = native.brushFloats
+        val wet = BrushStyle.FLOAT_COUNT - 8
+        assertEquals(1f, f[wet + 2])    // Angriff, Standard 1
+        assertEquals(0.5f, f[wet + 3])  // Zug
+        assertEquals(1f, f[wet - 5 - 22])  // Farbton-Jitter begrenzt
+        assertEquals(0xFF00FF00.toInt(), native.brushSecondary)
+        assertEquals(BrushStyle.FLOAT_COUNT, native.brushDual!!.size)
+        assertEquals(1, native.brushCombine)
+        engine.setBrush(10f, 1f, 0)
+        assertEquals(null, native.brushDual)
+        assertEquals(EngineFacade.DEFAULT_SECONDARY, native.brushSecondary)
+    }
+
 }

@@ -19,7 +19,126 @@ float lerpAngle(float a, float b, float t) {
     return a + delta * t;
 }
 
+/// Wirkung einer Geschwindigkeits-Kopplung (§3.9): positiv = schnell weniger, negativ = langsam weniger.
+float speedFactor(float amount, float speed) {
+    if (amount == 0.0f) return 1.0f;
+    const float s = std::clamp(speed, 0.0f, 1.0f);
+    const float q = amount > 0.0f ? s : 1.0f - s;
+    return std::max(0.0f, 1.0f - std::min(std::abs(amount), 1.0f) * q);
+}
+
+struct Hsv {
+    float h = 0.0f;  ///< 0..1
+    float s = 0.0f;
+    float v = 0.0f;
+};
+
+Hsv toHsv(const rhi::Color& c) {
+    const float mx = std::max({c.r, c.g, c.b});
+    const float mn = std::min({c.r, c.g, c.b});
+    const float d = mx - mn;
+    Hsv out{0.0f, mx > 0.0f ? d / mx : 0.0f, mx};
+    if (d > 0.0f) {
+        float h;
+        if (mx == c.r) h = std::fmod((c.g - c.b) / d, 6.0f);
+        else if (mx == c.g) h = (c.b - c.r) / d + 2.0f;
+        else h = (c.r - c.g) / d + 4.0f;
+        out.h = h / 6.0f;
+        if (out.h < 0.0f) out.h += 1.0f;
+    }
+    return out;
+}
+
+rhi::Color fromHsv(Hsv hsv, float alpha) {
+    const float h = (hsv.h - std::floor(hsv.h)) * 6.0f;
+    const float s = std::clamp(hsv.s, 0.0f, 1.0f);
+    const float v = std::clamp(hsv.v, 0.0f, 1.0f);
+    const float c = v * s;
+    const float x = c * (1.0f - std::abs(std::fmod(h, 2.0f) - 1.0f));
+    const float m = v - c;
+    float r = 0.0f, g = 0.0f, b = 0.0f;
+    switch (static_cast<int>(h) % 6) {
+        case 0: r = c; g = x; break;
+        case 1: r = x; g = c; break;
+        case 2: g = c; b = x; break;
+        case 3: g = x; b = c; break;
+        case 4: r = x; b = c; break;
+        default: r = c; b = x; break;
+    }
+    return {r + m, g + m, b + m, alpha};
+}
+
+rhi::Color mixColor(const rhi::Color& a, const rhi::Color& b, float t) {
+    t = std::clamp(t, 0.0f, 1.0f);
+    return {a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, a.a};
+}
+
+/// Schwankung von Farbton, Sättigung, Helligkeit und Dunkelheit (§3.8); Zufall nur für aktive Anteile.
+void jitterHsv(Hsv& hsv, const ColorJitter& j, StrokeRandom& random) {
+    if (j.hue > 0.0f) hsv.h += 0.5f * std::min(j.hue, 1.0f) * random.nextSigned();
+    if (j.saturation > 0.0f) hsv.s *= 1.0f - std::min(j.saturation, 1.0f) * random.next();
+    if (j.brightness > 0.0f) hsv.v += (1.0f - hsv.v) * std::min(j.brightness, 1.0f) * random.next();
+    if (j.darkness > 0.0f) hsv.v *= 1.0f - std::min(j.darkness, 1.0f) * random.next();
+}
+
 }  // namespace
+
+namespace {
+
+template <typename T, size_t N>
+void packFields(const T& value, float* out, float T::*const (&fields)[N]) {
+    for (size_t i = 0; i < N; ++i) out[i] = value.*fields[i];
+}
+
+template <typename T, size_t N>
+void unpackFields(const float* in, T& value, float T::*const (&fields)[N]) {
+    for (size_t i = 0; i < N; ++i) value.*fields[i] = in[i];
+}
+
+constexpr float ColorJitter::*kJitterFields[] = {&ColorJitter::hue, &ColorJitter::saturation, &ColorJitter::brightness,
+                                                 &ColorJitter::darkness, &ColorJitter::secondary};
+constexpr float ColorResponse::*kResponseFields[] = {&ColorResponse::hue, &ColorResponse::saturation,
+                                                     &ColorResponse::brightness, &ColorResponse::secondary};
+constexpr float SpeedDynamics::*kSpeedFields[] = {&SpeedDynamics::size, &SpeedDynamics::opacity,
+                                                  &SpeedDynamics::spacing, &SpeedDynamics::jitterSize,
+                                                  &SpeedDynamics::jitterOpacity};
+constexpr float WetMix::*kWetFields[] = {&WetMix::dilution, &WetMix::charge, &WetMix::attack, &WetMix::pull,
+                                         &WetMix::grade,    &WetMix::blur,   &WetMix::blurJitter,
+                                         &WetMix::wetnessJitter};
+
+}  // namespace
+
+void pack(const ColorDynamics& d, float* out) {
+    packFields(d.stamp, out, kJitterFields);
+    packFields(d.stroke, out + 5, kJitterFields);
+    packFields(d.pressure, out + 10, kResponseFields);
+    packFields(d.tilt, out + 14, kResponseFields);
+    packFields(d.roll, out + 18, kResponseFields);
+}
+
+void unpack(const float* in, ColorDynamics& d) {
+    unpackFields(in, d.stamp, kJitterFields);
+    unpackFields(in + 5, d.stroke, kJitterFields);
+    unpackFields(in + 10, d.pressure, kResponseFields);
+    unpackFields(in + 14, d.tilt, kResponseFields);
+    unpackFields(in + 18, d.roll, kResponseFields);
+}
+
+BrushParams secondaryFor(const BrushParams& primary) {
+    BrushParams b = primary.secondary ? *primary.secondary : primary;
+    b.maxDiameter = primary.maxDiameter;
+    b.opacity = primary.opacity;
+    b.color = primary.color;
+    b.secondaryColor = primary.secondaryColor;
+    b.tool = primary.tool;
+    b.secondary = nullptr;
+    return b;
+}
+
+void pack(const SpeedDynamics& d, float* out) { packFields(d, out, kSpeedFields); }
+void unpack(const float* in, SpeedDynamics& d) { unpackFields(in, d, kSpeedFields); }
+void pack(const WetMix& w, float* out) { packFields(w, out, kWetFields); }
+void unpack(const float* in, WetMix& w) { unpackFields(in, w, kWetFields); }
 
 float StrokeRandom::next() {
     // SplitMix64: schnell, gut verteilt und auf allen Plattformen bitgleich.
@@ -33,7 +152,28 @@ float StrokeRandom::next() {
 StrokePoint interpolate(const StrokePoint& a, const StrokePoint& b, float t) {
     return {a.x + (b.x - a.x) * t,         a.y + (b.y - a.y) * t,
             a.pressure + (b.pressure - a.pressure) * t, lerpAngle(a.azimuth, b.azimuth, t),
-            a.tilt + (b.tilt - a.tilt) * t, lerpAngle(a.roll, b.roll, t)};
+            a.tilt + (b.tilt - a.tilt) * t, lerpAngle(a.roll, b.roll, t),
+            a.speed + (b.speed - a.speed) * t};
+}
+
+rhi::Color StrokeBuilder::dabColor(const StrokePoint& point) {
+    const ColorDynamics& d = brush_.colorDynamics;
+    rhi::Color c = strokeColor_;
+    if (d.stamp.secondary > 0.0f && random_.next() < d.stamp.secondary) c = brush_.secondaryColor;
+    // Stifteingaben: q = 1 − Druck, Neigung (0 senkrecht … 1 flach), Drehung.
+    const float qp = 1.0f - clampPressure(point.pressure);
+    const float qt = std::clamp(std::abs(point.tilt) / (kPi * 0.5f), 0.0f, 1.0f);
+    const float qr = (1.0f - std::cos(point.roll)) * 0.5f;
+    const auto sum = [&](float ColorResponse::*field) {
+        return d.pressure.*field * qp + d.tilt.*field * qt + d.roll.*field * qr;
+    };
+    c = mixColor(c, brush_.secondaryColor, sum(&ColorResponse::secondary));
+    Hsv hsv = toHsv(c);
+    hsv.h += 0.5f * sum(&ColorResponse::hue);
+    hsv.s *= 1.0f - std::clamp(sum(&ColorResponse::saturation), 0.0f, 1.0f);
+    hsv.v *= 1.0f - std::clamp(sum(&ColorResponse::brightness), 0.0f, 1.0f);
+    jitterHsv(hsv, d.stamp, random_);
+    return fromHsv(hsv, c.a);
 }
 
 float StrokeBuilder::diameterFor(const PenInput& pen) const {
@@ -46,8 +186,15 @@ float StrokeBuilder::spacingFor(float pressure) const {
     return std::max(kMinSpacingPx, brush_.spacing * diameterFor(pressure));
 }
 
-float StrokeBuilder::nextSpacing(float diameter, const PenInput& pen) {
+float StrokeBuilder::nextSpacing(float diameter, const StrokePoint& point) {
+    const PenInput pen = point.pen();
     float spacing = std::max(kMinSpacingPx, brush_.spacing * diameter);
+    // Geschwindigkeit (§3.9): bis zum Vierfachen bzw. bei negativem Wert langsam größer.
+    if (brush_.speed.spacing != 0.0f) {
+        const float s = std::clamp(point.speed, 0.0f, 1.0f);
+        const float q = brush_.speed.spacing > 0.0f ? s : 1.0f - s;
+        spacing *= 1.0f + 3.0f * std::min(std::abs(brush_.speed.spacing), 1.0f) * q;
+    }
     const float jitter = brush_.spacingJitter * brush_.dynamics.spacingJitter.factor(pen);
     if (jitter > 0.0f) spacing *= 1.0f + std::min(jitter, 1.0f) * random_.nextSigned();
     return std::max(kMinSpacingPx, spacing);
@@ -77,7 +224,27 @@ float StrokeBuilder::emit(StrokePoint point, float direction, float s, std::vect
     }
     const PenInput pen = point.pen();
     const PenDynamics& dyn = b.dynamics;
-    const float diameter = diameterFor(pen) * size;
+    const float diameter = diameterFor(pen) * size * speedFactor(b.speed.size, point.speed);
+    // Deckkraft: Stift (§3.10), Geschwindigkeit (§3.9), Nassmischung (§3.7).
+    alpha *= dyn.opacity.factor(pen) * speedFactor(b.speed.opacity, point.speed);
+    const WetMix& wet = b.wetMix;
+    if (wet.dilution > 0.0f) alpha *= 1.0f - 0.9f * std::clamp(wet.dilution * wetness_, 0.0f, 1.0f);
+    if (wet.attack < 1.0f || dyn.attack.active()) alpha *= std::clamp(wet.attack * dyn.attack.factor(pen), 0.0f, 1.0f);
+    alpha = std::min(alpha, 1.0f);
+    // Nassmischung: Anteil der mitgenommenen Leinwandfarbe; mit Ladung geht die Farbe über die Strichlänge aus.
+    float pickUp = 1.0f;
+    float pickUpAlpha = 1.0f;
+    if (b.wetPaint()) {
+        float load = 1.0f;
+        if (wet.charge > 0.0f) {
+            load = std::clamp(1.0f - s / (b.maxDiameter * (2.0f + 60.0f * std::min(wet.charge, 1.0f))), 0.0f, 1.0f);
+        }
+        const float pull = std::clamp(wet.pull * wetness_, 0.0f, 1.0f);
+        pickUp = 1.0f - (1.0f - pull) * load;
+        pickUpAlpha = 1.0f - load;  // erst ohne Farbe zieht der Pinsel auch Transparenz mit
+    }
+    const bool blurred = wet.blur > 0.0f && (b.tool == BrushTool::Smudge || b.wetPaint());
+    const bool colored = b.tool == BrushTool::Paint && b.colorDynamics.active();
     const float flow = std::clamp(b.flow * dyn.flow.factor(pen), 0.0f, 1.0f);
     const float lateral = b.jitterLateral * dyn.jitterLateral.factor(pen);
     const float linear = b.jitterLinear * dyn.jitterLinear.factor(pen);
@@ -125,6 +292,25 @@ float StrokeBuilder::emit(StrokePoint point, float direction, float s, std::vect
                 dab.grainY = dab.y + grainOffsetY_;
             }
         }
+        // Neue Schwankungen ziehen Zufall nur, wenn sie aktiv sind: bestehende Pinsel bleiben bitgleich.
+        if (b.speed.jitterSize > 0.0f) dab.radius *= 1.0f - std::min(b.speed.jitterSize, 1.0f) * random_.next();
+        if (b.speed.jitterOpacity > 0.0f) dab.opacity *= 1.0f - std::min(b.speed.jitterOpacity, 1.0f) * random_.next();
+        if (colored) {
+            const rhi::Color c = dabColor(point);
+            dab.r = c.r;
+            dab.g = c.g;
+            dab.b = c.b;
+            dab.tinted = 1.0f;
+        }
+        if (b.wetPaint()) {
+            dab.mix = pickUp;
+            dab.mixAlpha = pickUpAlpha;
+        }
+        if (blurred) {
+            float blur = std::min(wet.blur, 1.0f) * dab.radius * 0.5f;
+            if (wet.blurJitter > 0.0f) blur *= 1.0f - std::min(wet.blurJitter, 1.0f) * random_.next();
+            dab.blur = blur;
+        }
         out.push_back(dab);
     }
     return diameter;
@@ -150,12 +336,25 @@ void StrokeBuilder::begin(StrokePoint point, std::vector<rhi::DabInstance>& out,
         grainOffsetX_ = random_.next() * brush_.grainOffsetJitter * kGrainOffsetRange;
         grainOffsetY_ = random_.next() * brush_.grainOffsetJitter * kGrainOffsetRange;
     }
+    // Farbe und Nässe dieses Strichs (§3.7, §3.8).
+    strokeColor_ = brush_.color;
+    const ColorJitter& stroke = brush_.colorDynamics.stroke;
+    if (brush_.tool == BrushTool::Paint && stroke.active()) {
+        if (stroke.secondary > 0.0f) {
+            strokeColor_ = mixColor(strokeColor_, brush_.secondaryColor, std::min(stroke.secondary, 1.0f) * random_.next());
+        }
+        Hsv hsv = toHsv(strokeColor_);
+        jitterHsv(hsv, stroke, random_);
+        strokeColor_ = fromHsv(hsv, strokeColor_.a);
+    }
+    wetness_ = 1.0f;
+    if (brush_.wetMix.wetnessJitter > 0.0f) wetness_ -= std::min(brush_.wetMix.wetnessJitter, 1.0f) * random_.next();
     if (!taper().active()) emitStart(out);
 }
 
 void StrokeBuilder::emitStart(std::vector<rhi::DabInstance>& out) {
     started_ = true;
-    distanceToNext_ = nextSpacing(emit(last_, direction_, 0.0f, out), last_.pen());
+    distanceToNext_ = nextSpacing(emit(last_, direction_, 0.0f, out), last_);
 }
 
 void StrokeBuilder::moveTo(StrokePoint point, std::vector<rhi::DabInstance>& out) {
@@ -228,7 +427,7 @@ void StrokeBuilder::walkTo(StrokePoint point, std::vector<rhi::DabInstance>& out
         travelled += distanceToNext_;
         const float t = travelled / length;
         const StrokePoint dab = interpolate(last_, point, t);
-        distanceToNext_ = nextSpacing(emit(dab, direction_, head_ + travelled, out), dab.pen());
+        distanceToNext_ = nextSpacing(emit(dab, direction_, head_ + travelled, out), dab);
     }
     distanceToNext_ -= length - travelled;
     head_ += length;

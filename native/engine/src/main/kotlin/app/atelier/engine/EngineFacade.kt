@@ -217,7 +217,8 @@ class EngineFacade internal constructor(
      * Pinsel für folgende Striche: Durchmesser bei vollem Druck in Leinwandpixeln, Strich-Deckkraft 0..1,
      * Farbe (ARGB, Alpha wird ignoriert), Werkzeug und die übrigen Pinselparameter. Beim Wischen ist die
      * Deckkraft die Wischstärke, beim Radieren der Anteil, der entfernt wird; die Farbe zählt dann nicht.
-     * Die Stift-Rückseite radiert immer.
+     * Die Stift-Rückseite radiert immer. [secondaryArgb] ist die Sekundärfarbe der Farbdynamik (Spec 03 §3.8),
+     * [dual] der zweite Teil eines Dual Brush (§3.14).
      */
     fun setBrush(
         diameter: Float,
@@ -225,10 +226,15 @@ class EngineFacade internal constructor(
         argb: Int,
         style: BrushStyle = BrushStyle(),
         tool: BrushTool = BrushTool.Paint,
+        secondaryArgb: Int = DEFAULT_SECONDARY,
+        dual: DualStyle? = null,
     ) {
         checkUsable()
         require(diameter > 0f) { "Durchmesser muss positiv sein" }
-        native.setBrush(handle, diameter, opacity.coerceIn(0f, 1f), argb, tool.ordinal, style.floats(), style.ints())
+        native.setBrush(
+            handle, diameter, opacity.coerceIn(0f, 1f), argb, tool.ordinal, style.floats(), style.ints(), secondaryArgb,
+            dual?.style?.floats(), dual?.style?.ints(), dual?.combineMode ?: 0,
+        )
     }
 
     /**
@@ -369,6 +375,9 @@ class EngineFacade internal constructor(
     data class ThumbnailInfo(val version: Long, val width: Int, val height: Int)
 
     companion object {
+        /** Sekundärfarbe ohne Farbpanel: Weiß. */
+        const val DEFAULT_SECONDARY = 0xFFFFFFFF.toInt()
+
         /** Leinwandgröße, wenn keine angegeben ist. */
         const val DEFAULT_CANVAS_SIZE = 2048
 

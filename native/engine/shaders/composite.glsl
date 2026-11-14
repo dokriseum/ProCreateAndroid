@@ -118,7 +118,9 @@ vec3 blendColors(int mode, vec3 cb, vec3 cs) {
 }
 
 void main() {
+    // Additiv gesammelte Puffer (Alpha über 1, z. B. Dual Brush) auf Alpha 1 begrenzen; Ebenen bleiben unverändert.
     vec4 s = uHasSource != 0 ? texture(uSource, vSource) : vec4(0.0);
+    s = s / max(s.a, 1.0);
     if (uHasOverlay != 0) {
         vec4 o = texture(uOverlay, vOverlay);
         o = o / max(o.a, 1.0) * clamp(uOverlayOpacity, 0.0, 1.0);  // additiv gesammelte Puffer begrenzen
@@ -126,6 +128,7 @@ void main() {
     }
     s *= clamp(uOpacity, 0.0, 1.0);
     vec4 b = uHasBackdrop != 0 ? texture(uBackdrop, vBackdrop) : vec4(0.0);
+    b = b / max(b.a, 1.0);
     vec3 cs = s.a > 0.0 ? s.rgb / s.a : vec3(0.0);
     vec3 cb = b.a > 0.0 ? b.rgb / b.a : vec3(0.0);
     vec3 m = s.a > 0.0 && b.a > 0.0 ? blendColors(uMode, cb, cs) : vec3(0.0);

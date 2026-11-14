@@ -64,8 +64,9 @@ struct DabParams {
     float ySign;
     int32_t harden;
     int32_t pass;
+    float grade;
 };
-static_assert(sizeof(DabParams) == 116 && offsetof(DabParams, viewport) == 80 && offsetof(DabParams, pass) == 112,
+static_assert(sizeof(DabParams) == 120 && offsetof(DabParams, viewport) == 80 && offsetof(DabParams, grade) == 116,
               "Layout wie dab.glsl");
 
 struct CompositeParams {
@@ -724,23 +725,25 @@ VkPipeline VulkanDevice::pipeline(Program program, Blend blend, VkFormat format)
     stages[1].module = modules_[base + 1];
     stages[1].pName = "main";
 
-    // Bindung 0: Ecken des Einheitsquadrats; Dabs zusätzlich Bindung 1 mit drei vec4 je Instanz (rhi::DabInstance).
-    static_assert(sizeof(rhi::DabInstance) == 12 * sizeof(float), "Instanzlayout des Dab-Shaders");
+    // Bindung 0: Ecken des Einheitsquadrats; Dabs zusätzlich Bindung 1 mit fünf vec4 je Instanz (rhi::DabInstance).
+    static_assert(sizeof(rhi::DabInstance) == 20 * sizeof(float), "Instanzlayout des Dab-Shaders");
     VkVertexInputBindingDescription bindings[2] = {
         {0, 2 * sizeof(float), VK_VERTEX_INPUT_RATE_VERTEX},
         {1, sizeof(rhi::DabInstance), VK_VERTEX_INPUT_RATE_INSTANCE},
     };
-    VkVertexInputAttributeDescription attributes[4] = {
+    VkVertexInputAttributeDescription attributes[6] = {
         {0, 0, VK_FORMAT_R32G32_SFLOAT, 0},
         {1, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 0},
         {2, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 16},
         {3, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 32},
+        {4, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 48},
+        {5, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 64},
     };
     const bool instanced = program == Program::Dab;
     VkPipelineVertexInputStateCreateInfo vertexInput{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
     vertexInput.vertexBindingDescriptionCount = instanced ? 2 : 1;
     vertexInput.pVertexBindingDescriptions = bindings;
-    vertexInput.vertexAttributeDescriptionCount = instanced ? 4 : 1;
+    vertexInput.vertexAttributeDescriptionCount = instanced ? 6 : 1;
     vertexInput.pVertexAttributeDescriptions = attributes;
 
     VkPipelineInputAssemblyStateCreateInfo assembly{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
@@ -1537,6 +1540,7 @@ void VulkanDevice::drawDabs(const rhi::DabInstance* dabs, size_t count, const rh
     setTransform(p.toCanvasY, m.b, m.d, m.ty);
     p.shapeMode = style.shape == nullptr ? 0 : (style.invertShape ? 2 : 1);
     p.harden = style.harden ? 1 : 0;
+    p.grade = std::clamp(style.grade, 0.0f, 1.0f);
     p.hasGrain = style.grain != nullptr ? 1 : 0;
     if (style.grain != nullptr) {
         p.grainSize[0] = static_cast<float>(style.grain->desc().width) * style.grainScale;

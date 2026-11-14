@@ -215,10 +215,10 @@ public:
     int32_t layerPageCount() const { return layerAtlas_.pageCount(); }
 
 private:
-    enum class OpType { BeginStroke, Dabs, CommitStroke, CancelStroke };
+    enum class OpType { BeginStroke, Dabs, SecondaryDabs, CommitStroke, CancelStroke };
     struct Op {
         OpType type;
-        size_t first = 0;  ///< nur Dabs: Bereich in dabs_
+        size_t first = 0;  ///< nur Dabs und SecondaryDabs (Dual Brush): Bereich in dabs_
         size_t count = 0;
         BrushParams brush;  ///< nur BeginStroke: Pinsel des Strichs
     };
@@ -252,7 +252,7 @@ private:
     void renderThumbnails(rhi::Device& device);
     SurfaceSize thumbnailSize() const;
 
-    void appendDabs(size_t firstNewDab);
+    void appendDabs(size_t firstNewDab, OpType type = OpType::Dabs);
     /// Anzeige des noch offenen Strichendes: Kurvenstück, zurückgehaltene Verjüngungsstrecke und Vorhersage.
     void updatePreview(const StrokePoint* predicted, int64_t timestampNanos);
     /// Mischungen: Dabs [first, first + count) direkt in die Tiles der Strich-Ebene, vorher je Tile ein Snapshot.
@@ -304,11 +304,22 @@ private:
     static rhi::Rect dabBounds(const rhi::DabInstance& dab, bool shaped = false);
     /// Aussehen der Dabs eines Pinsels; Bilder werden bei Bedarf auf die GPU geladen.
     rhi::DabStyle dabStyle(rhi::Device& device, const BrushParams& brush);
+    /// Dual Brush: kombiniert beide Teile in den Tiles unter bounds neu in strokeTexture_.
+    void combineDual(rhi::Device& device, const rhi::Rect& bounds);
+    /// Quellrechteck der Wisch-Textur für einen Dab (um die Verschiebung seit prev zurück); legt die Textur bei
+    /// Bedarf größer an. false, wenn der Dab neben der Leinwand liegt.
+    bool smudgeSource(rhi::Device& device, const rhi::DabInstance& dab, const rhi::DabInstance& prev, bool shaped,
+                      rhi::Rect& source);
+    /// Nassmischung: Dabs mischen mit der Ebenenfarbe und landen im Strich-Puffer.
+    void drawWet(rhi::Device& device, size_t first, size_t count, const rhi::DabStyle& style);
+    /// Eigene Dab-Farbe wie bei der Schweren Lasur sättigen.
+    static void saturateTint(rhi::DabInstance& dab);
     const rhi::Texture* brushTexture(rhi::Device& device, int32_t id, bool grain);
     static rhi::Rect toScreen(const rhi::Rect& canvas, const CanvasLayout& layout);
 
     TileGrid grid_;
     StrokeBuilder stroke_;
+    StrokeBuilder secondaryStroke_;  ///< zweiter Teil eines Dual Brush, entlang derselben Punkte
     StrokeFilter filter_;
     std::vector<StrokePoint> filtered_;  ///< wiederverwendeter Zwischenspeicher
     std::optional<ViewTransform> view_;
@@ -320,6 +331,7 @@ private:
     std::vector<rhi::DabInstance> predictionDabs_;
     std::vector<rhi::DabInstance> screenDabs_;  ///< wiederverwendeter Zwischenspeicher
     uint64_t strokeSeed_ = 0;
+    bool dual_ = false;       ///< der Strich, dessen Ops gerade ausgeführt werden, ist ein Dual Brush
     bool direct_ = false;     ///< der Strich, dessen Ops gerade ausgeführt werden, malt direkt (Mischung)
     int64_t directLayer_ = 0;
     std::map<size_t, TileSnapshot> directSnapshots_;  ///< Tile → Stand vor dem ersten direkten Dab
@@ -369,6 +381,9 @@ private:
     size_t finalTilesComposed_ = 0;
 
     std::unique_ptr<rhi::Texture> strokeTexture_;
+    /// Dual Brush: beide Teile sammeln getrennt; strokeTexture_ hält ihre Kombination (combineMode).
+    std::unique_ptr<rhi::Texture> dualPrimary_;
+    std::unique_ptr<rhi::Texture> dualSecondary_;
     std::unique_ptr<rhi::Texture> checkerTexture_;   ///< Schachbrett für den ausgeblendeten Hintergrund
     std::unique_ptr<rhi::Texture> scratch_[2];       ///< 256²-Zwischenziele für das Zusammensetzen (Ping-Pong)
     std::unique_ptr<rhi::Texture> thumbnailTexture_;

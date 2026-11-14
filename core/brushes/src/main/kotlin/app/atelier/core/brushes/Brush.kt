@@ -30,7 +30,18 @@ data class Brush(
     val created: Long = 0L,
     /** Zurücksetzpunkt (§3.13, R02: genau einer pro Pinsel); null = keiner. */
     val resetPoint: BrushResetPoint? = null,
+    /** Zweiter Teil eines Dual Brush (§3.14); null = Einzelpinsel. */
+    val dual: BrushPart? = null,
 ) {
+    val isDual: Boolean get() = dual != null
+
+    /** Der zweite Teil als eigener Pinsel (gleiche Id und Seitenleisten-Werte), z. B. zum Bearbeiten im Studio. */
+    fun secondaryView(): Brush? = dual?.let { copy(style = it.style, shape = it.shape, grain = it.grain, dual = null) }
+
+    /** Übernimmt Parameter, Form und Körnung von [part] als zweiten Teil. */
+    fun withSecondary(part: Brush): Brush =
+        copy(dual = BrushPart(part.style, part.shape, part.grain, dual?.combineMode ?: 0))
+
     /** Stand ohne Zurücksetzpunkt, wie ein Zurücksetzpunkt ihn festhält. */
     fun snapshot(): Brush = copy(resetPoint = null)
 
@@ -40,6 +51,18 @@ data class Brush(
     /** Setzt alle Einstellungen auf [state] zurück; Id, Name und Zurücksetzpunkt bleiben. */
     fun resetTo(state: Brush): Brush = state.copy(id = id, name = name, resetPoint = resetPoint)
 }
+
+/**
+ * Zweiter Teil eines Dual Brush (Spec 03 §3.14, R02 §5): eigene Parameter, Form und Körnung; [combineMode] ist der
+ * Code einer Füllmethode (wie `atelier::BlendMode`, 0 = Normal), mit der er auf dem ersten Teil liegt.
+ */
+@Serializable
+data class BrushPart(
+    val style: BrushStyle = BrushStyle(),
+    val shape: String? = null,
+    val grain: String? = null,
+    val combineMode: Int = 0,
+)
 
 /** Ein Zurücksetzpunkt: Zeitpunkt und Stand des Pinsels. */
 @Serializable

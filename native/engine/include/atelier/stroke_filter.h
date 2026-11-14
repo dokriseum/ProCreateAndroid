@@ -24,6 +24,10 @@ public:
     static constexpr float kStabilizationSeconds = 0.25f;
     /// Zeitkonstante der Bewegungsfilterung bei Menge 1.
     static constexpr float kMotionFilterSeconds = 0.06f;
+    /// Geschwindigkeit in Leinwandpixeln pro Sekunde, die als „schnell" gilt (StrokePoint::speed = 1).
+    static constexpr float kFastSpeedPx = 2500.0f;
+    /// Zeitkonstante, mit der die Geschwindigkeit geglättet wird.
+    static constexpr float kSpeedSeconds = 0.05f;
     /// Länge der geraden Stücke, in die die Kurve zerlegt wird.
     static constexpr float kCurveStepPx = 2.0f;
     /// Näher liegende Stützpunkte werden zusammengefasst (sonst entartet die zentripetale Parametrisierung).
@@ -52,6 +56,8 @@ private:
     SmoothingParams params_;
     int64_t lastNanos_ = 0;
     StrokePoint streamLine_;
+    StrokePoint raw_;      ///< letzter ungefilterter Punkt (Geschwindigkeit)
+    float speed_ = 0.0f;   ///< geglättete Geschwindigkeit in Pixeln pro Sekunde
     StrokePoint motion_;
     struct Timed {
         int64_t nanos;

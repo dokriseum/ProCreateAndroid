@@ -19,6 +19,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -29,6 +32,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -38,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -65,9 +70,9 @@ enum class StudioCategory(@StringRes val label: Int, val available: Boolean = tr
     Shape(R.string.studio_cat_shape),
     Grain(R.string.studio_cat_grain),
     Rendering(R.string.studio_cat_rendering),
-    WetMix(R.string.studio_cat_wet_mix, available = false),
-    ColorDynamics(R.string.studio_cat_color_dynamics, available = false),
-    Dynamics(R.string.studio_cat_dynamics, available = false),
+    WetMix(R.string.studio_cat_wet_mix),
+    ColorDynamics(R.string.studio_cat_color_dynamics),
+    Dynamics(R.string.studio_cat_dynamics),
     Pencil(R.string.studio_cat_pencil),
     Properties(R.string.studio_cat_properties),
     Materials(R.string.studio_cat_materials, available = false),
@@ -89,12 +94,15 @@ enum class Coupling(
     JitterLateral(R.string.studio_jitter_lateral, { it.jitterLateral }, { d, m -> d.copy(jitterLateral = m) }),
     JitterLinear(R.string.studio_jitter_linear, { it.jitterLinear }, { d, m -> d.copy(jitterLinear = m) }),
     Scatter(R.string.studio_scatter, { it.scatter }, { d, m -> d.copy(scatter = m) }),
+    Opacity(R.string.studio_coupling_opacity, { it.opacity }, { d, m -> d.copy(opacity = m) }),
+    Attack(R.string.studio_wet_attack, { it.attack }, { d, m -> d.copy(attack = m) }),
 }
 
 /**
  * Pinselstudio (Spec 03 §3): Vollbild mit drei Spalten – Kategorien, Einstellungen, Testpad. Bearbeitet eine Kopie
  * von [initial]; „Fertig" gibt sie an [onDone], „Abbrechen" verwirft sie. [original] ist der ursprüngliche Stand
- * eines Startpinsels (für „Pinsel zurücksetzen"), [now] liefert die Uhrzeit für Zurücksetzpunkte.
+ * eines Startpinsels (für „Pinsel zurücksetzen"), [now] liefert die Uhrzeit für Zurücksetzpunkte. Bei einem Dual Brush
+ * (§3.14) wählt eine Leiste oben den Teil, für den die Pinsel-Einstellungen gelten, und die Kombination.
  */
 @Composable
 fun BrushStudio(
@@ -107,13 +115,19 @@ fun BrushStudio(
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
     now: () -> Long = System::currentTimeMillis,
-    testpad: @Composable (Brush, Modifier) -> Unit = { b, m -> Testpad(b, colorArgb, images, m) },
+    secondaryArgb: Int = 0xFFFFFFFF.toInt(),
+    testpad: @Composable (Brush, Modifier) -> Unit = { b, m -> Testpad(b, colorArgb, images, m, secondaryArgb) },
 ) {
     var brush by remember(initial.id) { mutableStateOf(initial) }
     var category by rememberSaveable { mutableStateOf(StudioCategory.StrokePath) }
     var modulating by remember { mutableStateOf<Coupling?>(null) }
     val edit: (Brush) -> Unit = { brush = it }
-    val style: (BrushStyle.() -> BrushStyle) -> Unit = { change -> brush = brush.copy(style = brush.style.change()) }
+    // Dual Brush: die Pinsel-Einstellungen gelten für den gewählten Teil (0 = erster, 1 = zweiter).
+    var part by remember(initial.id) { mutableIntStateOf(0) }
+    val secondPart = part == 1 && brush.isDual
+    val view = if (secondPart) brush.secondaryView()!! else brush
+    val editPart: (Brush) -> Unit = { e -> brush = if (secondPart) brush.withSecondary(e) else e }
+    val style: (BrushStyle.() -> BrushStyle) -> Unit = { change -> editPart(view.copy(style = view.style.change())) }
     val nameOk = BrushNames.clean(brush.name) != null
 
     Surface(modifier = modifier.fillMaxSize().testTag("brush-studio"), color = MaterialTheme.colorScheme.surface) {
@@ -145,6 +159,10 @@ fun BrushStudio(
                 }
             }
             HorizontalDivider()
+            if (brush.isDual) {
+                DualBar(brush, part, { part = it }, { mode -> brush = brush.copy(dual = brush.dual!!.copy(combineMode = mode)) })
+                HorizontalDivider()
+            }
             Row(modifier = Modifier.fillMaxSize()) {
                 Column(modifier = Modifier.width(220.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(8.dp)) {
                     for (c in StudioCategory.entries) CategoryRow(c, c == category) { category = c }
@@ -160,17 +178,23 @@ fun BrushStudio(
                 ) {
                     Text(stringResource(category.label), style = MaterialTheme.typography.titleLarge)
                     when (category) {
-                        StudioCategory.StrokePath -> StrokePathSettings(brush.style, style) { modulating = it }
-                        StudioCategory.Stabilization -> StabilizationSettings(brush.style, style)
-                        StudioCategory.Taper -> TaperSettings(brush.style, style)
-                        StudioCategory.Shape -> ShapeSettings(brush, edit, thumbnail) { modulating = it }
-                        StudioCategory.Grain -> GrainSettings(brush, edit, thumbnail) { modulating = it }
-                        StudioCategory.Rendering -> RenderingSettings(brush.style, style) { modulating = it }
-                        StudioCategory.Pencil -> PencilSettings(brush.style) { modulating = it }
+                        StudioCategory.StrokePath -> StrokePathSettings(view.style, style) { modulating = it }
+                        StudioCategory.Stabilization -> {
+                            // Glättung gilt für den Pfad und damit für beide Teile: immer die des ersten.
+                            if (secondPart) Hint(stringResource(R.string.studio_dual_first_only))
+                            StabilizationSettings(brush.style) { change -> brush = brush.copy(style = brush.style.change()) }
+                        }
+                        StudioCategory.Taper -> TaperSettings(view.style, style)
+                        StudioCategory.Shape -> ShapeSettings(view, editPart, thumbnail) { modulating = it }
+                        StudioCategory.Grain -> GrainSettings(view, editPart, thumbnail) { modulating = it }
+                        StudioCategory.Rendering -> RenderingSettings(view.style, style) { modulating = it }
+                        StudioCategory.WetMix -> WetMixSettings(view.style, style, brush.isDual) { modulating = it }
+                        StudioCategory.ColorDynamics -> ColorDynamicsSettings(view.style, style)
+                        StudioCategory.Dynamics -> DynamicsSettings(view.style, style)
+                        StudioCategory.Pencil -> PencilSettings(view.style) { modulating = it }
                         StudioCategory.Properties -> PropertiesSettings(brush, edit)
                         StudioCategory.Preview -> PreviewSettings(brush, edit)
                         StudioCategory.About -> AboutSettings(brush, original, now, edit)
-                        StudioCategory.WetMix, StudioCategory.ColorDynamics, StudioCategory.Dynamics,
                         StudioCategory.Materials -> Hint(stringResource(R.string.studio_later))
                     }
                     Spacer(Modifier.height(24.dp))
@@ -184,10 +208,45 @@ fun BrushStudio(
     modulating?.let { coupling ->
         ModulationDialog(
             title = stringResource(coupling.label),
-            modulation = coupling.get(brush.style.dynamics),
+            modulation = coupling.get(view.style.dynamics),
             onChange = { m -> style { copy(dynamics = coupling.set(dynamics, m)) } },
             onDismiss = { modulating = null },
         )
+    }
+}
+
+/** Dual Brush (§3.14): Teil wählen und Kombination (Füllmethode des zweiten Teils auf dem ersten). */
+@Composable
+private fun DualBar(brush: Brush, part: Int, onPart: (Int) -> Unit, onMode: (Int) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val names = stringArrayResource(R.array.blend_mode_names)
+    val mode = brush.dual?.combineMode ?: 0
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).testTag("studio-dual"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        FilterChip(part == 0, { onPart(0) }, { Text(stringResource(R.string.studio_dual_part, 1)) }, Modifier.testTag("studio-part-0"))
+        FilterChip(part == 1, { onPart(1) }, { Text(stringResource(R.string.studio_dual_part, 2)) }, Modifier.testTag("studio-part-1"))
+        Spacer(Modifier.width(16.dp))
+        Text(stringResource(R.string.studio_dual_mode), style = MaterialTheme.typography.bodyMedium)
+        Box {
+            TextButton(onClick = { open = true }, modifier = Modifier.testTag("studio-dual-mode")) {
+                Text(names.getOrElse(mode) { names[0] })
+            }
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                names.forEachIndexed { code, name ->
+                    DropdownMenuItem(
+                        text = { Text(name) },
+                        onClick = {
+                            open = false
+                            onMode(code)
+                        },
+                        modifier = Modifier.testTag("studio-dual-mode-$code"),
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -241,6 +300,73 @@ private fun StrokePathSettings(s: BrushStyle, edit: StyleEdit, onModulate: (Coup
     CoupledSlider(Coupling.JitterLinear, s, s.jitterLinear, { edit { copy(jitterLinear = it) } }, "jitter-linear", onModulate)
     ParamSlider(stringResource(R.string.studio_fall_off), s.fallOff, { edit { copy(fallOff = it) } }, "fall-off")
     Hint(stringResource(R.string.studio_value_tap_hint))
+}
+
+@Composable
+private fun WetMixSettings(s: BrushStyle, edit: StyleEdit, dual: Boolean, onModulate: (Coupling) -> Unit) {
+    val w = s.wetMix
+    fun wet(change: app.atelier.engine.WetMix.() -> app.atelier.engine.WetMix) = edit { copy(wetMix = wetMix.change()) }
+    ParamSlider(stringResource(R.string.studio_wet_dilution), w.dilution, { wet { copy(dilution = it) } }, "wet-dilution")
+    ParamSlider(stringResource(R.string.studio_wet_charge), w.charge, { wet { copy(charge = it) } }, "wet-charge")
+    CoupledSlider(Coupling.Attack, s, w.attack, { wet { copy(attack = it) } }, "wet-attack", onModulate)
+    ParamSlider(stringResource(R.string.studio_wet_pull), w.pull, { wet { copy(pull = it) } }, "wet-pull")
+    ParamSlider(stringResource(R.string.studio_wet_grade), w.grade, { wet { copy(grade = it) } }, "wet-grade")
+    ParamSlider(stringResource(R.string.studio_wet_blur), w.blur, { wet { copy(blur = it) } }, "wet-blur")
+    ParamSlider(stringResource(R.string.studio_wet_blur_jitter), w.blurJitter, { wet { copy(blurJitter = it) } }, "wet-blur-jitter")
+    ParamSlider(stringResource(R.string.studio_wet_wetness_jitter), w.wetnessJitter, { wet { copy(wetnessJitter = it) } }, "wet-wetness-jitter")
+    Hint(stringResource(if (dual) R.string.studio_wet_dual_hint else R.string.studio_wet_hint))
+}
+
+@Composable
+private fun ColorDynamicsSettings(s: BrushStyle, edit: StyleEdit) {
+    val c = s.colorDynamics
+    fun colors(change: app.atelier.engine.ColorDynamics.() -> app.atelier.engine.ColorDynamics) =
+        edit { copy(colorDynamics = colorDynamics.change()) }
+    SectionTitle(stringResource(R.string.studio_color_stamp))
+    JitterBlock(c.stamp, "stamp") { j -> colors { copy(stamp = j) } }
+    SectionTitle(stringResource(R.string.studio_color_stroke))
+    JitterBlock(c.stroke, "stroke") { j -> colors { copy(stroke = j) } }
+    SectionTitle(stringResource(R.string.studio_color_pressure))
+    ResponseBlock(c.pressure, "pressure") { r -> colors { copy(pressure = r) } }
+    SectionTitle(stringResource(R.string.studio_color_tilt))
+    ResponseBlock(c.tilt, "tilt") { r -> colors { copy(tilt = r) } }
+    SectionTitle(stringResource(R.string.studio_color_roll))
+    ResponseBlock(c.roll, "roll") { r -> colors { copy(roll = r) } }
+    Hint(stringResource(R.string.studio_color_hint))
+}
+
+@Composable
+private fun JitterBlock(j: app.atelier.engine.ColorJitter, tag: String, onChange: (app.atelier.engine.ColorJitter) -> Unit) {
+    ParamSlider(stringResource(R.string.studio_color_hue), j.hue, { onChange(j.copy(hue = it)) }, "color-$tag-hue")
+    ParamSlider(stringResource(R.string.studio_color_saturation), j.saturation, { onChange(j.copy(saturation = it)) }, "color-$tag-saturation")
+    ParamSlider(stringResource(R.string.studio_color_brightness), j.brightness, { onChange(j.copy(brightness = it)) }, "color-$tag-brightness")
+    ParamSlider(stringResource(R.string.studio_color_darkness), j.darkness, { onChange(j.copy(darkness = it)) }, "color-$tag-darkness")
+    ParamSlider(stringResource(R.string.studio_color_secondary), j.secondary, { onChange(j.copy(secondary = it)) }, "color-$tag-secondary")
+}
+
+@Composable
+private fun ResponseBlock(r: app.atelier.engine.ColorResponse, tag: String, onChange: (app.atelier.engine.ColorResponse) -> Unit) {
+    ParamSlider(
+        stringResource(R.string.studio_color_hue), r.hue, { onChange(r.copy(hue = it)) }, "color-$tag-hue",
+        range = -1f..1f, format = ::signedPercent,
+    )
+    ParamSlider(stringResource(R.string.studio_color_saturation), r.saturation, { onChange(r.copy(saturation = it)) }, "color-$tag-saturation")
+    ParamSlider(stringResource(R.string.studio_color_brightness), r.brightness, { onChange(r.copy(brightness = it)) }, "color-$tag-brightness")
+    ParamSlider(stringResource(R.string.studio_color_secondary), r.secondary, { onChange(r.copy(secondary = it)) }, "color-$tag-secondary")
+}
+
+@Composable
+private fun DynamicsSettings(s: BrushStyle, edit: StyleEdit) {
+    val d = s.speedDynamics
+    fun dyn(change: app.atelier.engine.SpeedDynamics.() -> app.atelier.engine.SpeedDynamics) = edit { copy(speedDynamics = speedDynamics.change()) }
+    SectionTitle(stringResource(R.string.studio_speed))
+    ParamSlider(stringResource(R.string.studio_speed_size), d.size, { dyn { copy(size = it) } }, "speed-size", range = -1f..1f, format = ::signedPercent)
+    ParamSlider(stringResource(R.string.studio_speed_opacity), d.opacity, { dyn { copy(opacity = it) } }, "speed-opacity", range = -1f..1f, format = ::signedPercent)
+    ParamSlider(stringResource(R.string.studio_speed_spacing), d.spacing, { dyn { copy(spacing = it) } }, "speed-spacing", range = -1f..1f, format = ::signedPercent)
+    Hint(stringResource(R.string.studio_speed_hint))
+    SectionTitle(stringResource(R.string.studio_jitter))
+    ParamSlider(stringResource(R.string.studio_jitter_size), d.jitterSize, { dyn { copy(jitterSize = it) } }, "jitter-size")
+    ParamSlider(stringResource(R.string.studio_jitter_opacity), d.jitterOpacity, { dyn { copy(jitterOpacity = it) } }, "jitter-opacity")
 }
 
 @Composable

@@ -35,7 +35,10 @@ internal interface EngineNative {
     fun fillPreview(handle: Long, layer: Long, x: Float, y: Float, argb: Int, threshold: Float)
     fun fillCommit(handle: Long, record: Long)
     fun fillCancel(handle: Long)
-    fun setBrush(handle: Long, diameter: Float, opacity: Float, argb: Int, tool: Int, floats: FloatArray, ints: IntArray)
+    fun setBrush(
+        handle: Long, diameter: Float, opacity: Float, argb: Int, tool: Int, floats: FloatArray, ints: IntArray,
+        secondaryArgb: Int, dualFloats: FloatArray?, dualInts: IntArray?, combineMode: Int,
+    )
     fun defineBrushImage(handle: Long, id: Int, width: Int, height: Int, gray: ByteArray?)
     fun startRecording(handle: Long)
     fun stopRecording(handle: Long): String
@@ -99,7 +102,8 @@ internal object JniEngineNative : EngineNative {
         nativeSetView(handle, fit, scale, rotation, originX, originY)
     override fun setBrush(
         handle: Long, diameter: Float, opacity: Float, argb: Int, tool: Int, floats: FloatArray, ints: IntArray,
-    ) = nativeSetBrush(handle, diameter, opacity, argb, tool, floats, ints)
+        secondaryArgb: Int, dualFloats: FloatArray?, dualInts: IntArray?, combineMode: Int,
+    ) = nativeSetBrush(handle, diameter, opacity, argb, tool, floats, ints, secondaryArgb, dualFloats, dualInts, combineMode)
     override fun defineBrushImage(handle: Long, id: Int, width: Int, height: Int, gray: ByteArray?) =
         nativeDefineBrushImage(handle, id, width, height, gray)
     override fun startRecording(handle: Long) = nativeStartRecording(handle)
@@ -143,6 +147,7 @@ internal object JniEngineNative : EngineNative {
     )
     private external fun nativeSetBrush(
         handle: Long, diameter: Float, opacity: Float, argb: Int, tool: Int, floats: FloatArray, ints: IntArray,
+        secondaryArgb: Int, dualFloats: FloatArray?, dualInts: IntArray?, combineMode: Int,
     )
     private external fun nativeDefineBrushImage(handle: Long, id: Int, width: Int, height: Int, gray: ByteArray?)
     private external fun nativeStartRecording(handle: Long)

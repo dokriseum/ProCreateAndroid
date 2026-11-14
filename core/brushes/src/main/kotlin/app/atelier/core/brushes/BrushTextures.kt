@@ -1,6 +1,7 @@
 package app.atelier.core.brushes
 
 import app.atelier.engine.BrushImage
+import app.atelier.engine.DualStyle
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -261,3 +262,8 @@ object BrushImageIds {
 
 /** Parameter für die Engine: die Bildnamen werden zu Ids. */
 fun Brush.engineStyle() = style.copy(shape = BrushImageIds.idOf(shape), grain = BrushImageIds.idOf(grain))
+
+/** Zweiter Teil eines Dual Brush für die Engine; null für Einzelpinsel. */
+fun Brush.engineDual(): DualStyle? = dual?.let {
+    DualStyle(it.style.copy(shape = BrushImageIds.idOf(it.shape), grain = BrushImageIds.idOf(it.grain)), it.combineMode)
+}

@@ -29,6 +29,9 @@ float lerpAngle(float a, float b, float t) {
 
 void StrokeFilter::begin(StrokePoint point, int64_t timestampNanos, std::vector<StrokePoint>& out) {
     lastNanos_ = timestampNanos;
+    point.speed = 0.0f;
+    raw_ = point;
+    speed_ = 0.0f;
     streamLine_ = point;
     motion_ = point;
     window_.clear();
@@ -42,6 +45,11 @@ StrokePoint StrokeFilter::filter(StrokePoint point, int64_t timestampNanos) {
                                 kMaxStepSeconds);
     lastNanos_ = std::max(lastNanos_, timestampNanos);
 
+    // Geschwindigkeit (Spec 03 §3.9) aus den ungefilterten Punkten, geglättet gegen Ausreißer.
+    const float travelled = std::hypot(point.x - raw_.x, point.y - raw_.y);
+    raw_ = point;
+    speed_ += (travelled / dt - speed_) * follow(dt, kSpeedSeconds);
+
     // StreamLine: Tiefpass auf Lage, getrennt auf Druck.
     const float a = follow(dt, params_.streamLine * kStreamLineSeconds);
     const float ap = follow(dt, params_.streamLinePressure * kStreamLineSeconds);
@@ -52,6 +60,7 @@ StrokePoint StrokeFilter::filter(StrokePoint point, int64_t timestampNanos) {
     streamLine_.tilt += (point.tilt - streamLine_.tilt) * a;
     streamLine_.roll = lerpAngle(streamLine_.roll, point.roll, a);
     StrokePoint p = streamLine_;
+    p.speed = std::clamp(speed_ / kFastSpeedPx, 0.0f, 1.0f);
 
     // Stabilisierung: Mittel über ein Zeitfenster; bei schnellen Strichen liegen die Punkte darin weiter
     // auseinander, das Mittel glättet also stärker.

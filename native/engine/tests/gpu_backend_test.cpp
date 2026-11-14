@@ -358,3 +358,47 @@ TEST(GpuBackend, ZurueckgeschriebeneBereicheBleibenGleich) {
         EXPECT_EQ(back, pixels);
     }
 }
+
+TEST(GpuBackend, NassmischungEigeneFarbeUndAbstufung) {
+    expectParity(
+        "Nassmischung",
+        [](rhi::Device& device, rhi::Texture& target) {
+            const auto background = gradient(kSize, kSize, false);
+            device.writeRegion(target, {0, 0, kSize, kSize}, background.data());
+            const auto noise = grayImage(32, true);
+            auto grain = device.createTexture({32, 32, rhi::TextureFormat::RGBA8, rhi::TextureFilter::Linear, false,
+                                               /* repeat = */ true},
+                                              noise.data());
+            const auto stripes = gradient(24, 24, true);
+            auto smudge = device.createTexture({24, 24, rhi::TextureFormat::RGBA8, rhi::TextureFilter::Linear},
+                                               stripes.data());
+            if (!grain || !smudge) return false;
+            // Eigene Farben pro Dab und Abstufung auf der Körnung.
+            rhi::DabStyle tinted;
+            tinted.color = {0.2f, 0.2f, 0.2f, 1.0f};
+            tinted.grain = grain.get();
+            tinted.grade = 0.7f;
+            rhi::DabInstance a = dab(20, 20, 14, 1.0f);
+            a.depth = 1.0f;
+            a.tinted = 1.0f;
+            a.r = 0.9f;
+            a.g = 0.6f;
+            a.b = 0.1f;
+            rhi::DabInstance b = dab(45, 20, 10, 0.8f);  // ohne eigene Farbe: Pinselfarbe
+            const rhi::DabInstance pair[] = {a, b};
+            device.drawDabs(pair, 2, tinted);
+            // Nassmischung: Dab-Farbe halb mit weichgezeichneter Quelle gemischt.
+            rhi::DabStyle wet;
+            wet.accumulate = rhi::DabAccumulate::Smudge;
+            wet.color = {0.1f, 0.3f, 0.9f, 1.0f};
+            wet.hardness = 0.4f;
+            wet.smudge = smudge.get();
+            wet.toSmudge = {1.0f, 0.0f, 0.0f, 1.0f, -48.0f, -48.0f};
+            rhi::DabInstance w = dab(60, 60, 12, 0.9f);
+            w.mix = 0.5f;
+            w.blur = 3.0f;
+            device.drawDabs(&w, 1, wet);
+            return true;
+        },
+        2);
+}

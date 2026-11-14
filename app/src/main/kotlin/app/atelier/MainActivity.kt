@@ -99,6 +99,7 @@ import app.atelier.core.brushes.BrushImageIds
 import app.atelier.core.brushes.BrushLibrary
 import app.atelier.core.brushes.BrushLibraryStore
 import app.atelier.core.brushes.BrushTextures
+import app.atelier.core.brushes.engineDual
 import app.atelier.core.brushes.engineStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.graphics.toArgb
@@ -649,7 +650,7 @@ class MainActivity : ComponentActivity() {
                         // Werkzeug, Pinsel, Größe, Deckkraft und Farbe gelten ab dem nächsten Strich. Beim Wischen ist die
                         // Deckkraft die Wischstärke, beim Radieren der Anteil, der entfernt wird. Die Slider-Werte
                         // merkt sich die Bibliothek beim Pinsel.
-                        LaunchedEffect(tools, library) {
+                        LaunchedEffect(tools, library, colors.secondary) {
                             val lib = library ?: return@LaunchedEffect
                             updateLibrary(lib.rememberAll(tools))
                             if (!engine.isClosed) {
@@ -661,6 +662,8 @@ class MainActivity : ComponentActivity() {
                                     tools.colorArgb,
                                     style = brush.engineStyle(),
                                     tool = tools.tool.brushTool,
+                                    secondaryArgb = colors.secondary.argb,
+                                    dual = brush.engineDual(),
                                 )
                             }
                         }
@@ -861,6 +864,7 @@ class MainActivity : ComponentActivity() {
                                 original = studioLib.original(studioBrush.id),
                                 colorArgb = tools.colorArgb,
                                 images = brushImageMap,
+                                secondaryArgb = colors.secondary.argb,
                                 thumbnail = ::brushThumbnail,
                                 onDone = { edited ->
                                     library?.let { updateLibrary(it.update(edited)) }
