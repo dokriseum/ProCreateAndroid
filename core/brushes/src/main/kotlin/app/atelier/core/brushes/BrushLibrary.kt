@@ -102,6 +102,34 @@ data class BrushLibrary(
         return copy(brushes = brushes + (brushId to brush.copy(name = clean)))
     }
 
+    /**
+     * Ersetzt den Pinsel gleicher Id (Pinselstudio). Unbekannte Id oder unzulässiger Name: unverändert. Unveränderte
+     * Pinsel liefern dieselbe Instanz.
+     */
+    fun update(brush: Brush): BrushLibrary {
+        val old = brushes[brush.id] ?: return this
+        val clean = BrushNames.clean(brush.name) ?: return this
+        val next = brush.copy(name = clean)
+        return if (old == next) this else copy(brushes = brushes + (brush.id to next))
+    }
+
+    /** Neuer Pinsel mit Standardwerten am Ende des Sets (Spec 03 §1 „+"); Name mit Nummer, falls vergeben. */
+    fun addBrush(setId: String, name: String, now: Long, ids: IdSource = IdSource.Random): Pair<BrushLibrary, String>? {
+        val set = set(setId) ?: return null
+        val clean = BrushNames.clean(name) ?: return null
+        val taken = brushes.values.map { it.name }
+        val unique = if (clean in taken) BrushNames.numbered(clean, taken) else clean
+        val id = ids.next()
+        val brush = Brush(id = id, name = unique, created = now)
+        return copy(
+            brushes = brushes + (id to brush),
+            sets = sets.map { if (it.id == set.id) it.copy(brushIds = it.brushIds + id) else it },
+        ) to id
+    }
+
+    /** Ursprünglicher Stand eines Startpinsels („Pinsel zurücksetzen"); null für eigene Pinsel. */
+    fun original(brushId: String): Brush? = StarterBrushes.brushes[brushId]
+
     /** Kopie direkt unter dem Original, mit Nummer im Namen und denselben Slider-Werten. */
     fun duplicate(brushId: String, ids: IdSource = IdSource.Random): BrushLibrary {
         val brush = brushes[brushId] ?: return this

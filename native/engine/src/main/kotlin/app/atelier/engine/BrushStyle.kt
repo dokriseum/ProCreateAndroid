@@ -163,6 +163,8 @@ data class BrushStyle(
     val spacingJitter: Float = 0f,
     val jitterLateral: Float = 0f,
     val jitterLinear: Float = 0f,
+    /** Abfall: der Strich blendet über seine Länge aus; 0 = aus, 1 = nach einem Durchmesser. */
+    val fallOff: Float = 0f,
     // Form
     val shape: Int = 0,
     val invertShape: Boolean = false,
@@ -233,6 +235,7 @@ data class BrushStyle(
         *pressureTaper.values().toFloatArray(),
         *touchTaper.values().toFloatArray(),
         *dynamics.all().flatMap { it.values() }.toFloatArray(),
+        fallOff.coerceIn(0f, 1f),
     )
 
     internal fun ints(): IntArray {
@@ -246,7 +249,7 @@ data class BrushStyle(
 
     companion object {
         const val MAX_COUNT = 16
-        internal const val FLOAT_COUNT = 32 + 8 * (5 + 2 * Curve.MAX_POINTS)
+        internal const val FLOAT_COUNT = 32 + 8 * (5 + 2 * Curve.MAX_POINTS) + 1
         internal const val INT_COUNT = 7
         private const val FLAG_INVERT_SHAPE = 1
         private const val FLAG_RANDOMIZED = 2

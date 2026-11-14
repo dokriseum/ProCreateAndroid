@@ -402,6 +402,29 @@ BrushParams taperBrush(float start, float end) {
 
 }  // namespace
 
+TEST(StrokeBuilderFallOff, BlendetDenStrichUeberDieLaengeAus) {
+    BrushParams brush = testBrush();
+    brush.flow = 1.0f;
+    brush.fallOff = 1.0f;  // kürzester Abfall: nach einem Durchmesser (20 px) ausgeblendet
+    StrokeBuilder stroke(brush);
+    std::vector<DabInstance> dabs;
+    stroke.begin({0, 0, 1.0f}, dabs);
+    stroke.moveTo({100, 0, 1.0f}, dabs);
+    stroke.finish(dabs);
+    ASSERT_GT(dabs.size(), 10u);
+    for (size_t i = 1; i < dabs.size(); ++i) EXPECT_LE(dabs[i].opacity, dabs[i - 1].opacity + 1e-5f);
+    for (const DabInstance& d : dabs) {
+        EXPECT_NEAR(d.opacity, std::max(0.0f, 1.0f - d.x / 20.0f), 1e-3f) << "bei x = " << d.x;
+    }
+
+    brush.fallOff = 0.5f;  // länger: 1 + 32 Durchmesser
+    StrokeBuilder longer(brush);
+    std::vector<DabInstance> more;
+    longer.begin({0, 0, 1.0f}, more);
+    longer.moveTo({100, 0, 1.0f}, more);
+    EXPECT_NEAR(more.back().opacity, 1.0f - more.back().x / (20.0f * 33.0f), 1e-3f);
+}
+
 TEST(StrokeBuilderTaper, AnfangWaechstVonDerSpitzeZurVollenGroesse) {
     StrokeBuilder stroke(taperBrush(0.5f, 0.0f));
     std::vector<DabInstance> dabs;

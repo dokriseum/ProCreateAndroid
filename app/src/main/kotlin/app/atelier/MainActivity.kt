@@ -16,6 +16,7 @@ import app.atelier.share.ExportFormat
 import app.atelier.share.ImageCodec
 import app.atelier.share.ImageFit
 import app.atelier.share.ImageShare
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -88,6 +89,9 @@ import app.atelier.engine.EngineSurfaceCallback
 import app.atelier.layers.LayerPanel
 import app.atelier.brushes.BrushLibraryPanel
 import app.atelier.brushes.BrushPreviews
+import app.atelier.brushstudio.BrushStudio
+import app.atelier.brushstudio.toImageBitmap
+import app.atelier.engine.BrushImage
 import app.atelier.brushes.adoptPaintBrush
 import app.atelier.brushes.rememberAll
 import app.atelier.brushes.syncedWith
@@ -243,6 +247,13 @@ class MainActivity : ComponentActivity() {
     /** Pinselbibliothek (Spec 03 §1); null, bis sie geladen ist. */
     private var library by mutableStateOf<BrushLibrary?>(null)
     private var libraryOpen by mutableStateOf(false)
+
+    /** Pinsel, der gerade im Pinselstudio offen ist (Spec 03 §3); null = Studio zu. */
+    private var studioBrushId by mutableStateOf<String?>(null)
+
+    /** Form- und Körnungsbilder nach Id, sobald errechnet (Testpad und Bildauswahl im Studio). */
+    private var brushImageMap by mutableStateOf<Map<Int, BrushImage>?>(null)
+    private val brushThumbnails = mutableMapOf<String, ImageBitmap>()
     private lateinit var libraryStore: BrushLibraryStore
     private var librarySave: Job? = null
     private var libraryDirty = false
@@ -530,9 +541,11 @@ class MainActivity : ComponentActivity() {
             BrushImageIds.all().mapValues { (_, name) -> requireNotNull(BrushTextures.generate(name)) }
         }
         lifecycleScope.launch {
-            for ((id, image) in brushImages.await()) {
+            val images = brushImages.await()
+            for ((id, image) in images) {
                 if (!engine.isClosed) engine.defineBrushImage(id, image)
             }
+            brushImageMap = images
         }
         previews = BrushPreviews(lifecycleScope) { brushImages.await() }
         eyedropper = Eyedropper { x, y, layerOnly ->
@@ -641,8 +654,11 @@ class MainActivity : ComponentActivity() {
                             updateLibrary(lib.rememberAll(tools))
                             if (!engine.isClosed) {
                                 val brush = lib.selectedBrush(tools.tool.brushTool)
+                                // Die Slider bilden nur den Bereich des Pinsels ab (Spec 03 §3.11).
                                 engine.setBrush(
-                                    tools.brushDiameter, tools.current.opacity, tools.colorArgb,
+                                    ToolState.brushDiameter(brush.limits.size(tools.current.size)),
+                                    brush.limits.opacity(tools.current.opacity),
+                                    tools.colorArgb,
                                     style = brush.engineStyle(),
                                     tool = tools.tool.brushTool,
                                 )
@@ -737,6 +753,18 @@ class MainActivity : ComponentActivity() {
                                     onSelect = { id -> updateLibrary(lib.select(tools.tool.brushTool, id)) },
                                     onChange = ::updateLibrary,
                                     modifier = Modifier.align(Alignment.TopEnd).padding(top = BAR_HEIGHT + 8.dp, end = 12.dp),
+                                    onOpenStudio = { id ->
+                                        libraryOpen = false
+                                        studioBrushId = id
+                                    },
+                                    onNewBrush = { setId ->
+                                        val name = getString(R.string.brushes_new_brush_name)
+                                        lib.addBrush(setId, name, System.currentTimeMillis())?.let { (next, id) ->
+                                            updateLibrary(next.select(tools.tool.brushTool, id))
+                                            libraryOpen = false
+                                            studioBrushId = id
+                                        }
+                                    },
                                 )
                             }
                             val doc = document
@@ -823,10 +851,35 @@ class MainActivity : ComponentActivity() {
                                 modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp),
                             )
                         }
+                        // Pinselstudio als Vollbild über allem (Spec 03 §3); Zurück verwirft wie „Abbrechen".
+                        val studioLib = library
+                        val studioBrush = studioBrushId?.let { studioLib?.brush(it) }
+                        if (studioLib != null && studioBrush != null) {
+                            BackHandler { studioBrushId = null }
+                            BrushStudio(
+                                initial = studioBrush,
+                                original = studioLib.original(studioBrush.id),
+                                colorArgb = tools.colorArgb,
+                                images = brushImageMap,
+                                thumbnail = ::brushThumbnail,
+                                onDone = { edited ->
+                                    library?.let { updateLibrary(it.update(edited)) }
+                                    studioBrushId = null
+                                },
+                                onCancel = { studioBrushId = null },
+                            )
+                        }
                     }
                 }
             }
         }
+    }
+
+    /** Vorschaubild eines Form- oder Körnungsbilds für die Bildauswahl im Studio; null, solange es entsteht. */
+    private fun brushThumbnail(name: String): ImageBitmap? {
+        brushThumbnails[name]?.let { return it }
+        val image = brushImageMap?.get(BrushImageIds.idOf(name)) ?: return null
+        return image.toImageBitmap().also { brushThumbnails[name] = it }
     }
 
     /**

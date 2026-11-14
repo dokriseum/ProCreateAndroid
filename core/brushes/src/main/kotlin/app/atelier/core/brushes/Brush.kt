@@ -23,7 +23,51 @@ data class Brush(
     val opacity: Float = 1f,
     /** Vorschau: Strichstärke relativ zur Vorschauhöhe, für sehr feine oder sehr breite Pinsel. */
     val previewScale: Float = 1f,
-)
+    /** Bereich, den Größen- und Deckkraft-Slider abbilden (Spec 03 §3.11). */
+    val limits: BrushLimits = BrushLimits(),
+    /** Über diesen Pinsel (§3.13): Autor und Erstellzeit (ms seit 1970; 0 = Startpinsel, unbekannt). */
+    val author: String = "",
+    val created: Long = 0L,
+    /** Zurücksetzpunkt (§3.13, R02: genau einer pro Pinsel); null = keiner. */
+    val resetPoint: BrushResetPoint? = null,
+) {
+    /** Stand ohne Zurücksetzpunkt, wie ein Zurücksetzpunkt ihn festhält. */
+    fun snapshot(): Brush = copy(resetPoint = null)
+
+    /** Hält den jetzigen Stand als Zurücksetzpunkt fest; ein vorhandener wird ersetzt. */
+    fun withResetPoint(now: Long): Brush = copy(resetPoint = BrushResetPoint(now, snapshot()))
+
+    /** Setzt alle Einstellungen auf [state] zurück; Id, Name und Zurücksetzpunkt bleiben. */
+    fun resetTo(state: Brush): Brush = state.copy(id = id, name = name, resetPoint = resetPoint)
+}
+
+/** Ein Zurücksetzpunkt: Zeitpunkt und Stand des Pinsels. */
+@Serializable
+data class BrushResetPoint(val created: Long, val brush: Brush)
+
+/**
+ * Pinselverhalten (Spec 03 §3.11): Größen- und Deckkraft-Slider der Seitenleiste bilden nur diesen Ausschnitt der
+ * vollen Skala ab (Anteile 0..1). Vertauschte Grenzen gelten als Bereich zwischen beiden.
+ */
+@Serializable
+data class BrushLimits(
+    val minSize: Float = 0f,
+    val maxSize: Float = 1f,
+    val minOpacity: Float = 0f,
+    val maxOpacity: Float = 1f,
+) {
+    /** Slider-Wert 0..1 → Wert auf der vollen Größenskala. */
+    fun size(slider: Float): Float = map(slider, minSize, maxSize)
+
+    /** Slider-Wert 0..1 → Deckkraft. */
+    fun opacity(slider: Float): Float = map(slider, minOpacity, maxOpacity)
+
+    private fun map(slider: Float, a: Float, b: Float): Float {
+        val low = minOf(a, b).coerceIn(0f, 1f)
+        val high = maxOf(a, b).coerceIn(0f, 1f)
+        return low + (high - low) * slider.coerceIn(0f, 1f)
+    }
+}
 
 /** Ein Pinselset: geordnete Pinsel-Ids. */
 @Serializable

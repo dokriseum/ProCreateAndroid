@@ -387,10 +387,12 @@ class EngineFacadeTest {
                 invertShape = true, flipY = true, renderMode = RenderMode.HeavyGlaze,
                 streamLine = 0.6f, motionExpression = 2f,
                 pressureTaper = Taper(start = 0.2f, end = 0.3f), touchTaper = Taper(tip = 0.7f),
+                fallOff = 1.5f,
             ),
         )
         val f = native.brushFloats
         assertEquals(BrushStyle.FLOAT_COUNT, f.size)
+        assertEquals(1f, f.last())   // Abfall begrenzt, hinter den Kopplungen
         assertEquals(0.3f, f[0])     // Abstand
         assertEquals(-1f, f[6])      // Drehung begrenzt
         assertEquals(0.5f, f[7])     // Streuung

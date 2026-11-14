@@ -37,6 +37,8 @@ class BrushLibraryPanelTest {
 
     private var library by mutableStateOf(StarterBrushes.library())
     private var tool by mutableStateOf(BrushTool.Paint)
+    private var studio: String? = null
+    private var newIn: String? = null
 
     @Before
     fun setUp() {
@@ -47,11 +49,26 @@ class BrushLibraryPanelTest {
                 preview = { null },
                 onSelect = { library = library.select(tool, it) },
                 onChange = { library = it },
+                onOpenStudio = { studio = it },
+                onNewBrush = { newIn = it },
             )
         }
     }
 
     private fun row(id: String) = compose.onNodeWithTag("brush-row-$id")
+
+    @Test
+    fun zweitesTippenOeffnetDasPinselstudio() {
+        val active = library.selectedBrush(BrushTool.Paint).id
+        compose.onNodeWithTag("brush-set-start-set-airbrush").performClick()
+        row("start-spruehdose").performClick()
+        assertNull("erstes Tippen wählt nur", studio)
+        row("start-spruehdose").performClick()
+        assertEquals("start-spruehdose", studio)
+        assertTrue(active != "start-spruehdose")
+        compose.onNodeWithTag("brush-add").performScrollTo().performClick()
+        assertEquals("start-set-airbrush", newIn)
+    }
 
     @Test
     fun oeffnetDasSetDesAktivenPinselsUndWaehlt() {

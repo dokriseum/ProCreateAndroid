@@ -70,6 +70,11 @@ float StrokeBuilder::emit(StrokePoint point, float direction, float s, std::vect
         if (startLength > 0.0f && s < startLength) applyTaper(s / startLength);
         if (ending_ && endLength_ > 0.0f && total_ - s < endLength_) applyTaper((total_ - s) / endLength_);
     }
+    // Abfall (§3.1): linear über die Strichlänge ausblenden.
+    if (b.fallOff > 0.0f) {
+        const float length = b.maxDiameter * (1.0f + BrushParams::kFallOffDiameters * (1.0f - std::min(b.fallOff, 1.0f)));
+        alpha *= std::clamp(1.0f - s / length, 0.0f, 1.0f);
+    }
     const PenInput pen = point.pen();
     const PenDynamics& dyn = b.dynamics;
     const float diameter = diameterFor(pen) * size;

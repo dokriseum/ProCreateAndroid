@@ -12,7 +12,7 @@ Herzstück der App. Ein Pinsel ist eine **Parametermenge + zwei Texturen (Shape,
 - `+` oben: neuer Pinsel; Set-Liste: nach unten ziehen → `+` neues Set
 - Importieren: eigenes Format `.atbrush` / `.atbrushset`; optional Interop-Import `.brush` / `.brushset` (Spec 09)
 
-> **Stand M1-BR-06:** Bibliothek als Popover unter der oberen Leiste: Tippen auf das aktive Werkzeug öffnet sie, links Sets („Zuletzt verwendet" obenauf, höchstens 8, angeheftete bleiben), rechts Pinsel mit Strichvorschau (S-Kurve mit an- und abschwellendem Druck, im Hintergrund mit eigenem GPU-Kontext gerechnet). Pinsel antippen wählt ihn für das aktive Werkzeug; jedes Werkzeug hat seinen eigenen Pinsel, Größe, Deckkraft und Marken gelten je Pinsel und Werkzeug. Halten auf Wischen/Radieren übernimmt den Malpinsel. Wischen links: Duplizieren (Kopie mit Nummer direkt darunter) und Löschen (mit Rückfrage); in „Zuletzt verwendet" Finden, Anheften/Lösen, Entfernen. Lange drücken: Umbenennen (Namensregeln), Duplizieren, Verschieben nach …, Löschen; Sets anlegen (oben, „+ Neues Set" statt Herunterziehen), umbenennen, löschen (samt Pinseln). Es bleibt immer ein Pinsel. 30 Startpinsel in sechs Sets (Skizze, Tusche, Malen, Airbrush, Struktur, Kohle und Kreide); ihre acht Formen und fünf Körnungen werden aus Rauschen und Geometrie errechnet. Die Bibliothek liegt als JSON im App-Speicher (`atelier-brush-library`, Version 1, Standardwerte weggelassen); eine unlesbare Datei bleibt als `.unlesbar` liegen. Startpinsel-Namen sind vorerst deutsch, auch in der englischen Oberfläche. Pinselstudio beim zweiten Tippen (M2-BR-07), Suche, Ziehen zum Umsortieren, Teilen und Import (`.atbrush`), zweite Bibliothek, Bibliotheken als Ordner (SAF), Set-Symbole, Zurücksetzen und Kombinieren folgen.
+> **Stand M1-BR-06:** Bibliothek als Popover unter der oberen Leiste: Tippen auf das aktive Werkzeug öffnet sie, links Sets („Zuletzt verwendet" obenauf, höchstens 8, angeheftete bleiben), rechts Pinsel mit Strichvorschau (S-Kurve mit an- und abschwellendem Druck, im Hintergrund mit eigenem GPU-Kontext gerechnet). Pinsel antippen wählt ihn für das aktive Werkzeug; jedes Werkzeug hat seinen eigenen Pinsel, Größe, Deckkraft und Marken gelten je Pinsel und Werkzeug. Halten auf Wischen/Radieren übernimmt den Malpinsel. Wischen links: Duplizieren (Kopie mit Nummer direkt darunter) und Löschen (mit Rückfrage); in „Zuletzt verwendet" Finden, Anheften/Lösen, Entfernen. Lange drücken: Umbenennen (Namensregeln), Duplizieren, Verschieben nach …, Löschen; Sets anlegen (oben, „+ Neues Set" statt Herunterziehen), umbenennen, löschen (samt Pinseln). Es bleibt immer ein Pinsel. 30 Startpinsel in sechs Sets (Skizze, Tusche, Malen, Airbrush, Struktur, Kohle und Kreide); ihre acht Formen und fünf Körnungen werden aus Rauschen und Geometrie errechnet. Die Bibliothek liegt als JSON im App-Speicher (`atelier-brush-library`, Version 1, Standardwerte weggelassen); eine unlesbare Datei bleibt als `.unlesbar` liegen. Startpinsel-Namen sind vorerst deutsch, auch in der englischen Oberfläche. Suche, Ziehen zum Umsortieren, Teilen und Import (`.atbrush`), zweite Bibliothek, Bibliotheken als Ordner (SAF), Set-Symbole, Zurücksetzen und Kombinieren folgen.
 
 ## 2. Strich-Pipeline (Laufzeit)
 
@@ -37,6 +37,8 @@ Stylus-Events (inkl. historische, vorhergesagte)
 Pinselstudio = Vollbild-Editor mit drei Spalten: **Attribut-Kategorien** | **Einstellungen** | **Zeichenfläche (Testpad)** mit Größe/Deckkraft/Farbe.
 Alle Slider 0–100 % sofern nicht anders angegeben. Graph-Parameter = editierbare Kurve.
 
+> **Stand M2-BR-07:** Das Studio öffnet beim zweiten Tippen auf den gewählten Pinsel, über „Im Pinselstudio bearbeiten" (lange drücken) und nach „+ Neuer Pinsel" unter den Pinseln eines Sets (Standardwerte, Name mit Nummer bei Doppelung). Vollbild über der Leinwand: links alle Kategorien §3.1–3.13, in der Mitte ihre Einstellungen, rechts das Testpad (eigene Engine mit 1400 × 1000 px; Größe, Deckkraft und acht Vorschaufarben – die aktuelle und sieben feste – gelten nur dort; „Leeren" beginnt neu). Änderungen wirken sofort im Testpad; „Fertig" übernimmt sie in die Bibliothek, „Abbrechen" und Zurück verwerfen sie, „Änderungen verwerfen" kehrt zum Stand beim Öffnen zurück. Ein Tipp auf den Zahlenwert eines koppelbaren Parameters (Größe, Fluss, Rundheit, Körnungstiefe, Abstand-Jitter, Jitter lateral/linear, Streuung) öffnet die Erweiterten Pinseleinstellungen (§3.0): Druck mit Kurveneditor (4×4-Raster, Punkte ziehen, Tippen fügt bis 6 Punkte ein, Doppeltippen entfernt), Neigung mit Schwelle, Drehung um die Stiftachse; gekoppelte Werte tragen ✎. „Stift-Eigenschaften" fasst alle Kopplungen zusammen. Abstand-Slider nicht linear (Regler 100 % = 400 % des Durchmessers), Körnungsgröße logarithmisch 1/8–8. Nassmischung, Farbdynamik, Dynamik (M2-BR-08) und Materialien (3D) stehen als Kategorien da und sagen, dass sie noch fehlen; ebenso nennt jede Kategorie ihre noch fehlenden Einstellungen. Leeren per 3-Finger-Schrubben und Vorschau-Größe der Zeichenfläche folgen.
+
 ### 3.0 Modulationssystem (Grundlage aller Parameter)
 Im Referenzprodukt öffnet ein Tipp auf den Zahlenwert eines Sliders „Erweiterte Pinseleinstellungen": Ziffernblock, optional **Druckkurve** (4×4-Graph, bis 4 Zusatzpunkte), **Neigung** (Schalter, Schwelle 0–90°, Standard 9°) und **Barrel Roll** („Relativ zum Strich"). Viele Parameter lassen sich so einzeln an Stifteingaben koppeln.
 Umsetzung: Jeder numerische Pinselparameter ist ein `ModulatedParam { base: Float, pressure: Curve?, tilt: TiltMod?, barrelRoll: RollMod? }`. Das UI zeigt die Kopplungen nur für Parameter, die sie im Referenzprodukt anbieten (Liste im Pinsel-Schema `brush.schema.json`). Die Engine wertet alle Modulatoren pro Dab aus.
@@ -51,6 +53,8 @@ Umsetzung: Jeder numerische Pinselparameter ist ein `ModulatedParam { base: Floa
 | Jitter lateral | 0–100 % | Zufallsversetzung senkrecht zum Pfad |
 | Jitter linear | 0–100 % | Zufallsversetzung entlang des Pfads |
 | Abfall (Fall off) | 0–100 % | Deckkraft-Abnahme über Strichlänge |
+
+> **Stand M2-BR-07:** Abfall blendet die Deckkraft linear über die Strichlänge aus: nach (1 + 64 · (1 − Abfall)) Pinseldurchmessern ist der Strich unsichtbar, bei 100 % also nach einem Durchmesser; 0 % = aus. Läuft durch Engine, JNI und Aufzeichnung.
 
 ### 3.2 Stabilisierung
 | Parameter | Beschreibung |
@@ -153,6 +157,8 @@ Implementierung: Pinsel hat einen „Reservoir"-Farbzustand, der pro Dab mit dem
 - Pinseleigenschaften: Stempelvorschau an/aus, Vorschau-Größe, **An Bildschirm ausrichten**, Wisch-Zug (Smudge Pull, 0–100 % wenn als Wischwerkzeug)
 - Pinselverhalten: **Max. Größe**, **Min. Größe**, **Max. Deckkraft**, **Min. Deckkraft** (Bereich, den die Slider der Seitenleiste abbilden)
 
+> **Stand M2-BR-07:** Pinselverhalten als Anteile der vollen Skala; die Seitenleiste bildet ihren Slider linear auf den Ausschnitt ab (vertauschte Grenzen gelten als Bereich dazwischen), danach die übliche quadratische Größenkurve. Dazu die Startwerte von Größe und Deckkraft. Stempelvorschau, An Bildschirm ausrichten und Wisch-Zug folgen.
+
 ### 3.12 Materialien (3D)
 - Metallisch (Menge, Skalierung, Grain-Quelle), Rauheit (Menge, Skalierung, Grain-Quelle)
 
@@ -162,6 +168,8 @@ Implementierung: Pinsel hat einen „Reservoir"-Farbzustand, der pro Dab mit dem
 ### 3.13 Über diesen Pinsel
 - Name, Autor, Signatur (eigene Unterschrift zeichnen), Foto, Erstellt-Datum
 - „Neuer Zurücksetzpunkt" / „Pinsel zurücksetzen"
+
+> **Stand M2-BR-07:** Name (Namensregeln aus §1), Autor, Erstelldatum (Startpinsel ohne). Genau ein Zurücksetzpunkt pro Pinsel (R02): er hält den ganzen Stand fest, ein neuer ersetzt den alten; Zurücksetzen stellt nach Rückfrage alles außer Name und Zurücksetzpunkt wieder her. Startpinsel lassen sich zusätzlich auf ihre ursprünglichen Einstellungen zurücksetzen, Kopien nicht. Die Bibliotheksdatei bleibt Version 2 (neue Felder mit Standardwerten). Signatur und Foto folgen.
 
 ### 3.14 Dual Brush (Kombination)
 - Zwei Pinsel; Primär- und Sekundärpinsel, Kombinationsmodus = Füllmethode (Multiplizieren, Subtrahieren, Überlagern …)

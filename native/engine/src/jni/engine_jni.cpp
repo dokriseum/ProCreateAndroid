@@ -38,7 +38,8 @@ enum BrushFloat {
     kMotionExpression, kPressureTaper, kTouchTaper = kPressureTaper + 5, kDynamics = kTouchTaper + 5,
     // Je Kopplung (PenDynamics-Reihenfolge): Druck, Neigung, Neigungsschwelle, Drehung, Kurvenpunkte, 6 × (x, y).
     kModulationStride = 5 + 2 * atelier::Curve::kMaxPoints,
-    kBrushFloatCount = kDynamics + atelier::PenDynamics::kCount * kModulationStride
+    kFallOff = kDynamics + atelier::PenDynamics::kCount * kModulationStride,
+    kBrushFloatCount
 };
 enum BrushInt { kShape, kGrain, kShapeInput, kGrainMode, kCount, kFlags, kRenderMode, kBrushIntCount };
 enum BrushFlag { kInvertShape = 1, kRandomized = 2, kFlipX = 4, kFlipY = 8 };
@@ -76,6 +77,7 @@ atelier::BrushParams brushFromJava(JNIEnv* env, jfloat diameter, jfloat opacity,
         brush.grainDepthMin = f[kGrainDepthMin];
         brush.grainDepthJitter = f[kGrainDepthJitter];
         brush.grainOffsetJitter = f[kGrainOffsetJitter];
+        brush.fallOff = f[kFallOff];
         brush.smoothing = {f[kStreamLine], f[kStreamLinePressure], f[kStabilization], f[kMotionFilter],
                            f[kMotionExpression]};
         // Je Verjüngung: Anfang, Ende, Größe, Deckkraft, Spitze.

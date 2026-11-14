@@ -98,6 +98,9 @@ struct BrushParams {
     float spacingJitter = 0.0f;  ///< Abstand schwankt pro Dab um bis zu ± diesen Anteil
     float jitterLateral = 0.0f;  ///< Versatz quer zum Pfad, bis zu ± Anteil des Durchmessers
     float jitterLinear = 0.0f;   ///< Versatz entlang des Pfads, bis zu ± Anteil des Durchmessers
+    /// Abfall: Deckkraft nimmt über die Strichlänge ab. 0 = aus; sonst ist der Strich nach
+    /// (1 + kFallOffDiameters · (1 − fallOff)) Pinseldurchmessern ausgeblendet, linear.
+    float fallOff = 0.0f;
 
     // Form (§3.4)
     int32_t shape = 0;           ///< Id eines Bilds (Renderer::defineBrushImage); 0 = runde Form mit hardness
@@ -129,6 +132,8 @@ struct BrushParams {
     static constexpr float kMinRoundness = 0.01f;
     /// Längste Verjüngung (TaperParams::start/end = 1) in Pinseldurchmessern.
     static constexpr float kTaperDiameters = 8.0f;
+    /// Längster Abfall (fallOff knapp über 0) in Pinseldurchmessern.
+    static constexpr float kFallOffDiameters = 64.0f;
 
     /// Kurzform der bisherigen Größenspanne: Durchmesser bei Druck 0 als Anteil, linear bis zum vollen Druck.
     void setMinDiameterRatio(float ratio) {

@@ -51,7 +51,7 @@ Bereiche: `SET` Setup · `IN` Eingabe · `RD` Rendering · `BR` Pinsel · `LY` E
 
 | ID | Aufgabe | Spec |
 |---|---|---|
-| M2-BR-07 | Pinselstudio komplett (alle Kategorien §3.1–3.13), Testpad, Zurücksetzpunkte | 03 §3 |
+| M2-BR-07 ✅ | Pinselstudio als Vollbild mit allen Kategorien §3.1–3.13 (Nassmischung, Farbdynamik, Dynamik und Materialien als Platzhalter für BR-08 bzw. 3D), Testpad mit eigener Engine, Erweiterte Pinseleinstellungen mit Druckkurven-Editor, Neigung und Drehung; neu: Abfall (§3.1), Pinselverhalten Min./Max. Größe und Deckkraft (§3.11), Autor, Erstelldatum, genau ein Zurücksetzpunkt und Ursprung der Startpinsel (§3.13), Zeichenfläche mit acht Vorschaufarben und „Änderungen verwerfen“. Öffnen per zweitem Tippen, Lange-drücken-Menü oder „+ Neuer Pinsel". Körnungseditor, Formen aus Datei/Foto, übrige Rendering-Parameter, Signatur und Foto folgen | 03 §3 |
 | M2-BR-08 | Nassmischung, Farbdynamik, Dynamik, Neigung, Dual Brush | 03 §3.7–3.10, 3.14 |
 | M2-BR-09 | Pinsel-Import/Export `.atbrush(set)`, ~150 eigene Standardpinsel | 03 §1, 09 §4 |
 | M2-LY-04 | Gruppen, Masken, Clipping, Alpha-Lock, Referenz-Ebene, alle Ebenenoptionen | 04 §2–6 |

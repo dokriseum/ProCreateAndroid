@@ -113,6 +113,7 @@ Json brushToJson(const BrushParams& b) {
         {"spacingJitter", b.spacingJitter},
         {"jitterLateral", b.jitterLateral},
         {"jitterLinear", b.jitterLinear},
+        {"fallOff", b.fallOff},
         {"shape", b.shape},
         {"invertShape", b.invertShape},
         {"shapeInput", static_cast<int32_t>(b.shapeInput)},
@@ -177,6 +178,7 @@ BrushParams brushFromJson(const Json& json) {
     b.spacingJitter = f("spacingJitter", b.spacingJitter);
     b.jitterLateral = f("jitterLateral", b.jitterLateral);
     b.jitterLinear = f("jitterLinear", b.jitterLinear);
+    b.fallOff = f("fallOff", b.fallOff);
     b.shape = i("shape", b.shape);
     b.invertShape = json["invertShape"].boolean(b.invertShape);
     b.shapeInput = static_cast<ShapeInput>(i("shapeInput", static_cast<int32_t>(b.shapeInput)));

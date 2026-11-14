@@ -67,7 +67,8 @@ private val RowHeight = 72.dp
  * Pinselbibliothek (Spec 03 §1, R02 §2): links die Sets mit „Zuletzt verwendet" obenauf, rechts die Pinsel des
  * gewählten Sets mit Strichvorschau.
  *
- * - Pinsel antippen wählt ihn für das aktive Werkzeug (das Pinselstudio beim zweiten Tippen folgt mit M2-BR-07).
+ * - Pinsel antippen wählt ihn für das aktive Werkzeug; den gewählten erneut antippen öffnet das Pinselstudio
+ *   ([onOpenStudio]), ebenso „+ Neuer Pinsel" unter den Pinseln eines Sets ([onNewBrush] mit der Set-Id).
  * - Wischen nach links: Duplizieren · Löschen; in „Zuletzt verwendet" Finden · Anheften/Lösen · Entfernen.
  * - Lange drücken: Umbenennen, Duplizieren, Verschieben nach …, Löschen. Set lange drücken: Umbenennen, Löschen.
  *
@@ -81,6 +82,8 @@ fun BrushLibraryPanel(
     onSelect: (String) -> Unit,
     onChange: (BrushLibrary) -> Unit,
     modifier: Modifier = Modifier,
+    onOpenStudio: (String) -> Unit = {},
+    onNewBrush: (String) -> Unit = {},
 ) {
     val active = library.selectedBrush(tool).id
     var chosenSet by remember { mutableStateOf(library.findSet(active)?.id ?: library.sets.first().id) }
@@ -172,7 +175,7 @@ fun BrushLibraryPanel(
                             onSwipeLeft = { revealed = id },
                             onTap = {
                                 revealed = null
-                                onSelect(id)
+                                if (id == active) onOpenStudio(id) else onSelect(id)
                             },
                             onLongClick = {
                                 revealed = null
@@ -208,6 +211,10 @@ fun BrushLibraryPanel(
                             }
                         }
                         DropdownMenu(expanded = brushMenu == id, onDismissRequest = { brushMenu = null }) {
+                            MenuItem(R.string.brushes_edit, "brush-menu-edit") {
+                                brushMenu = null
+                                onOpenStudio(id)
+                            }
                             MenuItem(R.string.brushes_rename, "brush-menu-rename") {
                                 brushMenu = null
                                 naming = Naming.RenameBrush(id, brush.name)
@@ -239,6 +246,12 @@ fun BrushLibraryPanel(
                             }
                         }
                     }
+                }
+                if (!recent) {
+                    TextButton(
+                        onClick = { onNewBrush(openSet) },
+                        modifier = Modifier.testTag("brush-add"),
+                    ) { Text(stringResource(R.string.brushes_new_brush)) }
                 }
             }
         }
