@@ -391,4 +391,15 @@
     <string name="studio_dual_first_only">Stabilization applies to the path and thus to both parts; it is set on part 1.</string>
     <string name="brushes_combine">Combine with …</string>
     <string name="brushes_split">Split</string>
+    <!-- Pinseldateien (Spec 09 §4) -->
+    <string name="brushes_import">Import</string>
+    <string name="brushes_share">Share</string>
+    <string name="brushes_share_title">Share brush</string>
+    <string name="brushes_import_failed">This file could not be read as a brush or brush set.</string>
+    <string name="brushes_imported_set">Imported</string>
+    <string name="studio_custom_image">Own image</string>
+    <plurals name="brushes_imported">
+        <item quantity="one">%d brush imported</item>
+        <item quantity="other">%d brushes imported</item>
+    </plurals>
 </resources>

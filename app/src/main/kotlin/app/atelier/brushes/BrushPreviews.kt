@@ -33,6 +33,7 @@ class BrushPreviews(
     // Nur auf dem Vorschau-Thread.
     private var renderer: BrushPreviewRenderer? = null
     private var unavailable = false
+    private val defined = mutableSetOf<Int>()
 
     /** Vorschau in [argb] (Strichfarbe auf transparentem Grund). */
     fun get(brush: Brush, argb: Int): ImageBitmap? {
@@ -48,17 +49,26 @@ class BrushPreviews(
         return null
     }
 
+    /** Vorschau sofort: aus dem Zwischenspeicher oder jetzt gerechnet (z. B. für Pinseldateien). */
+    suspend fun render(brush: Brush, argb: Int): ImageBitmap? {
+        val key = key(brush, argb)
+        cache[key]?.let { return it }
+        val all = images()
+        return withContext(dispatcher) { render(brush, argb, all) }?.also { cache[key] = it }
+    }
+
     private fun render(brush: Brush, argb: Int, all: Map<Int, BrushImage>): ImageBitmap? {
         val renderer = renderer ?: if (unavailable) {
             return null
         } else {
-            BrushPreviewRenderer.create()?.also { created ->
-                all.forEach { (id, image) -> created.defineImage(id, image) }
-                renderer = created
-            } ?: run {
+            BrushPreviewRenderer.create()?.also { created -> renderer = created } ?: run {
                 unavailable = true
                 return null
             }
+        }
+        // Auch Bilder, die nach dem Start dazukamen (importierte Pinsel).
+        for ((id, image) in all) {
+            if (defined.add(id)) renderer.defineImage(id, image)
         }
         val diameter = HEIGHT * STROKE_RATIO * brush.previewScale
         val rgba = renderer.render(brush.engineStyle(), diameter, argb, WIDTH, HEIGHT) ?: return null

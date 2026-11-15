@@ -29,7 +29,7 @@ class BrushLibraryStore(private val file: File) {
             ) {
                 throw SerializationException("Format ${library.format} ${library.version} oder leer")
             }
-            library.repaired()
+            StarterBrushes.upgrade(library.repaired())
         } catch (e: SerializationException) {
             setAside()
             StarterBrushes.library()

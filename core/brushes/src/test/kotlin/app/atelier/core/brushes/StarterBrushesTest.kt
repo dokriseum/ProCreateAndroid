@@ -11,11 +11,44 @@ class StarterBrushesTest {
     private val library = StarterBrushes.library()
 
     @Test
-    fun `dreissig Pinsel in sechs Sets zu je fuenf`() {
-        assertEquals(30, library.brushes.size)
-        assertEquals(6, library.sets.size)
-        library.sets.forEach { assertEquals(5, it.brushIds.size, it.name) }
-        assertEquals(30, library.sets.flatMap { it.brushIds }.toSet().size)
+    fun `hundertfuenfzig Pinsel in achtzehn Sets`() {
+        assertEquals(150, library.brushes.size)
+        assertEquals(18, library.sets.size)
+        library.sets.forEach { assertTrue(it.brushIds.size in 8..9, "${it.name}: ${it.brushIds.size}") }
+        assertEquals(150, library.sets.flatMap { it.brushIds }.toSet().size)
+        assertTrue(library.brushes.keys.all { it.matches(Regex("start-[a-z0-9-]+")) }, "Ids ohne Sonderzeichen")
+        assertEquals(StarterBrushes.LEVEL, library.starterLevel)
+    }
+
+    @Test
+    fun `die ersten dreissig bleiben unveraendert an ihrem Platz`() {
+        val first = listOf("start-set-skizze", "start-set-tusche", "start-set-malen", "start-set-airbrush",
+            "start-set-struktur", "start-set-kohle-kreide")
+        assertEquals(first, library.sets.take(6).map { it.id })
+        library.sets.take(6).forEach { assertEquals(8, it.brushIds.size, it.name) }
+        assertEquals("start-hb-bleistift", library.sets[0].brushIds[0])
+    }
+
+    @Test
+    fun `aeltere Bibliotheken bekommen die neuen Startpinsel ohne geloeschte zurueck`() {
+        // Stand 1: die ersten 30, einer gelöscht, ein eigener Pinsel dazu.
+        val levelOne = library.copy(
+            sets = library.sets.take(6).map { s -> s.copy(brushIds = s.brushIds.take(5)) },
+            brushes = library.brushes.filterKeys { id -> library.sets.take(6).any { id in it.brushIds.take(5) } },
+            starterLevel = 1,
+        )
+        val trimmed = levelOne.delete("start-fineliner").addBrush(levelOne.sets[0].id, "Mein Pinsel", 1L)!!.first
+        val upgraded = StarterBrushes.upgrade(trimmed)
+        assertEquals(StarterBrushes.LEVEL, upgraded.starterLevel)
+        assertEquals(null, upgraded.brush("start-fineliner"), "gelöscht bleibt gelöscht")
+        assertEquals(18, upgraded.sets.size)
+        assertEquals(150 - 1 + 1, upgraded.brushes.size)
+        val sketch = upgraded.set("start-set-skizze")!!.brushIds
+        assertEquals("start-graphitstift", sketch[6], "neue hinter den eigenen")
+        assertTrue(upgraded === StarterBrushes.upgrade(upgraded) || upgraded == StarterBrushes.upgrade(upgraded))
+        // Ohne starterLevel in der Datei gilt Stand 1.
+        val text = BrushLibraryStore.encode(levelOne).replace(Regex("\\s*\"starterLevel\": 1,?"), "")
+        assertEquals(1, BrushLibraryStore.decode(text).starterLevel)
     }
 
     @Test

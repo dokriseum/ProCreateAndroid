@@ -96,6 +96,10 @@ import app.atelier.brushes.adoptPaintBrush
 import app.atelier.brushes.rememberAll
 import app.atelier.brushes.syncedWith
 import app.atelier.core.brushes.BrushImageIds
+import androidx.compose.ui.graphics.asAndroidBitmap
+import app.atelier.core.brushes.Brush
+import app.atelier.core.brushes.BrushImageStore
+import app.atelier.core.brushes.BrushArchive
 import app.atelier.core.brushes.BrushLibrary
 import app.atelier.core.brushes.BrushLibraryStore
 import app.atelier.core.brushes.BrushTextures
@@ -151,6 +155,10 @@ class MainActivity : ComponentActivity() {
     /** Fertige Datei für „Speichern unter", bis das Ziel gewählt ist (dann ist die GPU womöglich gerade weg). */
     private var pendingSave: ByteArray? = null
 
+    /** Pinseldateien .atbrush / .atbrushset (Spec 09 §4); ihr MIME-Typ ist nicht festgelegt, daher alle Dateien. */
+    private val pickBrushFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let(::importBrushFile)
+    }
     private val pickFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let(::insertImage)
     }
@@ -255,6 +263,10 @@ class MainActivity : ComponentActivity() {
     /** Form- und Körnungsbilder nach Id, sobald errechnet (Testpad und Bildauswahl im Studio). */
     private var brushImageMap by mutableStateOf<Map<Int, BrushImage>?>(null)
     private val brushThumbnails = mutableMapOf<String, ImageBitmap>()
+    private lateinit var brushImageStore: BrushImageStore
+
+    /** Namen der eigenen Bilder für die Bildauswahl im Studio. */
+    private var customImageNames by mutableStateOf<List<String>>(emptyList())
     private lateinit var libraryStore: BrushLibraryStore
     private var librarySave: Job? = null
     private var libraryDirty = false
@@ -538,8 +550,14 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null && importUri != null && !openFailed) insertImage(importUri, asFirstLayer = true)
 
         // Pinselbilder einmal errechnen; Engine und Vorschau bekommen dieselben Ids.
+        brushImageStore = BrushImageStore(File(filesDir, BRUSH_IMAGE_DIR))
         val brushImages = lifecycleScope.async(Dispatchers.Default) {
-            BrushImageIds.all().mapValues { (_, name) -> requireNotNull(BrushTextures.generate(name)) }
+            val builtIn = BrushImageIds.all().mapValues { (_, name) -> requireNotNull(BrushTextures.generate(name)) }
+            // Eigene Bilder aus importierten Pinseln bekommen Ids hinter den eingebauten.
+            val names = brushImageStore.names()
+            val custom = names.mapNotNull { name -> brushImageStore.load(name)?.let { BrushImageIds.register(name) to it } }.toMap()
+            withContext(Dispatchers.Main) { customImageNames = names }
+            builtIn + custom
         }
         lifecycleScope.launch {
             val images = brushImages.await()
@@ -548,7 +566,10 @@ class MainActivity : ComponentActivity() {
             }
             brushImageMap = images
         }
-        previews = BrushPreviews(lifecycleScope) { brushImages.await() }
+        previews = BrushPreviews(lifecycleScope) {
+            brushImages.await()
+            brushImageMap ?: brushImages.await()
+        }
         eyedropper = Eyedropper { x, y, layerOnly ->
             if (engine.isClosed) 0L else engine.requestColorSample(x, y, layerOnly, EYEDROPPER_SAMPLE_SIZE)
         }
@@ -760,6 +781,9 @@ class MainActivity : ComponentActivity() {
                                         libraryOpen = false
                                         studioBrushId = id
                                     },
+                                    onShareBrush = ::shareBrush,
+                                    onShareSet = ::shareBrushSet,
+                                    onImport = { pickBrushFile.launch(arrayOf("*/*")) },
                                     onNewBrush = { setId ->
                                         val name = getString(R.string.brushes_new_brush_name)
                                         lib.addBrush(setId, name, System.currentTimeMillis())?.let { (next, id) ->
@@ -865,6 +889,7 @@ class MainActivity : ComponentActivity() {
                                 colorArgb = tools.colorArgb,
                                 images = brushImageMap,
                                 secondaryArgb = colors.secondary.argb,
+                                customImages = customImageNames,
                                 thumbnail = ::brushThumbnail,
                                 onDone = { edited ->
                                     library?.let { updateLibrary(it.update(edited)) }
@@ -877,6 +902,94 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    // --- Pinseldateien (Spec 09 §4) ---
+
+    /** Bild zu einem Namen: eingebaut oder eigen; null, wenn unbekannt. */
+    private fun brushImage(name: String): BrushImage? =
+        brushImageMap?.get(BrushImageIds.idOf(name)) ?: BrushTextures.generate(name) ?: brushImageStore.load(name)
+
+    /** Vorschau des Pinsels als PNG (dunkler Strich auf transparentem Grund). */
+    private suspend fun brushPreviewPng(brush: Brush, argb: Int): ByteArray? {
+        val bitmap = previews.render(brush, argb)?.asAndroidBitmap() ?: return null
+        return java.io.ByteArrayOutputStream().also { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+    }
+
+    private fun shareBrush(id: String) {
+        val brush = library?.brush(id) ?: return
+        shareBrushFile("${BrushArchive.fileStem(brush.name)}.${BrushArchive.BRUSH_EXTENSION}") {
+            val preview = brushPreviewPng(brush, PREVIEW_ARGB)
+            withContext(Dispatchers.Default) { BrushArchive.writeBrush(brush, ::brushImage, preview) }
+        }
+    }
+
+    private fun shareBrushSet(setId: String) {
+        val lib = library ?: return
+        val set = lib.set(setId) ?: return
+        val brushes = set.brushIds.mapNotNull(lib::brush)
+        if (brushes.isEmpty()) return
+        shareBrushFile("${BrushArchive.fileStem(set.name)}.${BrushArchive.SET_EXTENSION}") {
+            val pngs = brushes.associate { it.id to brushPreviewPng(it, PREVIEW_ARGB) }
+            withContext(Dispatchers.Default) { BrushArchive.writeSet(set.name, brushes, ::brushImage) { pngs[it.id] } }
+        }
+    }
+
+    private fun shareBrushFile(name: String, write: suspend () -> ByteArray) {
+        lifecycleScope.launch {
+            val bytes = write()
+            val file = withContext(Dispatchers.IO) { ImageShare.writeFile(this@MainActivity, name, bytes) }
+            startActivity(ImageShare.chooser(this@MainActivity, file, BRUSH_MIME, getString(R.string.brushes_share_title)))
+        }
+    }
+
+    private fun importBrushFile(uri: android.net.Uri) {
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val bytes = contentResolver.openInputStream(uri)?.use { input ->
+                        val out = java.io.ByteArrayOutputStream()
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            val n = input.read(buffer)
+                            if (n < 0) break
+                            out.write(buffer, 0, n)
+                            if (out.size() > MAX_BRUSH_FILE_BYTES) throw java.io.IOException("Datei zu groß")
+                        }
+                        out.toByteArray()
+                    } ?: throw java.io.IOException("Datei nicht lesbar")
+                    val contents = BrushArchive.read(bytes)
+                    val builtIn = { name: String -> if (BrushTextures.isBuiltIn(name)) brushImage(name) else null }
+                    contents.setName to contents.brushes.map { BrushArchive.resolve(it, builtIn, brushImageStore::save) }
+                }
+            }
+            result.onSuccess { (setName, brushes) ->
+                defineCustomImages(brushes)
+                val lib = library ?: return@onSuccess
+                lib.importBrushes(setName, brushes, importedName = getString(R.string.brushes_imported_set))?.let { (next, _) ->
+                    updateLibrary(next)
+                }
+                android.widget.Toast.makeText(
+                    this@MainActivity, resources.getQuantityString(R.plurals.brushes_imported, brushes.size, brushes.size),
+                    android.widget.Toast.LENGTH_SHORT,
+                ).show()
+            }.onFailure {
+                android.widget.Toast.makeText(this@MainActivity, R.string.brushes_import_failed, android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /** Neue eigene Bilder anmelden und an Engine, Vorschau und Studio geben. */
+    private fun defineCustomImages(brushes: List<Brush>) {
+        val names = brushes.flatMap { listOfNotNull(it.shape, it.grain, it.dual?.shape, it.dual?.grain) }
+            .filter(BrushTextures::isCustom).distinct()
+        val map = brushImageMap ?: return
+        val added = names.filter { BrushImageIds.idOf(it) == 0 || BrushImageIds.idOf(it) !in map }
+            .mapNotNull { name -> brushImageStore.load(name)?.let { BrushImageIds.register(name) to it } }
+        if (added.isEmpty()) return
+        for ((id, image) in added) if (!engine.isClosed) engine.defineBrushImage(id, image)
+        brushImageMap = map + added
+        customImageNames = (customImageNames + names).distinct().sorted()
     }
 
     /** Vorschaubild eines Form- oder Körnungsbilds für die Bildauswahl im Studio; null, solange es entsteht. */
@@ -1046,6 +1159,12 @@ class MainActivity : ComponentActivity() {
 
         /** Pinselbibliothek im App-Speicher. */
         const val LIBRARY_FILE = "pinsel/bibliothek.json"
+        const val BRUSH_IMAGE_DIR = "pinsel/bilder"
+        private const val BRUSH_MIME = "application/octet-stream"
+        private const val MAX_BRUSH_FILE_BYTES = 128 shl 20
+
+        /** Strichfarbe der Vorschau in Pinseldateien. */
+        private const val PREVIEW_ARGB = 0xFF14141A.toInt()
 
         /** Änderungen an der Bibliothek gesammelt speichern. */
         const val LIBRARY_SAVE_DELAY_MS = 500L

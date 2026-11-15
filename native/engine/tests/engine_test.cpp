@@ -4,6 +4,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <atomic>
 #include <thread>
 #include <vector>
 
@@ -420,4 +421,39 @@ TEST(EngineSave, BildLesenLaesstDenSpeicherstandUnberuehrt) {
     EXPECT_EQ(saved->tiles[0].tile, 0);
     atelier::Engine host;
     EXPECT_FALSE(host.readImage().has_value());
+}
+
+TEST(EngineDevice, StrichVorDemNeuenGeraetGehtNichtVerloren) {
+    // Oberflächenwechsel: das alte Gerät ist freigegeben, das neue entsteht langsam (z. B. Vulkan-Swapchain), die
+    // Eingabe wird vorher abgeholt. Der Strich darf beim Anlegen des neuen Geräts nicht verworfen werden.
+    CallLog log;
+    std::atomic<int> created{0};
+    std::atomic<bool> allowDevice{true};
+    atelier::Engine engine([&](atelier::RenderSurface&) -> std::unique_ptr<atelier::rhi::Device> {
+        while (!allowDevice.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        ++created;
+        return std::make_unique<FakeDevice>(&log);
+    });
+    engine.attachSurface(std::make_unique<FakeSurface>(640, 480, nullptr));
+    ASSERT_TRUE(waitUntil([&] { return engine.framesRendered() >= 1; }));
+    allowDevice = false;
+    engine.attachSurface(std::make_unique<FakeSurface>(640, 480, nullptr));
+    atelier::InputSample samples[3];
+    const float xs[] = {100.0f, 200.0f, 200.0f};
+    const atelier::InputPhase phases[] = {atelier::InputPhase::Down, atelier::InputPhase::Move, atelier::InputPhase::Up};
+    for (int k = 0; k < 3; ++k) {
+        samples[k].timestampNanos = 1000000 * (k + 1);
+        samples[k].x = xs[k];
+        samples[k].y = 150.0f;
+        samples[k].pressure = 1.0f;
+        samples[k].tool = atelier::ToolType::Stylus;
+        samples[k].phase = phases[k];
+    }
+    engine.pushInput(samples, 3);
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    allowDevice = true;
+    const auto exported = engine.exportTiles({}, 0, 5000);
+    ASSERT_TRUE(exported.has_value());
+    EXPECT_EQ(created.load(), 2);
+    EXPECT_FALSE(exported->tiles.empty()) << "der Strich ist gezeichnet und exportiert";
 }

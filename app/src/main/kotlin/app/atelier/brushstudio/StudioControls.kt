@@ -202,8 +202,10 @@ internal fun ImageChoice(
             modifier = Modifier.padding(top = 4.dp),
         ) {
             ImageTile(noneLabel, null, selected == null, { onSelect(null) }, "studio-$tag-none")
+            val customLabel = stringResource(R.string.studio_custom_image)
             for (name in names) {
-                ImageTile(name, thumbnail(name), selected == name, { onSelect(name) }, "studio-$tag-$name")
+                val label = if (app.atelier.core.brushes.BrushTextures.isCustom(name)) customLabel else name
+                ImageTile(label, thumbnail(name), selected == name, { onSelect(name) }, "studio-$tag-$name")
             }
         }
     }

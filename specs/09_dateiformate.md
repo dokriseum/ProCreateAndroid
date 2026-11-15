@@ -68,6 +68,8 @@ history/                             # optional: Undo-Historie (nicht persistier
 ## 4. Pinsel-, Paletten-, Verlaufsformat
 - `.atbrush`: ZIP mit `brush.json` (alle Parameter aus Spec 03, Schema versioniert) + `shape.png`, `grain.png`, `preview.png`, optional `signature.png`
 - `.atbrushset`: ZIP mit mehreren `.atbrush` + `set.json`
+
+> **Stand M2-BR-09:** `brush.json` = `{format: "atelier-brush", version: 1, brush: …}` mit dem Pinsel wie in der Bibliothek (Standardwerte weggelassen, ohne Zurücksetzpunkt); Bilder als 8-Bit-Graustufen-PNG: `shape.png`, `grain.png`, beim Dual Brush zusätzlich `dual-shape.png`, `dual-grain.png`; `preview.png` = Strichvorschau, dunkel auf transparent. `set.json` = `{format: "atelier-brush-set", version: 1, name, brushes: [Dateinamen in Reihenfolge]}`, die Pinsel als `NNN-Name.atbrush` im selben ZIP. Beim Import nutzt ein PNG, das dem eingebauten Bild gleichen Namens gleicht, dieses; andere werden eigene Bilder (`pinsel/bilder/form-…png` bzw. `korn-…png`, Name aus der Prüfsumme, gleiche nur einmal); fehlt ein PNG, bleiben nur eingebaute Namen. Gelesen werden auch Graustufen mit Alpha, RGB und RGBA (Helligkeit × Deckung). Neuere Versionen werden abgelehnt, ebenso Einträge über 32 MB und Dateien über 128 MB. Teilen über das Sharesheet (lange drücken auf Pinsel oder Set), Importieren über „Importieren" in der Bibliothek (Dateiauswahl): einzelne Pinsel ins Set „Importiert", Sets als neues Set, immer mit neuen Ids. Signatur (`signature.png`) folgt mit der Signatur in „Über diesen Pinsel".
 - `.atpalette`: JSON (Farben im Leinwand-Profil + sRGB-Fallback)
 - `.atgradient`: JSON (Farbstopps)
 

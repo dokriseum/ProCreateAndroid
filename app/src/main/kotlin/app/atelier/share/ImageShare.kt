@@ -17,10 +17,14 @@ object ImageShare {
         return File(dir, fileName).apply { writeBytes(bytes) }
     }
 
-    fun chooser(context: Context, file: File, format: ExportFormat, title: CharSequence): Intent {
+    fun chooser(context: Context, file: File, format: ExportFormat, title: CharSequence): Intent =
+        chooser(context, file, format.mimeType, title)
+
+    /** Sharesheet für eine Datei beliebigen Typs (z. B. Pinseldateien, Spec 09 §4). */
+    fun chooser(context: Context, file: File, mimeType: String, title: CharSequence): Intent {
         val uri = FileProvider.getUriForFile(context, authority(context), file)
         val send = Intent(Intent.ACTION_SEND)
-            .setType(format.mimeType)
+            .setType(mimeType)
             .putExtra(Intent.EXTRA_STREAM, uri)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         send.clipData = ClipData.newRawUri(file.name, uri)

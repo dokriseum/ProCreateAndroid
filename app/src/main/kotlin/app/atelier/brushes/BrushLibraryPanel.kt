@@ -85,6 +85,9 @@ fun BrushLibraryPanel(
     modifier: Modifier = Modifier,
     onOpenStudio: (String) -> Unit = {},
     onNewBrush: (String) -> Unit = {},
+    onShareBrush: (String) -> Unit = {},
+    onShareSet: (String) -> Unit = {},
+    onImport: () -> Unit = {},
 ) {
     val active = library.selectedBrush(tool).id
     var chosenSet by remember { mutableStateOf(library.findSet(active)?.id ?: library.sets.first().id) }
@@ -111,11 +114,17 @@ fun BrushLibraryPanel(
         Row(modifier = Modifier.padding(8.dp)) {
             // Sets
             Column(modifier = Modifier.width(190.dp).fillMaxHeight()) {
-                Text(
-                    stringResource(R.string.brushes_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(start = 8.dp, top = 4.dp, bottom = 8.dp),
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        stringResource(R.string.brushes_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.padding(start = 8.dp, top = 4.dp, bottom = 8.dp).weight(1f),
+                    )
+                    // Pinseldateien .atbrush / .atbrushset (Spec 09 §4).
+                    TextButton(onClick = onImport, modifier = Modifier.testTag("brush-import")) {
+                        Text(stringResource(R.string.brushes_import))
+                    }
+                }
                 Column(modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                     if (library.recentEntries.isNotEmpty()) {
                         SetRow(
@@ -139,6 +148,10 @@ fun BrushLibraryPanel(
                                 MenuItem(R.string.brushes_rename, "brush-set-menu-rename") {
                                     setMenu = null
                                     naming = Naming.RenameSet(set.id, set.name)
+                                }
+                                MenuItem(R.string.brushes_share, "brush-set-menu-share", set.brushIds.isNotEmpty()) {
+                                    setMenu = null
+                                    onShareSet(set.id)
                                 }
                                 MenuItem(R.string.brushes_delete, "brush-set-menu-delete", library.canDeleteSet(set.id)) {
                                     setMenu = null
@@ -224,6 +237,10 @@ fun BrushLibraryPanel(
                             MenuItem(R.string.brushes_duplicate, "brush-menu-duplicate") {
                                 brushMenu = null
                                 onChange(library.duplicate(id))
+                            }
+                            MenuItem(R.string.brushes_share, "brush-menu-share") {
+                                brushMenu = null
+                                onShareBrush(id)
                             }
                             MenuItem(R.string.brushes_move, "brush-menu-move", library.sets.size > 1) {
                                 brushMenu = null

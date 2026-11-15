@@ -39,6 +39,8 @@ class BrushLibraryPanelTest {
     private var tool by mutableStateOf(BrushTool.Paint)
     private var studio: String? = null
     private var newIn: String? = null
+    private val shared = mutableListOf<String>()
+    private var imports = 0
 
     @Before
     fun setUp() {
@@ -51,6 +53,9 @@ class BrushLibraryPanelTest {
                 onChange = { library = it },
                 onOpenStudio = { studio = it },
                 onNewBrush = { newIn = it },
+                onShareBrush = { shared += "brush:$it" },
+                onShareSet = { shared += "set:$it" },
+                onImport = { imports++ },
             )
         }
     }
@@ -154,7 +159,7 @@ class BrushLibraryPanelTest {
         compose.onNodeWithTag("brush-set-menu-delete").performClick()
         compose.onNodeWithTag("brush-delete-confirm").performClick()
         assertNull(library.set(created.id))
-        assertEquals(30, library.brushes.size)
+        assertEquals(StarterBrushes.brushes.size, library.brushes.size)
         assertTrue(compose.onAllNodesWithTag("brush-set-${created.id}").fetchSemanticsNodes().isEmpty())
     }
 
@@ -186,6 +191,20 @@ class BrushLibraryPanelTest {
         compose.onNodeWithTag("brush-menu-split").performClick()
         assertFalse(library.brush(dualId)!!.isDual)
         assertEquals(ids.size + 1, library.set(set.id)!!.brushIds.size)
+    }
+
+
+    @Test
+    fun teilenUndImportieren() {
+        val set = library.sets.first()
+        compose.onNodeWithTag("brush-set-${set.id}").performClick()
+        row(set.brushIds[0]).performTouchInput { longClick() }
+        compose.onNodeWithTag("brush-menu-share").performClick()
+        compose.onNodeWithTag("brush-set-${set.id}").performTouchInput { longClick() }
+        compose.onNodeWithTag("brush-set-menu-share").performClick()
+        assertEquals(listOf("brush:${set.brushIds[0]}", "set:${set.id}"), shared)
+        compose.onNodeWithTag("brush-import").performClick()
+        assertEquals(1, imports)
     }
 
 }

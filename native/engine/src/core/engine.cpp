@@ -313,7 +313,9 @@ void Engine::renderLoop() {
     int64_t frameInputNanos = 0;  // jüngstes Sample, das der nächste Frame zeigt
 
     auto dropDevice = [&] {
-        renderer.release(device.get());  // liest die Ebene zurück, solange das Gerät noch lebt
+        // Liest die Ebene zurück, solange das Gerät noch lebt. Ohne Gerät gibt es nichts freizugeben; release würde
+        // sonst Striche verwerfen, die vor dem ersten Gerät eingingen und noch auf ihr Zeichnen warten.
+        if (device) renderer.release(device.get());
         device.reset();
         deviceGeneration = 0;
         latency_.dropPending();

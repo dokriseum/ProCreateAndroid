@@ -108,7 +108,8 @@ class EngineFacadeDeviceTest {
             assertTrue(engine.resize(640, 480))
             val serial = engine.requestColorSample(320f, 240f)
             var sample: ColorSample? = null
-            val deadline = System.currentTimeMillis() + 3000
+            // Großzügig: die erste Antwort kommt nach dem ersten Frame, samt Geräteerzeugung (Vulkan-Swapchain).
+            val deadline = System.currentTimeMillis() + 10_000
             while (sample == null && System.currentTimeMillis() < deadline) {
                 sample = engine.takeColorSample()
                 if (sample == null) Thread.sleep(10)

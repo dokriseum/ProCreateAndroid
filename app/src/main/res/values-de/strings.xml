@@ -389,4 +389,15 @@
     <string name="studio_dual_first_only">Stabilisierung gilt für den Pfad und damit für beide Teile; sie wird an Teil 1 eingestellt.</string>
     <string name="brushes_combine">Kombinieren mit …</string>
     <string name="brushes_split">Trennen</string>
+    <!-- Pinseldateien (Spec 09 §4) -->
+    <string name="brushes_import">Importieren</string>
+    <string name="brushes_share">Teilen</string>
+    <string name="brushes_share_title">Pinsel teilen</string>
+    <string name="brushes_import_failed">Die Datei ließ sich nicht als Pinsel oder Pinselset lesen.</string>
+    <string name="brushes_imported_set">Importiert</string>
+    <string name="studio_custom_image">Eigenes Bild</string>
+    <plurals name="brushes_imported">
+        <item quantity="one">%d Pinsel importiert</item>
+        <item quantity="other">%d Pinsel importiert</item>
+    </plurals>
 </resources>

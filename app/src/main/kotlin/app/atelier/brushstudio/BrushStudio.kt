@@ -116,6 +116,8 @@ fun BrushStudio(
     modifier: Modifier = Modifier,
     now: () -> Long = System::currentTimeMillis,
     secondaryArgb: Int = 0xFFFFFFFF.toInt(),
+    /** Eigene Bilder (importiert, BrushImageStore) zusätzlich zu den eingebauten. */
+    customImages: List<String> = emptyList(),
     testpad: @Composable (Brush, Modifier) -> Unit = { b, m -> Testpad(b, colorArgb, images, m, secondaryArgb) },
 ) {
     var brush by remember(initial.id) { mutableStateOf(initial) }
@@ -185,8 +187,8 @@ fun BrushStudio(
                             StabilizationSettings(brush.style) { change -> brush = brush.copy(style = brush.style.change()) }
                         }
                         StudioCategory.Taper -> TaperSettings(view.style, style)
-                        StudioCategory.Shape -> ShapeSettings(view, editPart, thumbnail) { modulating = it }
-                        StudioCategory.Grain -> GrainSettings(view, editPart, thumbnail) { modulating = it }
+                        StudioCategory.Shape -> ShapeSettings(view, editPart, thumbnail, customImages) { modulating = it }
+                        StudioCategory.Grain -> GrainSettings(view, editPart, thumbnail, customImages) { modulating = it }
                         StudioCategory.Rendering -> RenderingSettings(view.style, style) { modulating = it }
                         StudioCategory.WetMix -> WetMixSettings(view.style, style, brush.isDual) { modulating = it }
                         StudioCategory.ColorDynamics -> ColorDynamicsSettings(view.style, style)
@@ -411,12 +413,18 @@ private fun TaperBlock(taper: Taper, tag: String, onChange: (Taper) -> Unit) {
 }
 
 @Composable
-private fun ShapeSettings(brush: Brush, edit: (Brush) -> Unit, thumbnail: (String) -> ImageBitmap?, onModulate: (Coupling) -> Unit) {
+private fun ShapeSettings(
+    brush: Brush,
+    edit: (Brush) -> Unit,
+    thumbnail: (String) -> ImageBitmap?,
+    customImages: List<String>,
+    onModulate: (Coupling) -> Unit,
+) {
     val s = brush.style
     fun style(change: BrushStyle.() -> BrushStyle) = edit(brush.copy(style = s.change()))
     ImageChoice(
         stringResource(R.string.studio_shape_source),
-        BrushTextures.names.filter(BrushTextures::isShape),
+        BrushTextures.shapeNames + customImages.filter(BrushTextures::isShape),
         brush.shape,
         { edit(brush.copy(shape = it)) },
         thumbnail,
@@ -448,14 +456,20 @@ private fun ShapeSettings(brush: Brush, edit: (Brush) -> Unit, thumbnail: (Strin
 }
 
 @Composable
-private fun GrainSettings(brush: Brush, edit: (Brush) -> Unit, thumbnail: (String) -> ImageBitmap?, onModulate: (Coupling) -> Unit) {
+private fun GrainSettings(
+    brush: Brush,
+    edit: (Brush) -> Unit,
+    thumbnail: (String) -> ImageBitmap?,
+    customImages: List<String>,
+    onModulate: (Coupling) -> Unit,
+) {
     val s = brush.style
     fun style(change: BrushStyle.() -> BrushStyle) = edit(brush.copy(style = s.change()))
     val has = brush.grain != null
     val moving = s.grainMode == GrainMode.Moving
     ImageChoice(
         stringResource(R.string.studio_grain_source),
-        BrushTextures.names.filterNot(BrushTextures::isShape),
+        BrushTextures.grainNames + customImages.filter(BrushTextures::isGrain),
         brush.grain,
         { edit(brush.copy(grain = it)) },
         thumbnail,

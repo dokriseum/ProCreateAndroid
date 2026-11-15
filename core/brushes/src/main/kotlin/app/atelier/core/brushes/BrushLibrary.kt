@@ -36,6 +36,8 @@ data class BrushLibrary(
     val selected: Map<BrushTool, String> = emptyMap(),
     /** Slider-Werte; Schlüssel siehe [memoryKey]. */
     val memory: Map<String, ToolValues> = emptyMap(),
+    /** Stand der Startpinsel, die schon angeboten wurden ([StarterBrushes.upgrade]); fehlt in alten Dateien = 1. */
+    val starterLevel: Int = 1,
 ) {
     fun brush(id: String): Brush? = brushes[id]
 
@@ -173,6 +175,26 @@ data class BrushLibrary(
         ) to id
     }
 
+    /**
+     * Übernimmt gelesene Pinsel (Spec 09 §4) mit neuen Ids: aus einer Set-Datei ([setName] gesetzt) als neues Set
+     * ans Ende, einzelne Pinsel ins Set „[importedName]" (wird bei Bedarf angelegt). Liefert die Bibliothek und die
+     * Id des Sets; null ohne Pinsel.
+     */
+    fun importBrushes(
+        setName: String?,
+        brushes: List<Brush>,
+        ids: IdSource = IdSource.Random,
+        importedName: String = IMPORTED_SET,
+    ): Pair<BrushLibrary, String>? {
+        if (brushes.isEmpty()) return null
+        val added = brushes.map { it.copy(id = ids.next(), name = BrushNames.clean(it.name) ?: DEFAULT_BRUSH_NAME) }
+        val existing = if (setName == null) sets.firstOrNull { it.name == importedName } else null
+        val targetSet = existing?.let { it.copy(brushIds = it.brushIds + added.map(Brush::id)) }
+            ?: BrushSet(ids.next(), setName?.let(BrushNames::clean) ?: importedName, added.map(Brush::id))
+        val nextSets = if (existing != null) sets.map { if (it.id == existing.id) targetSet else it } else sets + targetSet
+        return copy(brushes = this.brushes + added.associateBy(Brush::id), sets = nextSets) to targetSet.id
+    }
+
     /** Ursprünglicher Stand eines Startpinsels („Pinsel zurücksetzen"); null für eigene Pinsel. */
     fun original(brushId: String): Brush? = StarterBrushes.brushes[brushId]
 
@@ -288,6 +310,10 @@ data class BrushLibrary(
         const val FORMAT = "atelier-brush-library"
         /** 2: Pinsel mit Kopplungen an Druck, Neigung und Drehung (M1-BR-07); Version 1 wird beim Laden umgeschrieben. */
         const val FORMAT_VERSION = 2
+
+        /** Set für einzeln importierte Pinsel. */
+        const val IMPORTED_SET = "Importiert"
+        const val DEFAULT_BRUSH_NAME = "Pinsel"
         const val MAX_RECENT = 8
         const val DEFAULT_SMUDGE_STRENGTH = 0.6f
 

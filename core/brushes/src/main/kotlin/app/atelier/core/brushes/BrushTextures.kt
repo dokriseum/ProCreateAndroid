@@ -33,6 +33,17 @@ object BrushTextures {
         "fleck" to ::blot,
         "tupfer" to ::sponge,
         "halm" to ::blade,
+        // Seit M2-BR-09
+        "stern" to ::star,
+        "blatt" to ::leaf,
+        "wolke" to ::cloud,
+        "ring" to ::ring,
+        "quadrat" to ::square,
+        "schraffur" to ::hatch,
+        "funke" to ::sparkle,
+        "tropfen" to ::drop,
+        "brocken" to ::chunk,
+        "faser" to ::fibre,
     )
 
     /** Körnungen: Name → Erzeuger. */
@@ -42,12 +53,42 @@ object BrushTextures {
         "rauh" to ::rough,
         "kohle" to ::charcoal,
         "schwamm" to ::spongeGrain,
+        // Seit M2-BR-09
+        "beton" to ::concrete,
+        "holz" to ::wood,
+        "stoff" to ::fabric,
+        "buetten" to ::handmade,
+        "rost" to ::rust,
+        "raster" to ::halftone,
+        "linien" to ::lines,
     )
 
-    /** Alle Namen, Formen zuerst; die Reihenfolge ist fest (Ids in [BrushImageIds]). */
-    val names: List<String> = shapes.keys.toList() + grains.keys.toList()
+    /** Die ersten Bilder (M1-BR-06) behalten ihre Plätze; neue kommen dahinter. */
+    private val legacy = listOf(
+        "kreide", "borste", "flach", "feder45", "spritzer", "fleck", "tupfer", "halm",
+        "papier", "leinwand", "rauh", "kohle", "schwamm",
+    )
 
-    fun isShape(name: String) = name in shapes
+    /** Alle eingebauten Namen; die Reihenfolge ist fest (Ids in [BrushImageIds]). */
+    val names: List<String> = legacy + (shapes.keys + grains.keys).filter { it !in legacy }
+
+    /** Eingebaute Formen bzw. Körnungen in Anzeigereihenfolge. */
+    val shapeNames: List<String> get() = shapes.keys.toList()
+    val grainNames: List<String> get() = grains.keys.toList()
+
+    /** Vorsilben eigener Bilder (BrushImageStore). */
+    const val CUSTOM_SHAPE = "form-"
+    const val CUSTOM_GRAIN = "korn-"
+
+    private val customName = Regex("(form|korn)-[0-9a-f]{16}")
+
+    fun isCustom(name: String) = customName.matches(name)
+
+    fun isShape(name: String) = name in shapes || (isCustom(name) && name.startsWith(CUSTOM_SHAPE))
+
+    fun isGrain(name: String) = name in grains || (isCustom(name) && name.startsWith(CUSTOM_GRAIN))
+
+    fun isBuiltIn(name: String) = name in shapes || name in grains
 
     /** Das Bild zum Namen; null für unbekannte Namen. */
     fun generate(name: String): BrushImage? {
@@ -212,6 +253,89 @@ object BrushTextures {
         (1f - smoothstep(width * 0.6f, width, d)) * smoothstep(0.02f, 0.12f, t) * (1f - smoothstep(0.92f, 1f, t))
     }
 
+    /** Stern: fünf Zacken, weicher Rand. */
+    private fun star() = shape { u, v ->
+        val angle = atan2(v, u) + PI.toFloat() / 2f
+        val spikes = 0.45f + 0.4f * abs(cos(angle * 2.5f))
+        1f - smoothstep(spikes - 0.06f, spikes, hypot(u, v))
+    }
+
+    /** Blatt: spitzes Oval mit Mittelrippe, längs der Form. */
+    private fun leaf() = shape { u, v ->
+        val t = (v + 1f) / 2f
+        val width = 0.42f * sin(PI.toFloat() * t.coerceIn(0f, 1f))
+        val inside = 1f - smoothstep(width * 0.85f, width, abs(u))
+        val rib = smoothstep(0.015f, 0.04f, abs(u))
+        inside * (0.65f + 0.35f * rib) * smoothstep(0.02f, 0.08f, t) * (1f - smoothstep(0.94f, 1f, t))
+    }
+
+    /** Wolke: mehrere weiche Kreise mit Rauschen. */
+    private fun cloud(): FloatArray {
+        val puffs = listOf(Triple(-0.35f, 0.1f, 0.38f), Triple(0.05f, -0.15f, 0.48f), Triple(0.42f, 0.12f, 0.35f), Triple(0f, 0.25f, 0.4f))
+        return shape { u, v ->
+            var value = 0f
+            for ((x, y, r) in puffs) value = maxOf(value, 1f - smoothstep(r * 0.5f, r, hypot(u - x, v - y)))
+            value * (0.7f + 0.3f * fbm((u + 1f) * 64f, (v + 1f) * 64f, SHAPE_SIZE, 8, 3, 151))
+        }
+    }
+
+    /** Ring: Kreislinie. */
+    private fun ring() = shape { u, v ->
+        val d = abs(hypot(u, v) - 0.65f)
+        1f - smoothstep(0.08f, 0.14f, d)
+    }
+
+    /** Quadrat: harte Fläche mit schmalem Rand (Pixel, Geometrie). */
+    private fun square() = shape { u, v ->
+        val d = maxOf(abs(u), abs(v))
+        1f - smoothstep(0.86f, 0.9f, d)
+    }
+
+    /** Schraffur: parallele Striche quer zur Strichrichtung. */
+    private fun hatch() = shape { u, v ->
+        val lines = smoothstep(0.55f, 0.75f, abs(sin((v + 1f) * PI.toFloat() * 3.5f)))
+        val inside = 1f - smoothstep(0.75f, 0.9f, hypot(u * 1.6f, v))
+        inside * lines * (0.8f + 0.2f * fbm((u + 1f) * 64f, 64f, SHAPE_SIZE, 16, 2, 161))
+    }
+
+    /** Funke: heller Kern mit vier Strahlen, weich auslaufend (Leuchten). */
+    private fun sparkle() = shape { u, v ->
+        val r = hypot(u, v)
+        val core = 1f - smoothstep(0f, 0.35f, r)
+        val rays = (1f - smoothstep(0f, 0.05f, minOf(abs(u), abs(v)))) * (1f - smoothstep(0.2f, 0.95f, r))
+        maxOf(core * core, rays)
+    }
+
+    /** Tropfen: runder Bauch, spitz nach oben auslaufend. */
+    private fun drop() = shape { u, v ->
+        val t = (v + 1f) / 2f
+        val width = if (t > 0.55f) sqrt(maxOf(0f, 1f - ((t - 0.72f) / 0.27f).let { it * it })) * 0.38f else 0.38f * (t / 0.55f) * (t / 0.55f)
+        (1f - smoothstep(width * 0.8f, width + 0.01f, abs(u))) * smoothstep(0.03f, 0.08f, t) * (1f - smoothstep(0.97f, 1f, t))
+    }
+
+    /** Brocken: kantiges, unregelmäßiges Stück (Kohlestift, Wachs). */
+    private fun chunk() = shape { u, v ->
+        val angle = atan2(v, u)
+        val sector = floor((angle + PI.toFloat()) / (2f * PI.toFloat()) * 7f).toInt()
+        val edge = 0.6f + 0.25f * hash(sector, 0, 171)
+        val inside = 1f - smoothstep(edge - 0.05f, edge, hypot(u, v))
+        inside * (0.55f + 0.45f * smoothstep(0.3f, 0.65f, fbm((u + 1f) * 64f, (v + 1f) * 64f, SHAPE_SIZE, 12, 3, 172)))
+    }
+
+    /** Faser: viele dünne Strähnen quer zur Strichrichtung (Fell, Kratzer, gebürstetes Metall). */
+    private fun fibre(): FloatArray {
+        val strands = (0 until 22).map { i -> Pair((i + 0.5f) / 22f * 1.7f - 0.85f, 0.004f + 0.012f * hash(i, 0, 181)) }
+        return shape { u, v ->
+            var value = 0f
+            for ((i, strand) in strands.withIndex()) {
+                val (y, w) = strand
+                val wave = y + 0.05f * sin(u * 3f + i)
+                value = maxOf(value, (0.4f + 0.6f * hash(i, 1, 181)) * (1f - smoothstep(w, w * 2.5f, abs(v - wave))))
+            }
+            value * (1f - smoothstep(0.55f, 0.85f, abs(u)))
+        }
+    }
+
     // --- Körnungen --------------------------------------------------------------------------------------------
 
     /** Papier: feines, gleichmäßiges Korn. */
@@ -244,6 +368,59 @@ object BrushTextures {
         contrast(0.55f * streak + 0.45f * tooth, 2.8f)
     }
 
+    /** Beton: grobes Korn mit Poren. */
+    private fun concrete() = image(GRAIN_SIZE) { x, y ->
+        val base = contrast(fbm(x, y, GRAIN_SIZE, 24, 4, 191), 1.8f)
+        val pores = smoothstep(0.18f, 0.3f, fbm(x, y, GRAIN_SIZE, 48, 2, 192))
+        (0.35f + 0.65f * base) * (0.5f + 0.5f * pores)
+    }
+
+    /** Holz: Jahresringe in Längsrichtung mit Maserung. */
+    private fun wood() = image(GRAIN_SIZE) { x, y ->
+        val warp = fbm(x, y, GRAIN_SIZE, 4, 3, 201) * 6f
+        val rings = abs(sin((x / GRAIN_SIZE * 12f + warp) * PI.toFloat()))
+        val fibres = fbm(x * 4f, y, GRAIN_SIZE, 64, 2, 202)  // ganzzahlig gestreckt: bleibt kachelbar
+        (0.3f + 0.5f * smoothstep(0.2f, 0.9f, rings) + 0.2f * fibres).coerceIn(0f, 1f)
+    }
+
+    /** Stoff: feines Köpergewebe (diagonale Fäden). */
+    private fun fabric() = image(GRAIN_SIZE) { x, y ->
+        val period = GRAIN_SIZE / 64f
+        val twill = abs(sin((x + y) / period * PI.toFloat() / 2f))
+        val cross = abs(sin((x - y) / (period * 4f) * PI.toFloat()))
+        (0.35f + 0.45f * twill * (0.6f + 0.4f * cross) + 0.2f * fbm(x, y, GRAIN_SIZE, 32, 2, 211)).coerceIn(0f, 1f)
+    }
+
+    /** Bütten: Aquarellpapier mit wolkigen Mulden. */
+    private fun handmade() = image(GRAIN_SIZE) { x, y ->
+        val dips = fbm(x, y, GRAIN_SIZE, 6, 4, 221)
+        val tooth = fbm(x, y, GRAIN_SIZE, 64, 2, 222)
+        contrast(0.6f * dips + 0.4f * tooth, 2.4f) * 0.7f + 0.3f
+    }
+
+    /** Rost: fleckige, aufgeplatzte Struktur. */
+    private fun rust() = image(GRAIN_SIZE) { x, y ->
+        val patches = smoothstep(0.4f, 0.65f, fbm(x, y, GRAIN_SIZE, 8, 4, 231))
+        val speckle = smoothstep(0.5f, 0.7f, fbm(x, y, GRAIN_SIZE, 64, 2, 232))
+        (0.2f + 0.5f * patches + 0.3f * speckle).coerceIn(0f, 1f)
+    }
+
+    /** Raster: Halbtonpunkte, Reihen versetzt (Retro, Siebdruck); 32 Zellen pro Kachel, also nahtlos. */
+    private fun halftone() = image(GRAIN_SIZE) { x, y ->
+        val cell = GRAIN_SIZE / 32f
+        val row = floor(y / cell)
+        val a = x / cell + if (row.toInt() % 2 == 0) 0f else 0.5f
+        val b = y / cell
+        val d = hypot(a - floor(a) - 0.5f, b - floor(b) - 0.5f)
+        1f - smoothstep(0.28f, 0.34f, d)
+    }
+
+    /** Linien: feine, ungleichmäßige Längsstreifen (Blech, gebürstet, technische Schraffur). */
+    private fun lines() = image(GRAIN_SIZE) { x, y ->
+        val streak = fbm(x * 8f, y, GRAIN_SIZE, 64, 3, 241)  // quer schnell, längs langsam: Streifen längs
+        contrast(streak, 2.6f) * 0.75f + 0.25f
+    }
+
     /** Schwamm: offene Poren. */
     private fun spongeGrain() = image(GRAIN_SIZE) { x, y ->
         smoothstep(0.38f, 0.58f, fbm(x, y, GRAIN_SIZE, 24, 3, 141))
@@ -254,9 +431,20 @@ object BrushTextures {
  * Feste Ids der Bilder für Engine und Vorschau: Index in [BrushTextures.names] + 1. 0 bedeutet „kein Bild".
  */
 object BrushImageIds {
-    fun idOf(name: String?): Int = name?.let { BrushTextures.names.indexOf(it) + 1 } ?: 0
+    private val custom = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    private val next = java.util.concurrent.atomic.AtomicInteger(BrushTextures.names.size + 1)
 
-    /** Alle Bilder mit ihren Ids. */
+    /** Id eines eingebauten oder registrierten eigenen Bilds; 0 für keins oder unbekannt. */
+    fun idOf(name: String?): Int {
+        if (name == null) return 0
+        val index = BrushTextures.names.indexOf(name)
+        return if (index >= 0) index + 1 else custom[name] ?: 0
+    }
+
+    /** Eigenes Bild (BrushImageStore) anmelden; gleiche Namen behalten ihre Id für die Laufzeit des Prozesses. */
+    fun register(name: String): Int = custom.computeIfAbsent(name) { next.getAndIncrement() }
+
+    /** Alle eingebauten Bilder mit ihren Ids. */
     fun all(): Map<Int, String> = BrushTextures.names.withIndex().associate { (i, name) -> i + 1 to name }
 }
 

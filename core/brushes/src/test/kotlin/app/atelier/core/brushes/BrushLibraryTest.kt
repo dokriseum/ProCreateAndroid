@@ -109,7 +109,7 @@ class BrushLibraryTest {
         assertEquals(listOf("start-punkte", "start-gras"), library.set("set-1")!!.brushIds)
         library = library.deleteSet("set-1")
         assertNull(library.brush("start-gras"), "Löschen eines Sets löscht seine Pinsel")
-        assertEquals(6, library.sets.size)
+        assertEquals(start.sets.size, library.sets.size)
     }
 
     @Test
