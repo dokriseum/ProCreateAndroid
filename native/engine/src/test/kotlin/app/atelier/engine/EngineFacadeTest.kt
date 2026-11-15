@@ -49,6 +49,7 @@ class EngineFacadeTest {
         var layers: Triple<List<Long>, List<Boolean>, List<Float>>? = null
         var activeLayer = 0L
         var modes: List<Int> = emptyList()
+        var structure: List<Long> = emptyList()
         var background = 0 to false
         override fun setLayers(
             handle: Long,
@@ -57,11 +58,13 @@ class EngineFacadeTest {
             opacity: FloatArray,
             blendModes: IntArray,
             locked: BooleanArray,
+            structure: LongArray,
             activeId: Long,
             backgroundArgb: Int,
             backgroundVisible: Boolean,
         ): Boolean {
             calls += "layers"
+            this.structure = structure.toList()
             layers = Triple(ids.toList(), visible.toList(), opacity.toList())
             modes = blendModes.toList()
             activeLayer = activeId
@@ -604,4 +607,19 @@ class EngineFacadeTest {
         assertEquals(EngineFacade.DEFAULT_SECONDARY, native.brushSecondary)
     }
 
+
+    @Test
+    fun `Ebenenstapel mit Gruppe und Maske geht als flache Liste an den Kern`() {
+        val doc = app.atelier.core.document.Document.create(app.atelier.core.document.DocumentId.random(), 100, 100, "a")
+            .addLayer("b")
+            .setClipping(app.atelier.core.document.LayerId(2), true)
+            .groupLayers(listOf(app.atelier.core.document.LayerId(2)), "G")
+            .addMask(app.atelier.core.document.LayerId(2))
+        val entries = nativeEntries(doc)
+        assertEquals(listOf(1L, 2L, 4L, 3L), entries.map { it.id })
+        assertEquals(listOf(0, 0, 2, 1), entries.map { it.kind })
+        assertEquals(listOf(0L, 3L, 2L, 0L), entries.map { it.parent })
+        assertEquals(listOf(0, 2, 0, 8), entries.map { it.flags })
+        assertEquals(app.atelier.core.document.LayerId(4), doc.paintTargetId)
+    }
 }

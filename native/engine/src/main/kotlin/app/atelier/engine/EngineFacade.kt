@@ -89,19 +89,41 @@ class EngineFacade internal constructor(
      */
     override fun setDocument(document: Document) {
         checkUsable()
-        val layers = document.layers
+        val entries = nativeEntries(document)
+        val structure = LongArray(entries.size * 3)
+        entries.forEachIndexed { i, e ->
+            structure[i * 3] = e.kind.toLong()
+            structure[i * 3 + 1] = e.parent
+            structure[i * 3 + 2] = e.flags.toLong()
+        }
         val accepted = native.setLayers(
             handle,
-            LongArray(layers.size) { layers[it].id.value },
-            BooleanArray(layers.size) { layers[it].visible },
-            FloatArray(layers.size) { layers[it].opacity },
-            IntArray(layers.size) { layers[it].blendMode.code },
-            BooleanArray(layers.size) { layers[it].locked },
-            document.activeLayerId.value,
+            LongArray(entries.size) { entries[it].id },
+            BooleanArray(entries.size) { entries[it].visible },
+            FloatArray(entries.size) { entries[it].opacity },
+            IntArray(entries.size) { entries[it].blendMode },
+            BooleanArray(entries.size) { entries[it].locked },
+            structure,
+            document.paintTargetId.value,
             document.background.color,
             document.background.visible,
         )
         check(accepted) { "Native-Kern hat den Ebenenstapel abgelehnt" }
+    }
+
+    override fun applyMaskPixels(owner: LayerId, record: Long) {
+        checkUsable()
+        native.applyMask(handle, owner.value, record)
+    }
+
+    override fun invertLayerPixels(id: LayerId, record: Long) {
+        checkUsable()
+        native.invertLayer(handle, id.value, record)
+    }
+
+    override fun fillLayerPixels(id: LayerId, argb: Int, record: Long) {
+        checkUsable()
+        native.fillLayer(handle, id.value, argb, record)
     }
 
     override fun copyLayerPixels(from: LayerId, to: LayerId) {
@@ -112,7 +134,7 @@ class EngineFacade internal constructor(
     override fun mergeLayerPixels(sources: List<LayerId>, target: LayerId, record: Long) {
         checkUsable()
         check(native.mergeLayers(handle, LongArray(sources.size) { sources[it].value }, target.value, record)) {
-            "Zusammenführen braucht mindestens zwei Ebenen"
+            "Zusammenführen braucht mindestens eine Quellebene"
         }
     }
 
@@ -390,4 +412,30 @@ class EngineFacade internal constructor(
         /** Versionsstring des Native-Kerns. */
         fun engineVersion(): String = JniEngineNative.version()
     }
+}
+
+/** Eine Zeile des Ebenenstapels für den Native-Kern (LayerDesc); Masken als eigene Einträge nach ihrer Ebene. */
+internal data class NativeLayerEntry(
+    val id: Long,
+    val visible: Boolean,
+    val opacity: Float,
+    val blendMode: Int,
+    val locked: Boolean,
+    /** 0 Raster, 1 Gruppe, 2 Maske */
+    val kind: Int,
+    /** Gruppe bzw. Eigentümerin der Maske; 0 = keins */
+    val parent: Long,
+    /** 1 Alpha-Sperre, 2 Clipping, 4 Referenz, 8 Durchreichen */
+    val flags: Int,
+)
+
+internal fun nativeEntries(document: Document): List<NativeLayerEntry> = document.layers.flatMap { layer ->
+    val flags = (if (layer.alphaLock) 1 else 0) or (if (layer.clipping) 2 else 0) or (if (layer.reference) 4 else 0) or
+        (if (layer.isGroup && layer.passThrough) 8 else 0)
+    val own = NativeLayerEntry(
+        layer.id.value, layer.visible, layer.opacity, layer.blendMode.code, layer.locked,
+        if (layer.isGroup) 1 else 0, layer.parentId?.value ?: 0L, flags,
+    )
+    val mask = layer.mask?.let { NativeLayerEntry(it.id.value, it.visible, 1f, 0, layer.locked, 2, layer.id.value, 0) }
+    listOfNotNull(own, mask)
 }

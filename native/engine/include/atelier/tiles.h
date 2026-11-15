@@ -68,6 +68,9 @@ private:
     size_t used_ = 0;
 };
 
+/// Art einer Ebene (Spec 04 §2). Gruppen haben keine Pixel; eine Maske gehört zu ihrer Eigentümerin (parent).
+enum class LayerKind : int32_t { Raster = 0, Group = 1, Mask = 2 };
+
 /// Dünn besetzte Zuordnung Tile → Atlasplatz für eine Ebene (oder einen Komposit-Cache).
 /// Tiles ohne Platz sind vollständig transparent.
 class TileLayer {
@@ -90,6 +93,12 @@ public:
     float opacity = 1.0f;  ///< 0..1
     BlendMode blendMode = BlendMode::Normal;
     bool locked = false;
+    LayerKind kind = LayerKind::Raster;
+    int64_t parent = 0;        ///< Gruppe (0 = oberste Ebene) bzw. bei Masken die Eigentümerin
+    bool alphaLock = false;    ///< nur Pixel mit Deckung bemalbar, Deckung bleibt
+    bool clipping = false;     ///< auf die Deckung der Rasterebene darunter beschnitten
+    bool reference = false;    ///< Referenz für ColorDrop auf anderen Ebenen
+    bool passThrough = false;  ///< Gruppe: Durchreichen statt isoliert zusammensetzen
 
 private:
     std::vector<TileSlot> slots_;

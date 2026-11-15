@@ -123,6 +123,7 @@ if(ATELIER_BUILD_TESTS)
             tests/gpu_save_test.cpp
             tests/gpu_erase_smudge_test.cpp
             tests/gpu_golden_test.cpp
+            tests/gpu_layers_test.cpp
             tests/gpu_preview_test.cpp
             tests/gpu_undo_test.cpp
             tests/golden_image.cpp

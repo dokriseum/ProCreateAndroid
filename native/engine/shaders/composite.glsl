@@ -1,41 +1,47 @@
 // Zusammensetzen mit Füllmethode (Device::drawComposite): dieselben Formeln wie die CPU-Referenz in
 // src/core/blend.cpp. Änderungen nur paarweise; tests/gpu_blend_test.cpp vergleicht beide pixelweise.
-// Ziel in Pixeln (uRect), drei Texturausschnitte als UV (Ursprung, Größe).
+// Ziel in Pixeln (uRect); fünf gleich große Texturausschnitte, je mit ihrer Lage in der Textur (Pixel).
+// uFlags: Bits 0–4 = source, backdrop, overlay, mask, clip vorhanden; 5 = overlay radiert; 6 = Alpha-Sperre
+// (overlay ändert nur die Farbe); 7 = Alpha von clip übernehmen statt damit abzuschwächen.
 
 PARAMS
     PARAM vec4 uRect;
-    PARAM vec4 uSourceUv;
-    PARAM vec4 uBackdropUv;
-    PARAM vec4 uOverlayUv;
     PARAM vec2 uViewport;
+    PARAM vec2 uSourceAt;
+    PARAM vec2 uBackdropAt;
+    PARAM vec2 uOverlayAt;
+    PARAM vec2 uMaskAt;
+    PARAM vec2 uClipAt;
     PARAM float uYSign;
-    PARAM int uHasSource;
-    PARAM int uHasBackdrop;
-    PARAM int uHasOverlay;
-    PARAM int uMode;
     PARAM float uOpacity;
     PARAM float uOverlayOpacity;
-    PARAM int uOverlayErase;
+    PARAM int uMode;
+    PARAM int uFlags;
 END_PARAMS
 
-LOC(0) VARYING vec2 vSource;
-LOC(1) VARYING vec2 vBackdrop;
-LOC(2) VARYING vec2 vOverlay;
+LOC(0) VARYING vec2 vLocal;
 
 #ifdef VERTEX
 layout(location = 0) in vec2 aCorner;
 void main() {
     vec2 p = uRect.xy + aCorner * uRect.zw;
     gl_Position = TO_NDC(p);
-    vSource = uSourceUv.xy + aCorner * uSourceUv.zw;
-    vBackdrop = uBackdropUv.xy + aCorner * uBackdropUv.zw;
-    vOverlay = uOverlayUv.xy + aCorner * uOverlayUv.zw;
+    vLocal = aCorner * uRect.zw;
 }
 #else
 SAMPLER(0) uniform sampler2D uSource;
 SAMPLER(1) uniform sampler2D uBackdrop;
 SAMPLER(2) uniform sampler2D uOverlay;
+SAMPLER(3) uniform sampler2D uMask;
+SAMPLER(4) uniform sampler2D uClip;
 layout(location = 0) out vec4 outColor;
+
+bool hasFlag(int bit) { return (uFlags & bit) != 0; }
+// Additiv gesammelte Puffer (Alpha über 1, z. B. Dual Brush) auf Alpha 1 begrenzen; Ebenen bleiben unverändert.
+vec4 fetch(sampler2D t, vec2 at) {
+    vec4 c = texture(t, (at + vLocal) / vec2(textureSize(t, 0)));
+    return c / max(c.a, 1.0);
+}
 
 float colorBurn(float cb, float cs) {
     if (cb >= 1.0) return 1.0;
@@ -118,17 +124,26 @@ vec3 blendColors(int mode, vec3 cb, vec3 cs) {
 }
 
 void main() {
-    // Additiv gesammelte Puffer (Alpha über 1, z. B. Dual Brush) auf Alpha 1 begrenzen; Ebenen bleiben unverändert.
-    vec4 s = uHasSource != 0 ? texture(uSource, vSource) : vec4(0.0);
-    s = s / max(s.a, 1.0);
-    if (uHasOverlay != 0) {
-        vec4 o = texture(uOverlay, vOverlay);
-        o = o / max(o.a, 1.0) * clamp(uOverlayOpacity, 0.0, 1.0);  // additiv gesammelte Puffer begrenzen
-        s = uOverlayErase != 0 ? s * (1.0 - o.a) : o + s * (1.0 - o.a);  // Radieren: Destination-out
+    vec4 s = hasFlag(1) ? fetch(uSource, uSourceAt) : vec4(0.0);
+    if (hasFlag(4)) {
+        vec4 o = fetch(uOverlay, uOverlayAt) * clamp(uOverlayOpacity, 0.0, 1.0);
+        if (hasFlag(32)) {
+            if (!hasFlag(64)) s *= 1.0 - o.a;  // Radieren: Destination-out (mit Alpha-Sperre wirkungslos)
+        } else {
+            vec4 n = o + s * (1.0 - o.a);
+            s = hasFlag(64) ? (n.a > 0.0 ? vec4(n.rgb / n.a * s.a, s.a) : s) : n;
+        }
+    }
+    if (hasFlag(8)) {
+        vec4 m = fetch(uMask, uMaskAt);
+        s *= clamp(1.0 - m.a + lum(m.rgb), 0.0, 1.0);
+    }
+    if (hasFlag(16)) {
+        float c = clamp(fetch(uClip, uClipAt).a, 0.0, 1.0);
+        s = hasFlag(128) ? (s.a > 0.0 ? vec4(s.rgb / s.a * c, c) : vec4(0.0)) : s * c;
     }
     s *= clamp(uOpacity, 0.0, 1.0);
-    vec4 b = uHasBackdrop != 0 ? texture(uBackdrop, vBackdrop) : vec4(0.0);
-    b = b / max(b.a, 1.0);
+    vec4 b = hasFlag(2) ? fetch(uBackdrop, uBackdropAt) : vec4(0.0);
     vec3 cs = s.a > 0.0 ? s.rgb / s.a : vec3(0.0);
     vec3 cb = b.a > 0.0 ? b.rgb / b.a : vec3(0.0);
     vec3 m = s.a > 0.0 && b.a > 0.0 ? blendColors(uMode, cb, cs) : vec3(0.0);

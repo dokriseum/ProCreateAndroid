@@ -245,19 +245,17 @@ bool GlesDevice::initPipelines() {
     compositeRect_ = glGetUniformLocation(compositeProgram_, "uRect");
     compositeViewport_ = glGetUniformLocation(compositeProgram_, "uViewport");
     compositeYSign_ = glGetUniformLocation(compositeProgram_, "uYSign");
-    const char* uvNames[3] = {"uSourceUv", "uBackdropUv", "uOverlayUv"};
-    const char* hasNames[3] = {"uHasSource", "uHasBackdrop", "uHasOverlay"};
-    const char* samplerNames[3] = {"uSource", "uBackdrop", "uOverlay"};
+    const char* atNames[5] = {"uSourceAt", "uBackdropAt", "uOverlayAt", "uMaskAt", "uClipAt"};
+    const char* samplerNames[5] = {"uSource", "uBackdrop", "uOverlay", "uMask", "uClip"};
     glUseProgram(compositeProgram_);
-    for (int i = 0; i < 3; ++i) {
-        compositeUv_[i] = glGetUniformLocation(compositeProgram_, uvNames[i]);
-        compositeHas_[i] = glGetUniformLocation(compositeProgram_, hasNames[i]);
+    for (int i = 0; i < 5; ++i) {
+        compositeAt_[i] = glGetUniformLocation(compositeProgram_, atNames[i]);
         glUniform1i(glGetUniformLocation(compositeProgram_, samplerNames[i]), i);  // Textureinheit i
     }
+    compositeFlags_ = glGetUniformLocation(compositeProgram_, "uFlags");
     compositeMode_ = glGetUniformLocation(compositeProgram_, "uMode");
     compositeOpacity_ = glGetUniformLocation(compositeProgram_, "uOpacity");
     compositeOverlayOpacity_ = glGetUniformLocation(compositeProgram_, "uOverlayOpacity");
-    compositeOverlayErase_ = glGetUniformLocation(compositeProgram_, "uOverlayErase");
     glUseProgram(0);
     quadRect_ = glGetUniformLocation(quadProgram_, "uRect");
     quadMapX_ = glGetUniformLocation(quadProgram_, "uMapX");
@@ -576,31 +574,33 @@ void GlesDevice::drawDabs(const rhi::DabInstance* dabs, size_t count, const rhi:
 }
 
 void GlesDevice::drawComposite(rhi::Rect destination, rhi::CompositeInput source, rhi::CompositeInput backdrop,
-                               rhi::CompositeInput overlay, BlendMode mode, float opacity) {
+                               rhi::CompositeInput overlay, BlendMode mode, float opacity,
+                               const rhi::CompositeOptions& options) {
     glUseProgram(compositeProgram_);
     glUniform4f(compositeRect_, destination.x, destination.y, destination.width, destination.height);
     glUniform2f(compositeViewport_, static_cast<float>(targetSize_.width), static_cast<float>(targetSize_.height));
     glUniform1f(compositeYSign_, targetYSign_);
-    const rhi::CompositeInput inputs[3] = {source, backdrop, overlay};
-    for (int i = 0; i < 3; ++i) {
+    const rhi::CompositeInput inputs[5] = {source, backdrop, overlay, options.mask, options.clip};
+    GLint flags = 0;
+    for (int i = 0; i < 5; ++i) {
         const auto* texture = static_cast<const GlesTexture*>(inputs[i].texture);
-        glUniform1i(compositeHas_[i], texture != nullptr ? 1 : 0);
         glActiveTexture(GL_TEXTURE0 + static_cast<GLenum>(i));
         if (texture == nullptr) {
             glBindTexture(GL_TEXTURE_2D, 0);
-            glUniform4f(compositeUv_[i], 0.0f, 0.0f, 0.0f, 0.0f);
+            glUniform2f(compositeAt_[i], 0.0f, 0.0f);
             continue;
         }
-        const float tw = static_cast<float>(texture->desc().width);
-        const float th = static_cast<float>(texture->desc().height);
-        const rhi::Rect& r = inputs[i].rect;
+        flags |= 1 << i;
         glBindTexture(GL_TEXTURE_2D, texture->id());
-        glUniform4f(compositeUv_[i], r.x / tw, r.y / th, r.width / tw, r.height / th);
+        glUniform2f(compositeAt_[i], inputs[i].rect.x, inputs[i].rect.y);
     }
+    if (overlay.erase) flags |= 32;
+    if (options.overlayKeepsAlpha) flags |= 64;
+    if (options.clipReplacesAlpha) flags |= 128;
+    glUniform1i(compositeFlags_, flags);
     glUniform1i(compositeMode_, static_cast<GLint>(mode));
     glUniform1f(compositeOpacity_, opacity);
     glUniform1f(compositeOverlayOpacity_, overlay.opacity);
-    glUniform1i(compositeOverlayErase_, overlay.erase ? 1 : 0);
     // Das Ergebnis enthält den Hintergrund schon: ersetzen statt mischen.
     glDisable(GL_BLEND);
     glBindVertexArray(quadVertexArray_);

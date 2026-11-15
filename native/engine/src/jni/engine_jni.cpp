@@ -220,13 +220,16 @@ Java_app_atelier_engine_JniEngineNative_nativePushInput(
 JNIEXPORT jboolean JNICALL
 Java_app_atelier_engine_JniEngineNative_nativeSetLayers(JNIEnv* env, jobject /* this */, jlong handle, jlongArray ids,
                                                         jbooleanArray visible, jfloatArray opacity, jintArray blendModes,
-                                                        jbooleanArray locked, jlong activeId, jint backgroundArgb,
-                                                        jboolean backgroundVisible) {
+                                                        jbooleanArray locked, jlongArray structure, jlong activeId,
+                                                        jint backgroundArgb, jboolean backgroundVisible) {
     const jsize count = env->GetArrayLength(ids);
     if (count == 0 || env->GetArrayLength(visible) != count || env->GetArrayLength(opacity) != count ||
-        env->GetArrayLength(blendModes) != count || env->GetArrayLength(locked) != count) {
+        env->GetArrayLength(blendModes) != count || env->GetArrayLength(locked) != count ||
+        env->GetArrayLength(structure) != count * 3) {
         return JNI_FALSE;
     }
+    std::vector<jlong> structureValues(static_cast<size_t>(count) * 3);
+    env->GetLongArrayRegion(structure, 0, count * 3, structureValues.data());
     std::vector<jlong> idValues(static_cast<size_t>(count));
     std::vector<jboolean> visibleValues(static_cast<size_t>(count));
     std::vector<jfloat> opacityValues(static_cast<size_t>(count));
@@ -243,9 +246,19 @@ Java_app_atelier_engine_JniEngineNative_nativeSetLayers(JNIEnv* env, jobject /* 
         const jint mode = modeValues[static_cast<size_t>(i)];
         const auto blendMode = mode >= 0 && mode < atelier::kBlendModeCount ? static_cast<atelier::BlendMode>(mode)
                                                                             : atelier::BlendMode::Normal;
-        stack.layers.push_back({idValues[static_cast<size_t>(i)], visibleValues[static_cast<size_t>(i)] == JNI_TRUE,
+        atelier::LayerDesc desc{idValues[static_cast<size_t>(i)], visibleValues[static_cast<size_t>(i)] == JNI_TRUE,
                                 opacityValues[static_cast<size_t>(i)], blendMode,
-                                lockedValues[static_cast<size_t>(i)] == JNI_TRUE});
+                                lockedValues[static_cast<size_t>(i)] == JNI_TRUE};
+        const auto at = static_cast<size_t>(i) * 3;
+        const jlong kind = structureValues[at];
+        desc.kind = kind == 1 ? atelier::LayerKind::Group : kind == 2 ? atelier::LayerKind::Mask : atelier::LayerKind::Raster;
+        desc.parent = structureValues[at + 1];
+        const jlong flags = structureValues[at + 2];
+        desc.alphaLock = (flags & 1) != 0;
+        desc.clipping = (flags & 2) != 0;
+        desc.reference = (flags & 4) != 0;
+        desc.passThrough = (flags & 8) != 0;
+        stack.layers.push_back(desc);
     }
     stack.activeId = activeId;
     const auto argb = static_cast<uint32_t>(backgroundArgb);
@@ -266,12 +279,33 @@ JNIEXPORT jboolean JNICALL
 Java_app_atelier_engine_JniEngineNative_nativeMergeLayers(JNIEnv* env, jobject /* this */, jlong handle,
                                                           jlongArray sources, jlong target, jlong record) {
     const jsize count = env->GetArrayLength(sources);
-    if (count < 2) return JNI_FALSE;
+    if (count < 1) return JNI_FALSE;
     std::vector<jlong> ids(static_cast<size_t>(count));
     env->GetLongArrayRegion(sources, 0, count, ids.data());
     fromHandle(handle)->submit(
         atelier::DocumentCommand::merge({ids.begin(), ids.end()}, target, static_cast<uint64_t>(record)));
     return JNI_TRUE;
+}
+
+JNIEXPORT void JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeApplyMask(JNIEnv* /* env */, jobject /* this */, jlong handle, jlong owner,
+                                                        jlong record) {
+    fromHandle(handle)->submit(atelier::DocumentCommand::applyMask(owner, static_cast<uint64_t>(record)));
+}
+
+JNIEXPORT void JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeInvertLayer(JNIEnv* /* env */, jobject /* this */, jlong handle,
+                                                          jlong layer, jlong record) {
+    fromHandle(handle)->submit(atelier::DocumentCommand::invert(layer, static_cast<uint64_t>(record)));
+}
+
+JNIEXPORT void JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeFillLayer(JNIEnv* /* env */, jobject /* this */, jlong handle, jlong layer,
+                                                        jint argb, jlong record) {
+    const auto c = static_cast<uint32_t>(argb);
+    const auto channel = [c](int shift) { return static_cast<float>((c >> shift) & 0xFFu) / 255.0f; };
+    fromHandle(handle)->submit(atelier::DocumentCommand::fillLayer(
+        layer, {channel(16), channel(8), channel(0), channel(24)}, static_cast<uint64_t>(record)));
 }
 
 JNIEXPORT void JNICALL

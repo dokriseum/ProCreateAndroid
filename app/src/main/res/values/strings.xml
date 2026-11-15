@@ -402,4 +402,31 @@
         <item quantity="one">%d brush imported</item>
         <item quantity="other">%d brushes imported</item>
     </plurals>
+    <!-- Gruppen, Masken, Clipping, Alpha-Sperre, Referenz (Spec 04 §2–6) -->
+    <string name="layers_group_default">New group</string>
+    <string name="layers_group">Group</string>
+    <string name="layers_fill">Fill layer</string>
+    <string name="layers_alpha_lock">Alpha lock</string>
+    <string name="layers_mask">Mask</string>
+    <string name="layers_clipping">Clipping mask</string>
+    <string name="layers_invert">Invert</string>
+    <string name="layers_reference">Reference</string>
+    <string name="layers_combine_down">Combine down</string>
+    <string name="layers_flatten">Flatten</string>
+    <string name="layers_mask_name">Layer mask</string>
+    <string name="layers_mask_apply">Apply mask</string>
+    <string name="layers_mask_delete">Delete mask</string>
+    <string name="layers_pass_through">Pass through</string>
+    <string name="layers_pass_through_short">P</string>
+    <string name="layers_expand">Expand group</string>
+    <string name="layers_collapse">Collapse group</string>
+    <string name="history_group">Group layers</string>
+    <string name="history_flatten">Flatten group</string>
+    <string name="history_alpha_lock">Alpha lock</string>
+    <string name="history_clipping">Clipping mask</string>
+    <string name="history_reference">Reference layer</string>
+    <string name="history_mask">Layer mask</string>
+    <string name="history_apply_mask">Apply mask</string>
+    <string name="history_invert">Invert</string>
+    <string name="history_fill_layer">Fill layer</string>
 </resources>

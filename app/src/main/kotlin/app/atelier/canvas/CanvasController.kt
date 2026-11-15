@@ -8,6 +8,7 @@ import app.atelier.core.document.History
 import app.atelier.core.document.HistoryLabel
 import app.atelier.core.document.HistoryStep
 import app.atelier.core.document.LayerId
+import app.atelier.core.document.Placement
 import app.atelier.core.document.StrokeStep
 import app.atelier.layers.LayerActions
 
@@ -28,6 +29,8 @@ class CanvasController(
     private val renderer: DocumentRenderer,
     /** Standardname einer neuen Ebene zur laufenden Nummer, z. B. „Ebene 2". */
     private val layerName: (Int) -> String,
+    /** Name einer neuen Gruppe, z. B. „Neue Gruppe". */
+    private val groupName: () -> String = { "Gruppe" },
     private val onChange: (Document) -> Unit = {},
     /** Rückgängig/Wiederholen-Möglichkeiten haben sich geändert. */
     private val onHistoryChange: () -> Unit = {},
@@ -53,6 +56,11 @@ class CanvasController(
         if (next != document) show(next)
     }
 
+    override fun selectMask(id: LayerId) {
+        val next = document.selectMask(id)
+        if (next != document) show(next)
+    }
+
     override fun setVisible(id: LayerId, visible: Boolean) = change(HistoryLabel.Visibility, document.setVisible(id, visible))
 
     override fun setOpacity(id: LayerId, opacity: Float) =
@@ -69,9 +77,10 @@ class CanvasController(
     override fun setBackgroundVisible(visible: Boolean) =
         change(HistoryLabel.Background, document.setBackgroundVisible(visible))
 
-    override fun move(id: LayerId, toIndex: Int) = change(HistoryLabel.MoveLayer, document.moveLayer(id, toIndex))
+    override fun move(id: LayerId, anchor: LayerId, placement: Placement) =
+        change(HistoryLabel.MoveLayer, document.moveLayer(id, anchor, placement))
 
-    override fun canDelete(id: LayerId): Boolean = document.layers.size > 1 && !isLocked(id)
+    override fun canDelete(id: LayerId): Boolean = document.layer(id) != null && document.canDelete(id)
 
     /** false, wenn die Ebene gesperrt oder die letzte ist. */
     override fun delete(id: LayerId): Boolean {
@@ -81,13 +90,14 @@ class CanvasController(
     }
 
     override fun duplicate(id: LayerId) {
-        val next = document.duplicateLayer(id)
-        change(HistoryLabel.DuplicateLayer, next)
-        renderer.copyLayerPixels(id, next.activeLayerId)
+        val result = document.duplicateLayer(id)
+        change(HistoryLabel.DuplicateLayer, result.document)
+        for ((from, to) in result.copies) renderer.copyLayerPixels(from, to)
     }
 
+    /** Leeren einer Ebene oder Maske ([id] darf die Id einer Maske sein). */
     override fun clear(id: LayerId): Boolean {
-        if (isLocked(id)) return false
+        if (isLocked(id) || document.layer(id)?.isGroup == true) return false
         val record = nextRecord++
         renderer.clearLayerPixels(id, record)
         push(DocumentStep(HistoryLabel.ClearLayer, document, document, record))
@@ -112,9 +122,8 @@ class CanvasController(
      * geschieht), wenn die Ebene gesperrt oder ausgeblendet ist.
      */
     fun previewFill(x: Float, y: Float, argb: Int, threshold: Float): Boolean {
-        val layer = document.activeLayer
-        if (layer.locked || !layer.visible) return false
-        renderer.fillPreview(layer.id, x, y, argb, threshold)
+        if (!canPaint()) return false
+        renderer.fillPreview(document.paintTargetId, x, y, paintColor(argb), threshold)
         fillActive = true
         return true
     }
@@ -135,8 +144,86 @@ class CanvasController(
     }
 
     override fun canMergeDown(id: LayerId): Boolean {
-        val below = document.layerBelow(id) ?: return false
+        val below = document.layer(id)?.let { document.layerBelow(id) } ?: return false
         return !isLocked(id) && !below.locked
+    }
+
+    override fun combineDown(id: LayerId): Boolean {
+        if (document.layer(id)?.let { document.layerBelow(id) } == null) return false
+        change(HistoryLabel.Group, document.combineDown(id, groupName()))
+        return true
+    }
+
+    override fun group(ids: Collection<LayerId>): Boolean {
+        val known = ids.filter { document.layer(it) != null }
+        if (known.isEmpty()) return false
+        change(HistoryLabel.Group, document.groupLayers(known, groupName()))
+        return true
+    }
+
+    override fun flatten(id: LayerId): Boolean {
+        val group = document.layer(id) ?: return false
+        if (!group.isGroup || isLocked(id) || document.children(id).isEmpty()) return false
+        val result = document.flattenGroup(id)
+        val record = nextRecord++
+        renderer.mergeLayerPixels(result.sources, result.target, record)
+        change(HistoryLabel.Flatten, result.document, record = record)
+        return true
+    }
+
+    override fun setCollapsed(id: LayerId, collapsed: Boolean) = show(document.setCollapsed(id, collapsed))
+
+    override fun setPassThrough(id: LayerId) = change(HistoryLabel.BlendMode, document.setPassThrough(id))
+
+    override fun setAlphaLock(id: LayerId, on: Boolean) = change(HistoryLabel.AlphaLock, document.setAlphaLock(id, on))
+
+    override fun setClipping(id: LayerId, on: Boolean) = change(HistoryLabel.Clipping, document.setClipping(id, on))
+
+    override fun setReference(id: LayerId, on: Boolean) = change(HistoryLabel.Reference, document.setReference(id, on))
+
+    override fun addMask(id: LayerId) = change(HistoryLabel.Mask, document.addMask(id))
+
+    override fun deleteMask(id: LayerId) = change(HistoryLabel.Mask, document.deleteMask(id))
+
+    override fun setMaskVisible(id: LayerId, visible: Boolean) =
+        change(HistoryLabel.Mask, document.setMaskVisible(id, visible))
+
+    /** Maske in die Ebene backen und entfernen (Spec 04 §4: Anwenden). */
+    override fun applyMask(id: LayerId): Boolean {
+        val layer = document.layer(id) ?: return false
+        if (layer.mask == null || layer.locked) return false
+        val record = nextRecord++
+        renderer.applyMaskPixels(id, record)
+        change(HistoryLabel.ApplyMask, document.deleteMask(id), record = record)
+        return true
+    }
+
+    /** Farben umkehren; [id] darf eine Maske sein (dann der Maskenwert). */
+    override fun invert(id: LayerId): Boolean = pixelStep(id, HistoryLabel.Invert) { renderer.invertLayerPixels(id, it) }
+
+    /** Ebene bzw. Maske ganz mit [argb] füllen (Maske: als Graustufe). */
+    override fun fill(id: LayerId, argb: Int): Boolean {
+        val color = if (document.maskOwner(id) != null) maskGray(argb) else argb
+        return pixelStep(id, HistoryLabel.FillLayer) { renderer.fillLayerPixels(id, color, it) }
+    }
+
+    /** Darf gerade auf die aktive Ebene bzw. ihre Maske gemalt werden (sichtbar, nicht gesperrt, keine Gruppe)? */
+    fun canPaint(): Boolean {
+        val layer = document.activeLayer
+        return !layer.isGroup && document.isShown(layer.id) && !document.isLockedEffectively(layer.id) &&
+            (!document.maskSelected || layer.mask!!.visible)
+    }
+
+    /** Farbe, mit der gemalt wird: auf einer Maske die Graustufe (Spec 04 §4). */
+    fun paintColor(argb: Int): Int = if (document.maskSelected) maskGray(argb) else argb
+
+    private fun pixelStep(id: LayerId, label: HistoryLabel, apply: (Long) -> Unit): Boolean {
+        val layer = document.layer(id) ?: document.maskOwner(id) ?: return false
+        if (layer.isGroup || document.isLockedEffectively(layer.id)) return false
+        val record = nextRecord++
+        apply(record)
+        push(DocumentStep(label, document, document, record))
+        return true
     }
 
     override fun mergeDown(id: LayerId): Boolean {
@@ -147,6 +234,9 @@ class CanvasController(
     /** Pinch über mehrere Ebenen: alles von der untersten bis zur obersten Ebene der Auswahl. */
     override fun merge(ids: Collection<LayerId>): Boolean {
         if (ids.size < 2) return false
+        val parent = document.layer(document.activeLayerId)?.takeIf { it.id in ids }?.parentId
+            ?: document.layer(ids.first())?.parentId
+        if (ids.count { document.layer(it)?.parentId == parent } < 2) return false
         val result = document.mergeLayers(ids)
         if (result.sources.any { isLocked(it) }) return false
         val record = nextRecord++
@@ -200,7 +290,11 @@ class CanvasController(
         }
     }
 
-    private fun isLocked(id: LayerId): Boolean = document.layer(id)?.locked == true
+    /** Gesperrt (bei einer Maske: ihre Ebene), auch durch eine Gruppe darüber. */
+    private fun isLocked(id: LayerId): Boolean {
+        val layer = document.layer(id) ?: document.maskOwner(id) ?: return false
+        return document.isLockedEffectively(layer.id)
+    }
 
     /**
      * Ein früherer Zustand trägt auch einen früheren Id-Zähler. Würde er übernommen, bekäme die nächste neue Ebene
@@ -235,5 +329,14 @@ class CanvasController(
     companion object {
         /** Eigene Nummern für Pixel-Einträge; Striche nummeriert der Kern ab 1 (Renderer::kFirstDocumentRecord). */
         const val FIRST_DOCUMENT_RECORD = 1L shl 40
+
+        /** Graustufe (Luminanz) einer Farbe für Masken; Alpha bleibt. */
+        fun maskGray(argb: Int): Int {
+            val r = (argb shr 16) and 0xFF
+            val g = (argb shr 8) and 0xFF
+            val b = argb and 0xFF
+            val l = ((30 * r + 59 * g + 11 * b + 50) / 100).coerceIn(0, 255)
+            return (argb and 0xFF000000.toInt()) or (l shl 16) or (l shl 8) or l
+        }
     }
 }

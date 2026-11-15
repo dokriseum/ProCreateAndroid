@@ -147,6 +147,20 @@ struct CompositeInput {
     bool erase = false;    ///< nur overlay: nimmt source seine Deckung weg, statt darüber zu liegen (Radieren)
 };
 
+/// Zusätze von Device::drawComposite für Masken, Clipping und Alpha-Sperre (Spec 04 §4). Alle wirken auf source
+/// (nach overlay, vor opacity).
+struct CompositeOptions {
+    /// Ebenenmaske: source wird mit 1 − a + lum(rgb) des (premultiplied) Maskenpixels abgeschwächt – transparent und
+    /// weiß zeigen, schwarz verbirgt.
+    CompositeInput mask;
+    /// Clipping: source wird mit dem Alpha dieses Eingangs abgeschwächt.
+    CompositeInput clip;
+    /// Alpha-Sperre beim direkten Malen: source behält seine Farbe, bekommt aber das Alpha von clip.
+    bool clipReplacesAlpha = false;
+    /// Alpha-Sperre beim Strich: overlay ändert nur die Farbe von source, nicht seine Deckung; Radieren wirkt nicht.
+    bool overlayKeepsAlpha = false;
+};
+
 /// Ergebnis von Device::queryPresentTime.
 enum class PresentStatus {
     Pending,      ///< noch nicht angezeigt oder Zeitstempel noch nicht bekannt
@@ -228,7 +242,12 @@ public:
     /// Ziel. Formeln wie atelier::composite (blend.h); Rechtecke 1:1 ohne Skalierung. Ziel darf keine der
     /// Eingangstexturen sein.
     virtual void drawComposite(Rect destination, CompositeInput source, CompositeInput backdrop, CompositeInput overlay,
-                               BlendMode mode, float opacity) = 0;
+                               BlendMode mode, float opacity, const CompositeOptions& options) = 0;
+
+    void drawComposite(Rect destination, CompositeInput source, CompositeInput backdrop, CompositeInput overlay,
+                       BlendMode mode, float opacity) {
+        drawComposite(destination, source, backdrop, overlay, mode, opacity, CompositeOptions{});
+    }
 
     /// Präsentiert den Frame.
     virtual void endFrame() = 0;

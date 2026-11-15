@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <chrono>
+#include <functional>
 
 namespace atelier {
 
@@ -148,6 +149,9 @@ void Renderer::init(rhi::Device& device) {
         checker);
     scratch_[0] = device.createTexture(kScratchDesc, nullptr);
     scratch_[1] = device.createTexture(kScratchDesc, nullptr);
+    maskScratch_ = device.createTexture(kScratchDesc, nullptr);
+    clipScratch_ = device.createTexture(kScratchDesc, nullptr);
+    groupScratch_.clear();
     thumbnailTexture_ = device.createTexture({kThumbnailSize, kThumbnailSize, rhi::TextureFormat::RGBA8,
                                               rhi::TextureFilter::Linear, /* renderTarget = */ true},
                                              nullptr);
@@ -224,6 +228,9 @@ void Renderer::release(rhi::Device* device) {
     smudgePrev_.reset();
     scratch_[0].reset();
     scratch_[1].reset();
+    maskScratch_.reset();
+    clipScratch_.reset();
+    groupScratch_.clear();
     thumbnailTexture_.reset();
     layerPages_.clear();
     cachePages_.clear();
@@ -318,6 +325,15 @@ void Renderer::syncLayers(const LayerStack& stack) {
     const bool oldAboveNormal = layers_.empty() || aboveAllNormal();
     std::vector<int64_t> oldOrder;
     for (const auto& layer : layers_) oldOrder.push_back(layer.id);
+    // Aufbau des Baums: ändert er sich, wird alles neu zusammengesetzt.
+    const auto structure = [](const std::vector<TileLayer>& layers) {
+        std::vector<int64_t> out;
+        for (const auto& l : layers) {
+            out.insert(out.end(), {l.id, static_cast<int64_t>(l.kind), l.parent, l.clipping ? 1 : 0, l.passThrough ? 1 : 0});
+        }
+        return out;
+    };
+    const std::vector<int64_t> oldStructure = structure(layers_);
 
     // Neue Reihenfolge aus den vorhandenen Ebenen (per Id) und neuen, leeren aufbauen.
     std::vector<TileLayer> next;
@@ -346,6 +362,12 @@ void Renderer::syncLayers(const LayerStack& stack) {
         next.back().visible = desc.visible;
         next.back().opacity = std::clamp(desc.opacity, 0.0f, 1.0f);
         next.back().blendMode = desc.blendMode;
+        next.back().kind = desc.kind;
+        next.back().parent = desc.parent;
+        next.back().alphaLock = desc.alphaLock;
+        next.back().clipping = desc.clipping;
+        next.back().reference = desc.reference;
+        next.back().passThrough = desc.passThrough;
     }
     // Entfernte Ebenen behalten ihre Pixel, bis die Historie sie nicht mehr braucht (retainHistory).
     for (size_t i = 0; i < layers_.size(); ++i) {
@@ -356,11 +378,19 @@ void Renderer::syncLayers(const LayerStack& stack) {
     layers_ = std::move(next);
     active_ = layerIndex(stack.activeId);
     if (active_ >= layers_.size()) active_ = layers_.size() - 1;
+    buildUnits();
 
     std::vector<int64_t> newOrder;
     for (const auto& layer : layers_) newOrder.push_back(layer.id);
     if (newOrder != oldOrder || layers_[active_].id != oldActiveId) {
         cancelStroke();  // der Strich gehört zu einer Ebene, die nicht mehr aktiv oder nicht mehr da ist
+        markAll(belowDirty_);
+        markAll(aboveDirty_);
+        markAll(finalDirty_);
+        fullRedraw_ = true;
+        return;
+    }
+    if (structure(layers_) != oldStructure) {
         markAll(belowDirty_);
         markAll(aboveDirty_);
         markAll(finalDirty_);
@@ -374,9 +404,7 @@ void Renderer::syncLayers(const LayerStack& stack) {
     }
     // Tile-genau: nur die belegten Tiles geänderter Ebenen im zuständigen Cache und im fertigen Bild.
     for (size_t index : changed) {
-        if (index < active_) markLayerTiles(belowDirty_, index);
-        if (index > active_) markLayerTiles(aboveDirty_, index);
-        markLayerTiles(finalDirty_, index);
+        markSubtree(index);
         fullRedraw_ = true;
     }
 }
@@ -427,11 +455,13 @@ void Renderer::applyInput(const InputSample* samples, size_t count, SurfaceSize 
             case InputPhase::Down:
                 // Ein weiterer Finger während eines Strichs malt nicht mit (Gesten folgen in M1-IN-02);
                 // auf eine ausgeblendete Ebene wird nicht gemalt.
-                if (stroke_.active() || !layers_[active_].visible || layers_[active_].locked) break;
+                if (stroke_.active() || !paintable(active_)) break;
             {
-                strokePointer_ = s.pointerId;
                 BrushParams brush = brush_;
                 if (s.tool == ToolType::Eraser) brush.tool = BrushTool::Erase;  // Stift-Rückseite radiert (Spec 02 §3)
+                // Alpha-Sperre: Radieren nähme Deckung weg und bleibt daher wirkungslos (Spec 04 §4).
+                if (brush.tool == BrushTool::Erase && layers_[active_].alphaLock) break;
+                strokePointer_ = s.pointerId;
                 stroke_.setBrush(brush);
                 ops_.push_back({OpType::BeginStroke, 0, 0, brush});
                 strokeSeed_ = ++strokeCount_;
@@ -537,11 +567,25 @@ void Renderer::commitStroke(rhi::Device& device) {
     }
     // Nur die Tiles unter dem Strich werden angelegt und beschrieben; der Rest der Ebene bleibt unberührt.
     TileLayer& layer = layers_[active_];
-    const std::vector<size_t> touched = grid_.tilesIn(strokeBounds_);
+    std::vector<size_t> touched = grid_.tilesIn(strokeBounds_);
+    if (layer.alphaLock) {
+        // Alpha-Sperre: nur vorhandene Pixel bekommen Farbe, ihre Deckung bleibt.
+        touched.erase(std::remove_if(touched.begin(), touched.end(), [&](size_t t) { return !layer.has(t); }),
+                      touched.end());
+    }
     std::vector<TileSnapshot> before;
     before.reserve(touched.size());
     for (size_t tile : touched) before.push_back(snapshotTile(device, layer, tile));
     for (size_t tile : touched) {
+        if (layer.alphaLock) {
+            rhi::CompositeOptions options;
+            options.overlayKeepsAlpha = true;
+            device.setRenderTarget(scratch_[0].get());
+            device.drawComposite(scratchRect(tile), layerInput(layer, layerPages_, tile), {}, strokeInput(tile),
+                                 BlendMode::Normal, 1.0f, options);
+            storeScratchInLayer(device, layer, tile, 0);
+            continue;
+        }
         if (!layer.has(tile)) {
             layer.set(tile, allocateSlot(device, layerAtlas_, layerPages_));
         }
@@ -711,7 +755,7 @@ void Renderer::drawDirect(rhi::Device& device, size_t first, size_t count, const
     }
     const bool erase = style.accumulate == rhi::DabAccumulate::Erase;
     for (const auto& [tile, dabs] : byTile) {
-        if (erase && !layer->has(tile)) continue;  // nichts zu radieren
+        if ((erase || layer->alphaLock) && !layer->has(tile)) continue;  // nichts zu radieren bzw. zu färben
         if (directSnapshots_.find(tile) == directSnapshots_.end()) {
             directSnapshots_.emplace(tile, snapshotTile(device, *layer, tile));
         }
@@ -737,6 +781,7 @@ void Renderer::drawDirect(rhi::Device& device, size_t first, size_t count, const
         device.setScissor(&region);
         device.drawDabs(tileDabs_.data(), tileDabs_.size(), tileStyle);
         device.setScissor(nullptr);
+        if (layer->alphaLock) restoreAlpha(device, *layer, tile);
         markLayerChanged(index, tile);
     }
     thumbnailsDirty_.insert(directLayer_);
@@ -829,6 +874,7 @@ void Renderer::drawSmudge(rhi::Device& device, size_t first, size_t count, const
         pickUp(device, *layer, source);
 
         for (size_t tile : grid_.tilesIn(bounds)) {
+            if (layer->alphaLock && !layer->has(tile)) continue;
             if (directSnapshots_.find(tile) == directSnapshots_.end()) {
                 directSnapshots_.emplace(tile, snapshotTile(device, *layer, tile));
             }
@@ -852,6 +898,7 @@ void Renderer::drawSmudge(rhi::Device& device, size_t first, size_t count, const
             device.setScissor(&region);
             device.drawDabs(&tileDab, 1, tileStyle);
             device.setScissor(nullptr);
+            if (layer->alphaLock) restoreAlpha(device, *layer, tile);
             markLayerChanged(index, tile);
         }
     }
@@ -889,9 +936,230 @@ bool Renderer::contributes(const TileLayer& layer, size_t tile) const {
     return layer.visible && layer.opacity > 0.0f && layer.has(tile);
 }
 
+bool Renderer::shown(const TileLayer& layer, const ComposeCtx& ctx) const {
+    return layer.opacity > 0.0f && (layer.visible || ctx.includeHidden);
+}
+
+rhi::Texture* Renderer::scratchAt(int level, int index) const {
+    if (level == 0) return scratch_[index].get();
+    const auto l = static_cast<size_t>(level - 1);
+    return l < groupScratch_.size() ? groupScratch_[l][static_cast<size_t>(index)].get() : nullptr;
+}
+
+void Renderer::ensureLevel(rhi::Device& device, int level) {
+    while (static_cast<int>(groupScratch_.size()) < level) {
+        groupScratch_.push_back({device.createTexture(kScratchDesc, nullptr), device.createTexture(kScratchDesc, nullptr)});
+    }
+}
+
+// --- Aufbau des Ebenenbaums (Spec 04 §2, §4) ---
+
+std::vector<Renderer::ComposeNode> Renderer::buildNodes(int64_t parent, const std::set<int64_t>* only) const {
+    std::vector<ComposeNode> nodes;
+    for (size_t i = 0; i < layers_.size(); ++i) {
+        const TileLayer& layer = layers_[i];
+        if (layer.parent != parent || layer.kind == LayerKind::Mask) continue;
+        if (only != nullptr && only->count(layer.id) == 0) continue;
+        // Clipping-Ebenen hängen an der nächsten nicht beschnittenen Rasterebene darunter. Ohne solche Basis
+        // (ganz unten oder über einer Gruppe) sind sie inaktiv und werden normal gezeichnet.
+        if (layer.kind == LayerKind::Raster && layer.clipping && !nodes.empty() &&
+            layers_[nodes.back().layer].kind == LayerKind::Raster) {
+            nodes.back().clips.push_back(i);
+            continue;
+        }
+        ComposeNode node;
+        node.layer = i;
+        if (layer.kind == LayerKind::Group) node.children = buildNodes(layer.id, nullptr);
+        nodes.push_back(std::move(node));
+    }
+    return nodes;
+}
+
+void Renderer::buildUnits() {
+    units_ = buildNodes(0, nullptr);
+    unitOf_.assign(layers_.size(), units_.size());
+    maskOf_.assign(layers_.size(), kNone);
+    for (size_t i = 0; i < layers_.size(); ++i) {
+        if (layers_[i].kind != LayerKind::Mask) continue;
+        const size_t owner = layerIndex(layers_[i].parent);
+        if (owner < layers_.size() && maskOf_[owner] == kNone) maskOf_[owner] = i;
+    }
+    const std::function<void(const ComposeNode&, size_t)> assign = [&](const ComposeNode& node, size_t unit) {
+        unitOf_[node.layer] = unit;
+        if (maskOf_[node.layer] != kNone) unitOf_[maskOf_[node.layer]] = unit;
+        for (size_t clip : node.clips) {
+            unitOf_[clip] = unit;
+            if (maskOf_[clip] != kNone) unitOf_[maskOf_[clip]] = unit;
+        }
+        for (const ComposeNode& child : node.children) assign(child, unit);
+    };
+    for (size_t u = 0; u < units_.size(); ++u) assign(units_[u], u);
+    activeUnit_ = active_ < unitOf_.size() ? unitOf_[active_] : units_.size();
+}
+
+bool Renderer::paintable(size_t index) const {
+    if (index >= layers_.size()) return false;
+    const TileLayer& layer = layers_[index];
+    if (layer.kind == LayerKind::Group || !layer.visible || layer.locked) return false;
+    // Über alle Eltern: eine ausgeblendete oder gesperrte Gruppe (bzw. Eigentümerin der Maske) sperrt mit.
+    int64_t parent = layer.parent;
+    for (size_t guard = 0; parent != 0 && guard < layers_.size(); ++guard) {
+        const size_t p = layerIndex(parent);
+        if (p >= layers_.size()) break;
+        if (!layers_[p].visible || layers_[p].locked) return false;
+        parent = layers_[p].parent;
+    }
+    return true;
+}
+
+void Renderer::markRegion(size_t index, size_t tile) {
+    finalDirty_[tile] = true;
+    const size_t unit = index < unitOf_.size() ? unitOf_[index] : units_.size();
+    if (unit == activeUnit_ || unit >= units_.size()) return;
+    if (unit < activeUnit_) belowDirty_[tile] = true;
+    if (unit > activeUnit_) aboveDirty_[tile] = true;
+}
+
+void Renderer::markSubtree(size_t index) {
+    std::vector<int64_t> ids{layers_[index].id};
+    for (size_t k = 0; k < ids.size(); ++k) {
+        for (const TileLayer& layer : layers_) {
+            if (layer.parent == ids[k]) ids.push_back(layer.id);
+        }
+    }
+    for (int64_t id : ids) {
+        const size_t i = layerIndex(id);
+        if (i >= layers_.size()) continue;
+        for (size_t tile : layers_[i].allocatedTiles()) markRegion(index, tile);
+    }
+}
+
+// --- Zusammensetzen ---
+
+bool Renderer::strokeHits(size_t tile) const { return strokeVisible_ && intersects(grid_.tileRect(tile), strokeBounds_); }
+
+bool Renderer::nodeHasContent(const ComposeNode& node, size_t tile, const ComposeCtx& ctx) const {
+    const TileLayer& layer = layers_[node.layer];
+    if (!shown(layer, ctx)) return false;
+    if (layer.kind == LayerKind::Group) {
+        return std::any_of(node.children.begin(), node.children.end(),
+                           [&](const ComposeNode& child) { return nodeHasContent(child, tile, ctx); });
+    }
+    const bool stroke = ctx.stroke && strokeHits(tile);
+    const auto has = [&](size_t index) {
+        return layers_[index].has(tile) || (stroke && (active_ == index));
+    };
+    if (has(node.layer)) return true;
+    // Beschnittene Ebenen zeigen nur über Inhalt der Basis; die Maske selbst erzeugt keinen.
+    return false;
+}
+
+rhi::CompositeInput Renderer::strokeInput(size_t tile) const {
+    return {strokeTexture_.get(), grid_.tileRect(tile), drawnBrush_.opacity, drawnBrush_.tool == BrushTool::Erase};
+}
+
+rhi::CompositeInput Renderer::maskInput(rhi::Device& device, size_t tile, size_t owner, const ComposeCtx& ctx) {
+    const size_t m = owner < maskOf_.size() ? maskOf_[owner] : kNone;
+    if (m == kNone) return {};
+    const TileLayer& mask = layers_[m];
+    if (!mask.visible) return {};  // ausgeblendete Maske wirkt nicht
+    if (ctx.stroke && active_ == m && strokeHits(tile)) {
+        // Malen auf der Maske: Maske und Strich erst zusammenlegen.
+        const rhi::Rect area = scratchRect(tile);
+        device.setRenderTarget(maskScratch_.get());
+        device.drawComposite(area, layerInput(mask, layerPages_, tile), {}, strokeInput(tile), BlendMode::Normal, 1.0f);
+        return {maskScratch_.get(), area};
+    }
+    return layerInput(mask, layerPages_, tile);
+}
+
+void Renderer::drawLayer(rhi::Device& device, size_t tile, size_t index, rhi::CompositeInput clip, Target& target,
+                         const ComposeCtx& ctx) {
+    const TileLayer& layer = layers_[index];
+    if (!shown(layer, ctx)) return;
+    const bool stroke = ctx.stroke && active_ == index && strokeHits(tile);
+    if (!layer.has(tile) && !stroke) return;
+    rhi::CompositeOptions options;
+    options.mask = maskInput(device, tile, index, ctx);
+    options.clip = clip;
+    options.overlayKeepsAlpha = stroke && layer.alphaLock;
+    draw(device, tile, target, layerInput(layer, layerPages_, tile), stroke ? strokeInput(tile) : rhi::CompositeInput{},
+         layer.blendMode, layer.opacity, options);
+}
+
+void Renderer::draw(rhi::Device& device, size_t tile, Target& target, rhi::CompositeInput source,
+                    rhi::CompositeInput overlay, BlendMode mode, float opacity, const rhi::CompositeOptions& options) {
+    const rhi::Rect area = scratchRect(tile);
+    const rhi::CompositeInput backdrop =
+        target.external ? target.backdrop : rhi::CompositeInput{scratchAt(target.level, target.current), area};
+    const int next = target.external ? target.current : 1 - target.current;
+    device.setRenderTarget(scratchAt(target.level, next));
+    device.drawComposite(area, source, backdrop, overlay, mode, opacity, options);
+    target.current = next;
+    target.external = false;
+}
+
+void Renderer::composeNode(rhi::Device& device, size_t tile, const ComposeNode& node, Target& target,
+                           const ComposeCtx& ctx) {
+    const TileLayer& layer = layers_[node.layer];
+    if (layer.kind == LayerKind::Group) {
+        if (!nodeHasContent(node, tile, ctx)) return;
+        if (layer.passThrough && layer.opacity >= 1.0f) {
+            // Durchreichen: die Kinder liegen direkt auf dem Bild darunter.
+            for (const ComposeNode& child : node.children) composeNode(device, tile, child, target, ctx);
+            return;
+        }
+        // Isoliert: Kinder auf transparentem Grund zusammensetzen, dann als Ganzes mischen.
+        ensureLevel(device, target.level + 1);
+        Target inner{target.level + 1, 0, false, {}};
+        device.setRenderTarget(scratchAt(inner.level, 0));
+        device.clear(kTransparent);
+        for (const ComposeNode& child : node.children) composeNode(device, tile, child, inner, ctx);
+        draw(device, tile, target, {scratchAt(inner.level, inner.current), scratchRect(tile)}, {},
+             layer.passThrough ? BlendMode::Normal : layer.blendMode, layer.opacity, {});
+        return;
+    }
+    drawLayer(device, tile, node.layer, {}, target, ctx);
+    if (node.clips.empty() || !shown(layer, ctx)) return;  // ausgeblendete Basis verbirgt auch die beschnittenen
+    const bool stroke = ctx.stroke && active_ == node.layer && strokeHits(tile);
+    if (!layer.has(tile) && !stroke) return;  // ohne Basis bleibt nichts sichtbar
+    bool any = false;
+    for (size_t clip : node.clips) {
+        any = any || (shown(layers_[clip], ctx) && (layers_[clip].has(tile) || (ctx.stroke && active_ == clip && strokeHits(tile))));
+    }
+    if (!any) return;
+    // Deckung der Basis (mit Maske und laufendem Strich) als Clipping-Eingang.
+    rhi::CompositeOptions baseOptions;
+    baseOptions.mask = maskInput(device, tile, node.layer, ctx);
+    baseOptions.overlayKeepsAlpha = stroke && layer.alphaLock;
+    const rhi::Rect area = scratchRect(tile);
+    device.setRenderTarget(clipScratch_.get());
+    device.drawComposite(area, layerInput(layer, layerPages_, tile), {}, stroke ? strokeInput(tile) : rhi::CompositeInput{},
+                         BlendMode::Normal, 1.0f, baseOptions);
+    for (size_t clip : node.clips) drawLayer(device, tile, clip, {clipScratch_.get(), area}, target, ctx);
+}
+
+void Renderer::composeUnits(rhi::Device& device, size_t tile, size_t first, size_t end, Target& target,
+                            const ComposeCtx& ctx) {
+    for (size_t u = first; u < end && u < units_.size(); ++u) composeNode(device, tile, units_[u], target, ctx);
+}
+
+bool Renderer::normalNode(const ComposeNode& node) const {
+    const TileLayer& layer = layers_[node.layer];
+    if (!layer.visible || layer.opacity <= 0.0f) return true;
+    if (layer.kind == LayerKind::Group) {
+        if (!(layer.passThrough && layer.opacity >= 1.0f)) return layer.passThrough || layer.blendMode == BlendMode::Normal;
+        return std::all_of(node.children.begin(), node.children.end(), [&](const ComposeNode& c) { return normalNode(c); });
+    }
+    if (layer.blendMode != BlendMode::Normal) return false;
+    return std::all_of(node.clips.begin(), node.clips.end(), [&](size_t clip) {
+        return !layers_[clip].visible || layers_[clip].opacity <= 0.0f || layers_[clip].blendMode == BlendMode::Normal;
+    });
+}
+
 bool Renderer::aboveAllNormal() const {
-    for (size_t l = active_ + 1; l < layers_.size(); ++l) {
-        if (layers_[l].visible && layers_[l].opacity > 0.0f && layers_[l].blendMode != BlendMode::Normal) return false;
+    for (size_t u = activeUnit_ + 1; u < units_.size(); ++u) {
+        if (!normalNode(units_[u])) return false;
     }
     return true;
 }
@@ -899,34 +1167,6 @@ bool Renderer::aboveAllNormal() const {
 rhi::CompositeInput Renderer::layerInput(const TileLayer& layer, Pages& pages, size_t tile) {
     rhi::Texture* page = layer.has(tile) ? pageOf(pages, layer.slot(tile)) : nullptr;
     return page != nullptr ? rhi::CompositeInput{page, slotRegion(layer.slot(tile), tile)} : rhi::CompositeInput{};
-}
-
-void Renderer::composeLayers(rhi::Device& device, size_t tile, size_t first, size_t end, int& current) {
-    const rhi::Rect area = scratchRect(tile);
-    for (size_t l = first; l < end; ++l) {
-        const TileLayer& layer = layers_[l];
-        if (!contributes(layer, tile)) continue;
-        const int next = 1 - current;
-        device.setRenderTarget(scratch_[next].get());
-        device.drawComposite(area, layerInput(layer, layerPages_, tile), {scratch_[current].get(), area}, {},
-                             layer.blendMode, layer.opacity);
-        current = next;
-    }
-}
-
-void Renderer::composeIndices(rhi::Device& device, size_t tile, const std::vector<size_t>& indices, int& current,
-                              bool includeHidden) {
-    const rhi::Rect area = scratchRect(tile);
-    for (size_t l : indices) {
-        const TileLayer& layer = layers_[l];
-        const bool shown = includeHidden ? layer.opacity > 0.0f && layer.has(tile) : contributes(layer, tile);
-        if (!shown) continue;
-        const int next = 1 - current;
-        device.setRenderTarget(scratch_[next].get());
-        device.drawComposite(area, layerInput(layer, layerPages_, tile), {scratch_[current].get(), area}, {},
-                             layer.blendMode, layer.opacity);
-        current = next;
-    }
 }
 
 void Renderer::storeScratchInLayer(rhi::Device& device, TileLayer& layer, size_t tile, int current) {
@@ -953,69 +1193,64 @@ void Renderer::storeScratch(rhi::Device& device, TileLayer& cache, size_t tile, 
                          BlendMode::Normal, 1.0f);
 }
 
+bool Renderer::unitsHaveContent(size_t tile, size_t first, size_t end, const ComposeCtx& ctx) const {
+    for (size_t u = first; u < end && u < units_.size(); ++u) {
+        if (nodeHasContent(units_[u], tile, ctx)) return true;
+    }
+    return false;
+}
+
 void Renderer::rebuildBelow(rhi::Device& device, size_t tile) {
-    bool hasContent = backgroundVisible_;
-    for (size_t l = 0; l < active_ && !hasContent; ++l) hasContent = contributes(layers_[l], tile);
+    const ComposeCtx ctx;
+    const bool hasContent = backgroundVisible_ || unitsHaveContent(tile, 0, activeUnit_, ctx);
     if (!hasContent && !below_.has(tile)) return;  // war und bleibt leer
 
-    int current = 0;
-    device.setRenderTarget(scratch_[current].get());
+    Target target;
+    device.setRenderTarget(scratch_[0].get());
     device.clear(backgroundVisible_ ? premultiplied(background_) : kTransparent);
-    composeLayers(device, tile, 0, active_, current);
-    storeScratch(device, below_, tile, current, hasContent);
+    composeUnits(device, tile, 0, activeUnit_, target, ctx);
+    storeScratch(device, below_, tile, target.current, hasContent);
     ++cacheTilesRebuilt_;
 }
 
 void Renderer::rebuildAbove(rhi::Device& device, size_t tile) {
-    bool hasContent = false;
-    if (aboveAllNormal()) {
-        for (size_t l = active_ + 1; l < layers_.size() && !hasContent; ++l) hasContent = contributes(layers_[l], tile);
-    }
+    const ComposeCtx ctx;
+    const bool hasContent = aboveAllNormal() && unitsHaveContent(tile, activeUnit_ + 1, units_.size(), ctx);
     if (!hasContent && !above_.has(tile)) return;
 
-    int current = 0;
-    device.setRenderTarget(scratch_[current].get());
+    Target target;
+    device.setRenderTarget(scratch_[0].get());
     device.clear(kTransparent);
-    if (hasContent) composeLayers(device, tile, active_ + 1, layers_.size(), current);
-    storeScratch(device, above_, tile, current, hasContent);
+    if (hasContent) composeUnits(device, tile, activeUnit_ + 1, units_.size(), target, ctx);
+    storeScratch(device, above_, tile, target.current, hasContent);
     ++cacheTilesRebuilt_;
 }
 
 void Renderer::composeFinal(rhi::Device& device, size_t tile) {
-    const TileLayer& active = layers_[active_];
-    const bool activeShown = active.visible && active.opacity > 0.0f;
-    const bool withStroke = activeShown && strokeVisible_ && intersects(grid_.tileRect(tile), strokeBounds_);
+    ComposeCtx ctx;
+    ctx.stroke = true;
     const bool normalAbove = aboveAllNormal();
-    bool aboveContent = normalAbove ? above_.has(tile) : false;
-    if (!normalAbove) {
-        for (size_t l = active_ + 1; l < layers_.size() && !aboveContent; ++l) aboveContent = contributes(layers_[l], tile);
-    }
-    const bool hasContent = below_.has(tile) || (activeShown && active.has(tile)) || withStroke || aboveContent;
+    const bool aboveContent =
+        normalAbove ? above_.has(tile) : unitsHaveContent(tile, activeUnit_ + 1, units_.size(), ComposeCtx{});
+    const bool unitContent = activeUnit_ < units_.size() && nodeHasContent(units_[activeUnit_], tile, ctx);
+    const bool hasContent = below_.has(tile) || unitContent || aboveContent;
     if (!hasContent && !final_.has(tile)) return;
 
     const rhi::Rect area = scratchRect(tile);
-    int current = 0;
-    // Aktive Ebene (mit Strich darüber) per Füllmethode auf den Cache unten.
-    device.setRenderTarget(scratch_[current].get());
-    const rhi::CompositeInput stroke =
-        withStroke ? rhi::CompositeInput{strokeTexture_.get(), grid_.tileRect(tile), drawnBrush_.opacity,
-                                         drawnBrush_.tool == BrushTool::Erase}
-                   : rhi::CompositeInput{};
-    device.drawComposite(area, activeShown ? layerInput(active, layerPages_, tile) : rhi::CompositeInput{},
-                         layerInput(below_, cachePages_, tile), stroke, active.blendMode, active.opacity);
+    // Die Einheit der aktiven Ebene (mit Strich) direkt auf den Cache unten.
+    Target target{0, 0, true, layerInput(below_, cachePages_, tile)};
+    if (activeUnit_ < units_.size()) composeNode(device, tile, units_[activeUnit_], target, ctx);
+    if (target.external) draw(device, tile, target, {}, {}, BlendMode::Normal, 1.0f, {});  // nur den Cache übernehmen
     // Darüber: zusammengefasster Cache, solange alle Ebenen oben „Normal" sind, sonst Ebene für Ebene.
     if (normalAbove) {
         if (above_.has(tile)) {
-            const int next = 1 - current;
-            device.setRenderTarget(scratch_[next].get());
-            device.drawComposite(area, layerInput(above_, cachePages_, tile), {scratch_[current].get(), area}, {},
-                                 BlendMode::Normal, 1.0f);
-            current = next;
+            draw(device, tile, target, layerInput(above_, cachePages_, tile), {}, BlendMode::Normal, 1.0f, {});
         }
     } else {
-        composeLayers(device, tile, active_ + 1, layers_.size(), current);
+        composeUnits(device, tile, activeUnit_ + 1, units_.size(), target, ComposeCtx{});
     }
-    storeScratch(device, final_, tile, current, hasContent);
+    (void)area;
+    storeScratch(device, final_, tile, target.current, hasContent);
     ++finalTilesComposed_;
 }
 
@@ -1052,6 +1287,9 @@ bool Renderer::needsDevice(const DocumentCommand& command) const {
         case DocumentCommand::Type::FillCancel:
         case DocumentCommand::Type::ImportTiles:
         case DocumentCommand::Type::PlaceImage:
+        case DocumentCommand::Type::ApplyMask:
+        case DocumentCommand::Type::InvertLayer:
+        case DocumentCommand::Type::FillLayer:
             return true;
         case DocumentCommand::Type::ClearLayer:
             return command.record != 0;  // Sichern liest die Tiles zurück
@@ -1111,6 +1349,15 @@ void Renderer::execute(const DocumentCommand& command, rhi::Device* device) {
         case DocumentCommand::Type::PlaceImage:
             if (device != nullptr && command.pixels) placeImage(*device, command.target, *command.pixels);
             break;
+        case DocumentCommand::Type::ApplyMask:
+            if (device != nullptr) applyMask(*device, command.target, command.record);
+            break;
+        case DocumentCommand::Type::InvertLayer:
+            if (device != nullptr) invertLayer(*device, command.target, command.record);
+            break;
+        case DocumentCommand::Type::FillLayer:
+            if (device != nullptr) fillLayer(*device, command.target, command.color, command.record);
+            break;
     }
 }
 
@@ -1125,9 +1372,7 @@ void Renderer::copyLayer(rhi::Device& device, int64_t from, int64_t to) {
         device.drawComposite(scratchRect(tile), layerInput(layers_[src], layerPages_, tile), {}, {}, BlendMode::Normal,
                              1.0f);
         storeScratchInLayer(device, layers_[dst], tile, 0);
-        finalDirty_[tile] = true;
-        if (dst < active_) belowDirty_[tile] = true;
-        if (dst > active_) aboveDirty_[tile] = true;
+        markRegion(dst, tile);
     }
     thumbnailsDirty_.insert(to);
     fullRedraw_ = true;
@@ -1136,29 +1381,38 @@ void Renderer::copyLayer(rhi::Device& device, int64_t from, int64_t to) {
 
 void Renderer::mergeLayers(rhi::Device& device, const std::vector<int64_t>& sources, int64_t target, uint64_t record) {
     const size_t dst = layerIndex(target);
-    if (dst >= layers_.size()) return;
-    std::vector<size_t> indices;
-    std::set<size_t> tiles;
-    for (int64_t id : sources) {
+    if (dst >= layers_.size() || sources.empty()) return;
+    const size_t first = layerIndex(sources.front());
+    if (first >= layers_.size()) return;
+    // Quellen sind Geschwister: zusammengesetzt wird ihr Teilbaum, wie er angezeigt wird (Gruppen, Masken, Clipping).
+    const std::set<int64_t> only(sources.begin(), sources.end());
+    const std::vector<ComposeNode> nodes = buildNodes(layers_[first].parent, &only);
+    std::set<int64_t> ids(sources.begin(), sources.end());
+    for (bool grown = true; grown;) {
+        grown = false;
+        for (const TileLayer& layer : layers_) {
+            if (layer.parent != 0 && ids.count(layer.parent) != 0 && ids.insert(layer.id).second) grown = true;
+        }
+    }
+    std::set<size_t> tileSet;
+    for (int64_t id : ids) {
         const size_t index = layerIndex(id);
-        if (index >= layers_.size()) continue;
-        indices.push_back(index);
-        for (size_t tile : layers_[index].allocatedTiles()) tiles.insert(tile);
+        if (index >= layers_.size() || layers_[index].kind == LayerKind::Mask) continue;
+        for (size_t tile : layers_[index].allocatedTiles()) tileSet.insert(tile);
     }
+    const std::vector<size_t> tiles(tileSet.begin(), tileSet.end());
     // Vorigen Inhalt des Ziels sichern; die oberen Ebenen bewahrt der Abgleich danach ohnehin auf.
-    if (record != 0) {
-        std::vector<TileSnapshot> before;
-        for (size_t tile : tiles) before.push_back(snapshotTile(device, layers_[dst], tile));
-        records_.put(record, std::move(before));
-    }
+    recordTiles(device, layers_[dst], tiles, record);
     // Isoliert zusammensetzen (auf transparentem Grund) und als neuen Inhalt des Ziels speichern; die Eigenschaften
     // der Ebenen sind damit eingebacken (Spec 04 §6).
+    ComposeCtx ctx;
+    ctx.includeHidden = true;
     for (size_t tile : tiles) {
-        int current = 0;
-        device.setRenderTarget(scratch_[current].get());
+        Target t;
+        device.setRenderTarget(scratch_[0].get());
         device.clear(kTransparent);
-        composeIndices(device, tile, indices, current, /* includeHidden = */ true);
-        storeScratchInLayer(device, layers_[dst], tile, current);
+        for (const ComposeNode& node : nodes) composeNode(device, tile, node, t, ctx);
+        storeScratchInLayer(device, layers_[dst], tile, t.current);
         finalDirty_[tile] = true;
         belowDirty_[tile] = true;
         aboveDirty_[tile] = true;
@@ -1166,6 +1420,126 @@ void Renderer::mergeLayers(rhi::Device& device, const std::vector<int64_t>& sour
     thumbnailsDirty_.insert(target);
     fullRedraw_ = true;
     device.setRenderTarget(nullptr);
+}
+
+void Renderer::recordTiles(rhi::Device& device, TileLayer& layer, const std::vector<size_t>& tiles, uint64_t record) {
+    if (record == 0) return;
+    std::vector<TileSnapshot> before;
+    before.reserve(tiles.size());
+    for (size_t tile : tiles) before.push_back(snapshotTile(device, layer, tile));
+    records_.put(record, std::move(before));
+}
+
+void Renderer::applyMask(rhi::Device& device, int64_t owner, uint64_t record) {
+    const size_t index = layerIndex(owner);
+    if (index >= layers_.size() || maskOf_[index] == kNone) return;
+    TileLayer& layer = layers_[index];
+    const TileLayer& mask = layers_[maskOf_[index]];
+    const std::vector<size_t> tiles = layer.allocatedTiles();
+    recordTiles(device, layer, tiles, record);
+    for (size_t tile : tiles) {
+        rhi::CompositeOptions options;
+        options.mask = layerInput(mask, layerPages_, tile);
+        device.setRenderTarget(scratch_[0].get());
+        device.drawComposite(scratchRect(tile), layerInput(layer, layerPages_, tile), {}, {}, BlendMode::Normal, 1.0f,
+                             options);
+        storeScratchInLayer(device, layer, tile, 0);
+        markLayerChanged(index, tile);
+    }
+    thumbnailsDirty_.insert(owner);
+    fullRedraw_ = true;
+    device.setRenderTarget(nullptr);
+}
+
+void Renderer::invertLayer(rhi::Device& device, int64_t id, uint64_t record) {
+    const size_t index = layerIndex(id);
+    if (index >= layers_.size() || layers_[index].kind == LayerKind::Group) return;
+    TileLayer& layer = layers_[index];
+    // Maske: alle Tiles, denn leere zeigen (Wert 1) und werden verborgen (0). Ebene: nur belegte.
+    const bool mask = layer.kind == LayerKind::Mask;
+    std::vector<size_t> tiles;
+    if (mask) {
+        for (size_t t = 0; t < grid_.tileCount(); ++t) tiles.push_back(t);
+    } else {
+        tiles = layer.allocatedTiles();
+    }
+    recordTiles(device, layer, tiles, record);
+    for (size_t tile : tiles) {
+        const rhi::Rect rect = grid_.tileRect(tile);
+        tilePixels_.assign(static_cast<size_t>(rect.width) * static_cast<size_t>(rect.height) * 4, 0);
+        if (layer.has(tile) &&
+            !device.readRegion(*pageOf(layerPages_, layer.slot(tile)), slotRegion(layer.slot(tile), tile),
+                               tilePixels_.data())) {
+            continue;
+        }
+        for (size_t i = 0; i < tilePixels_.size(); i += 4) {
+            uint8_t* p = tilePixels_.data() + i;
+            if (mask) {
+                // Wert v = 1 − a + lum(rgb); umgekehrt als deckendes Grau 1 − v = a − lum(rgb).
+                const int lum = (30 * p[0] + 59 * p[1] + 11 * p[2] + 50) / 100;
+                const auto g = static_cast<uint8_t>(std::clamp(p[3] - lum, 0, 255));
+                p[0] = p[1] = p[2] = g;
+                p[3] = 255;
+            } else {
+                for (int c = 0; c < 3; ++c) p[c] = static_cast<uint8_t>(std::max(0, p[3] - p[c]));
+            }
+        }
+        if (!layer.has(tile)) layer.set(tile, allocateSlot(device, layerAtlas_, layerPages_));
+        device.writeRegion(*pageOf(layerPages_, layer.slot(tile)), slotRegion(layer.slot(tile), tile), tilePixels_.data());
+        markLayerChanged(index, tile);
+    }
+    thumbnailsDirty_.insert(id);
+    fullRedraw_ = true;
+    device.setRenderTarget(nullptr);
+}
+
+void Renderer::fillLayer(rhi::Device& device, int64_t id, rhi::Color color, uint64_t record) {
+    const size_t index = layerIndex(id);
+    if (index >= layers_.size() || layers_[index].kind == LayerKind::Group) return;
+    TileLayer& layer = layers_[index];
+    std::vector<size_t> tiles;
+    if (layer.alphaLock) {
+        tiles = layer.allocatedTiles();
+    } else {
+        for (size_t t = 0; t < grid_.tileCount(); ++t) tiles.push_back(t);
+    }
+    recordTiles(device, layer, tiles, record);
+    const float a = std::clamp(color.a, 0.0f, 1.0f);
+    const float rgb[3] = {std::clamp(color.r, 0.0f, 1.0f), std::clamp(color.g, 0.0f, 1.0f), std::clamp(color.b, 0.0f, 1.0f)};
+    for (size_t tile : tiles) {
+        const rhi::Rect rect = grid_.tileRect(tile);
+        tilePixels_.assign(static_cast<size_t>(rect.width) * static_cast<size_t>(rect.height) * 4, 0);
+        if (layer.alphaLock &&
+            !device.readRegion(*pageOf(layerPages_, layer.slot(tile)), slotRegion(layer.slot(tile), tile),
+                               tilePixels_.data())) {
+            continue;
+        }
+        for (size_t i = 0; i < tilePixels_.size(); i += 4) {
+            uint8_t* p = tilePixels_.data() + i;
+            const float alpha = layer.alphaLock ? static_cast<float>(p[3]) / 255.0f : a;
+            for (int c = 0; c < 3; ++c) p[c] = static_cast<uint8_t>(std::lround(rgb[c] * alpha * 255.0f));
+            p[3] = static_cast<uint8_t>(std::lround(alpha * 255.0f));
+        }
+        if (!layer.has(tile)) layer.set(tile, allocateSlot(device, layerAtlas_, layerPages_));
+        device.writeRegion(*pageOf(layerPages_, layer.slot(tile)), slotRegion(layer.slot(tile), tile), tilePixels_.data());
+        markLayerChanged(index, tile);
+    }
+    thumbnailsDirty_.insert(id);
+    fullRedraw_ = true;
+    device.setRenderTarget(nullptr);
+}
+
+void Renderer::restoreAlpha(rhi::Device& device, TileLayer& layer, size_t tile) {
+    const auto it = directSnapshots_.find(tile);
+    if (it == directSnapshots_.end() || !it->second.onGpu()) return;
+    const TileSlot slot{it->second.gpuPage, it->second.gpuIndex};
+    rhi::CompositeOptions options;
+    options.clip = {pageOf(undoPages_, slot), slotRegion(slot, tile)};
+    options.clipReplacesAlpha = true;
+    device.setRenderTarget(scratch_[0].get());
+    device.drawComposite(scratchRect(tile), layerInput(layer, layerPages_, tile), {}, {}, BlendMode::Normal, 1.0f,
+                         options);
+    storeScratchInLayer(device, layer, tile, 0);
 }
 
 void Renderer::clearLayer(rhi::Device* device, int64_t layer, uint64_t record) {
@@ -1179,9 +1553,7 @@ void Renderer::clearLayer(rhi::Device* device, int64_t layer, uint64_t record) {
     for (size_t tile : layers_[index].allocatedTiles()) {
         markUnsaved(layer, tile);
         layerAtlas_.release(layers_[index].take(tile));
-        finalDirty_[tile] = true;
-        if (index < active_) belowDirty_[tile] = true;
-        if (index > active_) aboveDirty_[tile] = true;
+        markRegion(index, tile);
     }
     thumbnailsDirty_.insert(layer);
     fullRedraw_ = true;
@@ -1213,7 +1585,7 @@ void Renderer::writeCanvasTile(rhi::Device& device, size_t index, size_t tile, c
 
 void Renderer::fillPreview(rhi::Device& device, const DocumentCommand& command) {
     const size_t index = layerIndex(command.target);
-    if (index >= layers_.size() || layers_[index].locked || !layers_[index].visible) return;
+    if (!paintable(index)) return;
     if (fill_ && fill_->layer != command.target) fillCancel(device);
     const SurfaceSize canvas = canvasSize();
     const auto stride = static_cast<size_t>(canvas.width) * 4;
@@ -1223,21 +1595,13 @@ void Renderer::fillPreview(rhi::Device& device, const DocumentCommand& command) 
         state.layer = command.target;
         state.base.assign(stride * static_cast<size_t>(canvas.height), 0);
         state.baseEmpty.assign(grid_.tileCount(), true);
-        TileLayer& layer = layers_[index];
-        for (size_t tile : layer.allocatedTiles()) {
-            const rhi::Rect rect = grid_.tileRect(tile);
-            const auto w = static_cast<size_t>(rect.width);
-            tilePixels_.resize(w * static_cast<size_t>(rect.height) * 4);
-            if (!device.readRegion(*pageOf(layerPages_, layer.slot(tile)), slotRegion(layer.slot(tile), tile),
-                                   tilePixels_.data())) {
-                continue;
-            }
-            state.baseEmpty[tile] = false;
-            for (size_t y = 0; y < static_cast<size_t>(rect.height); ++y) {
-                std::copy_n(tilePixels_.begin() + static_cast<std::ptrdiff_t>(y * w * 4), w * 4,
-                            state.base.begin() +
-                                static_cast<std::ptrdiff_t>((static_cast<size_t>(rect.y) + y) * stride +
-                                                            static_cast<size_t>(rect.x) * 4));
+        readLayerCanvas(device, layers_[index], state.base, &state.baseEmpty);
+        // ColorDrop auf eine andere Ebene sucht die Fläche in der Referenz-Ebene.
+        for (const TileLayer& other : layers_) {
+            if (other.reference && other.kind == LayerKind::Raster && other.id != command.target) {
+                state.reference.assign(state.base.size(), 0);
+                readLayerCanvas(device, other, state.reference, nullptr);
+                break;
             }
         }
         fill_ = std::move(state);
@@ -1247,12 +1611,29 @@ void Renderer::fillPreview(rhi::Device& device, const DocumentCommand& command) 
     const auto cx = static_cast<int32_t>(std::floor(toCanvas.mapX(command.x, command.y)));
     const auto cy = static_cast<int32_t>(std::floor(toCanvas.mapY(command.x, command.y)));
     std::vector<uint8_t> result = fill_->base;
-    const FillMask mask = floodFill(fill_->base.data(), canvas.width, canvas.height, cx, cy, command.threshold);
+    const std::vector<uint8_t>& regionSource = fill_->reference.empty() ? fill_->base : fill_->reference;
+    const FillMask mask = floodFill(regionSource.data(), canvas.width, canvas.height, cx, cy, command.threshold);
     const rhi::Color c = command.color;
     const auto to8 = [](float v) { return static_cast<uint8_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
     const float a = std::clamp(c.a, 0.0f, 1.0f);
     const uint8_t color[4] = {to8(c.r * a), to8(c.g * a), to8(c.b * a), to8(a)};
     applyFill(result.data(), mask, color);
+    if (layers_[index].alphaLock && !mask.empty()) {
+        // Alpha-Sperre: neue Farbe, aber die Deckung von vorher.
+        for (int32_t y = mask.top; y < mask.bottom; ++y) {
+            for (int32_t x = mask.left; x < mask.right; ++x) {
+                const size_t i = static_cast<size_t>(y) * stride + static_cast<size_t>(x) * 4;
+                uint8_t* p = result.data() + i;
+                const uint8_t keep = fill_->base[i + 3];
+                if (p[3] == 0 || keep == 0) {
+                    p[0] = p[1] = p[2] = p[3] = 0;
+                    continue;
+                }
+                for (int c = 0; c < 3; ++c) p[c] = static_cast<uint8_t>(std::min<int>(keep, p[c] * keep / p[3]));
+                p[3] = keep;
+            }
+        }
+    }
 
     std::set<size_t> changed;
     if (!mask.empty()) {
@@ -1268,6 +1649,26 @@ void Renderer::fillPreview(rhi::Device& device, const DocumentCommand& command) 
     fill_->written.insert(changed.begin(), changed.end());
     thumbnailsDirty_.insert(command.target);
     device.setRenderTarget(nullptr);
+}
+
+void Renderer::readLayerCanvas(rhi::Device& device, const TileLayer& layer, std::vector<uint8_t>& out,
+                               std::vector<bool>* empty) {
+    const auto stride = static_cast<size_t>(canvasSize().width) * 4;
+    for (size_t tile : layer.allocatedTiles()) {
+        const rhi::Rect rect = grid_.tileRect(tile);
+        const auto w = static_cast<size_t>(rect.width);
+        tilePixels_.resize(w * static_cast<size_t>(rect.height) * 4);
+        if (!device.readRegion(*pageOf(layerPages_, layer.slot(tile)), slotRegion(layer.slot(tile), tile),
+                               tilePixels_.data())) {
+            continue;
+        }
+        if (empty != nullptr) (*empty)[tile] = false;
+        for (size_t y = 0; y < static_cast<size_t>(rect.height); ++y) {
+            std::copy_n(tilePixels_.begin() + static_cast<std::ptrdiff_t>(y * w * 4), w * 4,
+                        out.begin() + static_cast<std::ptrdiff_t>((static_cast<size_t>(rect.y) + y) * stride +
+                                                                  static_cast<size_t>(rect.x) * 4));
+        }
+    }
 }
 
 void Renderer::fillCommit(uint64_t record) {
@@ -1529,9 +1930,7 @@ void Renderer::restoreTile(rhi::Device& device, TileLayer& layer, size_t tile, c
 void Renderer::markLayerChanged(size_t index, size_t tile) {
     if (index >= layers_.size()) return;  // entfernte Ebene: nicht sichtbar
     markUnsaved(layers_[index].id, tile);
-    finalDirty_[tile] = true;
-    if (index < active_) belowDirty_[tile] = true;
-    if (index > active_) aboveDirty_[tile] = true;
+    markRegion(index, tile);
     dirtyCanvas_ = rhi::unite(dirtyCanvas_, grid_.tileRect(tile));
 }
 

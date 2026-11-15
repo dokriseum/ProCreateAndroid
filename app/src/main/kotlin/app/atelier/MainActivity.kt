@@ -476,7 +476,7 @@ class MainActivity : ComponentActivity() {
     private fun refreshThumbnails() {
         val doc = document ?: return
         if (engine.isClosed) return
-        val ids = doc.layers.map { it.id }.toSet()
+        val ids = doc.pixelLayerIds.toSet()
         thumbnails.keys.retainAll(ids)
         thumbnailVersions.keys.retainAll(ids)
         for (id in ids) {
@@ -519,6 +519,7 @@ class MainActivity : ComponentActivity() {
             initial,
             engine,
             layerName = { getString(R.string.layer_default_name, it) },
+            groupName = { getString(R.string.layers_group_default) },
             onChange = {
                 document = it
                 persistence.markChanged()
@@ -671,7 +672,9 @@ class MainActivity : ComponentActivity() {
                         // Werkzeug, Pinsel, Größe, Deckkraft und Farbe gelten ab dem nächsten Strich. Beim Wischen ist die
                         // Deckkraft die Wischstärke, beim Radieren der Anteil, der entfernt wird. Die Slider-Werte
                         // merkt sich die Bibliothek beim Pinsel.
-                        LaunchedEffect(tools, library, colors.secondary) {
+                        // Auf einer Maske wird in Graustufen gemalt (Spec 04 §4).
+                        val maskPainting = document?.maskSelected == true
+                        LaunchedEffect(tools, library, colors.secondary, maskPainting) {
                             val lib = library ?: return@LaunchedEffect
                             updateLibrary(lib.rememberAll(tools))
                             if (!engine.isClosed) {
@@ -680,7 +683,7 @@ class MainActivity : ComponentActivity() {
                                 engine.setBrush(
                                     ToolState.brushDiameter(brush.limits.size(tools.current.size)),
                                     brush.limits.opacity(tools.current.opacity),
-                                    tools.colorArgb,
+                                    if (maskPainting) CanvasController.maskGray(tools.colorArgb) else tools.colorArgb,
                                     style = brush.engineStyle(),
                                     tool = tools.tool.brushTool,
                                     secondaryArgb = colors.secondary.argb,
@@ -800,6 +803,7 @@ class MainActivity : ComponentActivity() {
                                     document = doc,
                                     thumbnails = thumbnails,
                                     actions = controller,
+                                    fillColor = colors.primary.argb,
                                     modifier = Modifier.align(Alignment.TopEnd).padding(top = BAR_HEIGHT + 8.dp, end = 12.dp),
                                 )
                             }

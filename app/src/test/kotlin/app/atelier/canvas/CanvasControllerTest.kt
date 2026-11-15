@@ -44,6 +44,15 @@ class CanvasControllerTest {
         override fun fillCancel() {
             calls += "fillCancel"
         }
+        override fun applyMaskPixels(owner: LayerId, record: Long) {
+            calls += "applyMask($owner#${record - CanvasController.FIRST_DOCUMENT_RECORD})"
+        }
+        override fun invertLayerPixels(id: LayerId, record: Long) {
+            calls += "invert($id#${record - CanvasController.FIRST_DOCUMENT_RECORD})"
+        }
+        override fun fillLayerPixels(id: LayerId, argb: Int, record: Long) {
+            calls += "fillLayer($id,${Integer.toHexString(argb)}#${record - CanvasController.FIRST_DOCUMENT_RECORD})"
+        }
         override fun placeImage(id: LayerId, canvasPixels: ByteArray) {
             calls += "place($id,${canvasPixels.size})"
         }
@@ -263,5 +272,104 @@ class CanvasControllerTest {
         c.rename(LayerId(1), "  Skizze ")
         assertEquals("Skizze", c.document.activeLayer.name)
         assertTrue(historyChanges > 0)
+    }
+
+    // --- Gruppen, Masken und Ebenenoptionen (Spec 04 §2–6) ---
+
+    @Test
+    fun `Gruppe glaetten setzt erst die Pixel zusammen und ist ein Schritt`() {
+        val c = controller()
+        c.addLayer()
+        c.combineDown(LayerId(2))  // Gruppe 3 aus 1 und 2
+        renderer.calls.clear()
+        assertTrue(c.flatten(LayerId(3)))
+        assertEquals(listOf("merge(1,2>3#0)", "doc(3)"), renderer.calls)
+        assertEquals(HistoryLabel.Flatten, c.undo()!!.label)
+        assertEquals(listOf(1L, 2L, 3L), c.document.layers.map { it.id.value })
+        assertFalse(c.flatten(LayerId(1)), "nur Gruppen")
+    }
+
+    @Test
+    fun `Gruppe duplizieren kopiert die Pixel jeder Ebene und Maske`() {
+        val c = controller()
+        c.addLayer()
+        c.addMask(LayerId(2))  // Maske 3
+        c.group(listOf(LayerId(1), LayerId(2)))  // Gruppe 4
+        renderer.calls.clear()
+        c.duplicate(LayerId(4))
+        assertEquals(listOf("doc(1,2,4,5,6,8)", "copy(1>5)", "copy(2>6)", "copy(3>7)"), renderer.calls)
+    }
+
+    @Test
+    fun `Maske anwenden backt sie ein und entfernt sie`() {
+        val c = controller()
+        c.addMask(LayerId(1))
+        assertTrue(c.document.maskSelected)
+        renderer.calls.clear()
+        assertTrue(c.applyMask(LayerId(1)))
+        assertEquals(listOf("applyMask(1#0)", "doc(1)"), renderer.calls)
+        assertNull(c.document.layer(LayerId(1))!!.mask)
+        renderer.calls.clear()
+        c.undo()
+        assertEquals(listOf("doc(1)", "swap(#0)"), renderer.calls)
+        assertEquals(LayerId(2), c.document.layer(LayerId(1))!!.mask!!.id)
+    }
+
+    @Test
+    fun `Umkehren und Fuellen sind Pixel-Schritte, auf der Maske in Graustufen`() {
+        val c = controller()
+        assertTrue(c.invert(LayerId(1)))
+        assertTrue(c.fill(LayerId(1), 0xFFFF0000.toInt()))
+        c.addMask(LayerId(1))
+        assertTrue(c.fill(LayerId(2), 0xFFFF0000.toInt()))
+        assertEquals(
+            listOf("invert(1#0)", "fillLayer(1,ffff0000#1)", "fillLayer(2,ff4d4d4d#2)"),
+            renderer.calls.filter { it.startsWith("invert") || it.startsWith("fillLayer") },
+        )
+        assertEquals(HistoryLabel.FillLayer, c.undo()!!.label)
+        c.setLocked(LayerId(1), true)
+        assertFalse(c.invert(LayerId(1)))
+        assertFalse(c.fill(LayerId(2), 0))
+    }
+
+    @Test
+    fun `ColorDrop fuellt auf der Maske in Graustufen und nicht in Gruppen`() {
+        val c = controller()
+        c.addMask(LayerId(1))
+        assertTrue(c.previewFill(1f, 2f, 0xFF00FF00.toInt(), 0.1f))
+        assertEquals("fill(2,1.0,2.0,0.1)", renderer.calls.last())
+        assertEquals(0xFF969696.toInt(), c.paintColor(0xFF00FF00.toInt()))
+        c.cancelFill()
+        c.select(LayerId(1))
+        c.group(listOf(LayerId(1)))
+        c.select(LayerId(3))
+        assertFalse(c.canPaint(), "auf eine Gruppe wird nicht gemalt")
+        assertFalse(c.previewFill(1f, 2f, 0, 0.1f))
+        c.select(LayerId(1))
+        c.setVisible(LayerId(3), false)
+        assertFalse(c.canPaint(), "Ebene in ausgeblendeter Gruppe")
+    }
+
+    @Test
+    fun `Optionen Alpha-Sperre Clipping Referenz und Maske sind Schritte`() {
+        val c = controller()
+        c.addLayer()
+        c.setAlphaLock(LayerId(2), true)
+        c.setClipping(LayerId(2), true)
+        c.setReference(LayerId(1), true)
+        c.addMask(LayerId(2))
+        c.setMaskVisible(LayerId(2), false)
+        val layer = c.document.layer(LayerId(2))!!
+        assertTrue(layer.alphaLock && layer.clipping)
+        assertFalse(layer.mask!!.visible)
+        assertEquals(LayerId(1), c.document.referenceLayer!!.id)
+        assertEquals(HistoryLabel.Mask, c.undo()!!.label)
+        assertEquals(HistoryLabel.Mask, c.undo()!!.label)
+        assertEquals(HistoryLabel.Reference, c.undo()!!.label)
+        assertEquals(HistoryLabel.Clipping, c.undo()!!.label)
+        assertEquals(HistoryLabel.AlphaLock, c.undo()!!.label)
+        // Masken-Ids bleiben für die Historie erreichbar.
+        c.redo(); c.redo(); c.redo(); c.redo()
+        assertTrue(LayerId(3) in renderer.retainedLayers)
     }
 }

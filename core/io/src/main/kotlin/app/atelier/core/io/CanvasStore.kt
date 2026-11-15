@@ -103,8 +103,8 @@ class CanvasStore(private val root: File, private val appVersion: String = "") {
 
     /** Ebenen des Dokuments, für die noch keine Tiles gespeichert sind: die müssen vollständig übergeben werden. */
     fun layersWithoutTiles(document: Document): List<LayerId> {
-        val stored = storedManifest(document.id)?.layers?.map { it.id }?.toSet() ?: emptySet()
-        return document.layers.map { it.id }.filter { it.value !in stored }
+        val stored = storedManifest(document.id)?.layers?.flatMap { listOfNotNull(it.id, it.mask?.id) }?.toSet() ?: emptySet()
+        return document.pixelLayerIds.filter { it.value !in stored }
     }
 
     /**
@@ -127,11 +127,14 @@ class CanvasStore(private val root: File, private val appVersion: String = "") {
         val previous = storedManifest(document.id)
         val revision = (previous?.revision ?: 0) + 1
         val columns = TileBlob.columns(document.width)
-        val maps = previous?.layers?.associate { it.id to it.tiles.toMutableMap() }.orEmpty().toMutableMap()
+        val maps = previous?.layers?.flatMap { layer ->
+            listOfNotNull(layer.id to layer.tiles.toMutableMap(), layer.mask?.let { it.id to it.tiles.toMutableMap() })
+        }?.toMap().orEmpty().toMutableMap()
+        val pixelIds = document.pixelLayerIds.toSet()
 
         for (blob in tiles) {
             val layerId = blob.layer.value
-            if (document.layer(blob.layer) == null) continue
+            if (blob.layer !in pixelIds) continue
             val key = "${blob.tile % columns}_${blob.tile / columns}"
             val map = maps.getOrPut(layerId) { mutableMapOf() }
             if (blob.empty) {
@@ -162,10 +165,19 @@ class CanvasStore(private val root: File, private val appVersion: String = "") {
                     opacity = layer.opacity,
                     blendMode = layer.blendMode.code,
                     locked = layer.locked,
-                    tiles = maps[layer.id.value].orEmpty().toSortedMap(compareBy({ it.length }, { it })),
+                    tiles = if (layer.isGroup) emptyMap() else sortedTiles(maps[layer.id.value]),
+                    group = layer.isGroup,
+                    parent = layer.parentId?.value ?: 0,
+                    alphaLock = layer.alphaLock,
+                    clipping = layer.clipping,
+                    reference = layer.reference,
+                    collapsed = layer.collapsed,
+                    passThrough = layer.passThrough,
+                    mask = layer.mask?.let { ManifestMask(it.id.value, it.visible, sortedTiles(maps[it.id.value])) },
                 )
             },
             activeLayer = document.activeLayerId.value,
+            maskSelected = document.maskSelected,
             nextLayerNumber = document.nextLayerNumber,
             nextLayerId = document.nextLayerId,
             colors = colors,
@@ -194,12 +206,12 @@ class CanvasStore(private val root: File, private val appVersion: String = "") {
             throw CanvasLoadException("Leinwand ungültig: ${e.message}", e)
         }
         val columns = TileBlob.columns(document.width)
-        val tiles = manifest.layers.flatMap { layer ->
-            layer.tiles.mapNotNull { (key, fileName) ->
+        val tiles = pixelTiles(manifest).flatMap { (layerId, layerTiles) ->
+            layerTiles.mapNotNull { (key, fileName) ->
                 val (x, y) = key.split('_').mapNotNull { it.toIntOrNull() }.takeIf { it.size == 2 } ?: return@mapNotNull null
-                val file = File(tilesDir(directory(id), layer.id), fileName)
+                val file = File(tilesDir(directory(id), layerId), fileName)
                 if (!file.isFile) return@mapNotNull null  // fehlende Datei: Tile bleibt leer
-                TileBlob(LayerId(layer.id), y * columns + x, file.readBytes())
+                TileBlob(LayerId(layerId), y * columns + x, file.readBytes())
             }
         }
         cache[id] = manifest
@@ -225,10 +237,19 @@ class CanvasStore(private val root: File, private val appVersion: String = "") {
 
     private fun tilesDir(dir: File, layerId: Long) = File(dir, "layers/$layerId/tiles")
 
+    private fun sortedTiles(tiles: Map<String, String>?): Map<String, String> =
+        tiles.orEmpty().toSortedMap(compareBy({ it.length }, { it }))
+
+    /** Tile-Zuordnungen aller Pixel-Ebenen (Rasterebenen und Masken) nach Id. */
+    private fun pixelTiles(manifest: CanvasManifest): List<Pair<Long, Map<String, String>>> =
+        manifest.layers.flatMap { layer ->
+            listOfNotNull(layer.id to layer.tiles, layer.mask?.let { it.id to it.tiles })
+        }
+
     /** Nicht mehr verwendete Tile-Dateien und Ebenen-Ordner entfernen (nach dem Tausch des Manifests). */
     private fun removeUnreferenced(dir: File, manifest: CanvasManifest) {
         val layersDir = File(dir, "layers")
-        val keep = manifest.layers.associate { it.id.toString() to it.tiles.values.toSet() }
+        val keep = pixelTiles(manifest).associate { (layerId, tiles) -> layerId.toString() to tiles.values.toSet() }
         layersDir.listFiles().orEmpty().forEach { layerDir ->
             val files = keep[layerDir.name]
             if (files == null) {

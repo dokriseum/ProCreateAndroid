@@ -3,6 +3,7 @@ package app.atelier.layers
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -12,13 +13,17 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
@@ -33,6 +38,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -52,14 +58,17 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import app.atelier.R
 import app.atelier.core.document.BlendMode
 import app.atelier.core.document.Document
+import app.atelier.core.document.Layer
 import app.atelier.core.document.LayerId
-import app.atelier.core.document.RasterLayer
+import app.atelier.core.document.Placement
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -67,13 +76,15 @@ import kotlin.math.roundToInt
 interface LayerActions {
     fun addLayer()
     fun select(id: LayerId)
+    fun selectMask(id: LayerId)
     fun setVisible(id: LayerId, visible: Boolean)
     fun setOpacity(id: LayerId, opacity: Float)
     fun setBlendMode(id: LayerId, mode: BlendMode)
+    fun setPassThrough(id: LayerId)
     fun setLocked(id: LayerId, locked: Boolean)
     fun rename(id: LayerId, name: String)
     fun setBackgroundVisible(visible: Boolean)
-    fun move(id: LayerId, toIndex: Int)
+    fun move(id: LayerId, anchor: LayerId, placement: Placement)
     fun canDelete(id: LayerId): Boolean
     fun delete(id: LayerId): Boolean
     fun duplicate(id: LayerId)
@@ -81,10 +92,26 @@ interface LayerActions {
     fun canMergeDown(id: LayerId): Boolean
     fun mergeDown(id: LayerId): Boolean
     fun merge(ids: Collection<LayerId>): Boolean
+    fun combineDown(id: LayerId): Boolean
+    fun group(ids: Collection<LayerId>): Boolean
+    fun flatten(id: LayerId): Boolean
+    fun setCollapsed(id: LayerId, collapsed: Boolean)
+    fun setAlphaLock(id: LayerId, on: Boolean)
+    fun setClipping(id: LayerId, on: Boolean)
+    fun setReference(id: LayerId, on: Boolean)
+    fun addMask(id: LayerId)
+    fun deleteMask(id: LayerId)
+    fun setMaskVisible(id: LayerId, visible: Boolean)
+    fun applyMask(id: LayerId): Boolean
+    fun invert(id: LayerId): Boolean
+    fun fill(id: LayerId, argb: Int): Boolean
 }
 
 /** Höhe einer Ebenenzeile; fest, damit Ziehen und Pinch die Zeile unter dem Finger berechnen können. */
 private val RowHeight = 64.dp
+
+/** Einrückung je Gruppentiefe. */
+private val IndentStep = 14.dp
 
 /** Mindestweg für Wischen in Pixeln (bezogen auf die Dichte, siehe [LayerPanel]). */
 private val SwipeThreshold = 48.dp
@@ -92,15 +119,42 @@ private val SwipeThreshold = 48.dp
 /** Pinch löst aus, wenn der Fingerabstand auf diesen Anteil schrumpft. */
 private const val PINCH_RATIO = 0.5f
 
+/** So lange über einer Ebene halten, damit Loslassen eine Gruppe bildet (bzw. in die Gruppe legt). */
+private const val GROUP_HOVER_MILLIS = 500L
+
+/** Anteil der Zeilenhöhe um die Mitte, der als „auf die Ebene" zählt. */
+private const val ONTO_FRACTION = 0.3f
+
+/** Zeile des Panels: eine Ebene (auch Gruppe) oder die Maske ihrer Ebene [layer]. */
+private data class PanelRow(val layer: Layer, val depth: Int, val mask: Boolean = false) {
+    val key: String get() = if (mask) "mask-${layer.id}" else "layer-${layer.id}"
+}
+
+/** Sichtbare Zeilen von oben nach unten; Inhalt eingeklappter Gruppen fehlt, Masken stehen unter ihrer Ebene. */
+private fun rowsOf(document: Document): List<PanelRow> {
+    val rows = mutableListOf<PanelRow>()
+    for (layer in document.layers.asReversed()) {
+        val ancestors = generateSequence(layer.parentId) { document.layer(it)?.parentId }
+        if (ancestors.any { document.layer(it)?.collapsed == true }) continue
+        val depth = document.depth(layer.id)
+        rows += PanelRow(layer, depth)
+        if (layer.mask != null) rows += PanelRow(layer, depth + 1, mask = true)
+    }
+    return rows
+}
+
 /**
  * Ebenen-Panel (Spec 04 §1): Liste von oben (vorderste Ebene) nach unten, Hintergrundfarbe als unterste Zeile.
+ * Gruppen sind einklappbar und rücken ihren Inhalt ein; eine Maske steht unter ihrer Ebene.
  *
- * - Tippen aktiviert, Tippen auf die aktive Ebene öffnet das Optionsmenü.
+ * - Tippen aktiviert, Tippen auf die aktive Ebene (bzw. Maske) öffnet das Optionsmenü.
  * - Wischen nach links zeigt Sperren · Duplizieren · Löschen, Wischen nach rechts wählt zusätzlich aus.
- * - Lange drücken und ziehen sortiert um; Pinch über mehrere Zeilen führt sie samt allem dazwischen zusammen.
+ * - Wischen nach rechts mit zwei Fingern schaltet die Alpha-Sperre um.
+ * - Lange drücken und ziehen sortiert um; über einer Ebene kurz halten und loslassen bildet eine Gruppe (über einer
+ *   Gruppe: hinein). Pinch über mehrere Zeilen führt sie samt allem dazwischen zusammen.
  * - Tippen auf das Füllmethoden-Kürzel öffnet Deckkraft und Füllmethode.
  *
- * Gruppen, Alpha-Sperre und Masken folgen mit M2-LY-04, die 2-Finger-Gesten mit den Leinwand-Gesten (M1-IN-02).
+ * [fillColor] ist die Farbe für „Ebene füllen" (ARGB).
  */
 @Composable
 fun LayerPanel(
@@ -108,27 +162,30 @@ fun LayerPanel(
     thumbnails: Map<LayerId, ImageBitmap>,
     actions: LayerActions,
     modifier: Modifier = Modifier,
+    fillColor: Int = 0xFF000000.toInt(),
 ) {
     val density = LocalDensity.current
     val rowPx = with(density) { RowHeight.toPx() }
     val swipePx = with(density) { SwipeThreshold.toPx() }
     val modeNames = stringArrayResource(R.array.blend_mode_names)
     val modeShort = stringArrayResource(R.array.blend_mode_short)
+    val passThroughShort = stringResource(R.string.layers_pass_through_short)
 
     var selection by remember { mutableStateOf(emptySet<LayerId>()) }
     var revealed by remember { mutableStateOf<LayerId?>(null) }
     var dragging by remember { mutableStateOf<LayerId?>(null) }
     var dragOffset by remember { mutableFloatStateOf(0f) }
-    var optionsFor by remember { mutableStateOf<LayerId?>(null) }
+    var hoverTarget by remember { mutableStateOf<LayerId?>(null) }
+    var hoverSince by remember { mutableLongStateOf(0L) }
+    var groupTarget by remember { mutableStateOf<LayerId?>(null) }
+    var optionsFor by remember { mutableStateOf<String?>(null) }
     var blendFor by remember { mutableStateOf<LayerId?>(null) }
     var renaming by remember { mutableStateOf<LayerId?>(null) }
 
-    // Oberste Ebene zuerst, wie im Referenzprodukt.
-    val rows = document.layers.asReversed()
-    val docIndexOfRow = { row: Int -> document.layers.lastIndex - row }
+    val rows = rowsOf(document)
 
     Surface(
-        modifier = modifier.width(320.dp).testTag("layer-panel"),
+        modifier = modifier.width(340.dp).testTag("layer-panel"),
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
         tonalElevation = 4.dp,
@@ -154,6 +211,9 @@ fun LayerPanel(
                     onMerge = {
                         if (actions.merge(selection + document.activeLayerId)) selection = emptySet()
                     },
+                    onGroup = {
+                        if (actions.group(selection + document.activeLayerId)) selection = emptySet()
+                    },
                     onDelete = {
                         selection.filter(actions::canDelete).forEach { actions.delete(it) }
                         selection = emptySet()
@@ -164,6 +224,8 @@ fun LayerPanel(
 
             Column(
                 modifier = Modifier
+                    .heightIn(max = 560.dp)
+                    .verticalScroll(rememberScrollState(), enabled = dragging == null)
                     .testTag("layer-rows")
                     .pointerInput(document) {
                         // Pinch über mehrere Zeilen: beobachten, ohne einzelnen Fingern die Gesten wegzunehmen.
@@ -186,7 +248,9 @@ fun LayerPanel(
                                     } else if (startDistance > rowPx * 0.8f && abs(a - b) < startDistance * PINCH_RATIO) {
                                         val first = (startTop / rowPx).toInt().coerceIn(0, rows.lastIndex)
                                         val last = (startBottom / rowPx).toInt().coerceIn(0, rows.lastIndex)
-                                        if (last > first) actions.merge((first..last).map { rows[it].id })
+                                        if (last > first) {
+                                            actions.merge((first..last).map { rows[it].layer.id }.distinct())
+                                        }
                                         event.changes.forEach { it.consume() }
                                         done = true
                                     }
@@ -195,15 +259,45 @@ fun LayerPanel(
                         }
                     },
             ) {
-                rows.forEachIndexed { rowIndex, layer ->
+                rows.forEachIndexed { rowIndex, row ->
+                    val layer = row.layer
+                    if (row.mask) {
+                        val mask = layer.mask!!
+                        val active = document.maskSelected && document.activeLayerId == layer.id
+                        MaskRow(
+                            owner = layer,
+                            depth = row.depth,
+                            active = active,
+                            thumbnail = thumbnails[mask.id],
+                            onTap = {
+                                revealed = null
+                                if (active) optionsFor = row.key else actions.selectMask(layer.id)
+                            },
+                            onVisibleChange = { actions.setMaskVisible(layer.id, it) },
+                        ) {
+                            MaskOptionsMenu(
+                                expanded = optionsFor == row.key,
+                                onDismiss = { optionsFor = null },
+                                onInvert = { actions.invert(mask.id) },
+                                onApply = { actions.applyMask(layer.id) },
+                                onFill = { actions.fill(mask.id, fillColor) },
+                                onClear = { actions.clear(mask.id) },
+                                onDelete = { actions.deleteMask(layer.id) },
+                            )
+                        }
+                        return@forEachIndexed
+                    }
                     val isDragged = dragging == layer.id
+                    val activeLayer = layer.id == document.activeLayerId && !document.maskSelected
                     LayerRow(
                         layer = layer,
-                        active = layer.id == document.activeLayerId,
+                        depth = row.depth,
+                        active = activeLayer,
                         selected = layer.id in selection,
                         revealed = revealed == layer.id,
+                        dropTarget = groupTarget == layer.id,
                         thumbnail = thumbnails[layer.id],
-                        modeShort = modeShort[layer.blendMode.code],
+                        modeShort = if (layer.isGroup && layer.passThrough) passThroughShort else modeShort[layer.blendMode.code],
                         canDelete = actions.canDelete(layer.id),
                         modifier = Modifier
                             .zIndex(if (isDragged) 1f else 0f)
@@ -214,20 +308,58 @@ fun LayerPanel(
                                         dragging = layer.id
                                         dragOffset = 0f
                                         revealed = null
+                                        hoverTarget = null
+                                        groupTarget = null
                                     },
                                     onDrag = { change, amount ->
                                         change.consume()
                                         dragOffset += amount.y
+                                        // Über einer anderen Ebene halten: Loslassen bildet dann eine Gruppe.
+                                        val position = rowIndex + dragOffset / rowPx
+                                        val nearest = position.roundToInt()
+                                        val onto = rows.getOrNull(nearest)?.takeIf {
+                                            nearest != rowIndex && abs(position - nearest) < ONTO_FRACTION &&
+                                                it.layer.id != layer.id && !document.isInside(it.layer.id, layer.id)
+                                        }?.layer?.id
+                                        if (onto != hoverTarget) {
+                                            hoverTarget = onto
+                                            hoverSince = change.uptimeMillis
+                                            groupTarget = null
+                                        } else if (onto != null && change.uptimeMillis - hoverSince >= GROUP_HOVER_MILLIS) {
+                                            groupTarget = onto
+                                        }
                                     },
                                     onDragEnd = {
-                                        val targetRow = (rowIndex + (dragOffset / rowPx).roundToInt()).coerceIn(0, rows.lastIndex)
-                                        if (targetRow != rowIndex) actions.move(layer.id, docIndexOfRow(targetRow))
+                                        val target = groupTarget
+                                        if (target != null) {
+                                            if (document.layer(target)?.isGroup == true) {
+                                                actions.move(layer.id, target, Placement.Into)
+                                            } else {
+                                                actions.group(listOf(target, layer.id))
+                                            }
+                                        } else {
+                                            val targetRow = (rowIndex + (dragOffset / rowPx).roundToInt()).coerceIn(0, rows.lastIndex)
+                                            if (targetRow != rowIndex) {
+                                                val anchor = rows[targetRow]
+                                                val placement = when {
+                                                    targetRow < rowIndex -> Placement.Above
+                                                    // Unter eine aufgeklappte Gruppe gezogen: oberstes Kind der Gruppe.
+                                                    anchor.layer.isGroup && !anchor.layer.collapsed && !anchor.mask -> Placement.Into
+                                                    else -> Placement.Below
+                                                }
+                                                actions.move(layer.id, anchor.layer.id, placement)
+                                            }
+                                        }
                                         dragging = null
                                         dragOffset = 0f
+                                        hoverTarget = null
+                                        groupTarget = null
                                     },
                                     onDragCancel = {
                                         dragging = null
                                         dragOffset = 0f
+                                        hoverTarget = null
+                                        groupTarget = null
                                     },
                                 )
                             },
@@ -237,10 +369,14 @@ fun LayerPanel(
                             revealed = null
                             selection = if (layer.id in selection) selection - layer.id else selection + layer.id
                         },
+                        onTwoFingerSwipeRight = {
+                            if (!layer.isGroup) actions.setAlphaLock(layer.id, !layer.alphaLock)
+                        },
                         onTap = {
                             revealed = null
-                            if (layer.id == document.activeLayerId) optionsFor = layer.id else actions.select(layer.id)
+                            if (activeLayer) optionsFor = row.key else actions.select(layer.id)
                         },
+                        onToggleCollapsed = { actions.setCollapsed(layer.id, !layer.collapsed) },
                         onModeTap = { blendFor = layer.id },
                         onVisibleChange = { actions.setVisible(layer.id, it) },
                         onLock = {
@@ -257,17 +393,14 @@ fun LayerPanel(
                         },
                     ) {
                         LayerOptionsMenu(
-                            expanded = optionsFor == layer.id,
+                            expanded = optionsFor == row.key,
                             layer = layer,
                             canDelete = actions.canDelete(layer.id),
                             canMergeDown = actions.canMergeDown(layer.id),
                             onDismiss = { optionsFor = null },
+                            actions = actions,
+                            fillColor = fillColor,
                             onRename = { renaming = layer.id },
-                            onClear = { actions.clear(layer.id) },
-                            onMergeDown = { actions.mergeDown(layer.id) },
-                            onDuplicate = { actions.duplicate(layer.id) },
-                            onLock = { actions.setLocked(layer.id, !layer.locked) },
-                            onDelete = { actions.delete(layer.id) },
                         )
                         BlendMenu(
                             expanded = blendFor == layer.id,
@@ -276,6 +409,7 @@ fun LayerPanel(
                             onDismiss = { blendFor = null },
                             onOpacity = { actions.setOpacity(layer.id, it) },
                             onMode = { actions.setBlendMode(layer.id, it) },
+                            onPassThrough = { actions.setPassThrough(layer.id) },
                         )
                     }
                 }
@@ -314,7 +448,7 @@ fun LayerPanel(
 }
 
 @Composable
-private fun SelectionBar(count: Int, onMerge: () -> Unit, onDelete: () -> Unit, onCancel: () -> Unit) {
+private fun SelectionBar(count: Int, onMerge: () -> Unit, onGroup: () -> Unit, onDelete: () -> Unit, onCancel: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -324,6 +458,9 @@ private fun SelectionBar(count: Int, onMerge: () -> Unit, onDelete: () -> Unit, 
             style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.weight(1f),
         )
+        TextButton(onClick = onGroup, modifier = Modifier.testTag("layer-selection-group")) {
+            Text(stringResource(R.string.layers_group))
+        }
         TextButton(onClick = onMerge, modifier = Modifier.testTag("layer-selection-merge")) {
             Text(stringResource(R.string.layers_merge_selected))
         }
@@ -336,10 +473,12 @@ private fun SelectionBar(count: Int, onMerge: () -> Unit, onDelete: () -> Unit, 
 
 @Composable
 private fun LayerRow(
-    layer: RasterLayer,
+    layer: Layer,
+    depth: Int,
     active: Boolean,
     selected: Boolean,
     revealed: Boolean,
+    dropTarget: Boolean,
     thumbnail: ImageBitmap?,
     modeShort: String,
     canDelete: Boolean,
@@ -347,7 +486,9 @@ private fun LayerRow(
     swipePx: Float,
     onSwipeLeft: () -> Unit,
     onSwipeRight: () -> Unit,
+    onTwoFingerSwipeRight: () -> Unit,
     onTap: () -> Unit,
+    onToggleCollapsed: () -> Unit,
     onModeTap: () -> Unit,
     onVisibleChange: (Boolean) -> Unit,
     onLock: () -> Unit,
@@ -368,6 +509,33 @@ private fun LayerRow(
                 .graphicsLayer { translationX = swipe }
                 .clip(RoundedCornerShape(8.dp))
                 .background(background)
+                .then(
+                    if (dropTarget) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(8.dp))
+                    else Modifier,
+                )
+                .pointerInput(layer.id) {
+                    // Zwei Finger nach rechts: Alpha-Sperre (Spec 04 §1). Beobachtet vor dem Wischen mit einem Finger.
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        var start: Float? = null
+                        var done = false
+                        do {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val pressed = event.changes.filter { it.pressed }
+                            if (!done && pressed.size >= 2) {
+                                val x = (pressed[0].position.x + pressed[1].position.x) / 2f
+                                val first = start
+                                if (first == null) {
+                                    start = x
+                                } else if (x - first > swipePx) {
+                                    onTwoFingerSwipeRight()
+                                    event.changes.forEach { it.consume() }
+                                    done = true
+                                }
+                            }
+                        } while (event.changes.any { it.pressed })
+                    }
+                }
                 .pointerInput(layer.id) {
                     detectHorizontalDragGestures(
                         onDragEnd = {
@@ -385,14 +553,42 @@ private fun LayerRow(
                     )
                 }
                 .clickable(role = Role.Button, onClick = onTap)
-                .padding(horizontal = 8.dp),
+                .padding(start = 8.dp + IndentStep * depth, end = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Thumbnail(thumbnail)
+            if (layer.isGroup) {
+                val description = stringResource(if (layer.collapsed) R.string.layers_expand else R.string.layers_collapse)
+                Text(
+                    if (layer.collapsed) "▸" else "▾",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clickable(role = Role.Button, onClick = onToggleCollapsed)
+                        .semantics { contentDescription = description }
+                        .testTag("layer-collapse-${layer.id}")
+                        .padding(top = 2.dp, start = 6.dp),
+                )
+                GroupIcon()
+            } else {
+                if (layer.clipping) {
+                    Text("↳", modifier = Modifier.padding(end = 4.dp).testTag("layer-clipping-${layer.id}"))
+                }
+                Thumbnail(thumbnail)
+            }
             Column(modifier = Modifier.weight(1f).padding(start = 10.dp)) {
                 Text(layer.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (layer.locked) {
-                    Text(stringResource(R.string.layers_locked), style = MaterialTheme.typography.labelSmall)
+                val labels = buildList {
+                    if (layer.locked) add(stringResource(R.string.layers_locked))
+                    if (layer.alphaLock) add(stringResource(R.string.layers_alpha_lock))
+                    if (layer.reference) add(stringResource(R.string.layers_reference))
+                }
+                if (labels.isNotEmpty()) {
+                    Text(
+                        labels.joinToString(" · "),
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        modifier = Modifier.testTag("layer-labels-${layer.id}"),
+                    )
                 }
             }
             if (revealed) {
@@ -427,16 +623,69 @@ private fun LayerRow(
     }
 }
 
-/** Vorschau auf Schachbrett, damit Transparenz erkennbar ist. */
 @Composable
-private fun Thumbnail(image: ImageBitmap?) {
+private fun MaskRow(
+    owner: Layer,
+    depth: Int,
+    active: Boolean,
+    thumbnail: ImageBitmap?,
+    onTap: () -> Unit,
+    onVisibleChange: (Boolean) -> Unit,
+    menus: @Composable () -> Unit,
+) {
+    val background = if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f) else Color.Transparent
+    Box(modifier = Modifier.fillMaxWidth().height(RowHeight).testTag("mask-row-${owner.id}")) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(RoundedCornerShape(8.dp))
+                .background(background)
+                .clickable(role = Role.Button, onClick = onTap)
+                .padding(start = 8.dp + IndentStep * depth, end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Thumbnail(thumbnail, maskStyle = true)
+            Text(
+                stringResource(R.string.layers_mask_name),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).padding(start = 10.dp),
+            )
+            Checkbox(
+                checked = owner.mask?.visible == true,
+                onCheckedChange = onVisibleChange,
+                modifier = Modifier.testTag("mask-visible-${owner.id}"),
+            )
+        }
+        menus()
+    }
+}
+
+/** Ordner-Symbol für Gruppen. */
+@Composable
+private fun GroupIcon() {
+    val color = MaterialTheme.colorScheme.onSurfaceVariant
+    Canvas(modifier = Modifier.size(width = 36.dp, height = 28.dp)) {
+        val w = size.width
+        val h = size.height
+        drawRect(color, Offset(0f, h * 0.12f), Size(w * 0.42f, h * 0.2f))
+        drawRect(color, Offset(0f, h * 0.25f), Size(w, h * 0.75f))
+    }
+    Spacer(Modifier.width(4.dp))
+}
+
+/** Vorschau auf Schachbrett, damit Transparenz erkennbar ist; Masken auf Weiß (unbemalt = sichtbar). */
+@Composable
+private fun Thumbnail(image: ImageBitmap?, maskStyle: Boolean = false) {
     Box(modifier = Modifier.size(44.dp).clip(RoundedCornerShape(4.dp))) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val cell = size.width / 6f
             drawRect(Color.White)
-            for (y in 0 until 6) {
-                for (x in 0 until 6) {
-                    if ((x + y) % 2 == 1) drawRect(Color(0xFFD9D9D9), Offset(x * cell, y * cell), Size(cell, cell))
+            if (!maskStyle) {
+                for (y in 0 until 6) {
+                    for (x in 0 until 6) {
+                        if ((x + y) % 2 == 1) drawRect(Color(0xFFD9D9D9), Offset(x * cell, y * cell), Size(cell, cell))
+                    }
                 }
             }
         }
@@ -447,48 +696,98 @@ private fun Thumbnail(image: ImageBitmap?) {
 }
 
 @Composable
+private fun MenuEntry(label: Int, tag: String, enabled: Boolean = true, checked: Boolean? = null, onDismiss: () -> Unit, action: () -> Unit) {
+    DropdownMenuItem(
+        text = { Text(stringResource(label)) },
+        enabled = enabled,
+        trailingIcon = checked?.let { { Text(if (it) "✓" else "") } },
+        onClick = {
+            onDismiss()
+            action()
+        },
+        modifier = Modifier.testTag(tag),
+    )
+}
+
+@Composable
 private fun LayerOptionsMenu(
     expanded: Boolean,
-    layer: RasterLayer,
+    layer: Layer,
     canDelete: Boolean,
     canMergeDown: Boolean,
     onDismiss: () -> Unit,
+    actions: LayerActions,
+    fillColor: Int,
     onRename: () -> Unit,
+) {
+    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        val id = layer.id
+        MenuEntry(R.string.layers_rename, "layer-option-rename", onDismiss = onDismiss, action = onRename)
+        if (layer.isGroup) {
+            MenuEntry(R.string.layers_flatten, "layer-option-flatten", !layer.locked, onDismiss = onDismiss) {
+                actions.flatten(id)
+            }
+        } else {
+            MenuEntry(R.string.layers_fill, "layer-option-fill", !layer.locked, onDismiss = onDismiss) {
+                actions.fill(id, fillColor)
+            }
+            MenuEntry(R.string.layers_clear, "layer-option-clear", !layer.locked, onDismiss = onDismiss) { actions.clear(id) }
+            MenuEntry(R.string.layers_alpha_lock, "layer-option-alpha-lock", checked = layer.alphaLock, onDismiss = onDismiss) {
+                actions.setAlphaLock(id, !layer.alphaLock)
+            }
+            MenuEntry(R.string.layers_mask, "layer-option-mask", layer.mask == null, onDismiss = onDismiss) { actions.addMask(id) }
+            MenuEntry(R.string.layers_clipping, "layer-option-clipping", checked = layer.clipping, onDismiss = onDismiss) {
+                actions.setClipping(id, !layer.clipping)
+            }
+            MenuEntry(R.string.layers_invert, "layer-option-invert", !layer.locked, onDismiss = onDismiss) { actions.invert(id) }
+            MenuEntry(R.string.layers_reference, "layer-option-reference", checked = layer.reference, onDismiss = onDismiss) {
+                actions.setReference(id, !layer.reference)
+            }
+        }
+        MenuEntry(R.string.layers_merge_down, "layer-option-merge-down", canMergeDown, onDismiss = onDismiss) {
+            actions.mergeDown(id)
+        }
+        MenuEntry(R.string.layers_combine_down, "layer-option-combine-down", canMergeDown, onDismiss = onDismiss) {
+            actions.combineDown(id)
+        }
+        MenuEntry(R.string.layers_duplicate, "layer-option-duplicate", onDismiss = onDismiss) { actions.duplicate(id) }
+        MenuEntry(
+            if (layer.locked) R.string.layers_unlock else R.string.layers_lock,
+            "layer-option-lock",
+            onDismiss = onDismiss,
+        ) { actions.setLocked(id, !layer.locked) }
+        MenuEntry(R.string.layers_delete, "layer-option-delete", canDelete, onDismiss = onDismiss) { actions.delete(id) }
+    }
+}
+
+@Composable
+private fun MaskOptionsMenu(
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    onInvert: () -> Unit,
+    onApply: () -> Unit,
+    onFill: () -> Unit,
     onClear: () -> Unit,
-    onMergeDown: () -> Unit,
-    onDuplicate: () -> Unit,
-    onLock: () -> Unit,
     onDelete: () -> Unit,
 ) {
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
-        val item = @Composable { label: Int, tag: String, enabled: Boolean, action: () -> Unit ->
-            DropdownMenuItem(
-                text = { Text(stringResource(label)) },
-                enabled = enabled,
-                onClick = {
-                    onDismiss()
-                    action()
-                },
-                modifier = Modifier.testTag(tag),
-            )
-        }
-        item(R.string.layers_rename, "layer-option-rename", true, onRename)
-        item(R.string.layers_clear, "layer-option-clear", !layer.locked, onClear)
-        item(R.string.layers_merge_down, "layer-option-merge-down", canMergeDown, onMergeDown)
-        item(R.string.layers_duplicate, "layer-option-duplicate", true, onDuplicate)
-        item(if (layer.locked) R.string.layers_unlock else R.string.layers_lock, "layer-option-lock", true, onLock)
-        item(R.string.layers_delete, "layer-option-delete", canDelete, onDelete)
+        MenuEntry(R.string.layers_invert, "mask-option-invert", onDismiss = onDismiss, action = onInvert)
+        MenuEntry(R.string.layers_mask_apply, "mask-option-apply", onDismiss = onDismiss, action = onApply)
+        MenuEntry(R.string.layers_fill, "mask-option-fill", onDismiss = onDismiss, action = onFill)
+        MenuEntry(R.string.layers_clear, "mask-option-clear", onDismiss = onDismiss, action = onClear)
+        MenuEntry(R.string.layers_mask_delete, "mask-option-delete", onDismiss = onDismiss, action = onDelete)
     }
 }
 
 @Composable
 private fun BlendMenu(
     expanded: Boolean,
-    layer: RasterLayer,
+    layer: Layer,
     modeNames: Array<String>,
     onDismiss: () -> Unit,
     onOpacity: (Float) -> Unit,
     onMode: (BlendMode) -> Unit,
+    onPassThrough: () -> Unit,
 ) {
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss, modifier = Modifier.width(260.dp)) {
         Text(
@@ -502,13 +801,26 @@ private fun BlendMenu(
             modifier = Modifier.padding(horizontal = 12.dp).testTag("layer-opacity"),
         )
         HorizontalDivider()
+        val highlight = MaterialTheme.colorScheme.primary
+        if (layer.isGroup) {
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        stringResource(R.string.layers_pass_through),
+                        color = if (layer.passThrough) highlight else Color.Unspecified,
+                    )
+                },
+                onClick = onPassThrough,
+                modifier = Modifier.testTag("layer-blend-PassThrough"),
+            )
+        }
         for (mode in BlendMode.entries) {
-            val current = mode == layer.blendMode
+            val current = mode == layer.blendMode && !(layer.isGroup && layer.passThrough)
             DropdownMenuItem(
                 text = {
                     Text(
                         modeNames[mode.code],
-                        color = if (current) MaterialTheme.colorScheme.primary else Color.Unspecified,
+                        color = if (current) highlight else Color.Unspecified,
                     )
                 },
                 onClick = { onMode(mode) },

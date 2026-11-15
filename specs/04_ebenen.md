@@ -69,6 +69,14 @@ Alle Füllmethoden als GPU-Shader (GLSL/SPIR-V) + identische CPU-Referenzimpleme
 - **Ebenen exportieren** einzeln (Spec 09)
 - **Ebenen-Limit**: Hinweis „Maximale Ebenenzahl erreicht" mit Optionen (Leinwand verkleinern, zusammenführen)
 
+> **Stand M2-LY-04:** Gruppen, Masken, Clipping, Alpha-Sperre und Referenz-Ebene sind umgesetzt.
+> - **Modell:** flacher Stapel von unten nach oben, eine Gruppe steht direkt über ihrem zusammenhängenden Inhalt (`Layer.parentId`); Masken sind Eigenschaft ihrer Rasterebene (`LayerMask` mit eigener Id für die Pixel); `maskSelected` wählt die Maske zum Malen. Höchstens eine Referenz-Ebene.
+> - **Zusammensetzen (GPU):** Der Baum zerfällt oben in Einheiten (Ebene samt Clipping-Kette oder Gruppe samt Inhalt); die Caches unten/oben fassen die Einheiten unter bzw. über der Einheit der aktiven Ebene zusammen. Gruppen mit „Durchreichen" und 100 % Deckkraft legen ihre Kinder direkt auf das Bild darunter, sonst isoliert (eigenes Zwischenziel je Schachtelungstiefe) und als Ganzes mit Füllmethode und Deckkraft (Durchreichen mit weniger Deckkraft: isoliert, Normal). Maskenwert = 1 − a + lum(rgb) des Maskenpixels (unbemalt und weiß zeigen, schwarz verbirgt); Malen auf der Maske nutzt die Graustufe der Farbe. Clipping beschneidet auf die Deckung der nächsten nicht beschnittenen Rasterebene darunter in derselben Gruppe (mit ihrer Maske, ohne ihre Deckkraft); ohne solche Basis (ganz unten, über einer Gruppe) ist es inaktiv; ausgeblendete Basis verbirgt die Kette.
+> - **Alpha-Sperre:** Striche, Wischen und direkt malende Mischungen ändern nur die Farbe vorhandener Pixel; Radieren bleibt wirkungslos; ColorDrop und „Ebene füllen" behalten die Deckung.
+> - **Zusammenführen** setzt Geschwister (Gruppen samt Inhalt, mit Masken und Clipping) wie angezeigt zusammen; Ergebnis Normal, 100 %, ohne Maske, Clipping und Alpha-Sperre. **Glätten** macht aus der Gruppe eine Rasterebene mit Name, Deckkraft und Füllmethode der Gruppe (Durchreichen → Normal). Gruppen können nicht beschnitten werden, keine Maske tragen und nicht bemalt werden; gesperrte oder ausgeblendete Gruppen sperren ihren Inhalt fürs Malen.
+> - **Panel:** eingerückte Zeilen, Pfeil zum Einklappen, Maske als eigene Zeile unter ihrer Ebene, „↳" für Clipping, Hinweise für Sperre, Alpha-Sperre und Referenz; Optionsmenü mit Ebene füllen, Leeren, Alpha-Sperre, Maske, Clipping-Maske, Umkehren, Referenz, Nach unten zusammenführen/kombinieren, Glätten (Gruppen); Maskenmenü mit Umkehren, Anwenden, Füllen, Leeren, Löschen. Ziehen und über einer Ebene 0,5 s halten bildet beim Loslassen eine Gruppe (über einer Gruppe: hinein), unter eine aufgeklappte Gruppe gezogen landet die Ebene als oberstes Kind. Zwei Finger nach rechts schalten die Alpha-Sperre. Mehrfachauswahl kann gruppiert werden.
+> - **Noch offen:** Auswählen (Alpha als Auswahl) und Kopieren mit M2-SEL, Zeichenhilfe-Ebene und Textebenen mit Spec 08, 2-Finger-Tipp/-Halten im Panel mit den Leinwandgesten, Gruppen-Masken.
+
 ## 7. Datenmodell (Kurzfassung, Details Architektur §5)
 ```kotlin
 sealed interface LayerNode { val id: LayerId; var name: String; var visible: Boolean; var opacity: Float; var blendMode: BlendMode; var locked: Boolean }
@@ -79,7 +87,7 @@ data class TextLayer(…, val text: RichText, val transform: Matrix)
 
 ## 8. Akzeptanzkriterien
 - [x] Alle 27 Füllmethoden: GPU = CPU-Referenz ± 1/255 (Golden-Tests: `native/engine/tests/gpu_blend_test.cpp`, auf Gerät/Emulator; Schattieren vorläufig wie Abdunkeln, siehe Offene Fragen)
-- [ ] Merge erzeugt pixelidentisches Ergebnis zur vorherigen Anzeige
+- [x] Merge erzeugt pixelidentisches Ergebnis zur vorherigen Anzeige (± 1/255, `GpuLayers.ZusammenfuehrenErgibtDasAngezeigteBild` mit Gruppe, Maske, Clipping und Multiplizieren)
 - [ ] Alle Panel-Gesten aus §1 umgesetzt, jede Aktion undo-fähig
 - [ ] 100 Ebenen bei 4K-Leinwand: Compositing ≥ 60 fps beim Pannen (Tile-Cache der Zusammenfassung unter/über aktiver Ebene)
 

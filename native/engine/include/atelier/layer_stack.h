@@ -11,6 +11,7 @@
 #include "atelier/blend.h"
 #include "atelier/tile_codec.h"
 #include "atelier/rhi/rhi.h"
+#include "atelier/tiles.h"
 
 namespace atelier {
 
@@ -20,12 +21,21 @@ struct LayerDesc {
     float opacity = 1.0f;  ///< 0..1
     BlendMode blendMode = BlendMode::Normal;
     bool locked = false;  ///< gesperrt: nimmt keine Striche an
+    LayerKind kind = LayerKind::Raster;
+    /// Gruppe, in der die Ebene liegt (0 = oberste Ebene); bei einer Maske die Ebene, zu der sie gehört.
+    int64_t parent = 0;
+    bool alphaLock = false;
+    bool clipping = false;
+    bool reference = false;
+    bool passThrough = false;  ///< nur Gruppen: Füllmethode „Durchreichen"
 
     bool operator==(const LayerDesc&) const = default;
 };
 
 struct LayerStack {
-    std::vector<LayerDesc> layers;  ///< von unten nach oben, mindestens eine Ebene
+    /// Von unten nach oben, mindestens eine Ebene. Die Kinder einer Gruppe stehen in ihrer Reihenfolge irgendwo davor,
+    /// eine Maske direkt nach ihrer Eigentümerin; zusammengesetzt wird nach parent (Spec 04 §2).
+    std::vector<LayerDesc> layers;
     int64_t activeId = 0;
     rhi::Color background{1.0f, 1.0f, 1.0f, 1.0f};  ///< Hintergrundfarbe, nicht premultiplied
     bool backgroundVisible = true;                  ///< aus: Transparenz (Schachbrett)
@@ -41,7 +51,9 @@ struct DocumentCommand {
     enum class Type {
         SyncLayers,   ///< stack übernehmen (Architektur §5)
         CopyLayer,    ///< Pixel von sources[0] nach target (beide müssen existieren, z. B. für Duplizieren)
-        MergeLayers,  ///< sources (unten nach oben) mit ihren Füllmethoden nach target zusammensetzen
+        /// sources (Geschwister von unten nach oben, Gruppen samt Inhalt, mit Masken und Clipping) mit ihren
+        /// Füllmethoden nach target zusammensetzen. Gruppe glätten: sources = ihre Kinder, target = die Gruppe.
+        MergeLayers,
         ClearLayer,   ///< alle Pixel von target entfernen
         SwapPixels,   ///< Pixel-Eintrag record mit dem aktuellen Inhalt tauschen (Rückgängig = Wiederholen)
         RetainHistory,  ///< nur noch sources (Ebenen) und records erreichbar halten, den Rest freigeben
@@ -55,6 +67,12 @@ struct DocumentCommand {
         /// Bild einfügen (Spec 09 §2): pixels (RGBA8 premultiplied in Leinwandgröße, Zeile 0 oben) ersetzen den
         /// Inhalt von target in allen Tiles, die das Bild berührt; leere Tiles bleiben unbelegt.
         PlaceImage,
+        /// Maske in ihre Eigentümerin target backen (Spec 04 §4: Anwenden); vorher unter record sichern.
+        ApplyMask,
+        /// Farben von target umkehren (Spec 04 §6); bei einer Maske den Maskenwert.
+        InvertLayer,
+        /// target ganz mit color füllen (Ebene füllen); mit Alpha-Sperre nur die Farbe der vorhandenen Pixel.
+        FillLayer,
     };
     Type type = Type::SyncLayers;
     LayerStack stack;
@@ -66,7 +84,7 @@ struct DocumentCommand {
     float x = 0.0f;          ///< nur FillPreview: Oberflächenpunkt
     float y = 0.0f;
     float threshold = 0.0f;  ///< nur FillPreview: 0..1
-    rhi::Color color;        ///< nur FillPreview: nicht premultiplied
+    rhi::Color color;        ///< nur FillPreview und FillLayer: nicht premultiplied
     std::shared_ptr<const std::vector<TileData>> tiles;  ///< nur ImportTiles
     std::shared_ptr<const std::vector<uint8_t>> pixels;  ///< nur PlaceImage
 
@@ -111,6 +129,28 @@ struct DocumentCommand {
     static DocumentCommand fillCancel() {
         DocumentCommand c;
         c.type = Type::FillCancel;
+        return c;
+    }
+    static DocumentCommand applyMask(int64_t owner, uint64_t record) {
+        DocumentCommand c;
+        c.type = Type::ApplyMask;
+        c.target = owner;
+        c.record = record;
+        return c;
+    }
+    static DocumentCommand invert(int64_t layer, uint64_t record) {
+        DocumentCommand c;
+        c.type = Type::InvertLayer;
+        c.target = layer;
+        c.record = record;
+        return c;
+    }
+    static DocumentCommand fillLayer(int64_t layer, rhi::Color color, uint64_t record) {
+        DocumentCommand c;
+        c.type = Type::FillLayer;
+        c.target = layer;
+        c.color = color;
+        c.record = record;
         return c;
     }
     static DocumentCommand retain(std::vector<int64_t> layers, std::vector<uint64_t> records) {

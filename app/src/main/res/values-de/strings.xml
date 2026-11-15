@@ -400,4 +400,31 @@
         <item quantity="one">%d Pinsel importiert</item>
         <item quantity="other">%d Pinsel importiert</item>
     </plurals>
+    <!-- Gruppen, Masken, Clipping, Alpha-Sperre, Referenz (Spec 04 §2–6) -->
+    <string name="layers_group_default">Neue Gruppe</string>
+    <string name="layers_group">Gruppieren</string>
+    <string name="layers_fill">Ebene füllen</string>
+    <string name="layers_alpha_lock">Alpha-Sperre</string>
+    <string name="layers_mask">Maske</string>
+    <string name="layers_clipping">Clipping-Maske</string>
+    <string name="layers_invert">Umkehren</string>
+    <string name="layers_reference">Referenz</string>
+    <string name="layers_combine_down">Nach unten kombinieren</string>
+    <string name="layers_flatten">Glätten</string>
+    <string name="layers_mask_name">Ebenenmaske</string>
+    <string name="layers_mask_apply">Maske anwenden</string>
+    <string name="layers_mask_delete">Maske löschen</string>
+    <string name="layers_pass_through">Durchreichen</string>
+    <string name="layers_pass_through_short">D</string>
+    <string name="layers_expand">Gruppe aufklappen</string>
+    <string name="layers_collapse">Gruppe einklappen</string>
+    <string name="history_group">Ebenen gruppieren</string>
+    <string name="history_flatten">Gruppe glätten</string>
+    <string name="history_alpha_lock">Alpha-Sperre</string>
+    <string name="history_clipping">Clipping-Maske</string>
+    <string name="history_reference">Referenz-Ebene</string>
+    <string name="history_mask">Ebenenmaske</string>
+    <string name="history_apply_mask">Maske anwenden</string>
+    <string name="history_invert">Umkehren</string>
+    <string name="history_fill_layer">Ebene füllen</string>
 </resources>

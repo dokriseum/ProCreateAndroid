@@ -12,8 +12,9 @@ interface DocumentRenderer {
     fun copyLayerPixels(from: LayerId, to: LayerId)
 
     /**
-     * [sources] (unten nach oben) mit Deckkraft und Füllmethode nach [target] zusammensetzen – vor dem Abgleich.
-     * Der vorige Inhalt des Ziels wird unter [record] gesichert.
+     * [sources] (Geschwister, unten nach oben, Gruppen samt Inhalt) mit Deckkraft, Füllmethode, Masken und Clipping nach
+     * [target] zusammensetzen – vor dem Abgleich. Der vorige Inhalt des Ziels wird unter [record] gesichert. Gruppe
+     * glätten: [sources] = ihre Kinder, [target] = die Gruppe.
      */
     fun mergeLayerPixels(sources: List<LayerId>, target: LayerId, record: Long)
 
@@ -37,6 +38,15 @@ interface DocumentRenderer {
      * Inhalt von [id], wo sie etwas zeigen. Ohne eigenen Pixel-Eintrag: gedacht für eine gerade angelegte Ebene.
      */
     fun placeImage(id: LayerId, canvasPixels: ByteArray) {}
+
+    /** Maske der Ebene [owner] in ihre Pixel backen (Spec 04 §4: Anwenden), vor dem Abgleich; vorher unter [record] sichern. */
+    fun applyMaskPixels(owner: LayerId, record: Long) {}
+
+    /** Farben der Ebene bzw. Maske [id] umkehren (Spec 04 §6); vorher unter [record] sichern. */
+    fun invertLayerPixels(id: LayerId, record: Long) {}
+
+    /** Ebene bzw. Maske [id] ganz mit [argb] füllen (mit Alpha-Sperre nur ihre Pixel); vorher unter [record] sichern. */
+    fun fillLayerPixels(id: LayerId, argb: Int, record: Long) {}
 
     /** Gesicherte Pixel des Eintrags mit dem aktuellen Inhalt tauschen: Rückgängig und Wiederholen zugleich. */
     fun swapPixels(record: Long)

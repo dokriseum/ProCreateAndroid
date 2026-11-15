@@ -4,8 +4,10 @@ import app.atelier.core.document.Background
 import app.atelier.core.document.BlendMode
 import app.atelier.core.document.Document
 import app.atelier.core.document.DocumentId
+import app.atelier.core.document.Layer
 import app.atelier.core.document.LayerId
-import app.atelier.core.document.RasterLayer
+import app.atelier.core.document.LayerKind
+import app.atelier.core.document.LayerMask
 import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
@@ -35,9 +37,11 @@ data class CanvasManifest(
     val dpi: Int = DEFAULT_DPI,
     val tileSize: Int = TILE_SIZE,
     val background: ManifestBackground = ManifestBackground(),
-    /** Von unten nach oben. */
+    /** Von unten nach oben; der Inhalt einer Gruppe steht direkt unter ihr. */
     val layers: List<ManifestLayer>,
     val activeLayer: Long,
+    /** Gemalt wird auf der Maske der aktiven Ebene. */
+    val maskSelected: Boolean = false,
     val nextLayerNumber: Int,
     val nextLayerId: Long,
     val colors: CanvasColors? = null,
@@ -51,11 +55,13 @@ data class CanvasManifest(
         background = Background(background.color, background.visible),
         nextLayerNumber = nextLayerNumber,
         nextLayerId = nextLayerId,
+        maskSelected = maskSelected && layers.any { it.id == activeLayer && it.mask != null },
     )
 
     companion object {
         const val FORMAT = "atelier-canvas"
-        const val VERSION = 1
+        /** 2: Gruppen, Masken, Clipping, Alpha-Sperre und Referenz (M2-LY-04). */
+        const val VERSION = 2
         const val TILE_SIZE = 256
         const val DEFAULT_DPI = 132
     }
@@ -75,16 +81,43 @@ data class ManifestLayer(
     val locked: Boolean = false,
     /** Tile „x_y" → Dateiname unter `layers/<id>/tiles/`; leere Tiles fehlen. */
     val tiles: Map<String, String> = emptyMap(),
+    /** true = Gruppe (keine Tiles). */
+    val group: Boolean = false,
+    /** Gruppe, in der die Ebene liegt; 0 = oberste Ebene. */
+    val parent: Long = 0,
+    val alphaLock: Boolean = false,
+    val clipping: Boolean = false,
+    val reference: Boolean = false,
+    val collapsed: Boolean = false,
+    /** Nur Gruppen: Durchreichen. */
+    val passThrough: Boolean = true,
+    val mask: ManifestMask? = null,
 ) {
-    fun toLayer() = RasterLayer(
+    fun toLayer() = Layer(
         id = LayerId(id),
         name = name,
         visible = visible,
         opacity = opacity.coerceIn(0f, 1f),
         blendMode = BlendMode.entries.firstOrNull { it.code == blendMode } ?: BlendMode.Normal,
         locked = locked,
+        kind = if (group) LayerKind.Group else LayerKind.Raster,
+        parentId = parent.takeIf { it > 0 }?.let(::LayerId),
+        alphaLock = alphaLock && !group,
+        clipping = clipping && !group,
+        reference = reference && !group,
+        mask = mask?.takeIf { !group }?.let { LayerMask(LayerId(it.id), it.visible) },
+        collapsed = collapsed && group,
+        passThrough = passThrough,
     )
 }
+
+/** Ebenenmaske (Spec 04 §4): Tiles unter `layers/<id>/tiles/` mit der Id der Maske. */
+@Serializable
+data class ManifestMask(
+    val id: Long,
+    val visible: Boolean = true,
+    val tiles: Map<String, String> = emptyMap(),
+)
 
 /**
  * Farben der Leinwand (Spec 05 §1: Verlauf pro Kunstwerk): Primär- und Sekundärfarbe als Farbton (0..360),

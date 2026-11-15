@@ -134,14 +134,17 @@ public:
             dabTargets.push_back(target_);
         }
     }
+    using rhi::Device::drawComposite;
     void drawComposite(rhi::Rect destination, rhi::CompositeInput source, rhi::CompositeInput backdrop,
-                       rhi::CompositeInput overlay, BlendMode mode, float opacity) override {
+                       rhi::CompositeInput overlay, BlendMode mode, float opacity,
+                       const rhi::CompositeOptions& options) override {
         log_->add("composite");
         const auto index = [](const rhi::CompositeInput& in) {
             return in.texture ? static_cast<const FakeTexture*>(in.texture)->index() : -1;
         };
         composites.push_back({destination, index(source), index(backdrop), index(overlay), mode, opacity, target_,
-                              overlay.opacity, overlay.erase});
+                              overlay.opacity, overlay.erase, index(options.mask), index(options.clip),
+                              options.clipReplacesAlpha, options.overlayKeepsAlpha});
     }
     void endFrame() override {
         log_->add("end");
@@ -199,6 +202,10 @@ public:
         std::string target;
         float overlayOpacity = 1.0f;
         bool overlayErase = false;
+        int mask = -1;
+        int clip = -1;
+        bool clipReplacesAlpha = false;
+        bool overlayKeepsAlpha = false;
     };
     std::vector<Composite> composites;
     struct DabCall {

@@ -91,13 +91,13 @@ class DocumentTest {
 
     @Test
     fun `ungueltige Dokumente werden abgelehnt`() {
-        val layer = RasterLayer(LayerId(1), "a")
+        val layer = Layer(LayerId(1), "a")
         assertThrows<IllegalArgumentException> { Document(id, 0, 10, listOf(layer), layer.id) }
         assertThrows<IllegalArgumentException> { Document(id, 10, 10, emptyList(), layer.id) }
         assertThrows<IllegalArgumentException> { Document(id, 10, 10, listOf(layer, layer), layer.id) }
         assertThrows<IllegalArgumentException> { Document(id, 10, 10, listOf(layer), LayerId(2)) }
         assertThrows<IllegalArgumentException> { Document(id, 10, 10, listOf(layer), layer.id, nextLayerId = 1) }
-        assertThrows<IllegalArgumentException> { RasterLayer(LayerId(1), "a", opacity = 1.5f) }
+        assertThrows<IllegalArgumentException> { Layer(LayerId(1), "a", opacity = 1.5f) }
         assertThrows<IllegalArgumentException> { LayerId(0) }
     }
 
@@ -131,8 +131,10 @@ class DocumentTest {
 
     @Test
     fun `Duplikat liegt ueber dem Original, ist aktiv und entsperrt`() {
-        val doc = newDocument().addLayer("Ebene 2").setOpacity(LayerId(1), 0.5f).setLocked(LayerId(1), true)
+        val result = newDocument().addLayer("Ebene 2").setOpacity(LayerId(1), 0.5f).setLocked(LayerId(1), true)
             .duplicateLayer(LayerId(1))
+        val doc = result.document
+        assertEquals(listOf(LayerId(1) to LayerId(3)), result.copies)
         assertEquals(listOf(1L, 3L, 2L), doc.layers.map { it.id.value })
         assertEquals(LayerId(3), doc.activeLayerId)
         assertEquals(0.5f, doc.activeLayer.opacity)
@@ -143,9 +145,10 @@ class DocumentTest {
     @Test
     fun `Verschieben aendert die Reihenfolge und begrenzt das Ziel`() {
         val doc = newDocument().addLayer("b").addLayer("c")
-        assertEquals(listOf(3L, 1L, 2L), doc.moveLayer(LayerId(3), 0).layers.map { it.id.value })
-        assertEquals(listOf(2L, 3L, 1L), doc.moveLayer(LayerId(1), 99).layers.map { it.id.value })
-        assertSame(doc, doc.moveLayer(LayerId(2), 1))
+        assertEquals(listOf(3L, 1L, 2L), doc.moveLayer(LayerId(3), LayerId(1), Placement.Below).layers.map { it.id.value })
+        assertEquals(listOf(2L, 3L, 1L), doc.moveLayer(LayerId(1), LayerId(3), Placement.Above).layers.map { it.id.value })
+        assertSame(doc, doc.moveLayer(LayerId(2), LayerId(1), Placement.Above))
+        assertSame(doc, doc.moveLayer(LayerId(2), LayerId(2), Placement.Below))
     }
 
     @Test
@@ -176,5 +179,159 @@ class DocumentTest {
         val doc = newDocument().rename(LayerId(1), "Skizze").setLocked(LayerId(1), true)
         assertEquals("Skizze", doc.activeLayer.name)
         assertTrue(doc.activeLayer.locked)
+    }
+
+    // --- Gruppen, Masken und Ebenenoptionen (Spec 04 §2–6) ---
+
+    /** 1 | Gruppe 4 (2, 3) | 5, aktiv 3. */
+    private fun grouped(): Document = newDocument().addLayer("b").addLayer("c")
+        .groupLayers(listOf(LayerId(2), LayerId(3)), "G")
+        .let { it.selectLayer(LayerId(4)).addLayer("e").selectLayer(LayerId(3)) }
+
+    @Test
+    fun `Gruppieren legt die Gruppe ueber ihren Inhalt`() {
+        val doc = grouped()
+        assertEquals(listOf(1L, 2L, 3L, 4L, 5L), doc.layers.map { it.id.value })
+        assertTrue(doc.layer(LayerId(4))!!.isGroup)
+        assertEquals(LayerId(4), doc.layer(LayerId(2))!!.parentId)
+        assertEquals(LayerId(4), doc.layer(LayerId(3))!!.parentId)
+        assertNull(doc.layer(LayerId(5))!!.parentId)
+        assertEquals(1, doc.depth(LayerId(3)))
+        assertEquals(1, doc.subtreeStart(LayerId(4)))
+        // Neue Ebene über einer Ebene in der Gruppe landet in der Gruppe.
+        assertEquals(LayerId(4), doc.addLayer("x").activeLayer.parentId)
+    }
+
+    @Test
+    fun `Gruppe nimmt Inhalt aus anderen Gruppen mit und bleibt zusammenhaengend`() {
+        val doc = grouped().groupLayers(listOf(LayerId(1), LayerId(3)), "H")
+        assertEquals(listOf(2L, 1L, 3L, 6L, 4L, 5L), doc.layers.map { it.id.value })
+        assertEquals(LayerId(6), doc.layer(LayerId(1))!!.parentId)
+        assertEquals(LayerId(4), doc.layer(LayerId(6))!!.parentId)
+    }
+
+    @Test
+    fun `zerrissene Gruppen werden abgelehnt`() {
+        val g = Layer(LayerId(2), "G", kind = LayerKind.Group)
+        val a = Layer(LayerId(1), "a", parentId = LayerId(2))
+        val b = Layer(LayerId(3), "b")
+        assertThrows<IllegalArgumentException> { Document(id, 10, 10, listOf(g, a), a.id) }  // Gruppe unter dem Inhalt
+        assertThrows<IllegalArgumentException> {
+            Document(id, 10, 10, listOf(a, b, Layer(LayerId(4), "c", parentId = LayerId(2)), g), a.id)
+        }
+        assertThrows<IllegalArgumentException> { Document(id, 10, 10, listOf(g), g.id) }  // keine Rasterebene
+        assertThrows<IllegalArgumentException> { Layer(LayerId(5), "G", kind = LayerKind.Group, clipping = true) }
+        // Gültig: Gruppe direkt über ihrem Inhalt.
+        Document(id, 10, 10, listOf(a, g, b), a.id)
+    }
+
+    @Test
+    fun `Verschieben in und aus Gruppen nimmt den Inhalt mit`() {
+        val doc = grouped()
+        val into = doc.moveLayer(LayerId(1), LayerId(4), Placement.Into)
+        assertEquals(listOf(2L, 3L, 1L, 4L, 5L), into.layers.map { it.id.value })
+        assertEquals(LayerId(4), into.layer(LayerId(1))!!.parentId)
+        val out = doc.moveLayer(LayerId(2), LayerId(5), Placement.Above)
+        assertNull(out.layer(LayerId(2))!!.parentId)
+        assertEquals(listOf(1L, 3L, 4L, 5L, 2L), out.layers.map { it.id.value })
+        val groupDown = doc.moveLayer(LayerId(4), LayerId(1), Placement.Below)
+        assertEquals(listOf(2L, 3L, 4L, 1L, 5L), groupDown.layers.map { it.id.value })
+        assertSame(doc, doc.moveLayer(LayerId(4), LayerId(2), Placement.Above))  // nicht in sich selbst
+    }
+
+    @Test
+    fun `Gruppe loeschen und duplizieren betrifft den ganzen Inhalt`() {
+        val doc = grouped()
+        val deleted = doc.deleteLayer(LayerId(4))
+        assertEquals(listOf(1L, 5L), deleted.layers.map { it.id.value })
+        assertEquals(LayerId(1), deleted.activeLayerId)
+        val dup = doc.addMask(LayerId(3)).duplicateLayer(LayerId(4))
+        // Neue Ids: Ebene 2 → 7, Ebene 3 → 8 (Maske 6 → 9), Gruppe → 10.
+        assertEquals(listOf(1L, 2L, 3L, 4L, 7L, 8L, 10L, 5L), dup.document.layers.map { it.id.value })
+        assertEquals(LayerId(10), dup.document.layer(LayerId(8))!!.parentId)
+        assertEquals(LayerId(9), dup.document.layer(LayerId(8))!!.mask!!.id)
+        assertEquals(
+            listOf(LayerId(2) to LayerId(7), LayerId(3) to LayerId(8), LayerId(6) to LayerId(9)),
+            dup.copies,
+        )
+        assertFalse(newDocument().canDelete(LayerId(1)))
+    }
+
+    @Test
+    fun `Zusammenfuehren bleibt in einer Gruppe und Gruppen werden mitgenommen`() {
+        val doc = grouped()
+        val inGroup = doc.mergeDown(LayerId(3))
+        assertEquals(listOf(LayerId(2), LayerId(3)), inGroup.sources)
+        assertEquals(listOf(1L, 2L, 4L, 5L), inGroup.document.layers.map { it.id.value })
+        val withGroup = doc.selectLayer(LayerId(5)).mergeLayers(listOf(LayerId(1), LayerId(5)))
+        assertEquals(listOf(LayerId(1), LayerId(4), LayerId(5)), withGroup.sources)
+        assertEquals(listOf(1L), withGroup.document.layers.map { it.id.value })
+        assertEquals(LayerId(1), withGroup.document.activeLayerId)
+    }
+
+    @Test
+    fun `Glaetten macht die Gruppe zur Rasterebene mit ihrer Fuellmethode`() {
+        val doc = grouped().setOpacity(LayerId(4), 0.5f).setBlendMode(LayerId(4), BlendMode.Screen)
+        val result = doc.flattenGroup(LayerId(4))
+        assertEquals(listOf(LayerId(2), LayerId(3)), result.sources)
+        assertEquals(LayerId(4), result.target)
+        val flat = result.document.layer(LayerId(4))!!
+        assertFalse(flat.isGroup)
+        assertEquals(BlendMode.Screen, flat.blendMode)
+        assertEquals(0.5f, flat.opacity)
+        assertEquals(listOf(1L, 4L, 5L), result.document.layers.map { it.id.value })
+        assertEquals(LayerId(4), result.document.activeLayerId)
+        // Durchreichen wird Normal.
+        assertEquals(BlendMode.Normal, grouped().flattenGroup(LayerId(4)).document.layer(LayerId(4))!!.blendMode)
+        val passThrough = grouped().setBlendMode(LayerId(4), BlendMode.Multiply).setPassThrough(LayerId(4))
+        assertTrue(passThrough.layer(LayerId(4))!!.passThrough)
+    }
+
+    @Test
+    fun `Maske anlegen auswaehlen und entfernen`() {
+        val doc = newDocument().addLayer("b").addMask(LayerId(2))
+        assertEquals(LayerMask(LayerId(3)), doc.layer(LayerId(2))!!.mask)
+        assertTrue(doc.maskSelected)
+        assertEquals(LayerId(3), doc.paintTargetId)
+        assertEquals(listOf(LayerId(1), LayerId(2), LayerId(3)), doc.pixelLayerIds)
+        assertEquals(LayerId(2), doc.maskOwner(LayerId(3))!!.id)
+        assertEquals(LayerId(2), doc.selectLayer(LayerId(2)).paintTargetId)
+        assertFalse(doc.setMaskVisible(LayerId(2), false).layer(LayerId(2))!!.mask!!.visible)
+        val removed = doc.deleteMask(LayerId(2))
+        assertNull(removed.layer(LayerId(2))!!.mask)
+        assertFalse(removed.maskSelected)
+        assertEquals(4L, removed.nextLayerId)
+        assertThrows<IllegalArgumentException> { doc.addMask(LayerId(2)) }
+    }
+
+    @Test
+    fun `Alpha-Sperre Clipping und eine einzige Referenz`() {
+        val doc = newDocument().addLayer("b").setAlphaLock(LayerId(2), true).setClipping(LayerId(2), true)
+            .setReference(LayerId(1), true)
+        assertTrue(doc.layer(LayerId(2))!!.alphaLock)
+        assertTrue(doc.layer(LayerId(2))!!.clipping)
+        assertEquals(LayerId(1), doc.referenceLayer!!.id)
+        val moved = doc.setReference(LayerId(2), true)
+        assertEquals(LayerId(2), moved.referenceLayer!!.id)
+        assertFalse(moved.layer(LayerId(1))!!.reference)
+        assertNull(moved.setReference(LayerId(2), false).referenceLayer)
+    }
+
+    @Test
+    fun `Sichtbarkeit und Sperre wirken ueber Gruppen`() {
+        val doc = grouped().setVisible(LayerId(4), false).setLocked(LayerId(4), true)
+        assertFalse(doc.isShown(LayerId(3)))
+        assertTrue(doc.isShown(LayerId(5)))
+        assertTrue(doc.isLockedEffectively(LayerId(2)))
+        assertTrue(doc.isInside(LayerId(2), LayerId(4)))
+        assertTrue(doc.setCollapsed(LayerId(4), true).layer(LayerId(4))!!.collapsed)
+    }
+
+    @Test
+    fun `Nach unten kombinieren bildet eine Gruppe`() {
+        val doc = newDocument().addLayer("b").combineDown(LayerId(2), "G")
+        assertEquals(listOf(1L, 2L, 3L), doc.layers.map { it.id.value })
+        assertTrue(doc.layer(LayerId(3))!!.isGroup)
+        assertEquals(listOf(LayerId(1), LayerId(2)), doc.children(LayerId(3)).map { it.id })
     }
 }

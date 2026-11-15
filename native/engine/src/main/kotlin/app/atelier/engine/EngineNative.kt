@@ -25,6 +25,9 @@ internal interface EngineNative {
     fun copyLayer(handle: Long, from: Long, to: Long)
     fun mergeLayers(handle: Long, sources: LongArray, target: Long, record: Long): Boolean
     fun clearLayer(handle: Long, layer: Long, record: Long)
+    fun applyMask(handle: Long, owner: Long, record: Long) {}
+    fun invertLayer(handle: Long, layer: Long, record: Long) {}
+    fun fillLayer(handle: Long, layer: Long, argb: Int, record: Long) {}
     /** Object[3] = { long[], int[], byte[][] } oder null bei Zeitüberschreitung. */
     fun exportTiles(handle: Long, fullLayers: LongArray, thumbnailSide: Int): Array<Any>?
     fun importTiles(handle: Long, layers: LongArray, tiles: IntArray, data: Array<ByteArray>)
@@ -55,7 +58,11 @@ internal interface EngineNative {
     /** Neueres Vorschaubild nach buffer (RGBA8), Breite/Höhe nach size; Rückgabe Version, 0 = keins/kein neueres. */
     fun thumbnail(handle: Long, layer: Long, knownVersion: Long, buffer: ByteBuffer, size: IntArray): Long
 
-    /** Ebenenstapel von unten nach oben als parallele Arrays; false bei ungültigen Längen. */
+    /**
+     * Ebenenstapel von unten nach oben als parallele Arrays; false bei ungültigen Längen. [structure] hält je Ebene drei
+     * Werte: Art (0 Raster, 1 Gruppe, 2 Maske), Elternteil (Gruppe bzw. Eigentümerin der Maske, 0 = keins) und Bits
+     * (1 Alpha-Sperre, 2 Clipping, 4 Referenz, 8 Durchreichen).
+     */
     fun setLayers(
         handle: Long,
         ids: LongArray,
@@ -63,6 +70,7 @@ internal interface EngineNative {
         opacity: FloatArray,
         blendModes: IntArray,
         locked: BooleanArray,
+        structure: LongArray,
         activeId: Long,
         backgroundArgb: Int,
         backgroundVisible: Boolean,
@@ -88,6 +96,9 @@ internal object JniEngineNative : EngineNative {
     override fun mergeLayers(handle: Long, sources: LongArray, target: Long, record: Long): Boolean =
         nativeMergeLayers(handle, sources, target, record)
     override fun clearLayer(handle: Long, layer: Long, record: Long) = nativeClearLayer(handle, layer, record)
+    override fun applyMask(handle: Long, owner: Long, record: Long) = nativeApplyMask(handle, owner, record)
+    override fun invertLayer(handle: Long, layer: Long, record: Long) = nativeInvertLayer(handle, layer, record)
+    override fun fillLayer(handle: Long, layer: Long, argb: Int, record: Long) = nativeFillLayer(handle, layer, argb, record)
     override fun exportTiles(handle: Long, fullLayers: LongArray, thumbnailSide: Int): Array<Any>? =
         nativeExportTiles(handle, fullLayers, thumbnailSide)
     override fun importTiles(handle: Long, layers: LongArray, tiles: IntArray, data: Array<ByteArray>) =
@@ -125,10 +136,12 @@ internal object JniEngineNative : EngineNative {
         opacity: FloatArray,
         blendModes: IntArray,
         locked: BooleanArray,
+        structure: LongArray,
         activeId: Long,
         backgroundArgb: Int,
         backgroundVisible: Boolean,
-    ): Boolean = nativeSetLayers(handle, ids, visible, opacity, blendModes, locked, activeId, backgroundArgb, backgroundVisible)
+    ): Boolean =
+        nativeSetLayers(handle, ids, visible, opacity, blendModes, locked, structure, activeId, backgroundArgb, backgroundVisible)
 
     private external fun nativeVersion(): String
     private external fun nativeCreate(width: Int, height: Int): Long
@@ -142,6 +155,9 @@ internal object JniEngineNative : EngineNative {
     private external fun nativeCopyLayer(handle: Long, from: Long, to: Long)
     private external fun nativeMergeLayers(handle: Long, sources: LongArray, target: Long, record: Long): Boolean
     private external fun nativeClearLayer(handle: Long, layer: Long, record: Long)
+    private external fun nativeApplyMask(handle: Long, owner: Long, record: Long)
+    private external fun nativeInvertLayer(handle: Long, layer: Long, record: Long)
+    private external fun nativeFillLayer(handle: Long, layer: Long, argb: Int, record: Long)
     private external fun nativeSetView(
         handle: Long, fit: Boolean, scale: Float, rotation: Float, originX: Float, originY: Float,
     )
@@ -181,6 +197,7 @@ internal object JniEngineNative : EngineNative {
         opacity: FloatArray,
         blendModes: IntArray,
         locked: BooleanArray,
+        structure: LongArray,
         activeId: Long,
         backgroundArgb: Int,
         backgroundVisible: Boolean,

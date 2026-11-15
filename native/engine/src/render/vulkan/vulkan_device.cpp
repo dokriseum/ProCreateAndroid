@@ -71,16 +71,15 @@ static_assert(sizeof(DabParams) == 120 && offsetof(DabParams, viewport) == 80 &&
 
 struct CompositeParams {
     float rect[4];
-    float uv[3][4];  ///< source, backdrop, overlay
     float viewport[2];
+    float at[5][2];  ///< source, backdrop, overlay, mask, clip: Lage in der Textur (Pixel)
     float ySign;
-    int32_t has[3];
-    int32_t mode;
     float opacity;
     float overlayOpacity;
-    int32_t overlayErase;
+    int32_t mode;
+    int32_t flags;  ///< Bits 0–4: Eingang vorhanden; 5: overlay radiert; 6: Alpha-Sperre overlay; 7: Alpha aus clip
 };
-static_assert(sizeof(CompositeParams) == 104 && offsetof(CompositeParams, mode) == 88, "Layout wie composite.glsl");
+static_assert(sizeof(CompositeParams) == 84 && offsetof(CompositeParams, flags) == 80, "Layout wie composite.glsl");
 static_assert(sizeof(DabParams) <= kPushConstantBytes, "Push-Konstanten");
 
 bool hasExtension(const std::vector<VkExtensionProperties>& list, const char* name) {
@@ -361,15 +360,15 @@ bool VulkanDevice::initDevice() {
 }
 
 bool VulkanDevice::initResources() {
-    VkDescriptorSetLayoutBinding bindings[3]{};
-    for (uint32_t i = 0; i < 3; ++i) {
+    VkDescriptorSetLayoutBinding bindings[kTextureSlots]{};
+    for (uint32_t i = 0; i < kTextureSlots; ++i) {
         bindings[i].binding = i;
         bindings[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
         bindings[i].descriptorCount = 1;
         bindings[i].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
     }
     VkDescriptorSetLayoutCreateInfo setInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    setInfo.bindingCount = 3;
+    setInfo.bindingCount = kTextureSlots;
     setInfo.pBindings = bindings;
     if (vkCreateDescriptorSetLayout(device_, &setInfo, nullptr, &setLayout_) != VK_SUCCESS) return false;
 
@@ -1407,7 +1406,8 @@ VkFormat VulkanDevice::targetFormat() const {
 }
 
 void VulkanDevice::bindDraw(Program program, Blend blend, const void* params, uint32_t paramsSize,
-                            std::array<const VulkanTexture*, 3> textures, std::array<VkSampler, 3> samplers) {
+                            std::array<const VulkanTexture*, kTextureSlots> textures,
+                            std::array<VkSampler, kTextureSlots> samplers) {
     VkCommandBuffer cmd = slot().cmd;
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline(program, blend, targetFormat()));
 
@@ -1415,7 +1415,7 @@ void VulkanDevice::bindDraw(Program program, Blend blend, const void* params, ui
     VkDescriptorSet set = VK_NULL_HANDLE;
     while (set == VK_NULL_HANDLE) {
         if (s.descriptorPoolInUse == s.descriptorPools.size()) {
-            const VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 3 * kSetsPerPool};
+            const VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kTextureSlots * kSetsPerPool};
             VkDescriptorPoolCreateInfo info{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
             info.maxSets = kSetsPerPool;
             info.poolSizeCount = 1;
@@ -1437,9 +1437,9 @@ void VulkanDevice::bindDraw(Program program, Blend blend, const void* params, ui
         }
     }
     // Nicht belegte Plätze bekommen die leere Textur: Shader greifen statisch auf alle zu.
-    VkDescriptorImageInfo images[3]{};
-    VkWriteDescriptorSet writes[3]{};
-    for (uint32_t i = 0; i < 3; ++i) {
+    VkDescriptorImageInfo images[kTextureSlots]{};
+    VkWriteDescriptorSet writes[kTextureSlots]{};
+    for (uint32_t i = 0; i < kTextureSlots; ++i) {
         const VulkanTexture* t = textures[i] != nullptr ? textures[i] : dummy_.get();
         images[i] = {textures[i] != nullptr ? samplers[i] : sampler(false, false, false), t->view(),
                      VK_IMAGE_LAYOUT_GENERAL};
@@ -1450,7 +1450,7 @@ void VulkanDevice::bindDraw(Program program, Blend blend, const void* params, ui
         writes[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
         writes[i].pImageInfo = &images[i];
     }
-    vkUpdateDescriptorSets(device_, 3, writes, 0, nullptr);
+    vkUpdateDescriptorSets(device_, kTextureSlots, writes, 0, nullptr);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout_, 0, 1, &set, 0, nullptr);
     vkCmdPushConstants(cmd, pipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, paramsSize,
                        params);
@@ -1563,8 +1563,8 @@ void VulkanDevice::drawDabs(const rhi::DabInstance* dabs, size_t count, const rh
     const auto* shape = static_cast<const VulkanTexture*>(style.shape);
     const auto* grain = static_cast<const VulkanTexture*>(style.grain);
     const auto* smudgeTexture = smudge ? static_cast<const VulkanTexture*>(style.smudge) : nullptr;
-    const std::array<const VulkanTexture*, 3> textures = {shape, grain, smudgeTexture};
-    const std::array<VkSampler, 3> samplers = {shape != nullptr ? samplerFor(*shape) : VK_NULL_HANDLE,
+    const std::array<const VulkanTexture*, kTextureSlots> textures = {shape, grain, smudgeTexture};
+    const std::array<VkSampler, kTextureSlots> samplers = {shape != nullptr ? samplerFor(*shape) : VK_NULL_HANDLE,
                                                grain != nullptr ? samplerFor(*grain) : VK_NULL_HANDLE,
                                                smudgeTexture != nullptr ? samplerFor(*smudgeTexture) : VK_NULL_HANDLE};
     Blend blend = Blend::Over;
@@ -1586,37 +1586,35 @@ void VulkanDevice::drawDabs(const rhi::DabInstance* dabs, size_t count, const rh
 }
 
 void VulkanDevice::drawComposite(rhi::Rect destination, rhi::CompositeInput source, rhi::CompositeInput backdrop,
-                                 rhi::CompositeInput overlay, BlendMode mode, float opacity) {
+                                 rhi::CompositeInput overlay, BlendMode mode, float opacity,
+                                 const rhi::CompositeOptions& options) {
     if (!ensurePass()) return;
     CompositeParams p{};
     p.rect[0] = destination.x;
     p.rect[1] = destination.y;
     p.rect[2] = destination.width;
     p.rect[3] = destination.height;
-    const rhi::CompositeInput inputs[3] = {source, backdrop, overlay};
-    std::array<const VulkanTexture*, 3> textures{};
-    std::array<VkSampler, 3> samplers{};
-    for (size_t i = 0; i < 3; ++i) {
+    const rhi::CompositeInput inputs[kTextureSlots] = {source, backdrop, overlay, options.mask, options.clip};
+    std::array<const VulkanTexture*, kTextureSlots> textures{};
+    std::array<VkSampler, kTextureSlots> samplers{};
+    for (size_t i = 0; i < kTextureSlots; ++i) {
         const auto* t = static_cast<const VulkanTexture*>(inputs[i].texture);
         textures[i] = t;
-        p.has[i] = t != nullptr ? 1 : 0;
         if (t == nullptr) continue;
+        p.flags |= 1 << i;
         samplers[i] = samplerFor(*t);
-        const float tw = static_cast<float>(t->desc().width);
-        const float th = static_cast<float>(t->desc().height);
-        const rhi::Rect& r = inputs[i].rect;
-        p.uv[i][0] = r.x / tw;
-        p.uv[i][1] = r.y / th;
-        p.uv[i][2] = r.width / tw;
-        p.uv[i][3] = r.height / th;
+        p.at[i][0] = inputs[i].rect.x;
+        p.at[i][1] = inputs[i].rect.y;
     }
+    if (overlay.erase) p.flags |= 32;
+    if (options.overlayKeepsAlpha) p.flags |= 64;
+    if (options.clipReplacesAlpha) p.flags |= 128;
     p.viewport[0] = static_cast<float>(targetSize_.width);
     p.viewport[1] = static_cast<float>(targetSize_.height);
     p.ySign = 1.0f;
     p.mode = static_cast<int32_t>(mode);
     p.opacity = opacity;
     p.overlayOpacity = overlay.opacity;
-    p.overlayErase = overlay.erase ? 1 : 0;
     // Das Ergebnis enthält den Hintergrund schon: ersetzen statt mischen.
     bindDraw(Program::Composite, Blend::Replace, &p, sizeof(p), textures, samplers);
     const VkDeviceSize offset = 0;

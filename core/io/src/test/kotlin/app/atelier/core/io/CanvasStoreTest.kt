@@ -108,9 +108,34 @@ class CanvasStoreTest {
         assertEquals(2, store.list().size)
 
         val manifest = File(store.directory(a.id), CanvasStore.MANIFEST)
-        manifest.writeText(manifest.readText().replace("\"version\": 1", "\"version\": 7"))
+        manifest.writeText(manifest.readText().replace("\"version\": ${CanvasManifest.VERSION}", "\"version\": 7"))
         assertThrows<CanvasLoadException> { CanvasStore(root).load(a.id) }
         manifest.writeText("{}")
         assertThrows<CanvasLoadException> { CanvasStore(root).load(a.id) }
+    }
+
+    @Test
+    fun `Gruppen, Masken und Ebenenoptionen ueberstehen Speichern und Laden`() {
+        // 1 | Gruppe 3 (2 mit Maske 4) ; 2 beschnitten, mit Alpha-Sperre; 1 Referenz.
+        val doc = Document.create(DocumentId.random(), 600, 300, "Ebene 1")
+            .addLayer("Ebene 2")
+            .groupLayers(listOf(LayerId(2)), "Gruppe")
+            .setCollapsed(LayerId(3), true)
+            .setBlendMode(LayerId(3), BlendMode.Screen)
+            .setClipping(LayerId(2), true)
+            .setAlphaLock(LayerId(2), true)
+            .setReference(LayerId(1), true)
+            .addMask(LayerId(2))
+            .setMaskVisible(LayerId(2), false)
+        assertEquals(LayerId(4), doc.layer(LayerId(2))!!.mask!!.id)
+        store.save(doc, "", null, listOf(blob(2, 0, 1), blob(4, 1, 7, 7)), now = 1)
+        val loaded = store.load(doc.id)
+        assertEquals(doc, loaded.document)
+        assertEquals(setOf(blob(2, 0, 1), blob(4, 1, 7, 7)), loaded.tiles.toSet())
+        assertEquals(listOf("1_0-1.lz4"), tileFiles(doc, 4), "Masken-Tiles unter ihrer eigenen Id")
+        assertTrue(store.layersWithoutTiles(doc).isEmpty())
+        // Maske entfernt: ihre Tiles verschwinden beim nächsten Speichern.
+        store.save(doc.deleteMask(LayerId(2)), "", null, emptyList(), now = 2)
+        assertTrue(tileFiles(doc, 4).isEmpty())
     }
 }

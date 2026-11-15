@@ -40,8 +40,10 @@ public:
     void drawTexturedQuad(const rhi::Texture& texture, rhi::Rect destination, rhi::Rect source, float opacity) override;
     using rhi::Device::drawDabs;
     void drawDabs(const rhi::DabInstance* dabs, size_t count, const rhi::DabStyle& style) override;
+    using rhi::Device::drawComposite;
     void drawComposite(rhi::Rect destination, rhi::CompositeInput source, rhi::CompositeInput backdrop,
-                       rhi::CompositeInput overlay, BlendMode mode, float opacity) override;
+                       rhi::CompositeInput overlay, BlendMode mode, float opacity,
+                       const rhi::CompositeOptions& options) override;
     void endFrame() override;
     bool readTexture(const rhi::Texture& texture, void* out) override;
     bool readRegion(const rhi::Texture& texture, rhi::Rect region, void* out) override;
@@ -99,8 +101,8 @@ private:
     GLint compositeRect_ = -1;
     GLint compositeViewport_ = -1;
     GLint compositeYSign_ = -1;
-    GLint compositeUv_[3] = {-1, -1, -1};
-    GLint compositeHas_[3] = {-1, -1, -1};
+    GLint compositeAt_[5] = {-1, -1, -1, -1, -1};
+    GLint compositeFlags_ = -1;
     GLint compositeMode_ = -1;
     GLint compositeOpacity_ = -1;
     GLint quadMapX_ = -1;
@@ -108,7 +110,6 @@ private:
     rhi::Transform2D quadTransform_;
     bool quadNearest_ = false;
     GLint compositeOverlayOpacity_ = -1;
-    GLint compositeOverlayErase_ = -1;
 
     /// EGL_KHR_mutable_render_buffer: Front-Buffer angefordert bzw. vom Treiber tatsächlich aktiv.
     bool singleBufferRequested_ = false;

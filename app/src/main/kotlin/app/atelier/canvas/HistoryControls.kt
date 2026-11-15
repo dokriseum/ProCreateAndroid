@@ -134,6 +134,15 @@ fun historyBannerText(label: HistoryLabel, undone: Boolean): String {
             HistoryLabel.Rename -> R.string.history_rename
             HistoryLabel.Background -> R.string.history_background
             HistoryLabel.InsertImage -> R.string.history_insert_image
+            HistoryLabel.Group -> R.string.history_group
+            HistoryLabel.Flatten -> R.string.history_flatten
+            HistoryLabel.AlphaLock -> R.string.history_alpha_lock
+            HistoryLabel.Clipping -> R.string.history_clipping
+            HistoryLabel.Reference -> R.string.history_reference
+            HistoryLabel.Mask -> R.string.history_mask
+            HistoryLabel.ApplyMask -> R.string.history_apply_mask
+            HistoryLabel.Invert -> R.string.history_invert
+            HistoryLabel.FillLayer -> R.string.history_fill_layer
         },
     )
     return stringResource(if (undone) R.string.history_undone else R.string.history_redone, action)

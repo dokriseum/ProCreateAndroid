@@ -28,8 +28,10 @@ constexpr int kStroke = 0;
 constexpr int kChecker = 1;
 constexpr int kScratchA = 2;
 constexpr int kScratchB = 3;
-constexpr int kThumbnail = 4;
-constexpr size_t kInitTextures = 5;
+constexpr int kMaskScratch = 4;  // Maske mit laufendem Strich
+constexpr int kClipScratch = 5;  // Deckung der Clipping-Basis
+constexpr int kThumbnail = 6;
+constexpr size_t kInitTextures = 7;
 const std::string kStrokeTarget = std::to_string(kStroke);
 
 constexpr SurfaceSize kSurface{1000, 600};
@@ -1780,4 +1782,53 @@ TEST(RendererDynamics, NeigungAusDerEingabeErreichtDieDabs) {
     f.renderer.renderFrame(f.device, kSurface);
     ASSERT_FALSE(f.device.drawnDabs.empty());
     EXPECT_NEAR(f.device.drawnDabs.back().radius, 20.0f, 1e-3f) << "flach gehalten: doppelter Durchmesser";
+}
+
+TEST(Renderer, GruppenUndClippingBildenEinheitenFuerDieCaches) {
+    Fixture f;
+    // 1 | Gruppe 2 (3, 4) | 5 mit beschnittener 6 | 7
+    LayerStack stack = stackOf({1, 3, 4, 2, 5, 6, 7}, 4);
+    stack.layers[3].kind = atelier::LayerKind::Group;
+    stack.layers[1].parent = 2;
+    stack.layers[2].parent = 2;
+    stack.layers[5].clipping = true;
+    f.renderer.syncLayers(stack);
+    EXPECT_EQ(f.renderer.unitCount(), 4u);
+    EXPECT_EQ(f.renderer.activeUnit(), 1u) << "aktive Ebene in der Gruppe: die Gruppe ist die Einheit";
+    stack.activeId = 6;
+    f.renderer.syncLayers(stack);
+    EXPECT_EQ(f.renderer.activeUnit(), 2u) << "beschnittene Ebene gehört zur Einheit ihrer Basis";
+    // Ganz unten in der Gruppe ist Clipping inaktiv: eigene Einheit innerhalb der Gruppe, oben bleibt es bei vier.
+    stack.layers[1].clipping = true;
+    f.renderer.syncLayers(stack);
+    EXPECT_EQ(f.renderer.unitCount(), 4u);
+}
+
+TEST(Renderer, MaskeUndClippingNutzenEigeneZwischenziele) {
+    Fixture f;
+    EXPECT_EQ(f.device.textureDescs[kMaskScratch].width, atelier::TileGrid::kTileSize);
+    EXPECT_TRUE(f.device.textureDescs[kClipScratch].renderTarget);
+    f.stroke(100, 100, 150, 100);  // Ebene 1
+    LayerStack stack = stackOf({1, 2, 3}, 3);
+    stack.layers[1].kind = atelier::LayerKind::Mask;
+    stack.layers[1].parent = 1;
+    stack.layers[2].clipping = true;
+    f.renderer.syncLayers(stack);
+    f.stroke(100, 100, 150, 100);  // Ebene 3, auf 1 beschnitten
+    stack.activeId = 2;
+    f.renderer.syncLayers(stack);
+    // Live auf der Maske: Maske und Strich landen erst im Masken-Zwischenziel, die Basis-Deckung im Clipping-Ziel.
+    f.input({sample(InputPhase::Down, f.sx(100), f.sy(100)), sample(InputPhase::Move, f.sx(150), f.sy(100))});
+    const size_t before = f.device.composites.size();
+    f.renderer.renderFrame(f.device, kSurface);
+    bool maskLive = false, clipped = false, masked = false;
+    for (size_t i = before; i < f.device.composites.size(); ++i) {
+        const auto& c = f.device.composites[i];
+        maskLive = maskLive || (c.target == std::to_string(kMaskScratch) && c.overlay == kStroke);
+        clipped = clipped || c.clip == kClipScratch;
+        masked = masked || c.mask == kMaskScratch;
+    }
+    EXPECT_TRUE(maskLive);
+    EXPECT_TRUE(masked);
+    EXPECT_TRUE(clipped);
 }

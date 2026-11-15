@@ -53,8 +53,10 @@ public:
     void drawTexturedQuad(const rhi::Texture& texture, rhi::Rect destination, rhi::Rect source, float opacity) override;
     using rhi::Device::drawDabs;
     void drawDabs(const rhi::DabInstance* dabs, size_t count, const rhi::DabStyle& style) override;
+    using rhi::Device::drawComposite;
     void drawComposite(rhi::Rect destination, rhi::CompositeInput source, rhi::CompositeInput backdrop,
-                       rhi::CompositeInput overlay, BlendMode mode, float opacity) override;
+                       rhi::CompositeInput overlay, BlendMode mode, float opacity,
+                       const rhi::CompositeOptions& options) override;
     void endFrame() override;
     uint64_t lastFrameId() const override { return lastFrameId_; }
     rhi::PresentStatus queryPresentTime(uint64_t frameId, int64_t& presentNanos) override;
@@ -69,6 +71,8 @@ private:
     static constexpr size_t kSlots = 3;
 
     enum class Program { Quad, Dab, Composite };
+    /// Texturplätze im Deskriptorsatz (composite.glsl braucht fünf).
+    static constexpr uint32_t kTextureSlots = 5;
     /// Mischfunktion der Pipeline (premultiplied).
     enum class Blend { Over, Max, Add, Erase, Replace };
 
@@ -140,7 +144,7 @@ private:
     void endPass();
     bool ensurePass();
     void bindDraw(Program program, Blend blend, const void* params, uint32_t paramsSize,
-                  std::array<const VulkanTexture*, 3> textures, std::array<VkSampler, 3> samplers);
+                  std::array<const VulkanTexture*, kTextureSlots> textures, std::array<VkSampler, kTextureSlots> samplers);
     /// Platz im Upload-Puffer der laufenden Übergabe (Quelle für Kopien und Vertex-Puffer).
     Allocation upload(VkDeviceSize size);
     /// Übergibt den laufenden Command Buffer. waitForCompletion: danach auf die GPU warten (Zurücklesen).

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <deque>
 #include <functional>
@@ -133,6 +134,9 @@ public:
     /// Speicher der Undo-Snapshots in Bytes (für das Budget der Historie).
     size_t historyBytes() const { return records_.bytes(); }
     size_t historyRecords() const { return records_.count(); }
+    /// Index der Einheit der aktiven Ebene und Anzahl der Einheiten (Diagnose und Tests).
+    size_t activeUnit() const { return activeUnit_; }
+    size_t unitCount() const { return units_.size(); }
     /// Ebenen, die entfernt wurden, deren Pixel die Historie aber noch wiederbeleben kann.
     size_t removedLayerCount() const { return removed_.size(); }
 
@@ -230,12 +234,22 @@ private:
     void flushCommands(rhi::Device& device);
     void copyLayer(rhi::Device& device, int64_t from, int64_t to);
     void mergeLayers(rhi::Device& device, const std::vector<int64_t>& sources, int64_t target, uint64_t record);
+    void applyMask(rhi::Device& device, int64_t owner, uint64_t record);
+    void invertLayer(rhi::Device& device, int64_t layer, uint64_t record);
+    void fillLayer(rhi::Device& device, int64_t layer, rhi::Color color, uint64_t record);
+    /// Tiles vor einer Pixel-Operation unter record sichern (record 0: nichts).
+    void recordTiles(rhi::Device& device, TileLayer& layer, const std::vector<size_t>& tiles, uint64_t record);
+    /// Alpha-Sperre beim direkten Malen: Deckung des Tiles auf den Stand vor dem Strich zurücksetzen.
+    void restoreAlpha(rhi::Device& device, TileLayer& layer, size_t tile);
     void clearLayer(rhi::Device* device, int64_t layer, uint64_t record);
     void swapRecord(rhi::Device& device, uint64_t record);
     /// ColorDrop: Vorschau rechnen und in die Tiles schreiben; Übernehmen sichert den Inhalt davor.
     void fillPreview(rhi::Device& device, const DocumentCommand& command);
     void fillCommit(uint64_t record);
     void fillCancel(rhi::Device& device);
+    /// RGBA8 der ganzen Leinwand aus den Tiles einer Ebene; empty markiert je Tile, ob es unbelegt war.
+    void readLayerCanvas(rhi::Device& device, const TileLayer& layer, std::vector<uint8_t>& out,
+                         std::vector<bool>* empty);
     /// Schreibt RGBA8 der ganzen Leinwand (canvas) für ein Tile in die Ebene; ganz leer = Tile freigeben.
     void writeCanvasTile(rhi::Device& device, size_t layerIndex, size_t tile, const std::vector<uint8_t>& canvas);
     void importTiles(rhi::Device& device, const std::vector<TileData>& tiles);
@@ -269,22 +283,61 @@ private:
     void commitStroke(rhi::Device& device);
     void cancelStroke();
 
-    // Zusammensetzen
+    // Zusammensetzen. Der Ebenenbaum (Spec 04 §2) zerfällt oben in Einheiten: eine Ebene samt den auf sie beschnittenen
+    // Ebenen oder eine Gruppe samt Inhalt. Die Caches unten und oben fassen die Einheiten unter bzw. über der Einheit
+    // der aktiven Ebene zusammen.
+    struct ComposeNode {
+        size_t layer = 0;                  ///< Index in layers_
+        std::vector<size_t> clips;         ///< darauf beschnittene Ebenen, von unten nach oben
+        std::vector<ComposeNode> children;  ///< nur Gruppen
+    };
+    struct ComposeCtx {
+        bool includeHidden = false;  ///< Zusammenführen: auch ausgeblendete Ebenen (kein Inhalt geht verloren)
+        bool stroke = false;         ///< laufenden Strich auf der aktiven Ebene bzw. Maske zeigen
+    };
+    /// Ziel des Zusammensetzens: Ping-Pong-Paar einer Ebene der Gruppen-Schachtelung. external = das Bild liegt noch im
+    /// Eingang backdrop (z. B. Cache unten); der erste Zeichenaufruf liest von dort.
+    struct Target {
+        int level = 0;
+        int current = 0;
+        bool external = false;
+        rhi::CompositeInput backdrop;
+    };
+    static constexpr size_t kNone = SIZE_MAX;
     void markAll(Flags& flags);
     void markTiles(Flags& flags, const rhi::Rect& canvasRect);
     void markLayerTiles(Flags& flags, size_t layer);
     bool contributes(const TileLayer& layer, size_t tile) const;
+    bool shown(const TileLayer& layer, const ComposeCtx& ctx) const;
+    std::vector<ComposeNode> buildNodes(int64_t parent, const std::set<int64_t>* only) const;
+    void buildUnits();
+    /// Darf auf die Ebene gemalt werden (sichtbar, nicht gesperrt, keine Gruppe, Eltern ebenso)?
+    bool paintable(size_t index) const;
+    /// Tile einer Ebene geändert: im zuständigen Cache und im fertigen Bild neu.
+    void markRegion(size_t index, size_t tile);
+    /// Alle belegten Tiles der Ebene, ihrer Maske und (bei Gruppen) ihres Inhalts neu.
+    void markSubtree(size_t index);
+    bool strokeHits(size_t tile) const;
+    bool nodeHasContent(const ComposeNode& node, size_t tile, const ComposeCtx& ctx) const;
+    bool unitsHaveContent(size_t tile, size_t first, size_t end, const ComposeCtx& ctx) const;
+    bool normalNode(const ComposeNode& node) const;
     bool aboveAllNormal() const;
+    rhi::CompositeInput strokeInput(size_t tile) const;
+    /// Maske der Ebene owner für das Tile (mit laufendem Strich, wenn auf ihr gemalt wird); leer = keine Wirkung.
+    rhi::CompositeInput maskInput(rhi::Device& device, size_t tile, size_t owner, const ComposeCtx& ctx);
+    void draw(rhi::Device& device, size_t tile, Target& target, rhi::CompositeInput source, rhi::CompositeInput overlay,
+              BlendMode mode, float opacity, const rhi::CompositeOptions& options);
+    void drawLayer(rhi::Device& device, size_t tile, size_t index, rhi::CompositeInput clip, Target& target,
+                   const ComposeCtx& ctx);
+    void composeNode(rhi::Device& device, size_t tile, const ComposeNode& node, Target& target, const ComposeCtx& ctx);
+    void composeUnits(rhi::Device& device, size_t tile, size_t first, size_t end, Target& target,
+                      const ComposeCtx& ctx);
+    rhi::Texture* scratchAt(int level, int index) const;
+    void ensureLevel(rhi::Device& device, int level);
     void compose(rhi::Device& device);
     void rebuildBelow(rhi::Device& device, size_t tile);
     void rebuildAbove(rhi::Device& device, size_t tile);
     void composeFinal(rhi::Device& device, size_t tile);
-    /// Legt die Ebenen [first, end) des Tiles der Reihe nach mit ihren Füllmethoden über scratch_[current].
-    void composeLayers(rhi::Device& device, size_t tile, size_t first, size_t end, int& current);
-    /// Wie composeLayers für eine beliebige Folge von Ebenen-Indizes; mit includeHidden auch ausgeblendete Ebenen
-    /// (Zusammenführen darf keinen Inhalt verlieren).
-    void composeIndices(rhi::Device& device, size_t tile, const std::vector<size_t>& indices, int& current,
-                        bool includeHidden);
     /// Kopiert scratch_[current] ersetzend in den Platz des Tiles einer Ebene (legt ihn an).
     void storeScratchInLayer(rhi::Device& device, TileLayer& layer, size_t tile, int current);
     /// Schreibt scratch_[current] in den Cache-Platz des Tiles (legt ihn an) oder gibt den Platz frei.
@@ -343,6 +396,8 @@ private:
         std::vector<uint8_t> base;
         std::vector<bool> baseEmpty;  ///< je Tile: vorher nicht belegt
         std::set<size_t> written;
+        /// Inhalt der Referenz-Ebene (Spec 04 §2), deren Linien die Fläche begrenzen; leer = die Ebene selbst.
+        std::vector<uint8_t> reference;
     };
     std::optional<FillState> fill_;
     std::unordered_map<int64_t, std::set<size_t>> unsaved_;  ///< Ebene → seit dem letzten Speichern geänderte Tiles
@@ -371,6 +426,14 @@ private:
     TileAtlas cacheAtlas_;
     std::vector<TileLayer> layers_;
     size_t active_ = 0;
+    std::vector<ComposeNode> units_;  ///< Einheiten der obersten Ebene, von unten nach oben
+    std::vector<size_t> unitOf_;      ///< je Ebene: ihre Einheit (units_.size() = keine)
+    std::vector<size_t> maskOf_;      ///< je Ebene: Index ihrer Maske oder kNone
+    size_t activeUnit_ = 0;
+    /// Zwischenziele für isolierte Gruppen, je Schachtelungstiefe ab 1.
+    std::vector<std::array<std::unique_ptr<rhi::Texture>, 2>> groupScratch_;
+    std::unique_ptr<rhi::Texture> maskScratch_;  ///< Maske mit laufendem Strich
+    std::unique_ptr<rhi::Texture> clipScratch_;  ///< Deckung der Clipping-Basis
     TileLayer below_;
     TileLayer above_;
     TileLayer final_;

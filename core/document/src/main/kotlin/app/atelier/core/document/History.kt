@@ -17,6 +17,15 @@ enum class HistoryLabel {
     Rename,
     Background,
     InsertImage,
+    Group,
+    Flatten,
+    AlphaLock,
+    Clipping,
+    Reference,
+    Mask,
+    ApplyMask,
+    Invert,
+    FillLayer,
 }
 
 /** Ein Schritt der Historie (Architektur §6). */
@@ -84,12 +93,12 @@ class History(val capacity: Int = DEFAULT_CAPACITY) {
 
     /** Ebenen, die ein Schritt noch zurückbringen kann – deren Pixel muss der Native-Kern behalten. */
     fun reachableLayers(current: Document): Set<LayerId> {
-        val ids = current.layers.mapTo(mutableSetOf()) { it.id }
+        val ids = current.allIds.toMutableSet()
         for (step in undo + redo) {
             when (step) {
                 is DocumentStep -> {
-                    step.before.layers.mapTo(ids) { it.id }
-                    step.after.layers.mapTo(ids) { it.id }
+                    ids += step.before.allIds
+                    ids += step.after.allIds
                 }
                 is StrokeStep -> ids += step.layerId
             }

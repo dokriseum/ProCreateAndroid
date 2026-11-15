@@ -10,11 +10,31 @@ value class LayerId(val value: Long) {
     override fun toString(): String = value.toString()
 }
 
+/** Art einer Ebene (Spec 04 §2). Textebenen folgen mit den Hilfswerkzeugen (Spec 08). */
+enum class LayerKind {
+    /** Rasterebene mit Pixeln. */
+    Raster,
+
+    /** Container ohne eigene Pixel; ihre Kinder stehen im Stapel direkt unter ihr. */
+    Group,
+}
+
 /**
- * Rasterebene (Spec 04 §2). Kotlin hält nur die Metadaten; die Pixel liegen im Native-Kern (Architektur §5).
- * Gruppen, Text und Masken folgen mit M2-LY-04.
+ * Ebenenmaske (Spec 04 §4): Graustufen-Pixel unter eigener Id im Native-Kern, weiß bzw. unbemalt = sichtbar,
+ * schwarz = verborgen.
  */
-data class RasterLayer(
+data class LayerMask(
+    val id: LayerId,
+    val visible: Boolean = true,
+)
+
+/**
+ * Ebene des Stapels (Spec 04 §2, §7). Kotlin hält nur die Metadaten; die Pixel liegen im Native-Kern (Architektur §5).
+ *
+ * Gruppen tragen Sichtbarkeit, Deckkraft und Füllmethode; mit [passThrough] (Standard) liegen ihre Kinder direkt auf
+ * dem Bild darunter, sonst werden sie isoliert zusammengesetzt und als Ganzes mit [blendMode] gemischt.
+ */
+data class Layer(
     val id: LayerId,
     val name: String,
     val visible: Boolean = true,
@@ -23,10 +43,29 @@ data class RasterLayer(
     val blendMode: BlendMode = BlendMode.Normal,
     /** Gesperrt: nimmt keine Striche an und kann nicht gelöscht werden (Spec 04 §1). */
     val locked: Boolean = false,
+    val kind: LayerKind = LayerKind.Raster,
+    /** Gruppe, in der die Ebene liegt; null = oberste Ebene des Stapels. */
+    val parentId: LayerId? = null,
+    /** Alpha-Sperre (Spec 04 §4): nur Pixel mit Deckung bemalbar, ihre Deckung bleibt. */
+    val alphaLock: Boolean = false,
+    /** Clipping-Maske: auf die Deckung der Rasterebene darunter beschnitten. */
+    val clipping: Boolean = false,
+    /** Referenz für ColorDrop auf anderen Ebenen; höchstens eine Ebene im Dokument. */
+    val reference: Boolean = false,
+    val mask: LayerMask? = null,
+    /** Nur Gruppen: im Ebenen-Panel eingeklappt. */
+    val collapsed: Boolean = false,
+    /** Nur Gruppen: Füllmethode „Durchreichen". */
+    val passThrough: Boolean = true,
 ) {
     init {
         require(opacity in 0f..1f) { "Deckkraft muss in 0..1 liegen, war $opacity" }
+        require(kind == LayerKind.Raster || (mask == null && !clipping && !alphaLock && !reference)) {
+            "Gruppen haben keine Maske, kein Clipping, keine Alpha-Sperre und sind keine Referenz"
+        }
     }
+
+    val isGroup: Boolean get() = kind == LayerKind.Group
 }
 
 /**

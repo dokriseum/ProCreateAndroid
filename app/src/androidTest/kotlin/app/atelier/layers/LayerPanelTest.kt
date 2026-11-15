@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
@@ -22,6 +23,7 @@ import app.atelier.core.document.DocumentId
 import app.atelier.core.document.DocumentRenderer
 import app.atelier.core.document.LayerId
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -47,6 +49,9 @@ class LayerPanelTest {
         }
         override fun clearLayerPixels(id: LayerId, record: Long) {
             calls += "clear($id)"
+        }
+        override fun invertLayerPixels(id: LayerId, record: Long) {
+            calls += "invert($id)"
         }
         override fun swapPixels(record: Long) {
             calls += "swap"
@@ -179,5 +184,102 @@ class LayerPanelTest {
     fun langesDrueckenOhneBewegungAktiviertNur() {
         row(1).performTouchInput { longClick() }
         assertEquals(listOf(1L, 2L, 3L), ids())
+    }
+
+    // --- Gruppen, Masken, Alpha-Sperre (Spec 04 §1–4) ---
+
+    @Test
+    fun gruppeLaesstSichEinklappenUndRueckteinIhrenInhalt() {
+        compose.runOnIdle { controller.group(listOf(LayerId(2), LayerId(3))) }
+        row(4).assertIsDisplayed()
+        row(2).assertIsDisplayed()
+        compose.onNodeWithTag("layer-collapse-4").performClick()
+        row(2).assertDoesNotExist()
+        row(3).assertDoesNotExist()
+        assertTrue(document.layer(LayerId(4))!!.collapsed)
+        compose.onNodeWithTag("layer-collapse-4").performClick()
+        row(3).assertIsDisplayed()
+    }
+
+    @Test
+    fun maskeHatEigeneZeileUndMenue() {
+        compose.runOnIdle { controller.addMask(LayerId(3)) }
+        val mask = compose.onNodeWithTag("mask-row-3")
+        mask.assertIsDisplayed()
+        assertTrue(document.maskSelected)
+        row(3).performClick()  // Ebene selbst auswählen
+        assertFalse(document.maskSelected)
+        mask.performClick()
+        assertTrue(document.maskSelected)
+        mask.performClick()  // aktive Maske: Menü
+        compose.onNodeWithTag("mask-option-invert").performClick()
+        assertEquals(listOf("invert(4)"), renderer.calls.filter { it.startsWith("invert") })
+        compose.onNodeWithTag("mask-visible-3").performClick()
+        assertFalse(document.layer(LayerId(3))!!.mask!!.visible)
+        mask.performClick()
+        compose.onNodeWithTag("mask-option-delete").performClick()
+        compose.onNodeWithTag("mask-row-3").assertDoesNotExist()
+    }
+
+    @Test
+    fun optionsmenueSchaltetAlphaSperreClippingUndReferenz() {
+        row(3).performClick()
+        compose.onNodeWithTag("layer-option-alpha-lock").performClick()
+        row(3).performClick()
+        compose.onNodeWithTag("layer-option-clipping").performClick()
+        row(3).performClick()
+        compose.onNodeWithTag("layer-option-reference").performClick()
+        val layer = document.layer(LayerId(3))!!
+        assertTrue(layer.alphaLock && layer.clipping && layer.reference)
+        compose.onNodeWithTag("layer-labels-3", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("layer-clipping-3", useUnmergedTree = true).assertIsDisplayed()
+        row(3).performClick()
+        compose.onNodeWithTag("layer-option-mask").performClick()
+        assertNotNull(document.layer(LayerId(3))!!.mask)
+    }
+
+    @Test
+    fun zweiFingerNachRechtsSchaltetDieAlphaSperre() {
+        row(2).performTouchInput {
+            down(0, Offset(width * 0.2f, height * 0.3f))
+            down(1, Offset(width * 0.2f, height * 0.7f))
+            repeat(6) {
+                moveBy(0, Offset(width * 0.08f, 0f))
+                moveBy(1, Offset(width * 0.08f, 0f))
+            }
+            up(0)
+            up(1)
+        }
+        assertTrue(document.layer(LayerId(2))!!.alphaLock)
+        assertEquals(LayerId(3), document.activeLayerId)  // kein Antippen, keine Auswahl
+    }
+
+    @Test
+    fun ueberEinerEbeneHaltenUndLoslassenBildetEineGruppe() {
+        // Ebene 3 auf Ebene 2 ziehen, dort halten, loslassen.
+        row(3).performTouchInput {
+            down(center)
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+            moveBy(Offset(0f, height * 1f))
+            advanceEventTime(700)
+            moveBy(Offset(0f, 1f))
+            up()
+        }
+        val group = document.layers.last()
+        assertTrue(group.isGroup)
+        assertEquals(listOf(LayerId(2), LayerId(3)), document.children(group.id).map { it.id })
+    }
+
+    @Test
+    fun gruppeGlaettenUeberDasOptionsmenue() {
+        compose.runOnIdle {
+            controller.group(listOf(LayerId(2), LayerId(3)))
+            controller.select(LayerId(4))
+        }
+        row(4).performClick()
+        compose.onNodeWithTag("layer-option-flatten").performClick()
+        assertEquals(listOf(1L, 4L), ids())
+        assertFalse(document.layer(LayerId(4))!!.isGroup)
+        assertTrue(renderer.calls.contains("merge(2,3>4)"))
     }
 }
