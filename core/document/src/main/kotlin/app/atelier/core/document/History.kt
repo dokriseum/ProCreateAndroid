@@ -26,6 +26,8 @@ enum class HistoryLabel {
     ApplyMask,
     Invert,
     FillLayer,
+    Selection,
+    CopyPaste,
 }
 
 /** Ein Schritt der Historie (Architektur §6). */

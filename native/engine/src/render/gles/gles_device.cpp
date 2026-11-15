@@ -245,10 +245,10 @@ bool GlesDevice::initPipelines() {
     compositeRect_ = glGetUniformLocation(compositeProgram_, "uRect");
     compositeViewport_ = glGetUniformLocation(compositeProgram_, "uViewport");
     compositeYSign_ = glGetUniformLocation(compositeProgram_, "uYSign");
-    const char* atNames[5] = {"uSourceAt", "uBackdropAt", "uOverlayAt", "uMaskAt", "uClipAt"};
-    const char* samplerNames[5] = {"uSource", "uBackdrop", "uOverlay", "uMask", "uClip"};
+    const char* atNames[6] = {"uSourceAt", "uBackdropAt", "uOverlayAt", "uMaskAt", "uClipAt", "uSelectionAt"};
+    const char* samplerNames[6] = {"uSource", "uBackdrop", "uOverlay", "uMask", "uClip", "uSelection"};
     glUseProgram(compositeProgram_);
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i < 6; ++i) {
         compositeAt_[i] = glGetUniformLocation(compositeProgram_, atNames[i]);
         glUniform1i(glGetUniformLocation(compositeProgram_, samplerNames[i]), i);  // Textureinheit i
     }
@@ -580,9 +580,9 @@ void GlesDevice::drawComposite(rhi::Rect destination, rhi::CompositeInput source
     glUniform4f(compositeRect_, destination.x, destination.y, destination.width, destination.height);
     glUniform2f(compositeViewport_, static_cast<float>(targetSize_.width), static_cast<float>(targetSize_.height));
     glUniform1f(compositeYSign_, targetYSign_);
-    const rhi::CompositeInput inputs[5] = {source, backdrop, overlay, options.mask, options.clip};
+    const rhi::CompositeInput inputs[6] = {source, backdrop, overlay, options.mask, options.clip, options.selection};
     GLint flags = 0;
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i < 6; ++i) {
         const auto* texture = static_cast<const GlesTexture*>(inputs[i].texture);
         glActiveTexture(GL_TEXTURE0 + static_cast<GLenum>(i));
         if (texture == nullptr) {
@@ -590,13 +590,14 @@ void GlesDevice::drawComposite(rhi::Rect destination, rhi::CompositeInput source
             glUniform2f(compositeAt_[i], 0.0f, 0.0f);
             continue;
         }
-        flags |= 1 << i;
+        flags |= i < 5 ? 1 << i : 256;
         glBindTexture(GL_TEXTURE_2D, texture->id());
         glUniform2f(compositeAt_[i], inputs[i].rect.x, inputs[i].rect.y);
     }
     if (overlay.erase) flags |= 32;
     if (options.overlayKeepsAlpha) flags |= 64;
     if (options.clipReplacesAlpha) flags |= 128;
+    if (options.selectionBlend) flags |= 512;
     glUniform1i(compositeFlags_, flags);
     glUniform1i(compositeMode_, static_cast<GLint>(mode));
     glUniform1f(compositeOpacity_, opacity);

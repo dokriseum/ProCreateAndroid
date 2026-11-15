@@ -4,6 +4,8 @@ import android.graphics.Bitmap
 import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -119,5 +121,35 @@ class CanvasGesturesTest {
         tap(4, cx - 200f, cy + 300f)
         compose.onNodeWithTag("fullscreen-exit").performClick()
         compose.onNodeWithTag("topbar").assertExists()
+    }
+
+    /** Ein Finger von (x0, y0) nach (x1, y1). */
+    private fun drag(x0: Float, y0: Float, x1: Float, y1: Float) {
+        val down = SystemClock.uptimeMillis()
+        inject(down, down, MotionEvent.ACTION_DOWN, listOf(x0 to y0))
+        for (s in 1..10) {
+            SystemClock.sleep(16)
+            inject(down, SystemClock.uptimeMillis(), MotionEvent.ACTION_MOVE, listOf((x0 + (x1 - x0) * s / 10) to (y0 + (y1 - y0) * s / 10)))
+        }
+        inject(down, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, listOf(x1 to y1))
+    }
+
+    @Test
+    fun auswahlRechteckAufziehenUndAufheben() {
+        compose.waitForIdle()
+        SystemClock.sleep(1500)
+        compose.onNodeWithTag("topbar-selection").performClick()
+        compose.onNodeWithTag("selection-mode-Rectangle").performClick()
+        compose.onNodeWithTag("selection-feather").assertIsNotEnabled()  // noch keine Auswahl
+        drag(900f, 500f, 1500f, 900f)
+        compose.waitForIdle()
+        compose.onNodeWithTag("selection-feather").assertIsEnabled()
+        SystemClock.sleep(300)
+        screenshot("5_auswahl")
+        compose.onNodeWithTag("selection-clear").performClick()
+        compose.onNodeWithTag("selection-feather").assertIsNotEnabled()
+        // Zurück zum Malen: die Leiste verschwindet.
+        compose.onNodeWithTag("tool-paint").performClick()
+        compose.onNodeWithTag("selection-bar").assertDoesNotExist()
     }
 }

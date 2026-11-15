@@ -47,6 +47,18 @@ struct LayerStack {
 /// Änderung am Dokument, vom Main-Thread in Reihenfolge an den Render-Thread übergeben. Pixel-Operationen
 /// beziehen sich auf den Stapel, wie er beim Ausführen gilt: z. B. erst MergeLayers, dann SyncLayers ohne die
 /// zusammengeführten Ebenen.
+/// Auswahl-Operation (Spec 06 §1) von DocumentCommand::Type::Select.
+enum class SelectionOp : int32_t {
+    Polygon = 0,    ///< points (Oberflächenkoordinaten, x/y abwechselnd) als geschlossene Fläche
+    Flood = 1,      ///< zusammenhängende Fläche um (x, y) in der aktiven bzw. Referenz-Ebene, mit threshold
+    Invert = 2,     ///< umkehren; ohne Auswahl wird alles ausgewählt
+    Clear = 3,      ///< aufheben
+    All = 4,        ///< alles
+    Feather = 5,    ///< weiche Kante mit Radius amount (Leinwandpixel)
+    FromLayer = 6,  ///< Deckung der Ebene target
+    Load = 7,       ///< pixels: Maske in Leinwandgröße, 1 Byte je Pixel
+};
+
 struct DocumentCommand {
     enum class Type {
         SyncLayers,   ///< stack übernehmen (Architektur §5)
@@ -73,6 +85,11 @@ struct DocumentCommand {
         InvertLayer,
         /// target ganz mit color füllen (Ebene füllen); mit Alpha-Sperre nur die Farbe der vorhandenen Pixel.
         FillLayer,
+        /// Auswahl ändern (selectionOp; subtract = Entfernen statt Hinzufügen). Befehle mit demselben record rechnen vom
+        /// Stand vor dem ersten aus (Vorschau, z. B. Schwellwert ziehen); dieser Stand wird unter record gesichert.
+        Select,
+        /// Ausgewählte Pixel von sources[0] nach target kopieren (Kopieren & Einfügen); ohne Auswahl alles.
+        CopySelection,
     };
     Type type = Type::SyncLayers;
     LayerStack stack;
@@ -86,7 +103,11 @@ struct DocumentCommand {
     float threshold = 0.0f;  ///< nur FillPreview: 0..1
     rhi::Color color;        ///< nur FillPreview und FillLayer: nicht premultiplied
     std::shared_ptr<const std::vector<TileData>> tiles;  ///< nur ImportTiles
-    std::shared_ptr<const std::vector<uint8_t>> pixels;  ///< nur PlaceImage
+    std::shared_ptr<const std::vector<uint8_t>> pixels;  ///< nur PlaceImage und Select (Load)
+    SelectionOp selectionOp = SelectionOp::Clear;        ///< nur Select
+    bool subtract = false;                               ///< nur Select
+    float amount = 0.0f;                                 ///< nur Select (Feather)
+    std::shared_ptr<const std::vector<float>> points;    ///< nur Select (Polygon)
 
     static DocumentCommand sync(LayerStack s) { return {Type::SyncLayers, std::move(s), {}, 0, 0, {}}; }
     static DocumentCommand copy(int64_t from, int64_t to) { return {Type::CopyLayer, {}, {from}, to, 0, {}}; }
@@ -151,6 +172,20 @@ struct DocumentCommand {
         c.target = layer;
         c.color = color;
         c.record = record;
+        return c;
+    }
+    static DocumentCommand select(SelectionOp op, uint64_t record) {
+        DocumentCommand c;
+        c.type = Type::Select;
+        c.selectionOp = op;
+        c.record = record;
+        return c;
+    }
+    static DocumentCommand copySelection(int64_t from, int64_t to) {
+        DocumentCommand c;
+        c.type = Type::CopySelection;
+        c.sources = {from};
+        c.target = to;
         return c;
     }
     static DocumentCommand retain(std::vector<int64_t> layers, std::vector<uint64_t> records) {

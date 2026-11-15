@@ -105,6 +105,8 @@ interface LayerActions {
     fun applyMask(id: LayerId): Boolean
     fun invert(id: LayerId): Boolean
     fun fill(id: LayerId, argb: Int): Boolean
+    /** Deckung der Ebene als Auswahl (Spec 04 §3: Auswählen; 2-Finger-Halten). */
+    fun selectLayerContent(id: LayerId)
 }
 
 /** Höhe einer Ebenenzeile; fest, damit Ziehen und Pinch die Zeile unter dem Finger berechnen können. */
@@ -121,6 +123,9 @@ private const val PINCH_RATIO = 0.5f
 
 /** So lange über einer Ebene halten, damit Loslassen eine Gruppe bildet (bzw. in die Gruppe legt). */
 private const val GROUP_HOVER_MILLIS = 500L
+
+/** Zwei Finger so lange ruhig auf einer Ebene: ihr Inhalt wird ausgewählt. */
+private const val TWO_FINGER_HOLD_MILLIS = 600L
 
 /** Anteil der Zeilenhöhe um die Mitte, der als „auf die Ebene" zählt. */
 private const val ONTO_FRACTION = 0.3f
@@ -372,6 +377,7 @@ fun LayerPanel(
                         onTwoFingerSwipeRight = {
                             if (!layer.isGroup) actions.setAlphaLock(layer.id, !layer.alphaLock)
                         },
+                        onTwoFingerHold = { actions.selectLayerContent(layer.id) },
                         onTap = {
                             revealed = null
                             if (activeLayer) optionsFor = row.key else actions.select(layer.id)
@@ -487,6 +493,7 @@ private fun LayerRow(
     onSwipeLeft: () -> Unit,
     onSwipeRight: () -> Unit,
     onTwoFingerSwipeRight: () -> Unit,
+    onTwoFingerHold: () -> Unit,
     onTap: () -> Unit,
     onToggleCollapsed: () -> Unit,
     onModeTap: () -> Unit,
@@ -517,21 +524,31 @@ private fun LayerRow(
                     // Zwei Finger nach rechts: Alpha-Sperre (Spec 04 §1). Beobachtet vor dem Wischen mit einem Finger.
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false)
-                        var start: Float? = null
+                        // Zwei Finger ruhig halten: Ebeneninhalt auswählen (Spec 04 §1).
+                        var start: Offset? = null
+                        var since = 0L
                         var done = false
                         do {
                             val event = awaitPointerEvent(PointerEventPass.Initial)
                             val pressed = event.changes.filter { it.pressed }
                             if (!done && pressed.size >= 2) {
-                                val x = (pressed[0].position.x + pressed[1].position.x) / 2f
+                                val center = (pressed[0].position + pressed[1].position) / 2f
                                 val first = start
+                                val time = pressed[0].uptimeMillis
                                 if (first == null) {
-                                    start = x
-                                } else if (x - first > swipePx) {
+                                    start = center
+                                    since = time
+                                } else if (center.x - first.x > swipePx) {
                                     onTwoFingerSwipeRight()
                                     event.changes.forEach { it.consume() }
                                     done = true
+                                } else if ((center - first).getDistance() < swipePx / 3f && time - since >= TWO_FINGER_HOLD_MILLIS) {
+                                    onTwoFingerHold()
+                                    event.changes.forEach { it.consume() }
+                                    done = true
                                 }
+                            } else if (pressed.size < 2) {
+                                start = null
                             }
                         } while (event.changes.any { it.pressed })
                     }
@@ -723,6 +740,9 @@ private fun LayerOptionsMenu(
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
         val id = layer.id
         MenuEntry(R.string.layers_rename, "layer-option-rename", onDismiss = onDismiss, action = onRename)
+        if (!layer.isGroup) {
+            MenuEntry(R.string.layers_select, "layer-option-select", onDismiss = onDismiss) { actions.selectLayerContent(id) }
+        }
         if (layer.isGroup) {
             MenuEntry(R.string.layers_flatten, "layer-option-flatten", !layer.locked, onDismiss = onDismiss) {
                 actions.flatten(id)

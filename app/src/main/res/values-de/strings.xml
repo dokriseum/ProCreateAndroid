@@ -427,4 +427,26 @@
     <string name="history_apply_mask">Maske anwenden</string>
     <string name="history_invert">Umkehren</string>
     <string name="history_fill_layer">Ebene füllen</string>
+    <!-- Auswahl (Spec 06 §1) -->
+    <string name="selection_mode_automatic">Automatisch</string>
+    <string name="selection_mode_freehand">Freihand</string>
+    <string name="selection_mode_rectangle">Rechteck</string>
+    <string name="selection_mode_ellipse">Ellipse</string>
+    <string name="selection_add">Hinzufügen</string>
+    <string name="selection_remove">Entfernen</string>
+    <string name="selection_invert">Umkehren</string>
+    <string name="selection_copy_paste">Kopieren &amp; Einfügen</string>
+    <string name="selection_feather">Weiche Kante</string>
+    <string name="selection_feather_value">Weiche Kante: %d %%</string>
+    <string name="selection_save_load">Speichern &amp; Laden</string>
+    <string name="selection_save">Auswahl speichern</string>
+    <string name="selection_saved_item">Auswahl %d</string>
+    <string name="selection_saved_none">Keine gespeicherten Auswahlen</string>
+    <string name="selection_color_fill">Farbfüllung</string>
+    <string name="selection_clear">Löschen</string>
+    <string name="selection_threshold">Schwellwert: %d %%</string>
+    <string name="selection_pasted_layer">Aus Auswahl</string>
+    <string name="history_selection">Auswahl</string>
+    <string name="history_copy_paste">Kopieren &amp; Einfügen</string>
+    <string name="layers_select">Auswählen</string>
 </resources>

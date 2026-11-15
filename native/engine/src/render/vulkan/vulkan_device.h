@@ -71,8 +71,8 @@ private:
     static constexpr size_t kSlots = 3;
 
     enum class Program { Quad, Dab, Composite };
-    /// Texturplätze im Deskriptorsatz (composite.glsl braucht fünf).
-    static constexpr uint32_t kTextureSlots = 5;
+    /// Texturplätze im Deskriptorsatz (composite.glsl braucht sechs).
+    static constexpr uint32_t kTextureSlots = 6;
     /// Mischfunktion der Pipeline (premultiplied).
     enum class Blend { Over, Max, Add, Erase, Replace };
 

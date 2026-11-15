@@ -48,6 +48,15 @@ interface DocumentRenderer {
     /** Ebene bzw. Maske [id] ganz mit [argb] füllen (mit Alpha-Sperre nur ihre Pixel); vorher unter [record] sichern. */
     fun fillLayerPixels(id: LayerId, argb: Int, record: Long) {}
 
+    /**
+     * Auswahl ändern (Spec 06 §1). Aufrufe mit demselben [record] rechnen vom Stand vor dem ersten aus (Vorschau beim
+     * Ziehen); dieser Stand liegt unter [record] für Rückgängig ([swapPixels]).
+     */
+    fun select(op: SelectionOp, record: Long) {}
+
+    /** Ausgewählte Pixel von [from] nach [to] kopieren (Kopieren & Einfügen); ohne Auswahl alles. */
+    fun copySelectionPixels(from: LayerId, to: LayerId) {}
+
     /** Gesicherte Pixel des Eintrags mit dem aktuellen Inhalt tauschen: Rückgängig und Wiederholen zugleich. */
     fun swapPixels(record: Long)
 

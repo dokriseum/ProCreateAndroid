@@ -101,7 +101,7 @@ private:
     GLint compositeRect_ = -1;
     GLint compositeViewport_ = -1;
     GLint compositeYSign_ = -1;
-    GLint compositeAt_[5] = {-1, -1, -1, -1, -1};
+    GLint compositeAt_[6] = {-1, -1, -1, -1, -1, -1};
     GLint compositeFlags_ = -1;
     GLint compositeMode_ = -1;
     GLint compositeOpacity_ = -1;

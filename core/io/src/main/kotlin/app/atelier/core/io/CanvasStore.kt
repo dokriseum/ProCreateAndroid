@@ -9,6 +9,8 @@ import kotlinx.serialization.json.Json
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.util.zip.Deflater
+import java.util.zip.Inflater
 
 /** Eine gespeicherte Leinwand: Dokument, Farben, Name und alle Tiles. */
 class LoadedCanvas(
@@ -261,8 +263,59 @@ class CanvasStore(private val root: File, private val appVersion: String = "") {
         dir.listFiles { f -> f.name.endsWith(TEMP_SUFFIX) }.orEmpty().forEach { it.delete() }
     }
 
+    /**
+     * Gespeicherte Auswahlen (Spec 06 §1): Masken in Leinwandgröße mit 1 Byte je Pixel, komprimiert unter
+     * `selections/<n>.sel` in ihrer Reihenfolge. Überzählige ältere Dateien werden entfernt.
+     */
+    fun saveSelections(id: DocumentId, masks: List<ByteArray>) {
+        val dir = File(directory(id), SELECTIONS)
+        dir.mkdirs()
+        masks.forEachIndexed { i, mask -> writeAtomically(File(dir, "$i.sel"), deflate(mask)) }
+        dir.listFiles().orEmpty().forEach { file ->
+            val index = file.name.removeSuffix(".sel").toIntOrNull()
+            if (index == null || index >= masks.size) file.delete()
+        }
+    }
+
+    /** Gespeicherte Auswahlen der Leinwand; Dateien, die nicht genau [size] Bytes ergeben, werden übergangen. */
+    fun loadSelections(id: DocumentId, size: Int): List<ByteArray> {
+        val dir = File(directory(id), SELECTIONS)
+        return generateSequence(0) { it + 1 }
+            .map { File(dir, "$it.sel") }
+            .takeWhile { it.isFile }
+            .mapNotNull { file -> runCatching { inflate(file.readBytes(), size) }.getOrNull() }
+            .toList()
+    }
+
     companion object {
         const val MANIFEST = "manifest.json"
+        const val SELECTIONS = "selections"
+
+        private fun deflate(data: ByteArray): ByteArray {
+            val deflater = Deflater(Deflater.BEST_SPEED)
+            deflater.setInput(data)
+            deflater.finish()
+            val out = java.io.ByteArrayOutputStream(data.size / 8 + 64)
+            val buffer = ByteArray(64 * 1024)
+            while (!deflater.finished()) out.write(buffer, 0, deflater.deflate(buffer))
+            deflater.end()
+            return out.toByteArray()
+        }
+
+        private fun inflate(data: ByteArray, size: Int): ByteArray? {
+            val inflater = Inflater()
+            inflater.setInput(data)
+            val out = ByteArray(size)
+            var read = 0
+            while (read < size && !inflater.finished()) {
+                val n = inflater.inflate(out, read, size - read)
+                if (n == 0 && (inflater.needsInput() || inflater.needsDictionary())) break
+                read += n
+            }
+            val complete = read == size && inflater.finished()
+            inflater.end()
+            return out.takeIf { complete }
+        }
         const val THUMBNAIL = "thumbnail.webp"
         private const val TEMP_SUFFIX = ".neu"
 

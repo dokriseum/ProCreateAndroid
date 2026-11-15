@@ -29,6 +29,8 @@ history/                             # optional: Undo-Historie (nicht persistier
 
 > **Stand M2-LY-04:** Manifest-Version 2. Ebenen tragen zusätzlich `group`, `parent` (Id der Gruppe, 0 = oben), `alphaLock`, `clipping`, `reference`, `collapsed`, `passThrough` und `mask` (`{id, visible, tiles}`, Tiles unter `layers/<Masken-Id>/tiles/`); dazu `maskSelected`. Gruppen haben keine Tiles. Die Reihenfolge bleibt von unten nach oben, der Inhalt einer Gruppe steht direkt unter ihr. Ältere Stände (Version 1) laden unverändert; Version 2 wird von älteren App-Versionen als neueres Format abgelehnt.
 
+> **Stand M2-SEL-01:** Gespeicherte Auswahlen (Spec 06 §1) liegen als `selections/0.sel`, `1.sel` … neben dem Manifest: Deflate-komprimierte Maske in Leinwandgröße, 1 Byte je Pixel. Die aktuelle Auswahl wird nicht gespeichert.
+
 > **Stand M1-IO-02:** Das Manifest trägt zusätzlich `dpi` (Standard 132, fehlt in älteren Ständen). Neben dem Manifest liegt `thumbnail.webp` (512 px lange Kante, flächengemittelt verkleinert), geschrieben bei jedem Speichern mit GPU; ohne GPU bleibt das alte Vorschaubild. Die Galerie startet direkt auf dem Arbeitsverzeichnis: Anlegen schreibt ein Manifest ohne Tiles, Duplizieren kopiert das Verzeichnis nach `<neue-id>.neu/`, schreibt dort das Manifest mit neuer ID und Name und benennt es dann um; übrig gebliebene `*.neu`-Verzeichnisse werden beim Start der Galerie entfernt. Verzeichnisse, deren Name nicht zur ID im Manifest passt, werden nicht aufgelistet.
 
 ## 2. Import

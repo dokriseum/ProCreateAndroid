@@ -144,7 +144,8 @@ public:
         };
         composites.push_back({destination, index(source), index(backdrop), index(overlay), mode, opacity, target_,
                               overlay.opacity, overlay.erase, index(options.mask), index(options.clip),
-                              options.clipReplacesAlpha, options.overlayKeepsAlpha});
+                              options.clipReplacesAlpha, options.overlayKeepsAlpha, index(options.selection),
+                              options.selectionBlend});
     }
     void endFrame() override {
         log_->add("end");
@@ -206,6 +207,8 @@ public:
         int clip = -1;
         bool clipReplacesAlpha = false;
         bool overlayKeepsAlpha = false;
+        int selection = -1;
+        bool selectionBlend = false;
     };
     std::vector<Composite> composites;
     struct DabCall {

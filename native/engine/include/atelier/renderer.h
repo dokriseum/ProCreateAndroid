@@ -192,6 +192,9 @@ public:
     const BrushImage* brushImage(int32_t id) const;
     /// Seed des zuletzt begonnenen Strichs (Spec 03 §2: Zeitraffer und Wiederholung reproduzierbar).
     uint64_t lastStrokeSeed() const { return strokeSeed_; }
+    /// Auswahl (Spec 06 §1): Maske in Leinwandgröße, 1 Byte je Pixel (255 = ausgewählt); leer = keine Auswahl.
+    const std::vector<uint8_t>& selectionMask() const { return selection_; }
+    bool hasSelection() const { return !selection_.empty(); }
     /// Läuft eine ColorDrop-Vorschau?
     bool fillPreviewActive() const { return fill_.has_value(); }
     /// Seitenlänge der Wisch-Textur (0 = noch nicht angelegt).
@@ -237,6 +240,20 @@ private:
     void applyMask(rhi::Device& device, int64_t owner, uint64_t record);
     void invertLayer(rhi::Device& device, int64_t layer, uint64_t record);
     void fillLayer(rhi::Device& device, int64_t layer, rhi::Color color, uint64_t record);
+    void select(rhi::Device* device, const DocumentCommand& command);
+    void copySelection(rhi::Device& device, int64_t from, int64_t to);
+    /// Auswahl als Fläche eines Polygons in Leinwandpixeln (geglättet, 4 Teilzeilen je Pixel).
+    std::vector<uint8_t> rasterizePolygon(const std::vector<float>& canvasPoints) const;
+    /// Auswahlwert 0..1 an einem Leinwandpixel (1 ohne Auswahl).
+    float selectionAt(size_t x, size_t y) const {
+        return selection_.empty() ? 1.0f : static_cast<float>(selection_[y * static_cast<size_t>(canvasSize().width) + x]) / 255.0f;
+    }
+    /// Hat das Tile ausgewählte Pixel (immer ohne Auswahl)?
+    bool selectionTouches(size_t tile) const;
+    /// Auswahl-Texturen (Maske und Streifen-Anzeige) nach einer Änderung neu hochladen.
+    void uploadSelection(rhi::Device& device);
+    void markSelectionChanged();
+    rhi::CompositeInput selectionInput(size_t tile) const;
     /// Tiles vor einer Pixel-Operation unter record sichern (record 0: nichts).
     void recordTiles(rhi::Device& device, TileLayer& layer, const std::vector<size_t>& tiles, uint64_t record);
     /// Alpha-Sperre beim direkten Malen: Deckung des Tiles auf den Stand vor dem Strich zurücksetzen.
@@ -434,6 +451,14 @@ private:
     std::vector<std::array<std::unique_ptr<rhi::Texture>, 2>> groupScratch_;
     std::unique_ptr<rhi::Texture> maskScratch_;  ///< Maske mit laufendem Strich
     std::unique_ptr<rhi::Texture> clipScratch_;  ///< Deckung der Clipping-Basis
+    // Auswahl (Spec 06 §1): auf der CPU maßgeblich, auf der GPU als Maske (Alpha) und als Streifen-Anzeige.
+    std::vector<uint8_t> selection_;
+    std::vector<uint8_t> selectionBase_;  ///< Stand vor der laufenden Änderung (selectionRecord_)
+    uint64_t selectionRecord_ = 0;
+    std::unordered_map<uint64_t, std::vector<uint8_t>> selectionRecords_;  ///< Rückgängig: Stand davor, komprimiert
+    std::unique_ptr<rhi::Texture> selectionTexture_;
+    std::unique_ptr<rhi::Texture> selectionOverlay_;
+    bool selectionDirty_ = false;
     TileLayer below_;
     TileLayer above_;
     TileLayer final_;

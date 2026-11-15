@@ -138,4 +138,21 @@ class CanvasStoreTest {
         store.save(doc.deleteMask(LayerId(2)), "", null, emptyList(), now = 2)
         assertTrue(tileFiles(doc, 4).isEmpty())
     }
+
+    @Test
+    fun `gespeicherte Auswahlen ueberstehen Speichern und Laden`() {
+        val doc = document()
+        store.save(doc, "", null, emptyList(), now = 1)
+        val size = doc.width * doc.height
+        val a = ByteArray(size) { if (it % 7 == 0) 255.toByte() else 0 }
+        val b = ByteArray(size) { 128.toByte() }
+        store.saveSelections(doc.id, listOf(a, b))
+        val loaded = store.loadSelections(doc.id, size)
+        assertEquals(2, loaded.size)
+        assertTrue(a.contentEquals(loaded[0]))
+        assertTrue(b.contentEquals(loaded[1]))
+        assertTrue(store.loadSelections(doc.id, size + 1).isEmpty(), "falsche Größe wird übergangen")
+        store.saveSelections(doc.id, listOf(b))
+        assertEquals(1, store.loadSelections(doc.id, size).size)
+    }
 }

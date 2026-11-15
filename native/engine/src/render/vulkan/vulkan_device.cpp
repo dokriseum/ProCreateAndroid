@@ -72,14 +72,14 @@ static_assert(sizeof(DabParams) == 120 && offsetof(DabParams, viewport) == 80 &&
 struct CompositeParams {
     float rect[4];
     float viewport[2];
-    float at[5][2];  ///< source, backdrop, overlay, mask, clip: Lage in der Textur (Pixel)
+    float at[6][2];  ///< source, backdrop, overlay, mask, clip, selection: Lage in der Textur (Pixel)
     float ySign;
     float opacity;
     float overlayOpacity;
     int32_t mode;
-    int32_t flags;  ///< Bits 0–4: Eingang vorhanden; 5: overlay radiert; 6: Alpha-Sperre overlay; 7: Alpha aus clip
+    int32_t flags;  ///< Bits 0–4, 8: Eingang vorhanden; 5: overlay radiert; 6: Alpha-Sperre; 7: Alpha aus clip; 9: Auswahl-Mischung
 };
-static_assert(sizeof(CompositeParams) == 84 && offsetof(CompositeParams, flags) == 80, "Layout wie composite.glsl");
+static_assert(sizeof(CompositeParams) == 92 && offsetof(CompositeParams, flags) == 88, "Layout wie composite.glsl");
 static_assert(sizeof(DabParams) <= kPushConstantBytes, "Push-Konstanten");
 
 bool hasExtension(const std::vector<VkExtensionProperties>& list, const char* name) {
@@ -1594,14 +1594,15 @@ void VulkanDevice::drawComposite(rhi::Rect destination, rhi::CompositeInput sour
     p.rect[1] = destination.y;
     p.rect[2] = destination.width;
     p.rect[3] = destination.height;
-    const rhi::CompositeInput inputs[kTextureSlots] = {source, backdrop, overlay, options.mask, options.clip};
+    const rhi::CompositeInput inputs[kTextureSlots] = {source, backdrop, overlay, options.mask, options.clip,
+                                                       options.selection};
     std::array<const VulkanTexture*, kTextureSlots> textures{};
     std::array<VkSampler, kTextureSlots> samplers{};
     for (size_t i = 0; i < kTextureSlots; ++i) {
         const auto* t = static_cast<const VulkanTexture*>(inputs[i].texture);
         textures[i] = t;
         if (t == nullptr) continue;
-        p.flags |= 1 << i;
+        p.flags |= i < 5 ? 1 << i : 256;
         samplers[i] = samplerFor(*t);
         p.at[i][0] = inputs[i].rect.x;
         p.at[i][1] = inputs[i].rect.y;
@@ -1609,6 +1610,7 @@ void VulkanDevice::drawComposite(rhi::Rect destination, rhi::CompositeInput sour
     if (overlay.erase) p.flags |= 32;
     if (options.overlayKeepsAlpha) p.flags |= 64;
     if (options.clipReplacesAlpha) p.flags |= 128;
+    if (options.selectionBlend) p.flags |= 512;
     p.viewport[0] = static_cast<float>(targetSize_.width);
     p.viewport[1] = static_cast<float>(targetSize_.height);
     p.ySign = 1.0f;

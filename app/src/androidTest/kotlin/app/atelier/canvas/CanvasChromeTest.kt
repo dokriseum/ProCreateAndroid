@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.assertIsSelected
@@ -144,7 +145,8 @@ class CanvasChromeTest {
         compose.onNodeWithTag("tool-smudge").performClick()
         assertEquals(Tool.Smudge, tools.tool)
         compose.onNodeWithTag("tool-smudge").assertIsSelected()
-        for (name in listOf("Adjustments", "Selection", "Transform")) {
+        compose.onNodeWithContentDescription("Selection").assertIsEnabled()  // seit M2-SEL-01
+        for (name in listOf("Adjustments", "Transform")) {
             compose.onNodeWithContentDescription(name).assertIsNotEnabled()
         }
     }

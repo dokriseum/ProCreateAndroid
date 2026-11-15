@@ -28,6 +28,14 @@ internal interface EngineNative {
     fun applyMask(handle: Long, owner: Long, record: Long) {}
     fun invertLayer(handle: Long, layer: Long, record: Long) {}
     fun fillLayer(handle: Long, layer: Long, argb: Int, record: Long) {}
+    /** Auswahl ändern; op = atelier::SelectionOp. */
+    fun select(
+        handle: Long, op: Int, subtract: Boolean, points: FloatArray?, x: Float, y: Float, threshold: Float,
+        amount: Float, layer: Long, mask: ByteArray?, record: Long,
+    ) {}
+    fun copySelection(handle: Long, from: Long, to: Long) {}
+    /** Object[2] = { int[]{Breite, Höhe}, byte[] Maske } oder null ohne Antwort. */
+    fun readSelection(handle: Long): Array<Any>? = null
     /** Object[3] = { long[], int[], byte[][] } oder null bei Zeitüberschreitung. */
     fun exportTiles(handle: Long, fullLayers: LongArray, thumbnailSide: Int): Array<Any>?
     fun importTiles(handle: Long, layers: LongArray, tiles: IntArray, data: Array<ByteArray>)
@@ -99,6 +107,12 @@ internal object JniEngineNative : EngineNative {
     override fun applyMask(handle: Long, owner: Long, record: Long) = nativeApplyMask(handle, owner, record)
     override fun invertLayer(handle: Long, layer: Long, record: Long) = nativeInvertLayer(handle, layer, record)
     override fun fillLayer(handle: Long, layer: Long, argb: Int, record: Long) = nativeFillLayer(handle, layer, argb, record)
+    override fun select(
+        handle: Long, op: Int, subtract: Boolean, points: FloatArray?, x: Float, y: Float, threshold: Float,
+        amount: Float, layer: Long, mask: ByteArray?, record: Long,
+    ) = nativeSelect(handle, op, subtract, points, x, y, threshold, amount, layer, mask, record)
+    override fun copySelection(handle: Long, from: Long, to: Long) = nativeCopySelection(handle, from, to)
+    override fun readSelection(handle: Long): Array<Any>? = nativeReadSelection(handle)
     override fun exportTiles(handle: Long, fullLayers: LongArray, thumbnailSide: Int): Array<Any>? =
         nativeExportTiles(handle, fullLayers, thumbnailSide)
     override fun importTiles(handle: Long, layers: LongArray, tiles: IntArray, data: Array<ByteArray>) =
@@ -158,6 +172,12 @@ internal object JniEngineNative : EngineNative {
     private external fun nativeApplyMask(handle: Long, owner: Long, record: Long)
     private external fun nativeInvertLayer(handle: Long, layer: Long, record: Long)
     private external fun nativeFillLayer(handle: Long, layer: Long, argb: Int, record: Long)
+    private external fun nativeSelect(
+        handle: Long, op: Int, subtract: Boolean, points: FloatArray?, x: Float, y: Float, threshold: Float,
+        amount: Float, layer: Long, mask: ByteArray?, record: Long,
+    )
+    private external fun nativeCopySelection(handle: Long, from: Long, to: Long)
+    private external fun nativeReadSelection(handle: Long): Array<Any>?
     private external fun nativeSetView(
         handle: Long, fit: Boolean, scale: Float, rotation: Float, originX: Float, originY: Float,
     )

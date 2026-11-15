@@ -9,6 +9,7 @@ import app.atelier.core.document.HistoryLabel
 import app.atelier.core.document.HistoryStep
 import app.atelier.core.document.LayerId
 import app.atelier.core.document.Placement
+import app.atelier.core.document.SelectionOp
 import app.atelier.core.document.StrokeStep
 import app.atelier.layers.LayerActions
 
@@ -207,6 +208,60 @@ class CanvasController(
         return pixelStep(id, HistoryLabel.FillLayer) { renderer.fillLayerPixels(id, color, it) }
     }
 
+    // --- Auswahl (Spec 06 §1) ---
+
+    private var selectionRecord: Long? = null
+
+    /**
+     * Auswahl ändern. Mit [continuing] ersetzt der Aufruf die Vorschau des vorigen derselben Geste (Schwellwert ziehen,
+     * weiche Kante am Regler) und bleibt ein Schritt; sonst beginnt ein neuer Schritt „Auswahl".
+     */
+    fun select(op: SelectionOp, continuing: Boolean = false) {
+        val running = selectionRecord
+        if (continuing && running != null) {
+            renderer.select(op, running)
+            return
+        }
+        if (op == SelectionOp.Clear && !document.selectionActive) return
+        val active = when (op) {
+            SelectionOp.Clear -> false
+            is SelectionOp.Feather -> document.selectionActive
+            is SelectionOp.Polygon -> document.selectionActive || !op.subtract
+            is SelectionOp.Flood -> document.selectionActive || !op.subtract
+            is SelectionOp.FromLayer -> document.selectionActive || !op.subtract
+            else -> true
+        }
+        val record = nextRecord++
+        selectionRecord = record
+        renderer.select(op, record)
+        change(HistoryLabel.Selection, document.copy(selectionActive = active), record = record)
+    }
+
+    /** Die laufende Auswahl-Geste (bzw. das Ziehen am Regler) ist beendet. */
+    fun endSelection() {
+        selectionRecord = null
+    }
+
+    /**
+     * Kopieren & Einfügen: die ausgewählten Pixel der aktiven Ebene als neue Ebene [name] darüber (ohne Auswahl die ganze
+     * Ebene). false bei Gruppen.
+     */
+    fun copyPasteSelection(name: String): Boolean {
+        val source = document.activeLayer
+        if (source.isGroup) return false
+        change(HistoryLabel.CopyPaste, document.addLayer(name))
+        renderer.copySelectionPixels(source.id, document.activeLayerId)
+        return true
+    }
+
+    /** Auswählen (Spec 04 §3): Deckung der Ebene als Auswahl. */
+    override fun selectLayerContent(id: LayerId) {
+        if (document.layer(id)?.isGroup != false) return
+        endSelection()
+        select(SelectionOp.FromLayer(id))
+        endSelection()
+    }
+
     /** Darf gerade auf die aktive Ebene bzw. ihre Maske gemalt werden (sichtbar, nicht gesperrt, keine Gruppe)? */
     fun canPaint(): Boolean {
         val layer = document.activeLayer
@@ -250,6 +305,7 @@ class CanvasController(
 
     /** Nimmt den jüngsten Schritt zurück; liefert ihn für den Banner, null ohne Schritt. */
     fun undo(): HistoryStep? {
+        endSelection()
         val step = history.undo() ?: return null
         when (step) {
             is DocumentStep -> {
@@ -265,6 +321,7 @@ class CanvasController(
     }
 
     fun redo(): HistoryStep? {
+        endSelection()
         val step = history.redo() ?: return null
         when (step) {
             is DocumentStep -> {

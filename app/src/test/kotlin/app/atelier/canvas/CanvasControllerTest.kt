@@ -53,6 +53,12 @@ class CanvasControllerTest {
         override fun fillLayerPixels(id: LayerId, argb: Int, record: Long) {
             calls += "fillLayer($id,${Integer.toHexString(argb)}#${record - CanvasController.FIRST_DOCUMENT_RECORD})"
         }
+        override fun select(op: app.atelier.core.document.SelectionOp, record: Long) {
+            calls += "select(${op::class.simpleName}#${record - CanvasController.FIRST_DOCUMENT_RECORD})"
+        }
+        override fun copySelectionPixels(from: LayerId, to: LayerId) {
+            calls += "copySel($from>$to)"
+        }
         override fun placeImage(id: LayerId, canvasPixels: ByteArray) {
             calls += "place($id,${canvasPixels.size})"
         }
@@ -371,5 +377,49 @@ class CanvasControllerTest {
         // Masken-Ids bleiben für die Historie erreichbar.
         c.redo(); c.redo(); c.redo(); c.redo()
         assertTrue(LayerId(3) in renderer.retainedLayers)
+    }
+
+    // --- Auswahl (Spec 06 §1) ---
+
+    @Test
+    fun `Auswahl ist ein Schritt, Ziehen am Schwellwert bleibt derselbe`() {
+        val c = controller()
+        renderer.calls.clear()
+        c.select(app.atelier.core.document.SelectionOp.Flood(1f, 2f, 0.1f))
+        c.select(app.atelier.core.document.SelectionOp.Flood(1f, 2f, 0.3f), continuing = true)
+        c.endSelection()
+        assertTrue(c.document.selectionActive)
+        assertEquals(listOf("select(Flood#0)", "doc(1)", "select(Flood#0)"), renderer.calls)
+        // Neue Geste: neuer Eintrag; Rückgängig tauscht ihn zurück.
+        c.select(app.atelier.core.document.SelectionOp.Clear)
+        assertFalse(c.document.selectionActive)
+        renderer.calls.clear()
+        assertEquals(HistoryLabel.Selection, c.undo()!!.label)
+        assertEquals(listOf("doc(1)", "swap(#1)"), renderer.calls)
+        assertTrue(c.document.selectionActive)
+        // Aufheben ohne Auswahl ist kein Schritt.
+        c.undo()
+        renderer.calls.clear()
+        c.select(app.atelier.core.document.SelectionOp.Clear)
+        assertTrue(renderer.calls.isEmpty())
+    }
+
+    @Test
+    fun `Kopieren und Einfuegen legt eine Ebene an und kopiert die Auswahl`() {
+        val c = controller()
+        renderer.calls.clear()
+        assertTrue(c.copyPasteSelection("Aus Auswahl"))
+        assertEquals(listOf("doc(1,2)", "copySel(1>2)"), renderer.calls)
+        assertEquals("Aus Auswahl", c.document.activeLayer.name)
+        assertEquals(HistoryLabel.CopyPaste, c.undo()!!.label)
+    }
+
+    @Test
+    fun `Ebeneninhalt auswaehlen`() {
+        val c = controller()
+        renderer.calls.clear()
+        c.selectLayerContent(LayerId(1))
+        assertEquals("select(FromLayer#0)", renderer.calls.first())
+        assertTrue(c.document.selectionActive)
     }
 }

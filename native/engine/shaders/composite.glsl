@@ -1,8 +1,9 @@
 // Zusammensetzen mit Füllmethode (Device::drawComposite): dieselben Formeln wie die CPU-Referenz in
 // src/core/blend.cpp. Änderungen nur paarweise; tests/gpu_blend_test.cpp vergleicht beide pixelweise.
-// Ziel in Pixeln (uRect); fünf gleich große Texturausschnitte, je mit ihrer Lage in der Textur (Pixel).
-// uFlags: Bits 0–4 = source, backdrop, overlay, mask, clip vorhanden; 5 = overlay radiert; 6 = Alpha-Sperre
-// (overlay ändert nur die Farbe); 7 = Alpha von clip übernehmen statt damit abzuschwächen.
+// Ziel in Pixeln (uRect); sechs gleich große Texturausschnitte, je mit ihrer Lage in der Textur (Pixel).
+// uFlags: Bits 0–4 = source, backdrop, overlay, mask, clip vorhanden; 8 = Auswahl vorhanden; 5 = overlay radiert;
+// 6 = Alpha-Sperre (overlay ändert nur die Farbe); 7 = Alpha von clip übernehmen statt damit abzuschwächen;
+// 9 = Ergebnis zwischen backdrop und source nach der Auswahl mischen (ohne Füllmethode).
 
 PARAMS
     PARAM vec4 uRect;
@@ -12,6 +13,7 @@ PARAMS
     PARAM vec2 uOverlayAt;
     PARAM vec2 uMaskAt;
     PARAM vec2 uClipAt;
+    PARAM vec2 uSelectionAt;
     PARAM float uYSign;
     PARAM float uOpacity;
     PARAM float uOverlayOpacity;
@@ -34,6 +36,7 @@ SAMPLER(1) uniform sampler2D uBackdrop;
 SAMPLER(2) uniform sampler2D uOverlay;
 SAMPLER(3) uniform sampler2D uMask;
 SAMPLER(4) uniform sampler2D uClip;
+SAMPLER(5) uniform sampler2D uSelection;
 layout(location = 0) out vec4 outColor;
 
 bool hasFlag(int bit) { return (uFlags & bit) != 0; }
@@ -127,6 +130,7 @@ void main() {
     vec4 s = hasFlag(1) ? fetch(uSource, uSourceAt) : vec4(0.0);
     if (hasFlag(4)) {
         vec4 o = fetch(uOverlay, uOverlayAt) * clamp(uOverlayOpacity, 0.0, 1.0);
+        if (hasFlag(256)) o *= clamp(fetch(uSelection, uSelectionAt).a, 0.0, 1.0);  // nur in der Auswahl
         if (hasFlag(32)) {
             if (!hasFlag(64)) s *= 1.0 - o.a;  // Radieren: Destination-out (mit Alpha-Sperre wirkungslos)
         } else {
@@ -144,6 +148,11 @@ void main() {
     }
     s *= clamp(uOpacity, 0.0, 1.0);
     vec4 b = hasFlag(2) ? fetch(uBackdrop, uBackdropAt) : vec4(0.0);
+    if (hasFlag(512)) {
+        float a = hasFlag(256) ? clamp(fetch(uSelection, uSelectionAt).a, 0.0, 1.0) : 1.0;
+        outColor = mix(b, s, a);
+        return;
+    }
     vec3 cs = s.a > 0.0 ? s.rgb / s.a : vec3(0.0);
     vec3 cb = b.a > 0.0 ? b.rgb / b.a : vec3(0.0);
     vec3 m = s.a > 0.0 && b.a > 0.0 ? blendColors(uMode, cb, cs) : vec3(0.0);

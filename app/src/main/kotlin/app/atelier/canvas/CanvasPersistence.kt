@@ -56,7 +56,7 @@ class CanvasPersistence(
         val ok = withContext(io) {
             mutex.withLock {
                 val document = snapshot.document
-                val full = if (exportEverything) document.layers.map { it.id } else store.layersWithoutTiles(document)
+                val full = if (exportEverything) document.pixelLayerIds else store.layersWithoutTiles(document)
                 val data = exportTiles(full) ?: return@withLock false
                 try {
                     store.save(

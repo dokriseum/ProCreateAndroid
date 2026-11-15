@@ -32,6 +32,10 @@ constexpr rhi::TextureDesc kPageDesc{TileAtlas::kPageSize, TileAtlas::kPageSize,
 constexpr rhi::TextureDesc kScratchDesc{TileGrid::kTileSize, TileGrid::kTileSize, rhi::TextureFormat::RGBA8,
                                         rhi::TextureFilter::Nearest, /* renderTarget = */ true};
 constexpr size_t kPageBytes = static_cast<size_t>(TileAtlas::kPageSize) * TileAtlas::kPageSize * 4;
+/// Anzeige der Auswahl: nicht Ausgewähltes mit diagonalen Streifen abgedunkelt (Spec 06 §1).
+constexpr int32_t kSelectionStripe = 12;
+constexpr float kSelectionShadeDark = 0.45f;
+constexpr float kSelectionShadeLight = 0.28f;
 
 rhi::Rect inflate(const rhi::Rect& r, float by) {
     if (r.isEmpty()) return r;
@@ -152,6 +156,9 @@ void Renderer::init(rhi::Device& device) {
     maskScratch_ = device.createTexture(kScratchDesc, nullptr);
     clipScratch_ = device.createTexture(kScratchDesc, nullptr);
     groupScratch_.clear();
+    selectionTexture_.reset();
+    selectionOverlay_.reset();
+    selectionDirty_ = !selection_.empty();
     thumbnailTexture_ = device.createTexture({kThumbnailSize, kThumbnailSize, rhi::TextureFormat::RGBA8,
                                               rhi::TextureFilter::Linear, /* renderTarget = */ true},
                                              nullptr);
@@ -231,6 +238,8 @@ void Renderer::release(rhi::Device* device) {
     maskScratch_.reset();
     clipScratch_.reset();
     groupScratch_.clear();
+    selectionTexture_.reset();
+    selectionOverlay_.reset();
     thumbnailTexture_.reset();
     layerPages_.clear();
     cachePages_.clear();
@@ -568,6 +577,8 @@ void Renderer::commitStroke(rhi::Device& device) {
     // Nur die Tiles unter dem Strich werden angelegt und beschrieben; der Rest der Ebene bleibt unberührt.
     TileLayer& layer = layers_[active_];
     std::vector<size_t> touched = grid_.tilesIn(strokeBounds_);
+    touched.erase(std::remove_if(touched.begin(), touched.end(), [&](size_t t) { return !selectionTouches(t); }),
+                  touched.end());
     if (layer.alphaLock) {
         // Alpha-Sperre: nur vorhandene Pixel bekommen Farbe, ihre Deckung bleibt.
         touched.erase(std::remove_if(touched.begin(), touched.end(), [&](size_t t) { return !layer.has(t); }),
@@ -577,9 +588,10 @@ void Renderer::commitStroke(rhi::Device& device) {
     before.reserve(touched.size());
     for (size_t tile : touched) before.push_back(snapshotTile(device, layer, tile));
     for (size_t tile : touched) {
-        if (layer.alphaLock) {
+        if (layer.alphaLock || hasSelection()) {
             rhi::CompositeOptions options;
-            options.overlayKeepsAlpha = true;
+            options.overlayKeepsAlpha = layer.alphaLock;
+            options.selection = selectionInput(tile);
             device.setRenderTarget(scratch_[0].get());
             device.drawComposite(scratchRect(tile), layerInput(layer, layerPages_, tile), {}, strokeInput(tile),
                                  BlendMode::Normal, 1.0f, options);
@@ -610,12 +622,14 @@ void Renderer::commitErase(rhi::Device& device) {
     TileLayer& layer = layers_[active_];
     std::vector<TileSnapshot> before;
     for (size_t tile : grid_.tilesIn(strokeBounds_)) {
-        if (!layer.has(tile)) continue;
+        if (!layer.has(tile) || !selectionTouches(tile)) continue;
         before.push_back(snapshotTile(device, layer, tile));
+        rhi::CompositeOptions options;
+        options.selection = selectionInput(tile);
         device.setRenderTarget(scratch_[0].get());
         device.drawComposite(scratchRect(tile), layerInput(layer, layerPages_, tile), {},
                              {strokeTexture_.get(), grid_.tileRect(tile), drawnBrush_.opacity, /* erase = */ true},
-                             BlendMode::Normal, 1.0f);
+                             BlendMode::Normal, 1.0f, options);
         storeScratchInLayer(device, layer, tile, 0);
     }
     markTiles(finalDirty_, strokeBounds_);
@@ -756,6 +770,7 @@ void Renderer::drawDirect(rhi::Device& device, size_t first, size_t count, const
     const bool erase = style.accumulate == rhi::DabAccumulate::Erase;
     for (const auto& [tile, dabs] : byTile) {
         if ((erase || layer->alphaLock) && !layer->has(tile)) continue;  // nichts zu radieren bzw. zu färben
+        if (!selectionTouches(tile)) continue;
         if (directSnapshots_.find(tile) == directSnapshots_.end()) {
             directSnapshots_.emplace(tile, snapshotTile(device, *layer, tile));
         }
@@ -781,7 +796,7 @@ void Renderer::drawDirect(rhi::Device& device, size_t first, size_t count, const
         device.setScissor(&region);
         device.drawDabs(tileDabs_.data(), tileDabs_.size(), tileStyle);
         device.setScissor(nullptr);
-        if (layer->alphaLock) restoreAlpha(device, *layer, tile);
+        if (layer->alphaLock || hasSelection()) restoreAlpha(device, *layer, tile);
         markLayerChanged(index, tile);
     }
     thumbnailsDirty_.insert(directLayer_);
@@ -874,7 +889,7 @@ void Renderer::drawSmudge(rhi::Device& device, size_t first, size_t count, const
         pickUp(device, *layer, source);
 
         for (size_t tile : grid_.tilesIn(bounds)) {
-            if (layer->alphaLock && !layer->has(tile)) continue;
+            if ((layer->alphaLock && !layer->has(tile)) || !selectionTouches(tile)) continue;
             if (directSnapshots_.find(tile) == directSnapshots_.end()) {
                 directSnapshots_.emplace(tile, snapshotTile(device, *layer, tile));
             }
@@ -898,7 +913,7 @@ void Renderer::drawSmudge(rhi::Device& device, size_t first, size_t count, const
             device.setScissor(&region);
             device.drawDabs(&tileDab, 1, tileStyle);
             device.setScissor(nullptr);
-            if (layer->alphaLock) restoreAlpha(device, *layer, tile);
+            if (layer->alphaLock || hasSelection()) restoreAlpha(device, *layer, tile);
             markLayerChanged(index, tile);
         }
     }
@@ -1066,8 +1081,11 @@ rhi::CompositeInput Renderer::maskInput(rhi::Device& device, size_t tile, size_t
     if (ctx.stroke && active_ == m && strokeHits(tile)) {
         // Malen auf der Maske: Maske und Strich erst zusammenlegen.
         const rhi::Rect area = scratchRect(tile);
+        rhi::CompositeOptions options;
+        options.selection = selectionInput(tile);
         device.setRenderTarget(maskScratch_.get());
-        device.drawComposite(area, layerInput(mask, layerPages_, tile), {}, strokeInput(tile), BlendMode::Normal, 1.0f);
+        device.drawComposite(area, layerInput(mask, layerPages_, tile), {}, strokeInput(tile), BlendMode::Normal, 1.0f,
+                             options);
         return {maskScratch_.get(), area};
     }
     return layerInput(mask, layerPages_, tile);
@@ -1083,6 +1101,7 @@ void Renderer::drawLayer(rhi::Device& device, size_t tile, size_t index, rhi::Co
     options.mask = maskInput(device, tile, index, ctx);
     options.clip = clip;
     options.overlayKeepsAlpha = stroke && layer.alphaLock;
+    if (stroke) options.selection = selectionInput(tile);
     draw(device, tile, target, layerInput(layer, layerPages_, tile), stroke ? strokeInput(tile) : rhi::CompositeInput{},
          layer.blendMode, layer.opacity, options);
 }
@@ -1132,6 +1151,7 @@ void Renderer::composeNode(rhi::Device& device, size_t tile, const ComposeNode& 
     rhi::CompositeOptions baseOptions;
     baseOptions.mask = maskInput(device, tile, node.layer, ctx);
     baseOptions.overlayKeepsAlpha = stroke && layer.alphaLock;
+    if (stroke) baseOptions.selection = selectionInput(tile);
     const rhi::Rect area = scratchRect(tile);
     device.setRenderTarget(clipScratch_.get());
     device.drawComposite(area, layerInput(layer, layerPages_, tile), {}, stroke ? strokeInput(tile) : rhi::CompositeInput{},
@@ -1290,9 +1310,12 @@ bool Renderer::needsDevice(const DocumentCommand& command) const {
         case DocumentCommand::Type::ApplyMask:
         case DocumentCommand::Type::InvertLayer:
         case DocumentCommand::Type::FillLayer:
+        case DocumentCommand::Type::CopySelection:
             return true;
+        case DocumentCommand::Type::Select:  // Flächen und Ebenen werden aus den Tiles gelesen
+            return command.selectionOp == SelectionOp::Flood || command.selectionOp == SelectionOp::FromLayer;
         case DocumentCommand::Type::ClearLayer:
-            return command.record != 0;  // Sichern liest die Tiles zurück
+            return command.record != 0 || hasSelection();  // Sichern bzw. teilweises Leeren liest die Tiles
         default:
             return false;
     }
@@ -1357,6 +1380,12 @@ void Renderer::execute(const DocumentCommand& command, rhi::Device* device) {
             break;
         case DocumentCommand::Type::FillLayer:
             if (device != nullptr) fillLayer(*device, command.target, command.color, command.record);
+            break;
+        case DocumentCommand::Type::Select:
+            select(device, command);
+            break;
+        case DocumentCommand::Type::CopySelection:
+            if (device != nullptr && !command.sources.empty()) copySelection(*device, command.sources[0], command.target);
             break;
     }
 }
@@ -1472,6 +1501,9 @@ void Renderer::invertLayer(rhi::Device& device, int64_t id, uint64_t record) {
                                tilePixels_.data())) {
             continue;
         }
+        if (!selectionTouches(tile)) continue;
+        const auto tw = static_cast<size_t>(rect.width);
+        const std::vector<uint8_t> original = tilePixels_;
         for (size_t i = 0; i < tilePixels_.size(); i += 4) {
             uint8_t* p = tilePixels_.data() + i;
             if (mask) {
@@ -1482,6 +1514,11 @@ void Renderer::invertLayer(rhi::Device& device, int64_t id, uint64_t record) {
                 p[3] = 255;
             } else {
                 for (int c = 0; c < 3; ++c) p[c] = static_cast<uint8_t>(std::max(0, p[3] - p[c]));
+            }
+            if (hasSelection()) {
+                const size_t px = i / 4;
+                const float a = selectionAt(static_cast<size_t>(rect.x) + px % tw, static_cast<size_t>(rect.y) + px / tw);
+                for (int c = 0; c < 4; ++c) p[c] = static_cast<uint8_t>(std::lround(original[i + c] + (p[c] - original[i + c]) * a));
             }
         }
         if (!layer.has(tile)) layer.set(tile, allocateSlot(device, layerAtlas_, layerPages_));
@@ -1508,17 +1545,23 @@ void Renderer::fillLayer(rhi::Device& device, int64_t id, rhi::Color color, uint
     const float rgb[3] = {std::clamp(color.r, 0.0f, 1.0f), std::clamp(color.g, 0.0f, 1.0f), std::clamp(color.b, 0.0f, 1.0f)};
     for (size_t tile : tiles) {
         const rhi::Rect rect = grid_.tileRect(tile);
+        if (!selectionTouches(tile)) continue;
         tilePixels_.assign(static_cast<size_t>(rect.width) * static_cast<size_t>(rect.height) * 4, 0);
-        if (layer.alphaLock &&
+        if ((layer.alphaLock || hasSelection()) && layer.has(tile) &&
             !device.readRegion(*pageOf(layerPages_, layer.slot(tile)), slotRegion(layer.slot(tile), tile),
                                tilePixels_.data())) {
             continue;
         }
+        const auto tw = static_cast<size_t>(rect.width);
         for (size_t i = 0; i < tilePixels_.size(); i += 4) {
             uint8_t* p = tilePixels_.data() + i;
             const float alpha = layer.alphaLock ? static_cast<float>(p[3]) / 255.0f : a;
-            for (int c = 0; c < 3; ++c) p[c] = static_cast<uint8_t>(std::lround(rgb[c] * alpha * 255.0f));
-            p[3] = static_cast<uint8_t>(std::lround(alpha * 255.0f));
+            uint8_t filled[4];
+            for (int c = 0; c < 3; ++c) filled[c] = static_cast<uint8_t>(std::lround(rgb[c] * alpha * 255.0f));
+            filled[3] = static_cast<uint8_t>(std::lround(alpha * 255.0f));
+            const size_t px = i / 4;
+            const float sel = selectionAt(static_cast<size_t>(rect.x) + px % tw, static_cast<size_t>(rect.y) + px / tw);
+            for (int c = 0; c < 4; ++c) p[c] = static_cast<uint8_t>(std::lround(p[c] + (filled[c] - p[c]) * sel));
         }
         if (!layer.has(tile)) layer.set(tile, allocateSlot(device, layerAtlas_, layerPages_));
         device.writeRegion(*pageOf(layerPages_, layer.slot(tile)), slotRegion(layer.slot(tile), tile), tilePixels_.data());
@@ -1530,14 +1573,28 @@ void Renderer::fillLayer(rhi::Device& device, int64_t id, rhi::Color color, uint
 }
 
 void Renderer::restoreAlpha(rhi::Device& device, TileLayer& layer, size_t tile) {
+    // Direktes Malen: Alpha-Sperre (Deckung von vorher) und Auswahl (außerhalb der Stand von vorher) nachträglich.
     const auto it = directSnapshots_.find(tile);
-    if (it == directSnapshots_.end() || !it->second.onGpu()) return;
-    const TileSlot slot{it->second.gpuPage, it->second.gpuIndex};
+    if (it == directSnapshots_.end()) return;
+    rhi::CompositeInput before;
+    if (it->second.onGpu()) {
+        const TileSlot slot{it->second.gpuPage, it->second.gpuIndex};
+        before = {pageOf(undoPages_, slot), slotRegion(slot, tile)};
+    }
     rhi::CompositeOptions options;
-    options.clip = {pageOf(undoPages_, slot), slotRegion(slot, tile)};
-    options.clipReplacesAlpha = true;
+    if (layer.alphaLock) {
+        if (before.texture == nullptr) return;
+        options.clip = before;
+        options.clipReplacesAlpha = true;
+    }
+    rhi::CompositeInput backdrop;
+    if (hasSelection()) {
+        options.selection = selectionInput(tile);
+        options.selectionBlend = true;
+        backdrop = before;
+    }
     device.setRenderTarget(scratch_[0].get());
-    device.drawComposite(scratchRect(tile), layerInput(layer, layerPages_, tile), {}, {}, BlendMode::Normal, 1.0f,
+    device.drawComposite(scratchRect(tile), layerInput(layer, layerPages_, tile), backdrop, {}, BlendMode::Normal, 1.0f,
                          options);
     storeScratchInLayer(device, layer, tile, 0);
 }
@@ -1549,6 +1606,32 @@ void Renderer::clearLayer(rhi::Device* device, int64_t layer, uint64_t record) {
         std::vector<TileSnapshot> before;
         for (size_t tile : layers_[index].allocatedTiles()) before.push_back(snapshotTile(*device, layers_[index], tile));
         records_.put(record, std::move(before));
+    }
+    if (hasSelection() && device != nullptr) {
+        // Nur die Auswahl leeren: Deckung mit (1 − Auswahl) abschwächen.
+        TileLayer& l = layers_[index];
+        const auto width = static_cast<size_t>(canvasSize().width);
+        for (size_t tile : l.allocatedTiles()) {
+            if (!selectionTouches(tile)) continue;
+            const rhi::Rect rect = grid_.tileRect(tile);
+            const auto w = static_cast<size_t>(rect.width);
+            tilePixels_.resize(w * static_cast<size_t>(rect.height) * 4);
+            if (!device->readRegion(*pageOf(layerPages_, l.slot(tile)), slotRegion(l.slot(tile), tile), tilePixels_.data())) {
+                continue;
+            }
+            for (size_t y = 0; y < static_cast<size_t>(rect.height); ++y) {
+                for (size_t x = 0; x < w; ++x) {
+                    const uint8_t sel = selection_[(static_cast<size_t>(rect.y) + y) * width + static_cast<size_t>(rect.x) + x];
+                    uint8_t* p = tilePixels_.data() + (y * w + x) * 4;
+                    for (int c = 0; c < 4; ++c) p[c] = static_cast<uint8_t>((p[c] * (255 - sel) + 127) / 255);
+                }
+            }
+            device->writeRegion(*pageOf(layerPages_, l.slot(tile)), slotRegion(l.slot(tile), tile), tilePixels_.data());
+            markLayerChanged(index, tile);
+        }
+        thumbnailsDirty_.insert(layer);
+        fullRedraw_ = true;
+        return;
     }
     for (size_t tile : layers_[index].allocatedTiles()) {
         markUnsaved(layer, tile);
@@ -1635,6 +1718,18 @@ void Renderer::fillPreview(rhi::Device& device, const DocumentCommand& command) 
         }
     }
 
+    if (hasSelection() && !mask.empty()) {
+        // Nur innerhalb der Auswahl: zwischen vorher und Füllung nach dem Auswahlwert.
+        for (int32_t y = mask.top; y < mask.bottom; ++y) {
+            for (int32_t x = mask.left; x < mask.right; ++x) {
+                const size_t i = static_cast<size_t>(y) * stride + static_cast<size_t>(x) * 4;
+                const float sel = selectionAt(static_cast<size_t>(x), static_cast<size_t>(y));
+                for (int c = 0; c < 4; ++c) {
+                    result[i + c] = static_cast<uint8_t>(std::lround(fill_->base[i + c] + (result[i + c] - fill_->base[i + c]) * sel));
+                }
+            }
+        }
+    }
     std::set<size_t> changed;
     if (!mask.empty()) {
         const rhi::Rect area{static_cast<float>(mask.left), static_cast<float>(mask.top),
@@ -1935,6 +2030,22 @@ void Renderer::markLayerChanged(size_t index, size_t tile) {
 }
 
 void Renderer::swapRecord(rhi::Device& device, uint64_t record) {
+    if (auto sel = selectionRecords_.find(record); sel != selectionRecords_.end()) {
+        // Auswahl-Schritt: gesicherten Stand mit dem aktuellen tauschen.
+        std::vector<uint8_t> current;
+        if (!selection_.empty()) current = PixelRecords::compress(selection_.data(), selection_.size());
+        std::vector<uint8_t> restored;
+        if (!sel->second.empty()) {
+            const SurfaceSize canvas = canvasSize();
+            restored.resize(static_cast<size_t>(canvas.width) * static_cast<size_t>(canvas.height));
+            if (!PixelRecords::decompress(sel->second, restored.data(), restored.size())) restored.clear();
+        }
+        selection_ = std::move(restored);
+        sel->second = std::move(current);
+        selectionRecord_ = 0;
+        markSelectionChanged();
+        return;
+    }
     std::vector<TileSnapshot>* tiles = records_.find(record);
     if (tiles == nullptr) return;
     for (TileSnapshot& stored : *tiles) {
@@ -1963,7 +2074,11 @@ void Renderer::retainHistory(const std::vector<int64_t>& layers, const std::vect
             ++it;
         }
     }
-    for (TileSnapshot& dropped : records_.retainOnly(std::set<uint64_t>(records.begin(), records.end()))) {
+    const std::set<uint64_t> keepRecords(records.begin(), records.end());
+    for (auto it = selectionRecords_.begin(); it != selectionRecords_.end();) {
+        it = keepRecords.count(it->first) == 0 ? selectionRecords_.erase(it) : std::next(it);
+    }
+    for (TileSnapshot& dropped : records_.retainOnly(keepRecords)) {
         releaseGpuSnapshot(dropped);
     }
 }
@@ -2040,6 +2155,288 @@ std::vector<uint8_t> Renderer::readCanvas(rhi::Device& device) {
     }
     device.setRenderTarget(nullptr);
     return out;
+}
+
+// --- Auswahl (Spec 06 §1) ----------------------------------------------------------
+
+namespace {
+
+/// Weichzeichnen einer 8-Bit-Maske mit drei Box-Durchgängen (nähert eine Gauß-Kurve), getrennt nach Zeilen und Spalten.
+void blurMask(std::vector<uint8_t>& mask, int32_t width, int32_t height, float radius) {
+    const int32_t r = std::max(1, static_cast<int32_t>(std::lround(radius / 1.73f)));  // 3 Durchgänge ≈ σ
+    std::vector<float> line;
+    std::vector<float> data(mask.begin(), mask.end());
+    const auto pass = [&](int32_t count, int32_t length, size_t step, size_t stride) {
+        line.resize(static_cast<size_t>(length));
+        for (int32_t k = 0; k < count; ++k) {
+            float* base = data.data() + static_cast<size_t>(k) * stride;
+            for (int32_t i = 0; i < length; ++i) line[static_cast<size_t>(i)] = base[static_cast<size_t>(i) * step];
+            float sum = 0.0f;
+            // Rand: über die Kante hinaus wie der Randwert.
+            for (int32_t i = -r; i <= r; ++i) sum += line[static_cast<size_t>(std::clamp(i, 0, length - 1))];
+            const float scale = 1.0f / static_cast<float>(2 * r + 1);
+            for (int32_t i = 0; i < length; ++i) {
+                base[static_cast<size_t>(i) * step] = sum * scale;
+                sum += line[static_cast<size_t>(std::min(i + r + 1, length - 1))] -
+                       line[static_cast<size_t>(std::max(i - r, 0))];
+            }
+        }
+    };
+    for (int n = 0; n < 3; ++n) {
+        pass(height, width, 1, static_cast<size_t>(width));
+        pass(width, height, static_cast<size_t>(width), 1);
+    }
+    for (size_t i = 0; i < mask.size(); ++i) mask[i] = static_cast<uint8_t>(std::clamp(std::lround(data[i]), 0L, 255L));
+}
+
+}  // namespace
+
+std::vector<uint8_t> Renderer::rasterizePolygon(const std::vector<float>& points) const {
+    const SurfaceSize canvas = canvasSize();
+    const auto width = static_cast<size_t>(canvas.width);
+    std::vector<uint8_t> out(width * static_cast<size_t>(canvas.height), 0);
+    const size_t n = points.size() / 2;
+    if (n < 3) return out;
+    constexpr int kSub = 4;  // Teilzeilen je Pixelzeile
+    float top = points[1], bottom = points[1];
+    for (size_t i = 0; i < n; ++i) {
+        top = std::min(top, points[i * 2 + 1]);
+        bottom = std::max(bottom, points[i * 2 + 1]);
+    }
+    const int32_t y0 = std::max(0, static_cast<int32_t>(std::floor(top)));
+    const int32_t y1 = std::min(canvas.height, static_cast<int32_t>(std::ceil(bottom)) + 1);
+    std::vector<float> coverage(width + 1);
+    std::vector<float> xs;
+    for (int32_t y = y0; y < y1; ++y) {
+        std::fill(coverage.begin(), coverage.end(), 0.0f);
+        bool any = false;
+        for (int s = 0; s < kSub; ++s) {
+            const float sy = static_cast<float>(y) + (static_cast<float>(s) + 0.5f) / kSub;
+            xs.clear();
+            for (size_t i = 0; i < n; ++i) {
+                const float ax = points[i * 2], ay = points[i * 2 + 1];
+                const float bx = points[((i + 1) % n) * 2], by = points[((i + 1) % n) * 2 + 1];
+                if ((ay <= sy && by > sy) || (by <= sy && ay > sy)) xs.push_back(ax + (sy - ay) / (by - ay) * (bx - ax));
+            }
+            std::sort(xs.begin(), xs.end());
+            // Gerade-Ungerade-Regel: Spannen zwischen Paaren, an den Enden anteilig.
+            for (size_t k = 0; k + 1 < xs.size(); k += 2) {
+                const float a = std::clamp(xs[k], 0.0f, static_cast<float>(width));
+                const float b = std::clamp(xs[k + 1], 0.0f, static_cast<float>(width));
+                if (b <= a) continue;
+                any = true;
+                const auto ia = static_cast<size_t>(a);
+                const auto ib = static_cast<size_t>(b);
+                if (ia == ib) {
+                    coverage[ia] += (b - a) / kSub;
+                    continue;
+                }
+                coverage[ia] += (static_cast<float>(ia + 1) - a) / kSub;
+                for (size_t x = ia + 1; x < ib; ++x) coverage[x] += 1.0f / kSub;
+                if (ib < width) coverage[ib] += (b - static_cast<float>(ib)) / kSub;
+            }
+        }
+        if (!any) continue;
+        uint8_t* row = out.data() + static_cast<size_t>(y) * width;
+        for (size_t x = 0; x < width; ++x) row[x] = static_cast<uint8_t>(std::lround(std::clamp(coverage[x], 0.0f, 1.0f) * 255.0f));
+    }
+    return out;
+}
+
+void Renderer::select(rhi::Device* device, const DocumentCommand& command) {
+    const SurfaceSize canvas = canvasSize();
+    const size_t count = static_cast<size_t>(canvas.width) * static_cast<size_t>(canvas.height);
+    // Neuer Schritt: Stand davor für Rückgängig sichern; derselbe record rechnet vom selben Ausgangsstand neu.
+    if (command.record == 0 || command.record != selectionRecord_) {
+        if (command.record != 0) {
+            selectionRecords_[command.record] =
+                selection_.empty() ? std::vector<uint8_t>{} : PixelRecords::compress(selection_.data(), selection_.size());
+        }
+        selectionBase_ = selection_;
+        selectionRecord_ = command.record;
+    }
+    const std::vector<uint8_t>& base = selectionBase_;
+    // Form (0..255) mit der Auswahl davor verbinden: Hinzufügen = Maximum, Entfernen = abschwächen.
+    const auto combine = [&](const std::vector<uint8_t>& shape) {
+        std::vector<uint8_t> next(count, 0);
+        for (size_t i = 0; i < count; ++i) {
+            const int b = base.empty() ? 0 : base[i];
+            next[i] = command.subtract ? static_cast<uint8_t>(b * (255 - shape[i]) / 255)
+                                       : static_cast<uint8_t>(std::max<int>(b, shape[i]));
+        }
+        return next;
+    };
+    // Pixel einer Ebene (RGBA8 der ganzen Leinwand); leer ohne Gerät oder Ebene.
+    const auto layerPixels = [&](int64_t id) {
+        std::vector<uint8_t> rgba;
+        const size_t index = layerIndex(id);
+        if (device == nullptr || index >= layers_.size()) return rgba;
+        rgba.assign(count * 4, 0);
+        readLayerCanvas(*device, layers_[index], rgba, nullptr);
+        return rgba;
+    };
+
+    std::vector<uint8_t> next;
+    switch (command.selectionOp) {
+        case SelectionOp::Polygon: {
+            if (!command.points) break;
+            const rhi::Transform2D toCanvas = layoutFor(lastSurface_.isEmpty() ? canvas : lastSurface_).inverse();
+            std::vector<float> pts;
+            pts.reserve(command.points->size());
+            for (size_t i = 0; i + 1 < command.points->size(); i += 2) {
+                const float x = (*command.points)[i], y = (*command.points)[i + 1];
+                pts.push_back(toCanvas.mapX(x, y));
+                pts.push_back(toCanvas.mapY(x, y));
+            }
+            next = combine(rasterizePolygon(pts));
+            break;
+        }
+        case SelectionOp::Flood: {
+            // Fläche in der aktiven Ebene (bzw. der Referenz-Ebene), wie ColorDrop.
+            int64_t source = layers_[active_].id;
+            for (const TileLayer& l : layers_) {
+                if (l.reference && l.kind == LayerKind::Raster) source = l.id;
+            }
+            const std::vector<uint8_t> rgba = layerPixels(source);
+            if (rgba.empty()) return;
+            const rhi::Transform2D toCanvas = layoutFor(lastSurface_.isEmpty() ? canvas : lastSurface_).inverse();
+            const auto cx = static_cast<int32_t>(std::floor(toCanvas.mapX(command.x, command.y)));
+            const auto cy = static_cast<int32_t>(std::floor(toCanvas.mapY(command.x, command.y)));
+            const FillMask fill = floodFill(rgba.data(), canvas.width, canvas.height, cx, cy, command.threshold);
+            std::vector<uint8_t> shape(count, 0);
+            for (size_t i = 0; i < fill.cells.size() && i < count; ++i) {
+                shape[i] = fill.cells[i] == FillMask::kArea ? 255 : fill.cells[i] == FillMask::kEdge ? 128 : 0;
+            }
+            next = combine(shape);
+            break;
+        }
+        case SelectionOp::Invert:
+            next.assign(count, 255);
+            if (!base.empty()) {
+                for (size_t i = 0; i < count; ++i) next[i] = static_cast<uint8_t>(255 - base[i]);
+            }
+            break;
+        case SelectionOp::Clear:
+            break;
+        case SelectionOp::All:
+            next.assign(count, 255);
+            break;
+        case SelectionOp::Feather:
+            next = base;
+            if (!next.empty() && command.amount >= 0.5f) blurMask(next, canvas.width, canvas.height, command.amount);
+            break;
+        case SelectionOp::FromLayer: {
+            const std::vector<uint8_t> rgba = layerPixels(command.target);
+            if (rgba.empty()) return;
+            std::vector<uint8_t> shape(count);
+            for (size_t i = 0; i < count; ++i) shape[i] = rgba[i * 4 + 3];
+            next = combine(shape);
+            break;
+        }
+        case SelectionOp::Load:
+            if (command.pixels && command.pixels->size() == count) next = *command.pixels;
+            break;
+    }
+    // Nichts ausgewählt = keine Auswahl.
+    if (std::none_of(next.begin(), next.end(), [](uint8_t v) { return v != 0; })) next.clear();
+    selection_ = std::move(next);
+    markSelectionChanged();
+}
+
+void Renderer::markSelectionChanged() {
+    selectionDirty_ = true;
+    fullRedraw_ = true;
+}
+
+bool Renderer::selectionTouches(size_t tile) const {
+    if (selection_.empty()) return true;
+    const rhi::Rect rect = grid_.tileRect(tile);
+    const auto width = static_cast<size_t>(canvasSize().width);
+    for (size_t y = 0; y < static_cast<size_t>(rect.height); ++y) {
+        const uint8_t* row = selection_.data() + (static_cast<size_t>(rect.y) + y) * width + static_cast<size_t>(rect.x);
+        for (size_t x = 0; x < static_cast<size_t>(rect.width); ++x) {
+            if (row[x] != 0) return true;
+        }
+    }
+    return false;
+}
+
+rhi::CompositeInput Renderer::selectionInput(size_t tile) const {
+    if (selection_.empty() || !selectionTexture_) return {};
+    return {selectionTexture_.get(), grid_.tileRect(tile)};
+}
+
+void Renderer::uploadSelection(rhi::Device& device) {
+    if (!selectionDirty_) return;
+    selectionDirty_ = false;
+    if (selection_.empty()) {
+        selectionTexture_.reset();
+        selectionOverlay_.reset();
+        return;
+    }
+    const SurfaceSize canvas = canvasSize();
+    const rhi::TextureDesc desc{canvas.width, canvas.height, rhi::TextureFormat::RGBA8, rhi::TextureFilter::Nearest,
+                                /* renderTarget = */ false};
+    const rhi::TextureDesc overlayDesc{canvas.width, canvas.height, rhi::TextureFormat::RGBA8, rhi::TextureFilter::Linear,
+                                       /* renderTarget = */ false};
+    // Maske als premultiplied Weiß (Alpha = Auswahlwert) und Streifen-Anzeige des nicht Ausgewählten.
+    std::vector<uint8_t> rgba(selection_.size() * 4);
+    std::vector<uint8_t> shade(selection_.size() * 4);
+    const auto width = static_cast<size_t>(canvas.width);
+    for (size_t i = 0; i < selection_.size(); ++i) {
+        const uint8_t v = selection_[i];
+        rgba[i * 4] = rgba[i * 4 + 1] = rgba[i * 4 + 2] = rgba[i * 4 + 3] = v;
+        const size_t x = i % width, y = i / width;
+        const bool dark = ((x + y) / kSelectionStripe) % 2 == 0;
+        const float a = (dark ? kSelectionShadeDark : kSelectionShadeLight) * (1.0f - static_cast<float>(v) / 255.0f);
+        shade[i * 4] = shade[i * 4 + 1] = shade[i * 4 + 2] = static_cast<uint8_t>(std::lround(a * 20.0f));
+        shade[i * 4 + 3] = static_cast<uint8_t>(std::lround(a * 255.0f));
+    }
+    if (!selectionTexture_ || !(selectionTexture_->desc() == desc)) selectionTexture_ = device.createTexture(desc, nullptr);
+    if (!selectionOverlay_ || !(selectionOverlay_->desc() == overlayDesc)) {
+        selectionOverlay_ = device.createTexture(overlayDesc, nullptr);
+    }
+    const rhi::Rect all{0.0f, 0.0f, static_cast<float>(canvas.width), static_cast<float>(canvas.height)};
+    if (selectionTexture_) device.writeRegion(*selectionTexture_, all, rgba.data());
+    if (selectionOverlay_) device.writeRegion(*selectionOverlay_, all, shade.data());
+}
+
+void Renderer::copySelection(rhi::Device& device, int64_t from, int64_t to) {
+    if (selection_.empty()) {
+        copyLayer(device, from, to);
+        return;
+    }
+    const size_t src = layerIndex(from);
+    const size_t dst = layerIndex(to);
+    if (src >= layers_.size() || dst >= layers_.size() || src == dst) return;
+    const auto width = static_cast<size_t>(canvasSize().width);
+    for (size_t tile : layers_[src].allocatedTiles()) {
+        if (!selectionTouches(tile)) continue;
+        const rhi::Rect rect = grid_.tileRect(tile);
+        const auto w = static_cast<size_t>(rect.width);
+        tilePixels_.resize(w * static_cast<size_t>(rect.height) * 4);
+        TileLayer& s = layers_[src];
+        if (!device.readRegion(*pageOf(layerPages_, s.slot(tile)), slotRegion(s.slot(tile), tile), tilePixels_.data())) {
+            continue;
+        }
+        bool any = false;
+        for (size_t y = 0; y < static_cast<size_t>(rect.height); ++y) {
+            for (size_t x = 0; x < w; ++x) {
+                const uint8_t sel = selection_[(static_cast<size_t>(rect.y) + y) * width + static_cast<size_t>(rect.x) + x];
+                uint8_t* p = tilePixels_.data() + (y * w + x) * 4;
+                for (int c = 0; c < 4; ++c) p[c] = static_cast<uint8_t>((p[c] * sel + 127) / 255);
+                any = any || p[3] != 0;
+            }
+        }
+        if (!any) continue;
+        TileLayer& d = layers_[dst];
+        if (!d.has(tile)) d.set(tile, allocateSlot(device, layerAtlas_, layerPages_));
+        device.writeRegion(*pageOf(layerPages_, d.slot(tile)), slotRegion(d.slot(tile), tile), tilePixels_.data());
+        markLayerChanged(dst, tile);
+    }
+    thumbnailsDirty_.insert(to);
+    fullRedraw_ = true;
+    device.setRenderTarget(nullptr);
 }
 
 // --- Vorschaubilder --------------------------------------------------------------
@@ -2257,6 +2654,10 @@ void Renderer::drawScene(rhi::Device& device, const CanvasLayout& layout) {
         if (page == nullptr) continue;
         device.drawTexturedQuad(*page, grid_.tileRect(tile), slotRegion(final_.slot(tile), tile));
     }
+    if (hasSelection() && selectionOverlay_) {
+        const rhi::Rect all{0.0f, 0.0f, static_cast<float>(canvas.width), static_cast<float>(canvas.height)};
+        device.drawTexturedQuad(*selectionOverlay_, all, all);
+    }
     device.setQuadTransform(nullptr, false);
     if (!predictionDabs_.empty() && stroke_.brush().tool == BrushTool::Paint) {
         screenDabs_.clear();
@@ -2291,7 +2692,9 @@ SurfaceSize Renderer::renderFrame(rhi::Device& device, SurfaceSize requested) {
         return {};
     }
     if (strokeTexture_) {
+        uploadSelection(device);
         flushCommands(device);
+        uploadSelection(device);
         executeOps(device);
         compose(device);
         renderThumbnails(device);

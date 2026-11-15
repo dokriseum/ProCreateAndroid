@@ -159,6 +159,11 @@ struct CompositeOptions {
     bool clipReplacesAlpha = false;
     /// Alpha-Sperre beim Strich: overlay ändert nur die Farbe von source, nicht seine Deckung; Radieren wirkt nicht.
     bool overlayKeepsAlpha = false;
+    /// Auswahl (Spec 06 §1): ihr Alpha schwächt overlay ab – gemalt wird nur, wo ausgewählt ist.
+    CompositeInput selection;
+    /// Mit selection: Ergebnis = backdrop + (source − backdrop) · Auswahl, ohne Füllmethode (Zurücksetzen außerhalb der
+    /// Auswahl nach direktem Malen; backdrop ist dann der Stand davor).
+    bool selectionBlend = false;
 };
 
 /// Ergebnis von Device::queryPresentTime.

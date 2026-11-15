@@ -152,6 +152,8 @@ public:
         int32_t height = 0;
     };
     std::optional<Image> readImage(int timeoutMillis = 15000);
+    /// Auswahl (Spec 06 §1) wie readImage, aber als Maske mit 1 Byte je Pixel; leere rgba = keine Auswahl.
+    std::optional<Image> readSelection(int timeoutMillis = 15000);
 
     /// Übernommener Strich: Pixel-Eintrag für Rückgängig und betroffene Ebene.
     struct StrokeEvent {
@@ -233,6 +235,7 @@ private:
     bool exportDone_ = false;
     Export exportResult_;
     bool imageRequest_ = false;
+    bool imageSelection_ = false;  ///< readSelection statt readImage
     bool imageDone_ = false;
     Image imageResult_;
     std::string recordResult_;

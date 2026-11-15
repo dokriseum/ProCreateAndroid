@@ -429,4 +429,26 @@
     <string name="history_apply_mask">Apply mask</string>
     <string name="history_invert">Invert</string>
     <string name="history_fill_layer">Fill layer</string>
+    <!-- Auswahl (Spec 06 §1) -->
+    <string name="selection_mode_automatic">Automatic</string>
+    <string name="selection_mode_freehand">Freehand</string>
+    <string name="selection_mode_rectangle">Rectangle</string>
+    <string name="selection_mode_ellipse">Ellipse</string>
+    <string name="selection_add">Add</string>
+    <string name="selection_remove">Remove</string>
+    <string name="selection_invert">Invert</string>
+    <string name="selection_copy_paste">Copy &amp; Paste</string>
+    <string name="selection_feather">Feather</string>
+    <string name="selection_feather_value">Feather: %d %%</string>
+    <string name="selection_save_load">Save &amp; Load</string>
+    <string name="selection_save">Save selection</string>
+    <string name="selection_saved_item">Selection %d</string>
+    <string name="selection_saved_none">No saved selections</string>
+    <string name="selection_color_fill">Color Fill</string>
+    <string name="selection_clear">Clear</string>
+    <string name="selection_threshold">Threshold: %d %%</string>
+    <string name="selection_pasted_layer">From selection</string>
+    <string name="history_selection">Selection</string>
+    <string name="history_copy_paste">Copy &amp; Paste</string>
+    <string name="layers_select">Select</string>
 </resources>

@@ -28,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -42,6 +43,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.graphics.createBitmap
 import app.atelier.canvas.CanvasController
+import app.atelier.core.document.SelectionOp
+import app.atelier.selection.SelectionActions
+import app.atelier.selection.SelectionBar
+import app.atelier.selection.SelectionBarActions
+import app.atelier.selection.SelectionPreview
+import app.atelier.selection.SelectionTool
 import app.atelier.canvas.CanvasViewport
 import app.atelier.canvas.FullscreenExitButton
 import app.atelier.canvas.ViewportHud
@@ -147,6 +154,61 @@ class MainActivity : ComponentActivity() {
     /** Werkzeug, Größe, Deckkraft und Farbe aus oberer Leiste und Seitenleiste. */
     private var tools by mutableStateOf(ToolState())
     private var layersOpen by mutableStateOf(false)
+
+    // Auswahl (Spec 06 §1)
+    private var selecting by mutableStateOf(false)
+    private var selectionColorFill by mutableStateOf(false)
+    private val savedSelections = mutableStateListOf<ByteArray>()
+    private val selectionTool: SelectionTool = SelectionTool(object : SelectionActions {
+        override fun selectPolygon(points: FloatArray, subtract: Boolean) =
+            controller.select(SelectionOp.Polygon(points, subtract))
+
+        override fun selectFlood(x: Float, y: Float, threshold: Float, subtract: Boolean, continuing: Boolean) =
+            controller.select(SelectionOp.Flood(x, y, threshold, subtract), continuing)
+
+        override fun selectionGestureEnded() {
+            controller.endSelection()
+            // Farbfüllung: die neue Auswahl gleich mit der Farbe füllen.
+            if (selectionColorFill && !selectionTool.subtract) controller.fill(controller.document.paintTargetId, colors.primary.argb)
+        }
+    })
+    private val selectionBarActions = object : SelectionBarActions {
+        override fun invert() {
+            controller.select(SelectionOp.Invert)
+            controller.endSelection()
+        }
+
+        override fun copyPaste() {
+            controller.copyPasteSelection(getString(R.string.selection_pasted_layer))
+        }
+
+        override fun feather(amount: Float, done: Boolean) {
+            val doc = controller.document
+            controller.select(SelectionOp.Feather(amount * maxOf(doc.width, doc.height) * FEATHER_MAX), continuing = true)
+            if (done) controller.endSelection()
+        }
+
+        override fun save() {
+            val id = controller.document.id
+            lifecycleScope.launch {
+                val mask = withContext(Dispatchers.Default) { engine.readSelection() } ?: return@launch
+                savedSelections += mask
+                val masks = savedSelections.toList()
+                withContext(Dispatchers.IO) { runCatching { canvasStore.saveSelections(id, masks) } }
+            }
+        }
+
+        override fun load(index: Int) {
+            val mask = savedSelections.getOrNull(index) ?: return
+            controller.select(SelectionOp.Load(mask))
+            controller.endSelection()
+        }
+
+        override fun clear() {
+            controller.select(SelectionOp.Clear)
+            controller.endSelection()
+        }
+    }
 
     /** Aktionen-Menü (Spec 02 §4); [exporting], solange ein Bild zum Teilen entsteht. */
     private var actionsOpen by mutableStateOf(false)
@@ -444,6 +506,11 @@ class MainActivity : ComponentActivity() {
     /** Werkzeug antippen: wählt es; ist es schon aktiv, öffnet oder schließt es die Pinselbibliothek. */
     private fun onToolTap(tool: Tool) {
         endContinueFill()
+        if (selecting) {
+            selecting = false  // zurück zum Malen; die Auswahl bleibt und begrenzt die Striche
+            selectionTool.reset()
+            if (tool == tools.tool) return
+        }
         if (tool == tools.tool) {
             libraryOpen = !libraryOpen
             if (libraryOpen) {
@@ -539,6 +606,8 @@ class MainActivity : ComponentActivity() {
             io = Dispatchers.IO,
             created = loaded?.created ?: System.currentTimeMillis(),
         )
+        savedSelections.clear()
+        savedSelections += canvasStore.loadSelections(initial.id, initial.width * initial.height)
         if (loaded != null) {
             engine.importTiles(loaded.tiles)
             loaded.colors?.let { colors = it.toColorState() }
@@ -720,6 +789,18 @@ class MainActivity : ComponentActivity() {
                                 tools = tools,
                                 layersOpen = layersOpen,
                                 onSelectTool = ::onToolTap,
+                                selectionActive = selecting,
+                                onSelection = {
+                                    endContinueFill()
+                                    selecting = !selecting
+                                    selectionTool.reset()
+                                    if (selecting) {
+                                        layersOpen = false
+                                        libraryOpen = false
+                                        colorOpen = false
+                                        actionsOpen = false
+                                    }
+                                },
                                 onToggleLayers = {
                                     endContinueFill()
                                     layersOpen = !layersOpen
@@ -756,6 +837,18 @@ class MainActivity : ComponentActivity() {
                                 libraryOpen = libraryOpen,
                                 onHoldTool = ::onToolHold,
                             )
+                            if (selecting) {
+                                SelectionPreview(selectionTool)
+                                SelectionBar(
+                                    tool = selectionTool,
+                                    actions = selectionBarActions,
+                                    savedCount = savedSelections.size,
+                                    colorFill = selectionColorFill,
+                                    onColorFill = { selectionColorFill = it },
+                                    hasSelection = document?.selectionActive == true,
+                                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp),
+                                )
+                            }
                             if (actionsOpen) {
                                 ActionsPanel(
                                     actions = canvasActions,
@@ -1037,8 +1130,28 @@ class MainActivity : ComponentActivity() {
         }
 
         // Striche sind keine Klicks (siehe EngineInputListener).
+        /** Auswahl-Werkzeug (Spec 06 §1): die Leinwand nimmt Formen statt Striche an. */
+        private fun selectionTouch(event: MotionEvent): Boolean {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    closingPanel = layersOpen || libraryOpen || colorOpen || actionsOpen
+                    actionsOpen = false
+                    layersOpen = false
+                    libraryOpen = false
+                    colorOpen = false
+                    if (!closingPanel) selectionTool.onDown(event.x, event.y)
+                }
+                MotionEvent.ACTION_POINTER_DOWN -> if (!closingPanel) selectionTool.onSecondPointer()
+                MotionEvent.ACTION_MOVE -> if (!closingPanel) selectionTool.onMove(event.getX(0), event.getY(0))
+                MotionEvent.ACTION_UP -> if (!closingPanel) selectionTool.onUp(event.x, event.y)
+                MotionEvent.ACTION_CANCEL -> if (!closingPanel) selectionTool.onCancel()
+            }
+            return true
+        }
+
         @SuppressLint("ClickableViewAccessibility")
         override fun onTouch(view: View, event: MotionEvent): Boolean {
+            if (selecting) return selectionTouch(event)
             if (event.actionMasked == MotionEvent.ACTION_DOWN) {
                 closingPanel = layersOpen || libraryOpen || colorOpen || actionsOpen
                 actionsOpen = false
@@ -1157,6 +1270,9 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_CANVAS_ID = "app.atelier.CANVAS_ID"
         /** Vorschaubild der Galerie: lange Kante in Pixeln (Spec 01 §7). */
         const val THUMBNAIL_SIDE = 512
+
+        /** Weiche Kante bei 100 %: Radius als Anteil der langen Leinwandkante. */
+        const val FEATHER_MAX = 0.05f
         const val THUMBNAIL_QUALITY = 85
         const val AUTOSAVE_MS = 30_000L
         const val SAVE_ON_EXIT_MS = 5_000L

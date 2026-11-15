@@ -223,6 +223,17 @@ std::optional<Engine::Export> Engine::exportTiles(std::vector<int64_t> fullLayer
     return std::move(exportResult_);
 }
 
+std::optional<Engine::Image> Engine::readSelection(int timeoutMillis) {
+    {
+        std::lock_guard lock(mutex_);
+        imageSelection_ = true;
+    }
+    auto result = readImage(timeoutMillis);
+    std::lock_guard lock(mutex_);
+    imageSelection_ = false;
+    return result;
+}
+
 std::optional<Engine::Image> Engine::readImage(int timeoutMillis) {
     std::unique_lock lock(mutex_);
     if (!renderThread_.joinable()) return std::nullopt;
@@ -389,9 +400,14 @@ void Engine::renderLoop() {
         }
         if (imageRequest_ && settled) {
             imageRequest_ = false;
+            const bool selection = imageSelection_;
             lock.unlock();
             Image result;
-            if (device) {
+            if (selection) {
+                result.rgba = renderer.selectionMask();
+                result.width = renderer.canvasSize().width;
+                result.height = renderer.canvasSize().height;
+            } else if (device) {
                 result.rgba = renderer.readCanvas(*device);
                 result.width = renderer.canvasSize().width;
                 result.height = renderer.canvasSize().height;

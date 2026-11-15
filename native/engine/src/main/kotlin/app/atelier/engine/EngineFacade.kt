@@ -4,6 +4,7 @@ import android.view.Surface
 import app.atelier.core.document.Document
 import app.atelier.core.document.DocumentRenderer
 import app.atelier.core.document.LayerId
+import app.atelier.core.document.SelectionOp
 import app.atelier.core.document.TileBlob
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -109,6 +110,38 @@ class EngineFacade internal constructor(
             document.background.visible,
         )
         check(accepted) { "Native-Kern hat den Ebenenstapel abgelehnt" }
+    }
+
+    override fun select(op: SelectionOp, record: Long) {
+        checkUsable()
+        when (op) {
+            is SelectionOp.Polygon -> native.select(handle, 0, op.subtract, op.points, 0f, 0f, 0f, 0f, 0, null, record)
+            is SelectionOp.Flood ->
+                native.select(handle, 1, op.subtract, null, op.x, op.y, op.threshold.coerceIn(0f, 1f), 0f, 0, null, record)
+            SelectionOp.Invert -> native.select(handle, 2, false, null, 0f, 0f, 0f, 0f, 0, null, record)
+            SelectionOp.Clear -> native.select(handle, 3, false, null, 0f, 0f, 0f, 0f, 0, null, record)
+            SelectionOp.All -> native.select(handle, 4, false, null, 0f, 0f, 0f, 0f, 0, null, record)
+            is SelectionOp.Feather -> native.select(handle, 5, false, null, 0f, 0f, 0f, op.radius, 0, null, record)
+            is SelectionOp.FromLayer -> native.select(handle, 6, op.subtract, null, 0f, 0f, 0f, 0f, op.layer.value, null, record)
+            is SelectionOp.Load -> native.select(handle, 7, false, null, 0f, 0f, 0f, 0f, 0, op.mask, record)
+        }
+    }
+
+    override fun copySelectionPixels(from: LayerId, to: LayerId) {
+        checkUsable()
+        native.copySelection(handle, from.value, to.value)
+    }
+
+    /**
+     * Aktuelle Auswahl als Maske in Leinwandgröße (1 Byte je Pixel), null ohne Auswahl oder Antwort. Blockiert, bis alles
+     * vorher Übergebene angewendet ist – nicht auf dem Main-Thread aufrufen.
+     */
+    fun readSelection(): ByteArray? {
+        if (isClosed) return null
+        val result = native.readSelection(handle) ?: return null
+        val size = result[0] as IntArray
+        val mask = result[1] as ByteArray
+        return mask.takeIf { it.isNotEmpty() && it.size == size[0] * size[1] }
     }
 
     override fun applyMaskPixels(owner: LayerId, record: Long) {

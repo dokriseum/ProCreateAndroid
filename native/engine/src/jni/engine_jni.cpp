@@ -391,6 +391,63 @@ Java_app_atelier_engine_JniEngineNative_nativePlaceImage(JNIEnv* env, jobject /*
     fromHandle(handle)->submit(atelier::DocumentCommand::placeImage(layer, std::move(pixels)));
 }
 
+// Auswahl (Spec 06 §1). points: Oberflächenkoordinaten x/y abwechselnd (nur Polygon), mask: Leinwandgröße, 1 Byte je
+// Pixel (nur Laden).
+JNIEXPORT void JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeSelect(JNIEnv* env, jobject /* this */, jlong handle, jint op,
+                                                     jboolean subtract, jfloatArray points, jfloat x, jfloat y,
+                                                     jfloat threshold, jfloat amount, jlong layer, jbyteArray mask,
+                                                     jlong record) {
+    if (op < 0 || op > static_cast<jint>(atelier::SelectionOp::Load)) return;
+    auto command = atelier::DocumentCommand::select(static_cast<atelier::SelectionOp>(op), static_cast<uint64_t>(record));
+    command.subtract = subtract == JNI_TRUE;
+    command.x = x;
+    command.y = y;
+    command.threshold = threshold;
+    command.amount = amount;
+    command.target = layer;
+    if (points != nullptr) {
+        std::vector<float> values(static_cast<size_t>(env->GetArrayLength(points)));
+        env->GetFloatArrayRegion(points, 0, static_cast<jsize>(values.size()), values.data());
+        command.points = std::make_shared<const std::vector<float>>(std::move(values));
+    }
+    if (mask != nullptr) {
+        std::vector<uint8_t> values(static_cast<size_t>(env->GetArrayLength(mask)));
+        env->GetByteArrayRegion(mask, 0, static_cast<jsize>(values.size()), reinterpret_cast<jbyte*>(values.data()));
+        command.pixels = std::make_shared<const std::vector<uint8_t>>(std::move(values));
+    }
+    fromHandle(handle)->submit(std::move(command));
+}
+
+JNIEXPORT void JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeCopySelection(JNIEnv* /* env */, jobject /* this */, jlong handle,
+                                                            jlong from, jlong to) {
+    fromHandle(handle)->submit(atelier::DocumentCommand::copySelection(from, to));
+}
+
+namespace {
+jobjectArray imageResult(JNIEnv* env, const std::optional<atelier::Engine::Image>& image) {
+    if (!image) return nullptr;
+    jintArray size = env->NewIntArray(2);
+    const jint dims[2] = {image->width, image->height};
+    env->SetIntArrayRegion(size, 0, 2, dims);
+    jbyteArray data = env->NewByteArray(static_cast<jsize>(image->rgba.size()));
+    if (data == nullptr) return nullptr;  // zu groß für den Java-Heap
+    env->SetByteArrayRegion(data, 0, static_cast<jsize>(image->rgba.size()),
+                            reinterpret_cast<const jbyte*>(image->rgba.data()));
+    jobjectArray out = env->NewObjectArray(2, env->FindClass("java/lang/Object"), nullptr);
+    env->SetObjectArrayElement(out, 0, size);
+    env->SetObjectArrayElement(out, 1, data);
+    return out;
+}
+}  // namespace
+
+// Auswahl lesen: Object[]{int[]{Breite, Höhe}, byte[] Maske (leer = keine Auswahl)}; null ohne Antwort.
+JNIEXPORT jobjectArray JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeReadSelection(JNIEnv* env, jobject /* this */, jlong handle) {
+    return imageResult(env, fromHandle(handle)->readSelection());
+}
+
 // Teilen (Spec 09 §3): Object[]{int[]{Breite, Höhe}, byte[] RGBA}; null ohne Antwort.
 JNIEXPORT jobjectArray JNICALL
 Java_app_atelier_engine_JniEngineNative_nativeReadImage(JNIEnv* env, jobject /* this */, jlong handle) {

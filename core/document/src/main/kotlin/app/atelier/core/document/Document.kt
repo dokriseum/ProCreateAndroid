@@ -44,6 +44,11 @@ data class Document(
     val nextLayerId: Long = (layers.flatMap { listOfNotNull(it.id, it.mask?.id) }.maxOfOrNull { it.value } ?: 0L) + 1,
     /** Gemalt wird auf der Maske der aktiven Ebene statt auf ihr selbst. */
     val maskSelected: Boolean = false,
+    /**
+     * Es gibt eine Auswahl (Spec 06 §1). Die Maske selbst hält der Native-Kern; hier nur, ob eine besteht, damit
+     * Rückgängig und Oberfläche sie kennen. Wird nicht gespeichert.
+     */
+    val selectionActive: Boolean = false,
 ) {
     init {
         require(width > 0 && height > 0) { "Leinwandgröße muss positiv sein: ${width}x$height" }

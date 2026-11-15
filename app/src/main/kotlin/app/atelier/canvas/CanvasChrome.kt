@@ -112,6 +112,8 @@ fun CanvasTopBar(
     onGallery: () -> Unit = {},
     actionsOpen: Boolean = false,
     onActions: () -> Unit = {},
+    selectionActive: Boolean = false,
+    onSelection: () -> Unit = {},
 ) {
     Row(
         modifier = modifier
@@ -130,7 +132,11 @@ fun CanvasTopBar(
             modifier = Modifier.testTag("topbar-actions"),
         )
         BarIconButton(ChromeIcon.Adjustments, stringResource(R.string.toolbar_adjustments), enabled = false)
-        BarIconButton(ChromeIcon.Selection, stringResource(R.string.toolbar_selection), enabled = false)
+        BarIconButton(
+            ChromeIcon.Selection, stringResource(R.string.toolbar_selection),
+            selected = selectionActive, onClick = onSelection,
+            modifier = Modifier.testTag("topbar-selection"),
+        )
         BarIconButton(ChromeIcon.Transform, stringResource(R.string.toolbar_transform), enabled = false)
         Spacer(Modifier.weight(1f))
         BarIconButton(
