@@ -419,6 +419,51 @@ Java_app_atelier_engine_JniEngineNative_nativeSelect(JNIEnv* env, jobject /* thi
     fromHandle(handle)->submit(std::move(command));
 }
 
+// Transformieren (Spec 06 §2)
+JNIEXPORT void JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeTransformBegin(JNIEnv* env, jobject /* this */, jlong handle,
+                                                             jlongArray layers) {
+    std::vector<jlong> ids(static_cast<size_t>(env->GetArrayLength(layers)));
+    env->GetLongArrayRegion(layers, 0, static_cast<jsize>(ids.size()), ids.data());
+    fromHandle(handle)->submit(atelier::DocumentCommand::transformBegin({ids.begin(), ids.end()}));
+}
+
+JNIEXPORT void JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeTransformUpdate(JNIEnv* env, jobject /* this */, jlong handle, jfloat x,
+                                                              jfloat y, jfloat width, jfloat height, jint cols, jint rows,
+                                                              jfloatArray points, jint interpolation) {
+    atelier::TransformMesh mesh;
+    mesh.source = {x, y, width, height};
+    mesh.cols = cols;
+    mesh.rows = rows;
+    mesh.interpolation = std::clamp(interpolation, 0, 2);
+    mesh.points.resize(static_cast<size_t>(env->GetArrayLength(points)));
+    env->GetFloatArrayRegion(points, 0, static_cast<jsize>(mesh.points.size()), mesh.points.data());
+    fromHandle(handle)->submit(atelier::DocumentCommand::transformUpdate(std::move(mesh)));
+}
+
+JNIEXPORT void JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeTransformCommit(JNIEnv* /* env */, jobject /* this */, jlong handle,
+                                                              jlong record) {
+    fromHandle(handle)->submit(atelier::DocumentCommand::transformCommit(static_cast<uint64_t>(record)));
+}
+
+JNIEXPORT void JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeTransformCancel(JNIEnv* /* env */, jobject /* this */, jlong handle) {
+    fromHandle(handle)->submit(atelier::DocumentCommand::transformCancel());
+}
+
+// Rahmen des Inhalts: float[]{x, y, Breite, Höhe} (Breite 0 = kein Inhalt); null ohne Antwort.
+JNIEXPORT jfloatArray JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeTransformBounds(JNIEnv* env, jobject /* this */, jlong handle) {
+    const auto bounds = fromHandle(handle)->readTransformBounds();
+    if (!bounds) return nullptr;
+    jfloatArray out = env->NewFloatArray(4);
+    const jfloat v[4] = {bounds->x, bounds->y, bounds->width, bounds->height};
+    env->SetFloatArrayRegion(out, 0, 4, v);
+    return out;
+}
+
 JNIEXPORT void JNICALL
 Java_app_atelier_engine_JniEngineNative_nativeCopySelection(JNIEnv* /* env */, jobject /* this */, jlong handle,
                                                             jlong from, jlong to) {

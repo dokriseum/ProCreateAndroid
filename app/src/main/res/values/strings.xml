@@ -451,4 +451,23 @@
     <string name="history_selection">Selection</string>
     <string name="history_copy_paste">Copy &amp; Paste</string>
     <string name="layers_select">Select</string>
+    <!-- Transformieren (Spec 06 §2) -->
+    <string name="transform_freeform">Freeform</string>
+    <string name="transform_uniform">Uniform</string>
+    <string name="transform_distort">Distort</string>
+    <string name="transform_warp">Warp</string>
+    <string name="transform_snapping">Snapping</string>
+    <string name="transform_magnetic">Magnetics</string>
+    <string name="transform_snap_distance">Distance: %d px</string>
+    <string name="transform_flip_horizontal">Flip Horizontal</string>
+    <string name="transform_flip_vertical">Flip Vertical</string>
+    <string name="transform_rotate_45">Rotate 45°</string>
+    <string name="transform_fit">Fit to Screen</string>
+    <string name="transform_interpolation">Interpolation: %s</string>
+    <string name="transform_interpolation_nearest">Nearest Neighbour</string>
+    <string name="transform_interpolation_bilinear">Bilinear</string>
+    <string name="transform_interpolation_bicubic">Bicubic</string>
+    <string name="transform_reset">Reset</string>
+    <string name="transform_nothing">Nothing to transform on this layer.</string>
+    <string name="history_transform">Transform</string>
 </resources>

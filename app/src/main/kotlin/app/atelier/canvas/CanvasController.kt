@@ -10,6 +10,7 @@ import app.atelier.core.document.HistoryStep
 import app.atelier.core.document.LayerId
 import app.atelier.core.document.Placement
 import app.atelier.core.document.SelectionOp
+import app.atelier.core.document.TransformMesh
 import app.atelier.core.document.StrokeStep
 import app.atelier.layers.LayerActions
 
@@ -260,6 +261,49 @@ class CanvasController(
         endSelection()
         select(SelectionOp.FromLayer(id))
         endSelection()
+    }
+
+    // --- Transformieren (Spec 06 §2) ---
+
+    var transformActive: Boolean = false
+        private set
+
+    /**
+     * Ebenen, die Transformieren bewegt: die aktive Rasterebene samt Maske bzw. bei einer Gruppe alle Rasterebenen darin;
+     * gesperrte und ausgeblendete nicht.
+     */
+    fun transformTargets(): List<LayerId> {
+        val active = document.activeLayer
+        val layers = if (active.isGroup) document.layers.filter { document.isInside(it.id, active.id) } else listOf(active)
+        return layers.filter { !it.isGroup && !document.isLockedEffectively(it.id) && document.isShown(it.id) }
+            .flatMap { listOfNotNull(it.id, it.mask?.id) }
+    }
+
+    /** Beginnt eine Transformation; false, wenn es nichts zu bewegen gibt. */
+    fun beginTransform(): Boolean {
+        if (transformActive) return true
+        val targets = transformTargets()
+        if (targets.isEmpty()) return false
+        renderer.transformBegin(targets)
+        transformActive = true
+        return true
+    }
+
+    fun updateTransform(mesh: TransformMesh) {
+        if (transformActive) renderer.transformUpdate(mesh)
+    }
+
+    /** Beendet die Transformation: mit [changed] als Schritt „Transformieren", sonst ohne Spur. */
+    fun endTransform(changed: Boolean) {
+        if (!transformActive) return
+        transformActive = false
+        if (!changed) {
+            renderer.transformCancel()
+            return
+        }
+        val record = nextRecord++
+        renderer.transformCommit(record)
+        push(DocumentStep(HistoryLabel.Transform, document, document, record))
     }
 
     /** Darf gerade auf die aktive Ebene bzw. ihre Maske gemalt werden (sichtbar, nicht gesperrt, keine Gruppe)? */

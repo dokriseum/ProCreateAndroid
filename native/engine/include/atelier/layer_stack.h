@@ -59,6 +59,17 @@ enum class SelectionOp : int32_t {
     Load = 7,       ///< pixels: Maske in Leinwandgröße, 1 Byte je Pixel
 };
 
+/// Netz einer Transformation (Spec 06 §2): das Quellrechteck in cols × rows Felder geteilt, points = Zielpunkte der
+/// (cols + 1) × (rows + 1) Knoten in Leinwandpixeln, zeilenweise, x/y abwechselnd. Affin, Perspektive und Verkrümmen
+/// sind damit dasselbe.
+struct TransformMesh {
+    rhi::Rect source;
+    int32_t cols = 1;
+    int32_t rows = 1;
+    std::vector<float> points;
+    int32_t interpolation = 1;  ///< 0 nächster Nachbar, 1 bilinear, 2 bikubisch
+};
+
 struct DocumentCommand {
     enum class Type {
         SyncLayers,   ///< stack übernehmen (Architektur §5)
@@ -90,6 +101,14 @@ struct DocumentCommand {
         Select,
         /// Ausgewählte Pixel von sources[0] nach target kopieren (Kopieren & Einfügen); ohne Auswahl alles.
         CopySelection,
+        /// Transformieren (Spec 06 §2) beginnen: Inhalt der Ebenen sources (in der Auswahl) als Original merken.
+        TransformBegin,
+        /// Vorschau: Original nach mesh neu abbilden (immer vom Original aus, keine wachsende Unschärfe).
+        TransformUpdate,
+        /// Übernehmen; den Stand davor (und die Auswahl davor) unter record sichern.
+        TransformCommit,
+        /// Verwerfen: Originale zurückschreiben.
+        TransformCancel,
     };
     Type type = Type::SyncLayers;
     LayerStack stack;
@@ -108,6 +127,7 @@ struct DocumentCommand {
     bool subtract = false;                               ///< nur Select
     float amount = 0.0f;                                 ///< nur Select (Feather)
     std::shared_ptr<const std::vector<float>> points;    ///< nur Select (Polygon)
+    std::shared_ptr<const TransformMesh> mesh;           ///< nur TransformUpdate
 
     static DocumentCommand sync(LayerStack s) { return {Type::SyncLayers, std::move(s), {}, 0, 0, {}}; }
     static DocumentCommand copy(int64_t from, int64_t to) { return {Type::CopyLayer, {}, {from}, to, 0, {}}; }
@@ -186,6 +206,29 @@ struct DocumentCommand {
         c.type = Type::CopySelection;
         c.sources = {from};
         c.target = to;
+        return c;
+    }
+    static DocumentCommand transformBegin(std::vector<int64_t> layers) {
+        DocumentCommand c;
+        c.type = Type::TransformBegin;
+        c.sources = std::move(layers);
+        return c;
+    }
+    static DocumentCommand transformUpdate(TransformMesh mesh) {
+        DocumentCommand c;
+        c.type = Type::TransformUpdate;
+        c.mesh = std::make_shared<const TransformMesh>(std::move(mesh));
+        return c;
+    }
+    static DocumentCommand transformCommit(uint64_t record) {
+        DocumentCommand c;
+        c.type = Type::TransformCommit;
+        c.record = record;
+        return c;
+    }
+    static DocumentCommand transformCancel() {
+        DocumentCommand c;
+        c.type = Type::TransformCancel;
         return c;
     }
     static DocumentCommand retain(std::vector<int64_t> layers, std::vector<uint64_t> records) {

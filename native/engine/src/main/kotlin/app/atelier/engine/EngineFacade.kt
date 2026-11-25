@@ -5,6 +5,7 @@ import app.atelier.core.document.Document
 import app.atelier.core.document.DocumentRenderer
 import app.atelier.core.document.LayerId
 import app.atelier.core.document.SelectionOp
+import app.atelier.core.document.TransformMesh
 import app.atelier.core.document.TileBlob
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -126,6 +127,35 @@ class EngineFacade internal constructor(
             is SelectionOp.Load -> native.select(handle, 7, false, null, 0f, 0f, 0f, 0f, 0, op.mask, record)
         }
     }
+
+    override fun transformBegin(layers: List<LayerId>) {
+        checkUsable()
+        native.transformBegin(handle, LongArray(layers.size) { layers[it].value })
+    }
+
+    override fun transformUpdate(mesh: TransformMesh) {
+        checkUsable()
+        native.transformUpdate(
+            handle, mesh.sourceX, mesh.sourceY, mesh.sourceWidth, mesh.sourceHeight, mesh.cols, mesh.rows, mesh.points,
+            mesh.interpolation.ordinal,
+        )
+    }
+
+    override fun transformCommit(record: Long) {
+        checkUsable()
+        native.transformCommit(handle, record)
+    }
+
+    override fun transformCancel() {
+        checkUsable()
+        native.transformCancel(handle)
+    }
+
+    /**
+     * Rahmen des Inhalts der laufenden Transformation (Leinwandpixel: x, y, Breite, Höhe), sobald [transformBegin]
+     * angewendet ist; Breite 0 = kein Inhalt, null ohne Antwort. Blockiert – nicht auf dem Main-Thread aufrufen.
+     */
+    fun transformBounds(): FloatArray? = if (isClosed) null else native.transformBounds(handle)
 
     override fun copySelectionPixels(from: LayerId, to: LayerId) {
         checkUsable()

@@ -192,6 +192,9 @@ public:
     const BrushImage* brushImage(int32_t id) const;
     /// Seed des zuletzt begonnenen Strichs (Spec 03 §2: Zeitraffer und Wiederholung reproduzierbar).
     uint64_t lastStrokeSeed() const { return strokeSeed_; }
+    /// Transformieren (Spec 06 §2): Rahmen des Inhalts bei TransformBegin (leer ohne Inhalt oder Sitzung).
+    rhi::Rect transformBounds() const { return transform_ ? transform_->bounds : rhi::Rect{}; }
+    bool transformActive() const { return transform_.has_value(); }
     /// Auswahl (Spec 06 §1): Maske in Leinwandgröße, 1 Byte je Pixel (255 = ausgewählt); leer = keine Auswahl.
     const std::vector<uint8_t>& selectionMask() const { return selection_; }
     bool hasSelection() const { return !selection_.empty(); }
@@ -241,6 +244,10 @@ private:
     void invertLayer(rhi::Device& device, int64_t layer, uint64_t record);
     void fillLayer(rhi::Device& device, int64_t layer, rhi::Color color, uint64_t record);
     void select(rhi::Device* device, const DocumentCommand& command);
+    void transformBegin(rhi::Device& device, const std::vector<int64_t>& layers);
+    void transformUpdate(rhi::Device& device, const TransformMesh& mesh);
+    void transformCommit(uint64_t record);
+    void transformCancel(rhi::Device& device);
     void copySelection(rhi::Device& device, int64_t from, int64_t to);
     /// Auswahl als Fläche eines Polygons in Leinwandpixeln (geglättet, 4 Teilzeilen je Pixel).
     std::vector<uint8_t> rasterizePolygon(const std::vector<float>& canvasPoints) const;
@@ -459,6 +466,20 @@ private:
     std::unique_ptr<rhi::Texture> selectionTexture_;
     std::unique_ptr<rhi::Texture> selectionOverlay_;
     bool selectionDirty_ = false;
+    // Transformieren: Originale der Ebenen (RGBA8 der ganzen Leinwand) und die Auswahl davor.
+    struct TransformSession {
+        struct Target {
+            int64_t id = 0;
+            std::vector<uint8_t> original;
+            std::vector<bool> empty;  ///< je Tile: vorher unbelegt
+        };
+        std::vector<Target> targets;
+        std::vector<uint8_t> selection;
+        rhi::Rect bounds;
+        std::set<size_t> written;
+        bool updated = false;
+    };
+    std::optional<TransformSession> transform_;
     TileLayer below_;
     TileLayer above_;
     TileLayer final_;

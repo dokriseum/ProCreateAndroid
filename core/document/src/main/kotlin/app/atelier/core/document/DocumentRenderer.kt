@@ -57,6 +57,18 @@ interface DocumentRenderer {
     /** Ausgewählte Pixel von [from] nach [to] kopieren (Kopieren & Einfügen); ohne Auswahl alles. */
     fun copySelectionPixels(from: LayerId, to: LayerId) {}
 
+    /** Transformieren (Spec 06 §2) beginnen: Inhalt der Ebenen (in der Auswahl) als Original merken. */
+    fun transformBegin(layers: List<LayerId>) {}
+
+    /** Vorschau: das Original nach [mesh] abbilden (immer vom Original aus). */
+    fun transformUpdate(mesh: TransformMesh) {}
+
+    /** Übernehmen; den Stand davor (Pixel und Auswahl) unter [record] sichern. */
+    fun transformCommit(record: Long) {}
+
+    /** Verwerfen: Originale zurück. */
+    fun transformCancel() {}
+
     /** Gesicherte Pixel des Eintrags mit dem aktuellen Inhalt tauschen: Rückgängig und Wiederholen zugleich. */
     fun swapPixels(record: Long)
 

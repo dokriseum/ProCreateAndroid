@@ -449,4 +449,23 @@
     <string name="history_selection">Auswahl</string>
     <string name="history_copy_paste">Kopieren &amp; Einfügen</string>
     <string name="layers_select">Auswählen</string>
+    <!-- Transformieren (Spec 06 §2) -->
+    <string name="transform_freeform">Freiform</string>
+    <string name="transform_uniform">Gleichmäßig</string>
+    <string name="transform_distort">Verzerren</string>
+    <string name="transform_warp">Verkrümmen</string>
+    <string name="transform_snapping">Einrasten</string>
+    <string name="transform_magnetic">Magnetik</string>
+    <string name="transform_snap_distance">Abstand: %d px</string>
+    <string name="transform_flip_horizontal">Horizontal spiegeln</string>
+    <string name="transform_flip_vertical">Vertikal spiegeln</string>
+    <string name="transform_rotate_45">45° drehen</string>
+    <string name="transform_fit">An Bildschirm anpassen</string>
+    <string name="transform_interpolation">Interpolation: %s</string>
+    <string name="transform_interpolation_nearest">Nächster Nachbar</string>
+    <string name="transform_interpolation_bilinear">Bilinear</string>
+    <string name="transform_interpolation_bicubic">Bikubisch</string>
+    <string name="transform_reset">Zurücksetzen</string>
+    <string name="transform_nothing">Auf dieser Ebene gibt es nichts zu transformieren.</string>
+    <string name="history_transform">Transformieren</string>
 </resources>

@@ -28,6 +28,7 @@ enum class HistoryLabel {
     FillLayer,
     Selection,
     CopyPaste,
+    Transform,
 }
 
 /** Ein Schritt der Historie (Architektur §6). */

@@ -1311,6 +1311,9 @@ bool Renderer::needsDevice(const DocumentCommand& command) const {
         case DocumentCommand::Type::InvertLayer:
         case DocumentCommand::Type::FillLayer:
         case DocumentCommand::Type::CopySelection:
+        case DocumentCommand::Type::TransformBegin:
+        case DocumentCommand::Type::TransformUpdate:
+        case DocumentCommand::Type::TransformCancel:
             return true;
         case DocumentCommand::Type::Select:  // Flächen und Ebenen werden aus den Tiles gelesen
             return command.selectionOp == SelectionOp::Flood || command.selectionOp == SelectionOp::FromLayer;
@@ -1386,6 +1389,18 @@ void Renderer::execute(const DocumentCommand& command, rhi::Device* device) {
             break;
         case DocumentCommand::Type::CopySelection:
             if (device != nullptr && !command.sources.empty()) copySelection(*device, command.sources[0], command.target);
+            break;
+        case DocumentCommand::Type::TransformBegin:
+            if (device != nullptr) transformBegin(*device, command.sources);
+            break;
+        case DocumentCommand::Type::TransformUpdate:
+            if (device != nullptr && command.mesh) transformUpdate(*device, *command.mesh);
+            break;
+        case DocumentCommand::Type::TransformCommit:
+            transformCommit(command.record);
+            break;
+        case DocumentCommand::Type::TransformCancel:
+            if (device != nullptr) transformCancel(*device);
             break;
     }
 }
@@ -2044,7 +2059,7 @@ void Renderer::swapRecord(rhi::Device& device, uint64_t record) {
         sel->second = std::move(current);
         selectionRecord_ = 0;
         markSelectionChanged();
-        return;
+        // Transformieren sichert Pixel und Auswahl unter demselben Eintrag: weiter mit den Pixeln.
     }
     std::vector<TileSnapshot>* tiles = records_.find(record);
     if (tiles == nullptr) return;
@@ -2435,6 +2450,326 @@ void Renderer::copySelection(rhi::Device& device, int64_t from, int64_t to) {
         markLayerChanged(dst, tile);
     }
     thumbnailsDirty_.insert(to);
+    fullRedraw_ = true;
+    device.setRenderTarget(nullptr);
+}
+
+// --- Transformieren (Spec 06 §2) ---------------------------------------------------
+
+namespace {
+
+/// Probe des Originals (RGBA8 premultiplied, ganze Leinwand) an (x, y) in Leinwandpixeln, abgeschwächt mit der Auswahl
+/// sel (leer = alles). Außerhalb transparent. interpolation: 0 nächster Nachbar, 1 bilinear, 2 bikubisch.
+struct Sampler {
+    const uint8_t* rgba;
+    const uint8_t* sel;
+    int32_t width;
+    int32_t height;
+
+    void texel(int32_t x, int32_t y, float* out) const {
+        if (x < 0 || y < 0 || x >= width || y >= height) {
+            out[0] = out[1] = out[2] = out[3] = 0.0f;
+            return;
+        }
+        const size_t i = static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x);
+        const float s = sel != nullptr ? static_cast<float>(sel[i]) / 255.0f : 1.0f;
+        for (int c = 0; c < 4; ++c) out[c] = static_cast<float>(rgba[i * 4 + c]) * s;
+    }
+
+    void sample(float x, float y, int interpolation, float* out) const {
+        out[0] = out[1] = out[2] = out[3] = 0.0f;
+        if (interpolation == 0) {
+            texel(static_cast<int32_t>(std::floor(x)), static_cast<int32_t>(std::floor(y)), out);
+            return;
+        }
+        const float fx = x - 0.5f, fy = y - 0.5f;
+        const auto x0 = static_cast<int32_t>(std::floor(fx));
+        const auto y0 = static_cast<int32_t>(std::floor(fy));
+        const float tx = fx - static_cast<float>(x0), ty = fy - static_cast<float>(y0);
+        float t[4];
+        if (interpolation == 1) {
+            const float w[4] = {(1 - tx) * (1 - ty), tx * (1 - ty), (1 - tx) * ty, tx * ty};
+            const int32_t dx[4] = {0, 1, 0, 1}, dy[4] = {0, 0, 1, 1};
+            for (int k = 0; k < 4; ++k) {
+                if (w[k] == 0.0f) continue;
+                texel(x0 + dx[k], y0 + dy[k], t);
+                for (int c = 0; c < 4; ++c) out[c] += t[c] * w[k];
+            }
+            return;
+        }
+        // Bikubisch (Catmull-Rom), danach auf gültiges premultiplied begrenzen.
+        const auto cubic = [](float v) {
+            const float a = std::abs(v);
+            if (a < 1) return 1.5f * a * a * a - 2.5f * a * a + 1;
+            if (a < 2) return -0.5f * a * a * a + 2.5f * a * a - 4 * a + 2;
+            return 0.0f;
+        };
+        for (int j = -1; j <= 2; ++j) {
+            const float wy = cubic(static_cast<float>(j) - ty);
+            for (int i = -1; i <= 2; ++i) {
+                const float w = cubic(static_cast<float>(i) - tx) * wy;
+                if (w == 0.0f) continue;
+                texel(x0 + i, y0 + j, t);
+                for (int c = 0; c < 4; ++c) out[c] += t[c] * w;
+            }
+        }
+        out[3] = std::clamp(out[3], 0.0f, 255.0f);
+        for (int c = 0; c < 3; ++c) out[c] = std::clamp(out[c], 0.0f, out[3]);
+    }
+};
+
+/// Dreieck des Netzes: Ziel (Leinwand) und Quelle (Original).
+struct MeshTriangle {
+    float dx[3], dy[3];
+    float sx[3], sy[3];
+};
+
+std::vector<MeshTriangle> meshTriangles(const TransformMesh& mesh) {
+    std::vector<MeshTriangle> out;
+    const int32_t cols = mesh.cols, rows = mesh.rows;
+    if (cols < 1 || rows < 1 || mesh.points.size() != static_cast<size_t>((cols + 1) * (rows + 1) * 2)) return out;
+    const auto node = [&](int32_t i, int32_t j, float& dx, float& dy, float& sx, float& sy) {
+        const size_t k = static_cast<size_t>(j * (cols + 1) + i) * 2;
+        dx = mesh.points[k];
+        dy = mesh.points[k + 1];
+        sx = mesh.source.x + mesh.source.width * static_cast<float>(i) / static_cast<float>(cols);
+        sy = mesh.source.y + mesh.source.height * static_cast<float>(j) / static_cast<float>(rows);
+    };
+    for (int32_t j = 0; j < rows; ++j) {
+        for (int32_t i = 0; i < cols; ++i) {
+            MeshTriangle a, b;
+            float px[4], py[4], qx[4], qy[4];
+            node(i, j, px[0], py[0], qx[0], qy[0]);
+            node(i + 1, j, px[1], py[1], qx[1], qy[1]);
+            node(i + 1, j + 1, px[2], py[2], qx[2], qy[2]);
+            node(i, j + 1, px[3], py[3], qx[3], qy[3]);
+            const int ta[3] = {0, 1, 2}, tb[3] = {0, 2, 3};
+            for (int k = 0; k < 3; ++k) {
+                a.dx[k] = px[ta[k]]; a.dy[k] = py[ta[k]]; a.sx[k] = qx[ta[k]]; a.sy[k] = qy[ta[k]];
+                b.dx[k] = px[tb[k]]; b.dy[k] = py[tb[k]]; b.sx[k] = qx[tb[k]]; b.sy[k] = qy[tb[k]];
+            }
+            out.push_back(a);
+            out.push_back(b);
+        }
+    }
+    return out;
+}
+
+rhi::Rect meshBounds(const TransformMesh& mesh) {
+    if (mesh.points.size() < 2) return {};
+    float x0 = mesh.points[0], x1 = x0, y0 = mesh.points[1], y1 = y0;
+    for (size_t i = 0; i + 1 < mesh.points.size(); i += 2) {
+        x0 = std::min(x0, mesh.points[i]);
+        x1 = std::max(x1, mesh.points[i]);
+        y0 = std::min(y0, mesh.points[i + 1]);
+        y1 = std::max(y1, mesh.points[i + 1]);
+    }
+    return {std::floor(x0) - 2, std::floor(y0) - 2, std::ceil(x1) - std::floor(x0) + 4, std::ceil(y1) - std::floor(y0) + 4};
+}
+
+/// Rastert das Netz in den Ausschnitt area (Leinwandpixel) von out (RGBA8 des Ausschnitts) und legt die Proben über
+/// den vorhandenen Inhalt. channelOnly: nur Alpha (Auswahl), dann ist out 1 Byte je Pixel.
+void rasterizeMesh(const std::vector<MeshTriangle>& triangles, const Sampler& sampler, int interpolation,
+                   const rhi::Rect& area, std::vector<uint8_t>& out, bool alphaOnly) {
+    const auto ax = static_cast<int32_t>(area.x), ay = static_cast<int32_t>(area.y);
+    const auto aw = static_cast<int32_t>(area.width), ah = static_cast<int32_t>(area.height);
+    std::vector<uint8_t> done(static_cast<size_t>(aw) * static_cast<size_t>(ah), 0);
+    float s[4];
+    for (const MeshTriangle& t : triangles) {
+        const float area2 = (t.dx[1] - t.dx[0]) * (t.dy[2] - t.dy[0]) - (t.dx[2] - t.dx[0]) * (t.dy[1] - t.dy[0]);
+        if (std::abs(area2) < 1e-6f) continue;
+        const auto minX = std::max(ax, static_cast<int32_t>(std::floor(std::min({t.dx[0], t.dx[1], t.dx[2]}))));
+        const auto maxX = std::min(ax + aw - 1, static_cast<int32_t>(std::ceil(std::max({t.dx[0], t.dx[1], t.dx[2]}))));
+        const auto minY = std::max(ay, static_cast<int32_t>(std::floor(std::min({t.dy[0], t.dy[1], t.dy[2]}))));
+        const auto maxY = std::min(ay + ah - 1, static_cast<int32_t>(std::ceil(std::max({t.dy[0], t.dy[1], t.dy[2]}))));
+        constexpr float kEps = -1e-4f;
+        for (int32_t y = minY; y <= maxY; ++y) {
+            for (int32_t x = minX; x <= maxX; ++x) {
+                const size_t local = static_cast<size_t>(y - ay) * static_cast<size_t>(aw) + static_cast<size_t>(x - ax);
+                if (done[local]) continue;
+                const float px = static_cast<float>(x) + 0.5f, py = static_cast<float>(y) + 0.5f;
+                const float w0 = ((t.dx[1] - px) * (t.dy[2] - py) - (t.dx[2] - px) * (t.dy[1] - py)) / area2;
+                const float w1 = ((t.dx[2] - px) * (t.dy[0] - py) - (t.dx[0] - px) * (t.dy[2] - py)) / area2;
+                const float w2 = 1.0f - w0 - w1;
+                if (w0 < kEps || w1 < kEps || w2 < kEps) continue;
+                done[local] = 1;
+                const float sx = w0 * t.sx[0] + w1 * t.sx[1] + w2 * t.sx[2];
+                const float sy = w0 * t.sy[0] + w1 * t.sy[1] + w2 * t.sy[2];
+                sampler.sample(sx, sy, interpolation, s);
+                if (alphaOnly) {
+                    // Die Auswahl selbst: Wert im Alpha-Kanal der Probe.
+                    out[local] = static_cast<uint8_t>(std::lround(std::clamp(s[3], 0.0f, 255.0f)));
+                    continue;
+                }
+                if (s[3] <= 0.0f) continue;
+                uint8_t* d = out.data() + local * 4;
+                const float keep = 1.0f - s[3] / 255.0f;  // Normal über den Rest
+                for (int c = 0; c < 4; ++c) {
+                    d[c] = static_cast<uint8_t>(std::lround(std::clamp(s[c] + static_cast<float>(d[c]) * keep, 0.0f, 255.0f)));
+                }
+            }
+        }
+    }
+}
+
+}  // namespace
+
+void Renderer::transformBegin(rhi::Device& device, const std::vector<int64_t>& layers) {
+    if (transform_) transformCancel(device);
+    TransformSession session;
+    const SurfaceSize canvas = canvasSize();
+    const size_t count = static_cast<size_t>(canvas.width) * static_cast<size_t>(canvas.height);
+    float x0 = static_cast<float>(canvas.width), y0 = static_cast<float>(canvas.height), x1 = 0, y1 = 0;
+    for (int64_t id : layers) {
+        const size_t index = layerIndex(id);
+        if (index >= layers_.size() || layers_[index].kind == LayerKind::Group) continue;
+        TransformSession::Target target;
+        target.id = id;
+        target.original.assign(count * 4, 0);
+        target.empty.assign(grid_.tileCount(), true);
+        readLayerCanvas(device, layers_[index], target.original, &target.empty);
+        // Inhalt (in der Auswahl) für den Rahmen.
+        const auto width = static_cast<size_t>(canvas.width);
+        for (size_t tile : layers_[index].allocatedTiles()) {
+            const rhi::Rect r = grid_.tileRect(tile);
+            for (size_t y = static_cast<size_t>(r.y); y < static_cast<size_t>(r.y + r.height); ++y) {
+                for (size_t x = static_cast<size_t>(r.x); x < static_cast<size_t>(r.x + r.width); ++x) {
+                    const size_t i = y * width + x;
+                    if (target.original[i * 4 + 3] == 0 || (!selection_.empty() && selection_[i] == 0)) continue;
+                    x0 = std::min(x0, static_cast<float>(x));
+                    y0 = std::min(y0, static_cast<float>(y));
+                    x1 = std::max(x1, static_cast<float>(x + 1));
+                    y1 = std::max(y1, static_cast<float>(y + 1));
+                }
+            }
+        }
+        session.targets.push_back(std::move(target));
+    }
+    session.selection = selection_;
+    session.bounds = x1 > x0 ? rhi::Rect{x0, y0, x1 - x0, y1 - y0} : rhi::Rect{};
+    transform_ = std::move(session);
+    device.setRenderTarget(nullptr);
+}
+
+void Renderer::transformUpdate(rhi::Device& device, const TransformMesh& mesh) {
+    if (!transform_) return;
+    TransformSession& session = *transform_;
+    const SurfaceSize canvas = canvasSize();
+    const auto width = static_cast<size_t>(canvas.width);
+    const std::vector<MeshTriangle> triangles = meshTriangles(mesh);
+    const rhi::Rect dest = rhi::intersect(meshBounds(mesh), {0, 0, static_cast<float>(canvas.width), static_cast<float>(canvas.height)});
+    // Betroffen: bisher beschriebene Tiles, der Ursprung des Inhalts und das neue Ziel.
+    std::set<size_t> tiles(session.written.begin(), session.written.end());
+    for (size_t t : grid_.tilesIn(session.bounds)) tiles.insert(t);
+    for (size_t t : grid_.tilesIn(dest)) tiles.insert(t);
+    const uint8_t* sel = session.selection.empty() ? nullptr : session.selection.data();
+    for (TransformSession::Target& target : session.targets) {
+        const size_t index = layerIndex(target.id);
+        if (index >= layers_.size()) continue;
+        const Sampler sampler{target.original.data(), sel, canvas.width, canvas.height};
+        std::vector<uint8_t> canvasTile;
+        for (size_t tile : tiles) {
+            const rhi::Rect rect = grid_.tileRect(tile);
+            const auto w = static_cast<size_t>(rect.width), h = static_cast<size_t>(rect.height);
+            // Rest: was nicht transformiert wird (außerhalb der Auswahl), dann das Netz darüber.
+            canvasTile.assign(w * h * 4, 0);
+            if (sel != nullptr) {
+                for (size_t y = 0; y < h; ++y) {
+                    for (size_t x = 0; x < w; ++x) {
+                        const size_t i = (static_cast<size_t>(rect.y) + y) * width + static_cast<size_t>(rect.x) + x;
+                        const int keep = 255 - sel[i];
+                        for (int c = 0; c < 4; ++c) {
+                            canvasTile[(y * w + x) * 4 + c] = static_cast<uint8_t>((target.original[i * 4 + c] * keep + 127) / 255);
+                        }
+                    }
+                }
+            }
+            if (!rhi::intersect(rect, dest).isEmpty()) {
+                rasterizeMesh(triangles, sampler, mesh.interpolation, rect, canvasTile, false);
+            }
+            // In die Ebene (ganz leer = Tile freigeben).
+            TileLayer& layer = layers_[index];
+            const bool any = std::any_of(canvasTile.begin(), canvasTile.end(), [](uint8_t v) { return v != 0; });
+            if (!any) {
+                if (layer.has(tile)) layerAtlas_.release(layer.take(tile));
+            } else {
+                if (!layer.has(tile)) layer.set(tile, allocateSlot(device, layerAtlas_, layerPages_));
+                device.writeRegion(*pageOf(layerPages_, layer.slot(tile)), slotRegion(layer.slot(tile), tile), canvasTile.data());
+            }
+            markLayerChanged(index, tile);
+            session.written.insert(tile);
+        }
+        thumbnailsDirty_.insert(target.id);
+    }
+    // Die Auswahl wandert mit.
+    if (!session.selection.empty()) {
+        std::vector<uint8_t> moved(session.selection.size(), 0);
+        // Auswahl als Alpha-Bild abtasten: RGBA mit Alpha = Auswahl.
+        std::vector<uint8_t> asRgba(session.selection.size() * 4);
+        for (size_t i = 0; i < session.selection.size(); ++i) {
+            asRgba[i * 4] = asRgba[i * 4 + 1] = asRgba[i * 4 + 2] = asRgba[i * 4 + 3] = session.selection[i];
+        }
+        const Sampler maskSampler{asRgba.data(), nullptr, canvas.width, canvas.height};
+        rasterizeMesh(triangles, maskSampler, 1, {0, 0, static_cast<float>(canvas.width), static_cast<float>(canvas.height)},
+                      moved, true);
+        if (std::none_of(moved.begin(), moved.end(), [](uint8_t v) { return v != 0; })) moved.clear();
+        selection_ = std::move(moved);
+        markSelectionChanged();
+    }
+    session.updated = true;
+    fullRedraw_ = true;
+    device.setRenderTarget(nullptr);
+}
+
+void Renderer::transformCommit(uint64_t record) {
+    if (!transform_) return;
+    TransformSession& session = *transform_;
+    // Rückgängig: Inhalt davor aller beschriebenen Tiles aus den Originalen, dazu die Auswahl davor.
+    std::vector<TileSnapshot> before;
+    const auto stride = static_cast<size_t>(canvasSize().width) * 4;
+    for (const TransformSession::Target& target : session.targets) {
+        for (size_t tile : session.written) {
+            TileSnapshot snapshot;
+            snapshot.layerId = target.id;
+            snapshot.tile = tile;
+            snapshot.empty = target.empty[tile];
+            if (!snapshot.empty) {
+                const rhi::Rect rect = grid_.tileRect(tile);
+                const auto w = static_cast<size_t>(rect.width);
+                std::vector<uint8_t> pixels(w * static_cast<size_t>(rect.height) * 4);
+                for (size_t y = 0; y < static_cast<size_t>(rect.height); ++y) {
+                    std::copy_n(target.original.begin() +
+                                    static_cast<std::ptrdiff_t>((static_cast<size_t>(rect.y) + y) * stride + static_cast<size_t>(rect.x) * 4),
+                                w * 4, pixels.begin() + static_cast<std::ptrdiff_t>(y * w * 4));
+                }
+                snapshot.data = PixelRecords::compress(pixels.data(), pixels.size());
+            }
+            before.push_back(std::move(snapshot));
+        }
+    }
+    if (record != 0 && session.updated) {
+        records_.put(record, std::move(before));
+        if (!session.selection.empty()) {
+            selectionRecords_[record] = PixelRecords::compress(session.selection.data(), session.selection.size());
+        }
+    }
+    transform_.reset();
+}
+
+void Renderer::transformCancel(rhi::Device& device) {
+    if (!transform_) return;
+    TransformSession& session = *transform_;
+    for (const TransformSession::Target& target : session.targets) {
+        const size_t index = layerIndex(target.id);
+        if (index >= layers_.size()) continue;
+        for (size_t tile : session.written) writeCanvasTile(device, index, tile, target.original);
+        thumbnailsDirty_.insert(target.id);
+    }
+    if (session.updated) {
+        selection_ = session.selection;
+        markSelectionChanged();
+    }
+    transform_.reset();
     fullRedraw_ = true;
     device.setRenderTarget(nullptr);
 }

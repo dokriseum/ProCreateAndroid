@@ -43,7 +43,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.graphics.createBitmap
 import app.atelier.canvas.CanvasController
+import app.atelier.core.document.Interpolation
 import app.atelier.core.document.SelectionOp
+import app.atelier.transform.CanvasMapping
+import app.atelier.transform.CanvasRect
+import app.atelier.transform.TransformBar
+import app.atelier.transform.TransformModel
+import app.atelier.transform.TransformOverlay
+import app.atelier.transform.TransformTool
 import app.atelier.selection.SelectionActions
 import app.atelier.selection.SelectionBar
 import app.atelier.selection.SelectionBarActions
@@ -154,6 +161,71 @@ class MainActivity : ComponentActivity() {
     /** Werkzeug, Größe, Deckkraft und Farbe aus oberer Leiste und Seitenleiste. */
     private var tools by mutableStateOf(ToolState())
     private var layersOpen by mutableStateOf(false)
+
+    // Transformieren (Spec 06 §2)
+    private var transformTool by mutableStateOf<TransformTool?>(null)
+    private var transformInterpolation by mutableStateOf(Interpolation.Bilinear)
+    private var transformStarting = false
+
+    /** Bildschirm ↔ Leinwand nach der aktuellen Ansicht (eingepasst, wenn keine gesetzt ist). */
+    private fun canvasMapping(): CanvasMapping? {
+        val v = viewport ?: fittedViewport() ?: return null
+        val c = kotlin.math.cos(v.rotation)
+        val s = kotlin.math.sin(v.rotation)
+        return object : CanvasMapping {
+            override fun toScreen(canvas: Offset) = Offset(v.screenX(canvas.x, canvas.y), v.screenY(canvas.x, canvas.y))
+            override fun toCanvas(screen: Offset): Offset {
+                val dx = (screen.x - v.originX) / v.scale
+                val dy = (screen.y - v.originY) / v.scale
+                return Offset(c * dx + s * dy, -s * dx + c * dy)
+            }
+            override val scale: Float get() = v.scale
+        }
+    }
+
+    private fun startTransform() {
+        if (transformTool != null || transformStarting) return
+        endContinueFill()
+        if (selecting) {
+            selecting = false
+            selectionTool.reset()
+        }
+        val doc = controller.document
+        if (engine.isClosed || !controller.beginTransform()) {
+            Toast.makeText(this, R.string.transform_nothing, Toast.LENGTH_SHORT).show()
+            return
+        }
+        transformStarting = true
+        lifecycleScope.launch {
+            val bounds = withContext(Dispatchers.Default) { engine.transformBounds() }
+            transformStarting = false
+            if (bounds == null || bounds[2] <= 0f || bounds[3] <= 0f) {
+                controller.endTransform(changed = false)
+                Toast.makeText(this@MainActivity, R.string.transform_nothing, Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            // Rahmen 2 Pixel größer: am Rand des Netzes liegt nur Transparenz (glatte Kanten).
+            val source = CanvasRect(bounds[0] - 2f, bounds[1] - 2f, bounds[2] + 4f, bounds[3] + 4f)
+            val tool = TransformTool(doc.width, doc.height, onChange = { controller.updateTransform(it.mesh()) })
+            tool.begin(TransformModel.initial(source))
+            transformTool = tool
+            layersOpen = false
+            libraryOpen = false
+            colorOpen = false
+            actionsOpen = false
+        }
+    }
+
+    /** Transformation übernehmen (mit der gewählten Interpolation, auf dem Original) und beenden. */
+    private fun finishTransform() {
+        val tool = transformTool ?: return
+        val model = tool.model
+        val changed = model != null && !model.isIdentity
+        if (changed) controller.updateTransform(model!!.mesh(transformInterpolation))
+        controller.endTransform(changed)
+        tool.end()
+        transformTool = null
+    }
 
     // Auswahl (Spec 06 §1)
     private var selecting by mutableStateOf(false)
@@ -349,6 +421,7 @@ class MainActivity : ComponentActivity() {
      * Dauert das zu lange, wird trotzdem geschlossen (onPause/onDestroy speichern weiter).
      */
     private fun closeToGallery() {
+        finishTransform()
         if (closing) return
         closing = true
         saveCanvas(force = true)
@@ -506,6 +579,10 @@ class MainActivity : ComponentActivity() {
     /** Werkzeug antippen: wählt es; ist es schon aktiv, öffnet oder schließt es die Pinselbibliothek. */
     private fun onToolTap(tool: Tool) {
         endContinueFill()
+        if (transformTool != null) {
+            finishTransform()
+            if (tool == tools.tool) return
+        }
         if (selecting) {
             selecting = false  // zurück zum Malen; die Auswahl bleibt und begrenzt die Striche
             selectionTool.reset()
@@ -529,10 +606,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun undo() {
+        finishTransform()
         controller.undo()?.let { showBanner(it, undone = true) }
     }
 
     private fun redo() {
+        finishTransform()
         controller.redo()?.let { showBanner(it, undone = false) }
     }
 
@@ -789,8 +868,11 @@ class MainActivity : ComponentActivity() {
                                 tools = tools,
                                 layersOpen = layersOpen,
                                 onSelectTool = ::onToolTap,
+                                transformActive = transformTool != null,
+                                onTransform = { if (transformTool != null) finishTransform() else startTransform() },
                                 selectionActive = selecting,
                                 onSelection = {
+                                    finishTransform()
                                     endContinueFill()
                                     selecting = !selecting
                                     selectionTool.reset()
@@ -837,6 +919,20 @@ class MainActivity : ComponentActivity() {
                                 libraryOpen = libraryOpen,
                                 onHoldTool = ::onToolHold,
                             )
+                            val doc0 = document
+                            val activeTransform = transformTool
+                            val mapping = canvasMapping()
+                            if (activeTransform != null && mapping != null && doc0 != null) {
+                                TransformOverlay(activeTransform, mapping, doc0.width, doc0.height)
+                                TransformBar(
+                                    tool = activeTransform,
+                                    interpolation = transformInterpolation,
+                                    onInterpolation = { transformInterpolation = it },
+                                    onFit = { activeTransform.apply { it.fittedTo(doc0.width, doc0.height) } },
+                                    onReset = { activeTransform.apply { TransformModel.initial(it.source) } },
+                                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp),
+                                )
+                            }
                             if (selecting) {
                                 SelectionPreview(selectionTool)
                                 SelectionBar(
@@ -1130,6 +1226,28 @@ class MainActivity : ComponentActivity() {
         }
 
         // Striche sind keine Klicks (siehe EngineInputListener).
+        /** Transformieren (Spec 06 §2.3): Griffe, Verschieben, Nudge und zwei Finger für Größe und Drehung. */
+        private fun transformTouch(event: MotionEvent): Boolean {
+            val tool = transformTool ?: return true
+            val mapping = canvasMapping() ?: return true
+            fun at(i: Int) = Offset(event.getX(i), event.getY(i))
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    closingPanel = layersOpen || libraryOpen || colorOpen || actionsOpen
+                    actionsOpen = false
+                    layersOpen = false
+                    libraryOpen = false
+                    colorOpen = false
+                    if (!closingPanel) tool.onDown(at(0), mapping)
+                }
+                MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_MOVE -> if (!closingPanel) {
+                    if (event.pointerCount >= 2) tool.onPinch(at(0), at(1), mapping) else tool.onMove(at(0), mapping)
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (!closingPanel) tool.onUp(at(0), mapping)
+            }
+            return true
+        }
+
         /** Auswahl-Werkzeug (Spec 06 §1): die Leinwand nimmt Formen statt Striche an. */
         private fun selectionTouch(event: MotionEvent): Boolean {
             when (event.actionMasked) {
@@ -1151,6 +1269,7 @@ class MainActivity : ComponentActivity() {
 
         @SuppressLint("ClickableViewAccessibility")
         override fun onTouch(view: View, event: MotionEvent): Boolean {
+            if (transformTool != null) return transformTouch(event)
             if (selecting) return selectionTouch(event)
             if (event.actionMasked == MotionEvent.ACTION_DOWN) {
                 closingPanel = layersOpen || libraryOpen || colorOpen || actionsOpen

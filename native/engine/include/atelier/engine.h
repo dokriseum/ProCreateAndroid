@@ -154,6 +154,9 @@ public:
     std::optional<Image> readImage(int timeoutMillis = 15000);
     /// Auswahl (Spec 06 §1) wie readImage, aber als Maske mit 1 Byte je Pixel; leere rgba = keine Auswahl.
     std::optional<Image> readSelection(int timeoutMillis = 15000);
+    /// Rahmen des Inhalts der laufenden Transformation (Spec 06 §2), sobald alles vorher Übergebene angewendet ist;
+    /// leer ohne Inhalt, nullopt ohne Antwort.
+    std::optional<rhi::Rect> readTransformBounds(int timeoutMillis = 15000);
 
     /// Übernommener Strich: Pixel-Eintrag für Rückgängig und betroffene Ebene.
     struct StrokeEvent {
@@ -236,6 +239,7 @@ private:
     Export exportResult_;
     bool imageRequest_ = false;
     bool imageSelection_ = false;  ///< readSelection statt readImage
+    bool imageTransform_ = false;  ///< readTransformBounds statt readImage
     bool imageDone_ = false;
     Image imageResult_;
     std::string recordResult_;

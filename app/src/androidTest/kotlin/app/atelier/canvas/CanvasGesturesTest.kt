@@ -10,6 +10,7 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -151,5 +152,23 @@ class CanvasGesturesTest {
         // Zurück zum Malen: die Leiste verschwindet.
         compose.onNodeWithTag("tool-paint").performClick()
         compose.onNodeWithTag("selection-bar").assertDoesNotExist()
+    }
+
+    @Test
+    fun transformierenVerschiebtUndUebernimmt() {
+        compose.waitForIdle()
+        SystemClock.sleep(1500)
+        drawFingerStroke(900f, 600f, 1300f)
+        SystemClock.sleep(300)
+        compose.onNodeWithTag("topbar-transform").performClick()
+        compose.waitUntil(5000) { compose.onAllNodesWithTag("transform-bar").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("transform-overlay").assertExists()
+        drag(1100f, 600f, 1100f, 900f)  // im Rahmen: verschieben
+        compose.waitForIdle()
+        SystemClock.sleep(300)
+        screenshot("6_transformieren")
+        compose.onNodeWithTag("transform-mode-Warp").performClick()
+        compose.onNodeWithTag("topbar-transform").performClick()  // übernehmen
+        compose.onNodeWithTag("transform-bar").assertDoesNotExist()
     }
 }

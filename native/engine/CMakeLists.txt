@@ -125,6 +125,7 @@ if(ATELIER_BUILD_TESTS)
             tests/gpu_golden_test.cpp
             tests/gpu_layers_test.cpp
             tests/gpu_selection_test.cpp
+            tests/gpu_transform_test.cpp
             tests/gpu_preview_test.cpp
             tests/gpu_undo_test.cpp
             tests/golden_image.cpp

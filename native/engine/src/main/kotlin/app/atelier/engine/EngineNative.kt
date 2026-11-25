@@ -34,6 +34,15 @@ internal interface EngineNative {
         amount: Float, layer: Long, mask: ByteArray?, record: Long,
     ) {}
     fun copySelection(handle: Long, from: Long, to: Long) {}
+    fun transformBegin(handle: Long, layers: LongArray) {}
+    fun transformUpdate(
+        handle: Long, x: Float, y: Float, width: Float, height: Float, cols: Int, rows: Int, points: FloatArray,
+        interpolation: Int,
+    ) {}
+    fun transformCommit(handle: Long, record: Long) {}
+    fun transformCancel(handle: Long) {}
+    /** float[]{x, y, Breite, Höhe} oder null ohne Antwort. */
+    fun transformBounds(handle: Long): FloatArray? = null
     /** Object[2] = { int[]{Breite, Höhe}, byte[] Maske } oder null ohne Antwort. */
     fun readSelection(handle: Long): Array<Any>? = null
     /** Object[3] = { long[], int[], byte[][] } oder null bei Zeitüberschreitung. */
@@ -112,6 +121,14 @@ internal object JniEngineNative : EngineNative {
         amount: Float, layer: Long, mask: ByteArray?, record: Long,
     ) = nativeSelect(handle, op, subtract, points, x, y, threshold, amount, layer, mask, record)
     override fun copySelection(handle: Long, from: Long, to: Long) = nativeCopySelection(handle, from, to)
+    override fun transformBegin(handle: Long, layers: LongArray) = nativeTransformBegin(handle, layers)
+    override fun transformUpdate(
+        handle: Long, x: Float, y: Float, width: Float, height: Float, cols: Int, rows: Int, points: FloatArray,
+        interpolation: Int,
+    ) = nativeTransformUpdate(handle, x, y, width, height, cols, rows, points, interpolation)
+    override fun transformCommit(handle: Long, record: Long) = nativeTransformCommit(handle, record)
+    override fun transformCancel(handle: Long) = nativeTransformCancel(handle)
+    override fun transformBounds(handle: Long): FloatArray? = nativeTransformBounds(handle)
     override fun readSelection(handle: Long): Array<Any>? = nativeReadSelection(handle)
     override fun exportTiles(handle: Long, fullLayers: LongArray, thumbnailSide: Int): Array<Any>? =
         nativeExportTiles(handle, fullLayers, thumbnailSide)
@@ -177,6 +194,14 @@ internal object JniEngineNative : EngineNative {
         amount: Float, layer: Long, mask: ByteArray?, record: Long,
     )
     private external fun nativeCopySelection(handle: Long, from: Long, to: Long)
+    private external fun nativeTransformBegin(handle: Long, layers: LongArray)
+    private external fun nativeTransformUpdate(
+        handle: Long, x: Float, y: Float, width: Float, height: Float, cols: Int, rows: Int, points: FloatArray,
+        interpolation: Int,
+    )
+    private external fun nativeTransformCommit(handle: Long, record: Long)
+    private external fun nativeTransformCancel(handle: Long)
+    private external fun nativeTransformBounds(handle: Long): FloatArray?
     private external fun nativeReadSelection(handle: Long): Array<Any>?
     private external fun nativeSetView(
         handle: Long, fit: Boolean, scale: Float, rotation: Float, originX: Float, originY: Float,

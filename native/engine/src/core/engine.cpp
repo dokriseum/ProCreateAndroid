@@ -1,5 +1,7 @@
 #include "atelier/engine.h"
 
+#include <cstring>
+
 #include <algorithm>
 #include <chrono>
 #include <iterator>
@@ -223,6 +225,22 @@ std::optional<Engine::Export> Engine::exportTiles(std::vector<int64_t> fullLayer
     return std::move(exportResult_);
 }
 
+std::optional<rhi::Rect> Engine::readTransformBounds(int timeoutMillis) {
+    {
+        std::lock_guard lock(mutex_);
+        imageTransform_ = true;
+    }
+    const auto result = readImage(timeoutMillis);
+    {
+        std::lock_guard lock(mutex_);
+        imageTransform_ = false;
+    }
+    if (!result || result->rgba.size() != 4 * sizeof(float)) return std::nullopt;
+    float v[4];
+    std::memcpy(v, result->rgba.data(), sizeof(v));
+    return rhi::Rect{v[0], v[1], v[2], v[3]};
+}
+
 std::optional<Engine::Image> Engine::readSelection(int timeoutMillis) {
     {
         std::lock_guard lock(mutex_);
@@ -401,9 +419,15 @@ void Engine::renderLoop() {
         if (imageRequest_ && settled) {
             imageRequest_ = false;
             const bool selection = imageSelection_;
+            const bool transform = imageTransform_;
             lock.unlock();
             Image result;
-            if (selection) {
+            if (transform) {
+                const rhi::Rect b = renderer.transformBounds();
+                const float v[4] = {b.x, b.y, b.width, b.height};
+                result.rgba.resize(sizeof(v));
+                std::memcpy(result.rgba.data(), v, sizeof(v));
+            } else if (selection) {
                 result.rgba = renderer.selectionMask();
                 result.width = renderer.canvasSize().width;
                 result.height = renderer.canvasSize().height;

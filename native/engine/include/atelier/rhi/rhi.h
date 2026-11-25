@@ -44,6 +44,16 @@ inline Rect unite(const Rect& a, const Rect& b) {
     return {left, top, right - left, bottom - top};
 }
 
+/// Schnittmenge zweier Rechtecke (leer, wenn sie sich nicht überlappen).
+inline Rect intersect(const Rect& a, const Rect& b) {
+    const float left = a.x > b.x ? a.x : b.x;
+    const float top = a.y > b.y ? a.y : b.y;
+    const float right = (a.x + a.width) < (b.x + b.width) ? (a.x + a.width) : (b.x + b.width);
+    const float bottom = (a.y + a.height) < (b.y + b.height) ? (a.y + a.height) : (b.y + b.height);
+    if (right <= left || bottom <= top) return {};
+    return {left, top, right - left, bottom - top};
+}
+
 enum class TextureFormat {
     RGBA8,    ///< 8 Bit pro Kanal, premultiplied
     RGBA16F,  ///< 16-Bit-Gleitkomma pro Kanal, premultiplied; als Zeichenziel nicht überall verfügbar
