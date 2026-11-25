@@ -39,9 +39,12 @@ interface CanvasActions {
     fun insertPhoto()
     fun share(format: ExportFormat, quality: Int)
     fun saveAs(format: ExportFormat, quality: Int)
+
+    /** Leinwand › Zuschneiden & Größe ändern (Spec 06 §4). */
+    fun cropCanvas() {}
 }
 
-private enum class ActionsTab { Add, Share }
+private enum class ActionsTab { Add, Canvas, Share }
 
 /**
  * Aktionen-Menü (Schraubenschlüssel, Spec 02 §4): bisher die Tabs „Hinzufügen" (Datei/Foto einfügen) und „Teilen"
@@ -68,7 +71,13 @@ fun ActionsPanel(actions: CanvasActions, busy: Boolean, modifier: Modifier = Mod
                         modifier = Modifier.testTag("actions-tab-${t.name}"),
                         text = {
                             Text(
-                                stringResource(if (t == ActionsTab.Add) R.string.actions_tab_add else R.string.actions_tab_share),
+                                stringResource(
+                                    when (t) {
+                                        ActionsTab.Add -> R.string.actions_tab_add
+                                        ActionsTab.Canvas -> R.string.actions_tab_canvas
+                                        ActionsTab.Share -> R.string.actions_tab_share
+                                    },
+                                ),
                             )
                         },
                     )
@@ -78,6 +87,9 @@ fun ActionsPanel(actions: CanvasActions, busy: Boolean, modifier: Modifier = Mod
                 ActionsTab.Add -> {
                     ActionRow(stringResource(R.string.actions_insert_file), "actions-insert-file", actions::insertFile)
                     ActionRow(stringResource(R.string.actions_insert_photo), "actions-insert-photo", actions::insertPhoto)
+                }
+                ActionsTab.Canvas -> {
+                    ActionRow(stringResource(R.string.actions_crop), "actions-crop", actions::cropCanvas)
                 }
                 ActionsTab.Share -> {
                     Text(stringResource(R.string.actions_format), style = MaterialTheme.typography.labelLarge)

@@ -66,6 +66,8 @@ Implementierung: Verschiebungsfeld (Vektor-Textur RG16F in halber Auflösung), R
 - „Leinwand neu berechnen" an/aus (an = Inhalt skalieren, aus = nur Leinwand zuschneiden/erweitern)
 - Raster-Overlay, Drehung des Zuschnitts, Einrasten, Max-Ebenen-Anzeige live
 
+> **Stand M2-SEL-03:** Über Aktionen › Leinwand. Während des Zuschneidens zeigt die Ansicht die ganze Leinwand zwischen oberer Leiste und Bedienfeld; außerhalb des Rahmens abgedunkelt, Drittel-Raster wahlweise. Rahmen: Ecken und Seiten ziehen (Kanten rasten an den Leinwandrändern ein, 12 Bildschirmpixel), im Rahmen verschieben; über die Leinwand hinaus erweitert sie (neue Fläche transparent). Zahleneingabe für Breite und Höhe in px, mm, cm oder in mit DPI (1–2400, wird ins Manifest übernommen); jede Seite 1–4096 px. „Leinwand neu berechnen": der Rahmen ist die ganze Leinwand, ihr Inhalt wird auf die eingegebene Größe skaliert. Drehung des Zuschnitts −45° bis 45° um seine Mitte. Anzeige der verfügbaren Ebenen bei der neuen Größe nach Spec 01 §6 (Grundbedarf 160 MB). Anwenden: nach einem laufenden Speichern werden alle Tiles aller Rasterebenen und Masken geholt, im Kern bilinear in das neue Raster umgerechnet (Abbildung neuer → alter Leinwandpunkt), als vollständiger neuer Stand geschrieben (alte Tiles, Vorschaubild und gespeicherte Auswahlen entfallen) und die Leinwand neu geöffnet; die aktuelle Auswahl entfällt, die Rückgängig-Liste beginnt neu (im Bedienfeld so angekündigt). Offen: Rückgängig über das Zuschneiden, Einrasten an Inhalt, Max-Ebenen-Hinweis im Ebenen-Panel.
+
 ## 5. Akzeptanzkriterien
 - [ ] Alle Auswahl- und Transformationsmodi inkl. Gesten
 - [ ] Gespeicherte Auswahlen persistent im Dokument

@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "android_window_surface.h"
+#include "atelier/canvas_resize.h"
 #include "atelier/brush_preview.h"
 #include "atelier/engine.h"
 #include "atelier/version.h"
@@ -417,6 +418,65 @@ Java_app_atelier_engine_JniEngineNative_nativeSelect(JNIEnv* env, jobject /* thi
         command.pixels = std::make_shared<const std::vector<uint8_t>>(std::move(values));
     }
     fromHandle(handle)->submit(std::move(command));
+}
+
+// Zuschneiden und Größe ändern (Spec 06 §4): Tiles in die neue Größe umrechnen, ohne Engine. transform = neuer →
+// alter Leinwandpunkt {a, b, c, d, tx, ty}. Ergebnis Object[3] = { long[] Ebenen, int[] Tiles, byte[][] Daten }.
+JNIEXPORT jobjectArray JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeResizeTiles(JNIEnv* env, jobject /* this */, jlongArray layers,
+                                                          jintArray tiles, jobjectArray data, jint oldWidth,
+                                                          jint oldHeight, jint newWidth, jint newHeight,
+                                                          jfloatArray transform, jint interpolation) {
+    const jsize n = env->GetArrayLength(layers);
+    if (env->GetArrayLength(tiles) != n || env->GetArrayLength(data) != n || env->GetArrayLength(transform) != 6) {
+        return nullptr;
+    }
+    std::vector<jlong> ids(static_cast<size_t>(n));
+    std::vector<jint> indices(static_cast<size_t>(n));
+    env->GetLongArrayRegion(layers, 0, n, ids.data());
+    env->GetIntArrayRegion(tiles, 0, n, indices.data());
+    std::vector<atelier::TileData> input(static_cast<size_t>(n));
+    for (jsize i = 0; i < n; ++i) {
+        auto bytes = static_cast<jbyteArray>(env->GetObjectArrayElement(data, i));
+        auto& t = input[static_cast<size_t>(i)];
+        t.layer = ids[static_cast<size_t>(i)];
+        t.tile = indices[static_cast<size_t>(i)];
+        if (bytes != nullptr) {
+            t.data.resize(static_cast<size_t>(env->GetArrayLength(bytes)));
+            env->GetByteArrayRegion(bytes, 0, static_cast<jsize>(t.data.size()), reinterpret_cast<jbyte*>(t.data.data()));
+            env->DeleteLocalRef(bytes);
+        }
+    }
+    float m[6];
+    env->GetFloatArrayRegion(transform, 0, 6, m);
+    atelier::CanvasResize resize;
+    resize.from = {oldWidth, oldHeight};
+    resize.to = {newWidth, newHeight};
+    resize.toOld = {m[0], m[1], m[2], m[3], m[4], m[5]};
+    resize.interpolation = std::clamp(interpolation, 0, 2);
+    const std::vector<atelier::TileData> out = atelier::resizeTiles(input, resize);
+    const auto count = static_cast<jsize>(out.size());
+    jlongArray outLayers = env->NewLongArray(count);
+    jintArray outTiles = env->NewIntArray(count);
+    jobjectArray outData = env->NewObjectArray(count, env->FindClass("[B"), nullptr);
+    if (outLayers == nullptr || outTiles == nullptr || outData == nullptr) return nullptr;
+    for (jsize i = 0; i < count; ++i) {
+        const auto& t = out[static_cast<size_t>(i)];
+        const jlong layer = t.layer;
+        const jint tile = t.tile;
+        env->SetLongArrayRegion(outLayers, i, 1, &layer);
+        env->SetIntArrayRegion(outTiles, i, 1, &tile);
+        jbyteArray bytes = env->NewByteArray(static_cast<jsize>(t.data.size()));
+        if (bytes == nullptr) return nullptr;
+        env->SetByteArrayRegion(bytes, 0, static_cast<jsize>(t.data.size()), reinterpret_cast<const jbyte*>(t.data.data()));
+        env->SetObjectArrayElement(outData, i, bytes);
+        env->DeleteLocalRef(bytes);
+    }
+    jobjectArray result = env->NewObjectArray(3, env->FindClass("java/lang/Object"), nullptr);
+    env->SetObjectArrayElement(result, 0, outLayers);
+    env->SetObjectArrayElement(result, 1, outTiles);
+    env->SetObjectArrayElement(result, 2, outData);
+    return result;
 }
 
 // Transformieren (Spec 06 §2)

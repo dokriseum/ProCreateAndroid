@@ -13,6 +13,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.atelier.MainActivity
@@ -170,5 +171,28 @@ class CanvasGesturesTest {
         compose.onNodeWithTag("transform-mode-Warp").performClick()
         compose.onNodeWithTag("topbar-transform").performClick()  // übernehmen
         compose.onNodeWithTag("transform-bar").assertDoesNotExist()
+    }
+
+    @Test
+    fun zuschneidenOeffnenAbbrechenUndAnwenden() {
+        compose.waitForIdle()
+        SystemClock.sleep(1500)
+        compose.onNodeWithTag("topbar-actions").performClick()
+        compose.onNodeWithTag("actions-tab-Canvas").performClick()
+        compose.onNodeWithTag("actions-crop").performClick()
+        compose.onNodeWithTag("crop-panel").assertExists()
+        compose.onNodeWithTag("crop-apply").assertIsNotEnabled()  // unverändert
+        compose.onNodeWithTag("crop-cancel").performClick()
+        compose.onNodeWithTag("crop-panel").assertDoesNotExist()
+        // Kleinere Breite eingeben und anwenden: die Leinwand öffnet neu mit der neuen Größe.
+        compose.onNodeWithTag("topbar-actions").performClick()
+        compose.onNodeWithTag("actions-tab-Canvas").performClick()
+        compose.onNodeWithTag("actions-crop").performClick()
+        // Eine andere Breite als die jetzige (die Leinwand kann aus einem früheren Lauf schon zugeschnitten sein).
+        val current = compose.onNodeWithTag("crop-width").fetchSemanticsNode()
+            .config[androidx.compose.ui.semantics.SemanticsProperties.EditableText].text.toInt()
+        compose.onNodeWithTag("crop-width").performTextReplacement((if (current > 600) current - 100 else current + 100).toString())
+        compose.onNodeWithTag("crop-apply").assertIsEnabled().performClick()
+        compose.waitUntil(10000) { compose.activityRule.scenario.state == androidx.lifecycle.Lifecycle.State.DESTROYED }
     }
 }

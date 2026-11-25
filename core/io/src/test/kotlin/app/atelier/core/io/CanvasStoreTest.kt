@@ -155,4 +155,20 @@ class CanvasStoreTest {
         store.saveSelections(doc.id, listOf(b))
         assertEquals(1, store.loadSelections(doc.id, size).size)
     }
+
+    @Test
+    fun `Zuschneiden ersetzt alle Tiles, Vorschaubild und Auswahlen`() {
+        val doc = document()
+        store.save(doc, "", null, listOf(blob(1, 0, 1), blob(2, 5, 2)), now = 1, thumbnail = byteArrayOf(9))
+        store.saveSelections(doc.id, listOf(ByteArray(doc.width * doc.height)))
+        val cropped = doc.copy(width = 300, height = 200)
+        store.save(cropped, "", null, listOf(blob(2, 0, 7)), now = 2, dpi = 300, replaceAll = true)
+        val loaded = store.load(doc.id)
+        assertEquals(300, loaded.document.width)
+        assertEquals(300, loaded.dpi)
+        assertEquals(setOf(blob(2, 0, 7)), loaded.tiles.toSet())
+        assertTrue(tileFiles(doc, 1).isEmpty(), "alte Tiles entfernt")
+        assertFalse(File(store.directory(doc.id), CanvasStore.THUMBNAIL).exists())
+        assertFalse(File(store.directory(doc.id), CanvasStore.SELECTIONS).exists())
+    }
 }

@@ -468,4 +468,21 @@
     <string name="transform_reset">Zurücksetzen</string>
     <string name="transform_nothing">Auf dieser Ebene gibt es nichts zu transformieren.</string>
     <string name="history_transform">Transformieren</string>
+    <!-- Zuschneiden & Größe ändern (Spec 06 §4) -->
+    <string name="actions_tab_canvas">Leinwand</string>
+    <string name="actions_crop">Zuschneiden &amp; Größe ändern</string>
+    <string name="crop_width">Breite</string>
+    <string name="crop_height">Höhe</string>
+    <string name="crop_dpi">DPI</string>
+    <string name="crop_resample">Leinwand neu berechnen</string>
+    <string name="crop_grid">Raster</string>
+    <string name="crop_snapping">Einrasten</string>
+    <string name="crop_rotation">Drehung: %d°</string>
+    <string name="crop_max_layers">%1$d × %2$d px · bis zu %3$d Ebenen</string>
+    <string name="crop_no_undo">Zuschneiden lässt sich nicht rückgängig machen; die Rückgängig-Liste beginnt danach neu.</string>
+    <string name="crop_reset">Zurücksetzen</string>
+    <string name="crop_cancel">Abbrechen</string>
+    <string name="crop_apply">Fertig</string>
+    <string name="crop_busy">Wird berechnet …</string>
+    <string name="crop_failed">Die Leinwand ließ sich nicht ändern.</string>
 </resources>

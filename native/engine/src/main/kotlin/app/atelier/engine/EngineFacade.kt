@@ -3,6 +3,7 @@ package app.atelier.engine
 import android.view.Surface
 import app.atelier.core.document.Document
 import app.atelier.core.document.DocumentRenderer
+import app.atelier.core.document.Interpolation
 import app.atelier.core.document.LayerId
 import app.atelier.core.document.SelectionOp
 import app.atelier.core.document.TransformMesh
@@ -501,4 +502,24 @@ internal fun nativeEntries(document: Document): List<NativeLayerEntry> = documen
     )
     val mask = layer.mask?.let { NativeLayerEntry(it.id.value, it.visible, 1f, 0, layer.locked, 2, layer.id.value, 0) }
     listOfNotNull(own, mask)
+}
+
+/**
+ * Zuschneiden und Größe ändern (Spec 06 §4): gespeicherte Tiles einer Leinwand [oldWidth] × [oldHeight] in die Größe
+ * [newWidth] × [newHeight] umrechnen. [toOld] bildet neue auf alte Leinwandpunkte ab ({a, b, c, d, tx, ty}: x' = a·x +
+ * c·y + tx, y' = b·x + d·y + ty). Leere Tiles fehlen im Ergebnis. Rechenintensiv: nicht auf dem Main-Thread.
+ */
+fun resizeCanvasTiles(
+    tiles: List<TileBlob>, oldWidth: Int, oldHeight: Int, newWidth: Int, newHeight: Int, toOld: FloatArray,
+    interpolation: Interpolation = Interpolation.Bilinear,
+): List<TileBlob>? {
+    val result = JniEngineNative.resizeTiles(
+        LongArray(tiles.size) { tiles[it].layer.value }, IntArray(tiles.size) { tiles[it].tile },
+        Array(tiles.size) { tiles[it].data }, oldWidth, oldHeight, newWidth, newHeight, toOld, interpolation.ordinal,
+    ) ?: return null
+    val layers = result[0] as LongArray
+    val indices = result[1] as IntArray
+    @Suppress("UNCHECKED_CAST")
+    val data = result[2] as Array<ByteArray>
+    return List(layers.size) { TileBlob(LayerId(layers[it]), indices[it], data[it]) }
 }

@@ -43,6 +43,7 @@ add_library(atelier_core STATIC
     src/core/renderer.cpp
     src/core/stroke_filter.cpp
     src/core/tile_codec.cpp
+    src/core/canvas_resize.cpp
     src/core/version.cpp
 )
 target_include_directories(atelier_core PUBLIC include)
@@ -96,6 +97,7 @@ if(ATELIER_BUILD_TESTS)
         tests/modulation_test.cpp
         tests/flood_fill_test.cpp
         tests/tile_codec_test.cpp
+        tests/canvas_resize_test.cpp
         tests/stroke_filter_test.cpp
         tests/recording_test.cpp
         tests/engine_test.cpp

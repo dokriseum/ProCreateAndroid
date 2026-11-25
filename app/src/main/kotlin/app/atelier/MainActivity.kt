@@ -2,6 +2,8 @@ package app.atelier
 
 import android.annotation.SuppressLint
 import android.content.pm.ApplicationInfo
+import android.app.ActivityManager
+import android.content.Intent
 import android.os.Bundle
 import android.view.MotionEvent
 import android.view.SurfaceView
@@ -21,6 +23,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.LaunchedEffect
@@ -44,6 +47,14 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.graphics.createBitmap
 import app.atelier.canvas.CanvasController
 import app.atelier.core.document.Interpolation
+import app.atelier.canvas.toCanvasColors
+import app.atelier.crop.CropModel
+import app.atelier.crop.CropOverlay
+import app.atelier.crop.CropPanel
+import app.atelier.crop.CropTool
+import app.atelier.crop.maxLayers
+import app.atelier.engine.resizeCanvasTiles
+import app.atelier.gallery.CanvasTemplates
 import app.atelier.core.document.SelectionOp
 import app.atelier.transform.CanvasMapping
 import app.atelier.transform.CanvasRect
@@ -161,6 +172,101 @@ class MainActivity : ComponentActivity() {
     /** Werkzeug, Größe, Deckkraft und Farbe aus oberer Leiste und Seitenleiste. */
     private var tools by mutableStateOf(ToolState())
     private var layersOpen by mutableStateOf(false)
+
+    // Zuschneiden & Größe ändern (Spec 06 §4)
+    private var cropTool by mutableStateOf<CropTool?>(null)
+    private var cropBusy by mutableStateOf(false)
+    private var canvasDpi = CanvasTemplates.SCREEN_DPI
+
+    /** Die Leinwand wurde neu geschrieben (Zuschneiden): diese Ansicht speichert nichts mehr. */
+    private var canvasReplaced = false
+
+    private fun startCrop() {
+        finishTransform()
+        endContinueFill()
+        if (selecting) {
+            selecting = false
+            selectionTool.reset()
+        }
+        actionsOpen = false
+        layersOpen = false
+        val doc = controller.document
+        cropTool = CropTool(CropModel(doc.width, doc.height)).also { it.dpi = canvasDpi }
+        // Ganze Leinwand zwischen oberer Leiste und Bedienfeld zeigen, damit alle Griffe erreichbar sind.
+        viewBeforeCrop = viewport
+        val density = resources.displayMetrics.density
+        val top = barHeightPx + CROP_MARGIN_DP * density
+        val bottom = surfaceHeight - CROP_PANEL_DP * density
+        if (surfaceWidth > 0 && bottom - top > 100f) {
+            val area = CanvasViewport.fit(surfaceWidth, (bottom - top).toInt(), doc.width, doc.height)
+            showView(area.copy(originY = area.originY + top, fitted = false))
+        }
+    }
+
+    private var viewBeforeCrop: CanvasViewport? = null
+
+    /** Zuschneiden verlassen (ohne Anwenden): vorige Ansicht zurück. */
+    private fun cancelCrop() {
+        cropTool = null
+        val previous = viewBeforeCrop
+        viewBeforeCrop = null
+        if (previous != null) {
+            showView(previous)
+        } else {
+            viewport = null
+            if (!engine.isClosed) engine.fitView()
+        }
+    }
+
+    /** Verfügbare Ebenen bei einer Leinwandgröße (Spec 01 §6). */
+    private fun layerLimit(width: Int, height: Int): Int {
+        val am = getSystemService(ActivityManager::class.java)
+        val info = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
+        return maxLayers(width, height, info.totalMem, am.largeMemoryClass)
+    }
+
+    /**
+     * Zuschneiden anwenden: nach einem laufenden Speichern alle Tiles holen, in die neue Größe umrechnen, als neuen Stand
+     * der Leinwand schreiben und die Leinwand neu öffnen (der Kern hat eine feste Größe; die Rückgängig-Liste beginnt neu).
+     */
+    private fun applyCrop() {
+        val tool = cropTool ?: return
+        val model = tool.model
+        val doc = controller.document
+        if (model.isIdentity && tool.dpi == canvasDpi) {
+            cancelCrop()
+            return
+        }
+        cropBusy = true
+        canvasReplaced = true
+        val name = canvasName
+        val canvasColors = colors.toCanvasColors()
+        val dpi = tool.dpi
+        val previous = saveJob
+        saveJob = saveScope.launch {
+            previous?.join()
+            val ok = withContext(Dispatchers.Default) {
+                val exported = engine.exportForSave(doc.pixelLayerIds, 0)?.tiles ?: return@withContext false
+                val resized = resizeCanvasTiles(
+                    exported.filter { !it.empty }, doc.width, doc.height, model.newWidth, model.newHeight, model.toOld(),
+                ) ?: return@withContext false
+                val next = doc.copy(width = model.newWidth, height = model.newHeight, selectionActive = false)
+                runCatching {
+                    canvasStore.save(
+                        next, name, canvasColors, resized, now = System.currentTimeMillis(), dpi = dpi, replaceAll = true,
+                    )
+                }.isSuccess
+            }
+            if (ok) {
+                startActivity(Intent(this@MainActivity, MainActivity::class.java).putExtra(EXTRA_CANVAS_ID, doc.id.value))
+                finish()
+            } else {
+                canvasReplaced = false
+                cropBusy = false
+                Toast.makeText(this@MainActivity, R.string.crop_failed, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     // Transformieren (Spec 06 §2)
     private var transformTool by mutableStateOf<TransformTool?>(null)
@@ -309,6 +415,8 @@ class MainActivity : ComponentActivity() {
     private val canvasActions = object : CanvasActions {
         override fun insertFile() = pickFile.launch(arrayOf("image/*"))
 
+        override fun cropCanvas() = startCrop()
+
         override fun insertPhoto() =
             pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
 
@@ -421,6 +529,8 @@ class MainActivity : ComponentActivity() {
      * Dauert das zu lange, wird trotzdem geschlossen (onPause/onDestroy speichern weiter).
      */
     private fun closeToGallery() {
+        if (cropBusy) return
+        if (cropTool != null) cancelCrop()
         finishTransform()
         if (closing) return
         closing = true
@@ -435,7 +545,7 @@ class MainActivity : ComponentActivity() {
     private var closing = false
 
     private fun saveCanvas(force: Boolean = false) {
-        if (engine.isClosed) return
+        if (engine.isClosed || canvasReplaced) return
         val snapshot = CanvasSnapshot(controller.document, canvasName, colors)
         val previous = saveJob
         saveJob = saveScope.launch {
@@ -685,6 +795,7 @@ class MainActivity : ComponentActivity() {
             io = Dispatchers.IO,
             created = loaded?.created ?: System.currentTimeMillis(),
         )
+        canvasDpi = loaded?.dpi ?: CanvasTemplates.SCREEN_DPI
         savedSelections.clear()
         savedSelections += canvasStore.loadSelections(initial.id, initial.width * initial.height)
         if (loaded != null) {
@@ -922,6 +1033,18 @@ class MainActivity : ComponentActivity() {
                             val doc0 = document
                             val activeTransform = transformTool
                             val mapping = canvasMapping()
+                            val activeCrop = cropTool
+                            if (activeCrop != null && mapping != null) {
+                                CropOverlay(activeCrop, mapping)
+                                CropPanel(
+                                    tool = activeCrop,
+                                    maxLayersFor = ::layerLimit,
+                                    busy = cropBusy,
+                                    onCancel = ::cancelCrop,
+                                    onApply = ::applyCrop,
+                                    modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 16.dp),
+                                )
+                            }
                             if (activeTransform != null && mapping != null && doc0 != null) {
                                 TransformOverlay(activeTransform, mapping, doc0.width, doc0.height)
                                 TransformBar(
@@ -930,7 +1053,7 @@ class MainActivity : ComponentActivity() {
                                     onInterpolation = { transformInterpolation = it },
                                     onFit = { activeTransform.apply { it.fittedTo(doc0.width, doc0.height) } },
                                     onReset = { activeTransform.apply { TransformModel.initial(it.source) } },
-                                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp),
+                                    modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 16.dp),
                                 )
                             }
                             if (selecting) {
@@ -942,7 +1065,7 @@ class MainActivity : ComponentActivity() {
                                     colorFill = selectionColorFill,
                                     onColorFill = { selectionColorFill = it },
                                     hasSelection = document?.selectionActive == true,
-                                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp),
+                                    modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 16.dp),
                                 )
                             }
                             if (actionsOpen) {
@@ -1226,6 +1349,20 @@ class MainActivity : ComponentActivity() {
         }
 
         // Striche sind keine Klicks (siehe EngineInputListener).
+        /** Zuschneiden (Spec 06 §4): Rahmen ziehen und verschieben. */
+        private fun cropTouch(event: MotionEvent): Boolean {
+            val tool = cropTool ?: return true
+            val mapping = canvasMapping() ?: return true
+            if (cropBusy) return true
+            val p = Offset(event.getX(0), event.getY(0))
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> tool.onDown(p, mapping)
+                MotionEvent.ACTION_MOVE -> if (event.pointerCount == 1) tool.onMove(p, mapping)
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> tool.onUp()
+            }
+            return true
+        }
+
         /** Transformieren (Spec 06 §2.3): Griffe, Verschieben, Nudge und zwei Finger für Größe und Drehung. */
         private fun transformTouch(event: MotionEvent): Boolean {
             val tool = transformTool ?: return true
@@ -1269,6 +1406,7 @@ class MainActivity : ComponentActivity() {
 
         @SuppressLint("ClickableViewAccessibility")
         override fun onTouch(view: View, event: MotionEvent): Boolean {
+            if (cropTool != null) return cropTouch(event)
             if (transformTool != null) return transformTouch(event)
             if (selecting) return selectionTouch(event)
             if (event.actionMasked == MotionEvent.ACTION_DOWN) {
@@ -1392,6 +1530,10 @@ class MainActivity : ComponentActivity() {
 
         /** Weiche Kante bei 100 %: Radius als Anteil der langen Leinwandkante. */
         const val FEATHER_MAX = 0.05f
+
+        /** Zuschneiden: Abstand unter der oberen Leiste und Platz für das Bedienfeld (dp). */
+        const val CROP_MARGIN_DP = 24f
+        const val CROP_PANEL_DP = 300f
         const val THUMBNAIL_QUALITY = 85
         const val AUTOSAVE_MS = 30_000L
         const val SAVE_ON_EXIT_MS = 5_000L

@@ -35,6 +35,11 @@ internal interface EngineNative {
     ) {}
     fun copySelection(handle: Long, from: Long, to: Long) {}
     fun transformBegin(handle: Long, layers: LongArray) {}
+    /** Object[3] = { long[], int[], byte[][] } oder null bei ungültigen Angaben. Braucht keine Engine. */
+    fun resizeTiles(
+        layers: LongArray, tiles: IntArray, data: Array<ByteArray>, oldWidth: Int, oldHeight: Int, newWidth: Int,
+        newHeight: Int, transform: FloatArray, interpolation: Int,
+    ): Array<Any>? = null
     fun transformUpdate(
         handle: Long, x: Float, y: Float, width: Float, height: Float, cols: Int, rows: Int, points: FloatArray,
         interpolation: Int,
@@ -122,6 +127,10 @@ internal object JniEngineNative : EngineNative {
     ) = nativeSelect(handle, op, subtract, points, x, y, threshold, amount, layer, mask, record)
     override fun copySelection(handle: Long, from: Long, to: Long) = nativeCopySelection(handle, from, to)
     override fun transformBegin(handle: Long, layers: LongArray) = nativeTransformBegin(handle, layers)
+    override fun resizeTiles(
+        layers: LongArray, tiles: IntArray, data: Array<ByteArray>, oldWidth: Int, oldHeight: Int, newWidth: Int,
+        newHeight: Int, transform: FloatArray, interpolation: Int,
+    ): Array<Any>? = nativeResizeTiles(layers, tiles, data, oldWidth, oldHeight, newWidth, newHeight, transform, interpolation)
     override fun transformUpdate(
         handle: Long, x: Float, y: Float, width: Float, height: Float, cols: Int, rows: Int, points: FloatArray,
         interpolation: Int,
@@ -195,6 +204,10 @@ internal object JniEngineNative : EngineNative {
     )
     private external fun nativeCopySelection(handle: Long, from: Long, to: Long)
     private external fun nativeTransformBegin(handle: Long, layers: LongArray)
+    private external fun nativeResizeTiles(
+        layers: LongArray, tiles: IntArray, data: Array<ByteArray>, oldWidth: Int, oldHeight: Int, newWidth: Int,
+        newHeight: Int, transform: FloatArray, interpolation: Int,
+    ): Array<Any>?
     private external fun nativeTransformUpdate(
         handle: Long, x: Float, y: Float, width: Float, height: Float, cols: Int, rows: Int, points: FloatArray,
         interpolation: Int,

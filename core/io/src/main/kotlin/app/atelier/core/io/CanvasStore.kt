@@ -19,6 +19,8 @@ class LoadedCanvas(
     val created: Long,
     val colors: CanvasColors?,
     val tiles: List<TileBlob>,
+    /** Auflösung für Druck und Maße (Spec 01 §2). */
+    val dpi: Int = CanvasManifest.DEFAULT_DPI,
 )
 
 /** Kachel der Galerie (Spec 01): Name, Maße, Zeiten und das Vorschaubild, falls es schon eins gibt. */
@@ -123,13 +125,18 @@ class CanvasStore(private val root: File, private val appVersion: String = "") {
         /** Vorschaubild (fertig kodiert); null = das bisherige behalten. */
         thumbnail: ByteArray? = null,
         dpi: Int? = null,
+        /**
+         * Alle Tiles ersetzen (Zuschneiden & Größe ändern, Spec 06 §4): [tiles] ist der vollständige neue Inhalt; bisherige
+         * Tiles, Vorschaubild und gespeicherte Auswahlen (andere Größe) entfallen.
+         */
+        replaceAll: Boolean = false,
     ) {
         val dir = directory(document.id)
         dir.mkdirs()
         val previous = storedManifest(document.id)
         val revision = (previous?.revision ?: 0) + 1
         val columns = TileBlob.columns(document.width)
-        val maps = previous?.layers?.flatMap { layer ->
+        val maps = if (replaceAll) mutableMapOf() else previous?.layers?.flatMap { layer ->
             listOfNotNull(layer.id to layer.tiles.toMutableMap(), layer.mask?.let { it.id to it.tiles.toMutableMap() })
         }?.toMap().orEmpty().toMutableMap()
         val pixelIds = document.pixelLayerIds.toSet()
@@ -185,6 +192,10 @@ class CanvasStore(private val root: File, private val appVersion: String = "") {
             colors = colors,
         )
         if (thumbnail != null) writeAtomically(File(dir, THUMBNAIL), thumbnail)
+        if (replaceAll) {
+            if (thumbnail == null) File(dir, THUMBNAIL).delete()
+            File(dir, SELECTIONS).deleteRecursively()
+        }
         writeManifest(dir, manifest)
         removeUnreferenced(dir, manifest)
     }
@@ -217,7 +228,7 @@ class CanvasStore(private val root: File, private val appVersion: String = "") {
             }
         }
         cache[id] = manifest
-        return LoadedCanvas(document, manifest.name, manifest.created, manifest.colors, tiles)
+        return LoadedCanvas(document, manifest.name, manifest.created, manifest.colors, tiles, manifest.dpi)
     }
 
     fun delete(id: DocumentId) {
