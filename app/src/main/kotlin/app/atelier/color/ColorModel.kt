@@ -183,3 +183,34 @@ object DiscMapping {
     /** Scheibenpunkt einer Farbe (für das Fadenkreuz). */
     fun position(s: Float, b: Float): Pair<Float, Float> = toDisc(s * 2f - 1f, b * 2f - 1f)
 }
+
+/** Harmonie-Modi (Spec 05 §1.3); Standard ist Komplementär. */
+enum class HarmonyMode(private val offsets: List<Float>) {
+    Complementary(listOf(180f)),
+    SplitComplementary(listOf(150f, 210f)),
+    Analogous(listOf(-30f, 30f)),
+    Triadic(listOf(120f, 240f)),
+    Tetradic(listOf(60f, 180f, 240f)),
+    ;
+
+    /** Die Harmoniefarben zu [color] (ohne sie selbst): gleiche Sättigung und Helligkeit, versetzter Farbton. */
+    fun colors(color: Hsb): List<Hsb> = offsets.map { color.withHue(color.h + it) }
+}
+
+/**
+ * Harmonie-Scheibe: Farbton als Winkel (wie der Ring der Scheibe, 0° rechts, im Uhrzeigersinn), Sättigung als Abstand
+ * von der Mitte. Koordinaten −1..1, y nach unten.
+ */
+object HarmonyMapping {
+    fun position(color: Hsb): Pair<Float, Float> {
+        val a = Math.toRadians(color.h.toDouble())
+        return (kotlin.math.cos(a) * color.s).toFloat() to (kotlin.math.sin(a) * color.s).toFloat()
+    }
+
+    /** Punkt → Farbton und Sättigung (außerhalb auf den Rand gezogen); Helligkeit bleibt. */
+    fun color(x: Float, y: Float, base: Hsb): Hsb {
+        val r = kotlin.math.hypot(x, y)
+        val hue = if (r < 1e-4f) base.h else Math.toDegrees(kotlin.math.atan2(y, x).toDouble()).toFloat()
+        return base.withHue(hue).withSaturation(r.coerceAtMost(1f))
+    }
+}

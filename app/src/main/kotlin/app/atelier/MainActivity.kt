@@ -48,6 +48,14 @@ import androidx.core.graphics.createBitmap
 import app.atelier.canvas.CanvasController
 import app.atelier.core.document.Interpolation
 import app.atelier.adjust.ADJUST_MARKER_RADIUS
+import app.atelier.color.PaletteActions
+import app.atelier.core.io.palette.Palette
+import app.atelier.core.io.palette.PaletteCodecs
+import app.atelier.core.io.palette.PaletteColor
+import app.atelier.core.io.palette.PaletteExtractor
+import app.atelier.core.io.palette.PaletteFormat
+import app.atelier.core.io.palette.PaletteLibrary
+import app.atelier.core.io.palette.PaletteStore
 import app.atelier.adjust.AdjustMenu
 import app.atelier.adjust.AdjustOverlay
 import app.atelier.adjust.AdjustMode
@@ -578,6 +586,143 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // Paletten (Spec 05 §1.5): gelten für die ganze App, nicht pro Leinwand.
+    private var palettes by mutableStateOf<PaletteLibrary?>(null)
+    private lateinit var paletteStore: PaletteStore
+    private var paletteSave: kotlinx.coroutines.Job? = null
+    private val pickPaletteFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let(::importPalette)
+    }
+    private val pickPalettePhoto = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        uri?.let(::paletteFromPhoto)
+    }
+    private val takePalettePhoto = registerForActivityResult(ActivityResultContracts.TakePicturePreview()) { bitmap ->
+        bitmap?.let { paletteFromBitmap(it, getString(R.string.palette_from_camera)) }
+    }
+
+    private val paletteActions = object : PaletteActions {
+        override fun importFile() = pickPaletteFile.launch(arrayOf("*/*"))
+
+        override fun fromPhoto() =
+            pickPalettePhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+
+        override fun fromCamera() {
+            try {
+                takePalettePhoto.launch(null)
+            } catch (e: android.content.ActivityNotFoundException) {
+                Toast.makeText(this@MainActivity, R.string.palette_import_error, Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        override fun share(palette: Palette, format: PaletteFormat) {
+            lifecycleScope.launch {
+                val file = withContext(Dispatchers.IO) {
+                    val name = palette.name.replace(Regex("[\\/:*?\"<>|]"), "_").ifBlank { "palette" }
+                    ImageShare.writeFile(this@MainActivity, "$name.${format.extension}", PaletteCodecs.encode(palette, format))
+                }
+                startActivity(ImageShare.chooser(this@MainActivity, file, format.mimeType, getString(R.string.palette_share_title)))
+            }
+        }
+    }
+
+    /** Neue Paletten übernehmen und kurz danach speichern (mehrere Änderungen hintereinander = ein Schreiben). */
+    private fun updatePalettes(next: PaletteLibrary) {
+        palettes = next
+        paletteSave?.cancel()
+        paletteSave = lifecycleScope.launch {
+            delay(LIBRARY_SAVE_DELAY_MS)
+            withContext(Dispatchers.IO) {
+                try {
+                    paletteStore.save(next)
+                } catch (e: IOException) {
+                    // nächster Versuch mit der nächsten Änderung
+                }
+            }
+        }
+    }
+
+    private fun addPalette(palette: Palette) {
+        val lib = palettes ?: return
+        updatePalettes(lib.add(palette))
+        Toast.makeText(this, getString(R.string.palette_imported, palette.name), Toast.LENGTH_SHORT).show()
+    }
+
+    /** Palette aus einer Datei (.ase, .aco, .gpl oder eigenes Format); der Dateiname gilt, wenn sie keinen Namen trägt. */
+    private fun importPalette(uri: Uri) {
+        lifecycleScope.launch {
+            val palette = withContext(Dispatchers.IO) {
+                try {
+                    val name = contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                        ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+                        ?.substringBeforeLast('.') ?: getString(R.string.palette_new_name)
+                    val bytes = contentResolver.openInputStream(uri)?.use { input ->
+                        readBounded(input, MAX_PALETTE_FILE + 1)
+                    } ?: throw IOException("Kein Inhalt")
+                    if (bytes.size > MAX_PALETTE_FILE) throw IOException("Datei zu groß")
+                    PaletteCodecs.decode(bytes, name)
+                } catch (e: IOException) {
+                    null
+                } catch (e: SecurityException) {
+                    null
+                }
+            }
+            if (palette == null) {
+                Toast.makeText(this@MainActivity, R.string.palette_import_error, Toast.LENGTH_SHORT).show()
+            } else {
+                addPalette(palette)
+            }
+        }
+    }
+
+    /** Höchstens [limit] Bytes lesen (größere Dateien werden danach abgelehnt). */
+    private fun readBounded(input: java.io.InputStream, limit: Int): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(16 * 1024)
+        while (out.size() < limit) {
+            val n = input.read(buffer, 0, minOf(buffer.size, limit - out.size()))
+            if (n < 0) break
+            out.write(buffer, 0, n)
+        }
+        return out.toByteArray()
+    }
+
+    private fun paletteFromPhoto(uri: Uri) {
+        lifecycleScope.launch {
+            val bitmap = withContext(Dispatchers.IO) {
+                try {
+                    ImageCodec.decode(contentResolver, uri, PALETTE_IMAGE_SIDE)
+                } catch (e: IOException) {
+                    null
+                } catch (e: SecurityException) {
+                    null
+                }
+            }
+            if (bitmap == null) {
+                Toast.makeText(this@MainActivity, R.string.palette_import_error, Toast.LENGTH_SHORT).show()
+            } else {
+                paletteFromBitmap(bitmap, getString(R.string.palette_from_photo))
+            }
+        }
+    }
+
+    /** k-means im Lab-Raum (30 Farben) über das verkleinerte Bild (Spec 05 §1.5). */
+    private fun paletteFromBitmap(bitmap: android.graphics.Bitmap, name: String) {
+        lifecycleScope.launch {
+            val colors = withContext(Dispatchers.Default) {
+                val w = bitmap.width
+                val h = bitmap.height
+                val pixels = IntArray(w * h)
+                bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+                PaletteExtractor.extract(pixels)
+            }
+            if (colors.isEmpty()) {
+                Toast.makeText(this@MainActivity, R.string.palette_import_error, Toast.LENGTH_SHORT).show()
+            } else {
+                addPalette(Palette.create(name, colors.map { PaletteColor.of(it) }))
+            }
+        }
+    }
+
     /** Pinselbibliothek (Spec 03 §1); null, bis sie geladen ist. */
     private var library by mutableStateOf<BrushLibrary?>(null)
     private var libraryOpen by mutableStateOf(false)
@@ -933,6 +1078,8 @@ class MainActivity : ComponentActivity() {
             }
             override fun cancel() = controller.cancelFill()
         })
+        paletteStore = PaletteStore(File(filesDir, PALETTE_FILE), getString(R.string.palette_starter))
+        lifecycleScope.launch { palettes = withContext(Dispatchers.IO) { paletteStore.load() } }
         libraryStore = BrushLibraryStore(File(filesDir, LIBRARY_FILE))
         lifecycleScope.launch {
             val loaded = withContext(Dispatchers.IO) { libraryStore.load() }
@@ -1207,6 +1354,9 @@ class MainActivity : ComponentActivity() {
                                 ColorPanel(
                                     colors = colors,
                                     onChange = ::updateColors,
+                                    palettes = palettes,
+                                    onPalettesChange = ::updatePalettes,
+                                    paletteActions = paletteActions,
                                     modifier = Modifier.align(Alignment.TopEnd).padding(top = BAR_HEIGHT + 8.dp, end = 12.dp),
                                 )
                             }
@@ -1782,6 +1932,10 @@ class MainActivity : ComponentActivity() {
 
         /** Pinselbibliothek im App-Speicher. */
         const val LIBRARY_FILE = "pinsel/bibliothek.json"
+        const val PALETTE_FILE = "paletten.json"
+        const val MAX_PALETTE_FILE = 4 * 1024 * 1024
+        /** Lange Kante, auf die Fotos für die Farbextraktion verkleinert werden. */
+        const val PALETTE_IMAGE_SIDE = 400
         const val BRUSH_IMAGE_DIR = "pinsel/bilder"
         private const val BRUSH_MIME = "application/octet-stream"
         private const val MAX_BRUSH_FILE_BYTES = 128 shl 20

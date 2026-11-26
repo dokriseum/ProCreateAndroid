@@ -133,4 +133,31 @@ class ColorModelTest {
         dropper.cancel()
         assertNull(dropper.finish())
     }
+
+    @Test
+    fun `Harmonien versetzen den Farbton und behalten Saettigung und Helligkeit`() {
+        val c = Hsb(30f, 0.6f, 0.8f)
+        assertEquals(listOf(210f), HarmonyMode.Complementary.colors(c).map { it.h })
+        assertEquals(listOf(180f, 240f), HarmonyMode.SplitComplementary.colors(c).map { it.h })
+        assertEquals(listOf(0f, 60f), HarmonyMode.Analogous.colors(c).map { it.h })
+        assertEquals(listOf(150f, 270f), HarmonyMode.Triadic.colors(c).map { it.h })
+        assertEquals(listOf(90f, 210f, 270f), HarmonyMode.Tetradic.colors(c).map { it.h })
+        assertTrue(HarmonyMode.entries.all { m -> m.colors(c).all { it.s == 0.6f && it.b == 0.8f } })
+        // Analog über 0° hinweg.
+        assertEquals(330f, HarmonyMode.Analogous.colors(Hsb(0f, 1f, 1f))[0].h)
+    }
+
+    @Test
+    fun `Harmonie-Scheibe - Winkel ist Farbton, Abstand ist Saettigung`() {
+        val base = Hsb(10f, 0.2f, 0.7f)
+        val (x, y) = HarmonyMapping.position(Hsb(90f, 0.5f, 0.7f))
+        assertEquals(0f, x, 1e-4f)
+        assertEquals(0.5f, y, 1e-4f)
+        val back = HarmonyMapping.color(x, y, base)
+        assertEquals(90f, back.h, 0.01f)
+        assertEquals(0.5f, back.s, 1e-4f)
+        assertEquals(0.7f, back.b)
+        assertEquals(1f, HarmonyMapping.color(3f, 0f, base).s)
+        assertEquals(10f, HarmonyMapping.color(0f, 0f, base).h)  // Mitte: Farbton bleibt
+    }
 }

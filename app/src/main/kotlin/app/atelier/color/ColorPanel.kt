@@ -14,6 +14,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,7 +28,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -58,12 +61,13 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.createBitmap
 import app.atelier.R
+import app.atelier.core.io.palette.PaletteLibrary
 import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
-/** Ansichten des Farbpanels (Spec 05 §1); Harmonie und Paletten folgen. */
-enum class ColorTab { Disc, Classic, Values }
+/** Ansichten des Farbpanels (Spec 05 §1). */
+enum class ColorTab { Disc, Classic, Harmony, Values, Palettes }
 
 /** Breite des Farbtonrings als Anteil des Radius; Abstand der Innenscheibe in Ringbreiten. */
 private const val RING_RATIO = 0.16f
@@ -73,7 +77,7 @@ private const val DISC_GAP = 1.4f
  * Ein Finger auf Scheibe oder Quadrat: Aufsetzen wählt sofort, Ziehen ändert weiter, Loslassen beendet den Zug.
  * Zweites Aufsetzen kurz nach dem ersten an fast derselben Stelle = Doppeltipp (rastet ein, statt zu wählen).
  */
-private suspend fun PointerInputScope.colorGestures(
+internal suspend fun PointerInputScope.colorGestures(
     onPress: (Offset) -> Unit,
     onMove: (Offset) -> Unit,
     onRelease: () -> Unit,
@@ -109,11 +113,19 @@ private const val DISC_PIXELS = 192
 
 /**
  * Farbpanel (Spec 05 §1, R03 §1.1): oben Primär- und Sekundärfarbe (Tipp auf die sekundäre tauscht) und der Verlauf
- * der zuletzt benutzten Farben, darunter die Ansichten Scheibe, Klassisch und Werte. Jede Änderung geht als neuer
- * [ColorState] an [onChange]; ein Zug auf Scheibe oder Slider zählt als eine Änderung der vorigen Farbe.
+ * der zuletzt benutzten Farben, darunter die Ansichten Scheibe, Klassisch, Harmonie, Werte und Paletten (nur mit
+ * [palettes]); unter den ersten vier steht die Standardpalette kompakt. Jede Änderung geht als neuer [ColorState] an
+ * [onChange]; ein Zug auf Scheibe oder Slider zählt als eine Änderung der vorigen Farbe.
  */
 @Composable
-fun ColorPanel(colors: ColorState, onChange: (ColorState) -> Unit, modifier: Modifier = Modifier) {
+fun ColorPanel(
+    colors: ColorState,
+    onChange: (ColorState) -> Unit,
+    modifier: Modifier = Modifier,
+    palettes: PaletteLibrary? = null,
+    onPalettesChange: (PaletteLibrary) -> Unit = {},
+    paletteActions: PaletteActions? = null,
+) {
     var tab by rememberSaveable { mutableStateOf(ColorTab.Disc) }
     val current by rememberUpdatedState(colors)
     // Farbe zu Beginn eines Zugs: wird am Ende die „vorige".
@@ -126,12 +138,16 @@ fun ColorPanel(colors: ColorState, onChange: (ColorState) -> Unit, modifier: Mod
     val pick: (Hsb) -> Unit = { onChange(current.pick(it)) }
 
     Surface(
-        modifier = modifier.width(340.dp).testTag("color-panel"),
+        modifier = modifier.width(380.dp).testTag("color-panel"),
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
         tonalElevation = 4.dp,
     ) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // Fällt das Panel höher aus als der Platz (kleine Bildschirme), lässt es sich rollen.
+        Column(
+            modifier = Modifier.verticalScroll(rememberScrollState()).padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.color_title), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                 Swatch(colors.primary.argb, stringResource(R.string.color_primary), Modifier.size(48.dp, 30.dp).testTag("color-primary"))
@@ -143,10 +159,12 @@ fun ColorPanel(colors: ColorState, onChange: (ColorState) -> Unit, modifier: Mod
                 )
             }
             History(colors.history, onPick = { pick(Hsb.of(it, current.primary.h)) })
-            TabRow(selectedTabIndex = tab.ordinal) {
-                ColorTab.entries.forEach { t ->
+            val tabs = ColorTab.entries.filter { it != ColorTab.Palettes || palettes != null }
+            val shown = if (tab in tabs) tab else ColorTab.Disc
+            ScrollableTabRow(selectedTabIndex = tabs.indexOf(shown), edgePadding = 0.dp) {
+                tabs.forEach { t ->
                     Tab(
-                        selected = tab == t,
+                        selected = shown == t,
                         onClick = { tab = t },
                         text = {
                             Text(
@@ -154,7 +172,9 @@ fun ColorPanel(colors: ColorState, onChange: (ColorState) -> Unit, modifier: Mod
                                     when (t) {
                                         ColorTab.Disc -> R.string.color_tab_disc
                                         ColorTab.Classic -> R.string.color_tab_classic
+                                        ColorTab.Harmony -> R.string.color_tab_harmony
                                         ColorTab.Values -> R.string.color_tab_values
+                                        ColorTab.Palettes -> R.string.color_tab_palettes
                                     },
                                 ),
                             )
@@ -163,10 +183,25 @@ fun ColorPanel(colors: ColorState, onChange: (ColorState) -> Unit, modifier: Mod
                     )
                 }
             }
-            when (tab) {
-                ColorTab.Disc -> ColorDisc(colors.primary, adjust, endAdjust, pick)
+            val pickArgb: (Int) -> Unit = { pick(Hsb.of(it, current.primary.h)) }
+            when (shown) {
+                ColorTab.Disc -> Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    ColorDisc(colors.primary, adjust, endAdjust, pick)
+                }
                 ColorTab.Classic -> ClassicPicker(colors.primary, adjust, endAdjust)
+                ColorTab.Harmony -> HarmonyPicker(colors.primary, adjust, endAdjust, pick)
                 ColorTab.Values -> ValuePicker(colors.primary, adjust, endAdjust, pick)
+                ColorTab.Palettes -> if (palettes != null) {
+                    PalettesTab(palettes, onPalettesChange, colors.primary, pickArgb, paletteActions)
+                }
+            }
+            // Standardpalette kompakt unter den Farbansichten.
+            val default = palettes?.default
+            if (shown != ColorTab.Palettes && palettes != null && default != null) {
+                // Drei Zeilen sichtbar, weitere durch Rollen.
+                Box(Modifier.heightIn(max = 112.dp).verticalScroll(rememberScrollState())) {
+                    PaletteGrid(default, cards = false, current = colors.primary, onPick = pickArgb, onChange = { onPalettesChange(palettes.update(it)) }, tag = "palette-default")
+                }
             }
         }
     }
@@ -243,7 +278,7 @@ private fun ColorDisc(color: Hsb, adjust: (Hsb) -> Unit, endAdjust: () -> Unit, 
     val description = stringResource(R.string.color_disc)
     Box(
         modifier = Modifier
-            .fillMaxWidth()
+            .fillMaxWidth(0.86f)
             .aspectRatio(1f)
             .semantics {
                 contentDescription = description
@@ -302,7 +337,7 @@ private fun ColorDisc(color: Hsb, adjust: (Hsb) -> Unit, endAdjust: () -> Unit, 
     }
 }
 
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.reticle(at: Offset, radius: Float, fill: Color) {
+internal fun androidx.compose.ui.graphics.drawscope.DrawScope.reticle(at: Offset, radius: Float, fill: Color) {
     drawCircle(fill, radius, at)
     drawCircle(Color.White, radius, at, style = Stroke(radius * 0.22f))
     drawCircle(Color.Black.copy(alpha = 0.5f), radius * 1.12f, at, style = Stroke(radius * 0.08f))
