@@ -258,6 +258,10 @@ private:
     void adjustWrite(rhi::Device& device, const rhi::Rect& area);
     void adjustCommit(uint64_t record);
     void adjustCancel(rhi::Device& device);
+    /// Verflüssigen: Feld entlang der Punkte ändern (Modus und Druck aus den Parametern der Sitzung).
+    void liquifyPaint(rhi::Device& device, const std::vector<float>& points, float radius);
+    /// Verflüssigt im Bereich area aus dem Feld neu rechnen (mit der Menge aus den Parametern).
+    void liquifyRender(const rhi::Rect& area);
     void copySelection(rhi::Device& device, int64_t from, int64_t to);
     /// Auswahl als Fläche eines Polygons in Leinwandpixeln (geglättet, 4 Teilzeilen je Pixel).
     std::vector<uint8_t> rasterizePolygon(const std::vector<float>& canvasPoints) const;
@@ -490,6 +494,10 @@ private:
         bool updated = false;
     };
     std::optional<TransformSession> transform_;
+    struct Offset2 {
+        float x = 0.0f;
+        float y = 0.0f;
+    };
     // Anpassung: Original und gefiltertes Bild der Ebene (RGBA8 der ganzen Leinwand), im Stift-Modus die Maske.
     struct AdjustSession {
         int64_t layer = 0;
@@ -503,6 +511,13 @@ private:
         rhi::Rect content;
         rhi::Rect region;  ///< zuletzt gerechneter Bereich
         AdjustParams params;
+        /// Verflüssigen: Verschiebungsfeld in halber Auflösung (Ausgabe(p) = Original(p + Feld(p)), Pixel), Bereich mit Wirkung.
+        std::vector<float> fieldX;
+        std::vector<float> fieldY;
+        int32_t fieldWidth = 0;
+        int32_t fieldHeight = 0;
+        rhi::Rect fieldBounds;
+        Offset2 lastLiquify{-1e9f, -1e9f};
         std::set<size_t> written;
     };
     std::optional<AdjustSession> adjust_;

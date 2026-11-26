@@ -13,6 +13,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -210,6 +211,26 @@ class CanvasGesturesTest {
         compose.onNode(hasText("%", substring = true) and hasTestTag("adjust-percent")).assertExists()
         SystemClock.sleep(500)
         screenshot("7_anpassung")
+        compose.onNodeWithTag("adjust-apply").performClick()
+        compose.onNodeWithTag("adjust-panel").assertDoesNotExist()
+    }
+
+    @Test
+    fun verfluessigenSchiebtUndWirdAngewendet() {
+        compose.waitForIdle()
+        SystemClock.sleep(1500)
+        drawFingerStroke(900f, 600f, 1500f)
+        SystemClock.sleep(300)
+        compose.onNodeWithTag("topbar-adjust").performClick()
+        compose.onNodeWithTag("adjust-Liquify").performScrollTo().performClick()
+        compose.onNodeWithTag("adjust-panel").assertExists()
+        compose.onNodeWithTag("adjust-panel-mode-Pen").assertDoesNotExist()  // immer Ebene
+        compose.onNodeWithTag("adjust-liquify-TwirlLeft").performClick()
+        compose.onNodeWithTag("adjust-liquify-Push").performClick()
+        drag(1200f, 560f, 1200f, 760f)  // quer über den Strich schieben
+        compose.waitForIdle()
+        SystemClock.sleep(500)
+        screenshot("8_verfluessigen")
         compose.onNodeWithTag("adjust-apply").performClick()
         compose.onNodeWithTag("adjust-panel").assertDoesNotExist()
     }

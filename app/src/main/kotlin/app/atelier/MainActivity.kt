@@ -47,7 +47,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.graphics.createBitmap
 import app.atelier.canvas.CanvasController
 import app.atelier.core.document.Interpolation
+import app.atelier.adjust.ADJUST_MARKER_RADIUS
 import app.atelier.adjust.AdjustMenu
+import app.atelier.adjust.AdjustOverlay
 import app.atelier.adjust.AdjustMode
 import app.atelier.adjust.AdjustPanel
 import app.atelier.adjust.AdjustSettings
@@ -184,6 +186,10 @@ class MainActivity : ComponentActivity() {
     private var adjustDragStart = Offset.Zero
     private var adjustDragValue = 0f
     private var adjustLastPoint: Offset? = null
+    /** Gezogene Markierung: 0 keine, 1 Punkt (Unschärfe/Aberration), 2 Klonquelle. */
+    private var adjustMarkerDrag = 0
+    /** Seit dem Beginn der Sitzung gemalt (Klonen: eine neue Quelle beginnt dann einen neuen Schritt). */
+    private var adjustPainted = false
 
     private fun startAdjust(kind: AdjustmentKind, mode: AdjustMode) {
         finishAdjust(apply = true)
@@ -203,10 +209,30 @@ class MainActivity : ComponentActivity() {
         actionsOpen = false
         val settings = AdjustSettings(kind, mode, seed = (System.currentTimeMillis() % 100000).toInt())
         adjustSettings = settings
-        controller.updateAdjust(settings.params(longSide()))
+        adjustPainted = false
+        controller.updateAdjust(adjustParams(settings))
     }
 
     private fun longSide(): Int = controller.document.let { maxOf(it.width, it.height) }
+
+    private fun adjustParams(settings: AdjustSettings) = controller.document.let { settings.params(it.width, it.height) }
+
+    /** Zurücksetzen; beim Verflüssigen beginnt die Sitzung neu (das Verschiebungsfeld wird verworfen). */
+    private fun resetAdjust() {
+        val settings = adjustSettings ?: return
+        if (settings.kind == AdjustmentKind.Liquify) {
+            controller.endAdjust(apply = false)
+            if (!controller.beginAdjust(pen = false)) {
+                adjustSettings = null
+                return
+            }
+            val next = settings.reset()
+            adjustSettings = next
+            controller.updateAdjust(adjustParams(next))
+        } else {
+            updateAdjust(settings.reset())
+        }
+    }
 
     /** Neue Einstellungen übernehmen; ein Wechsel Ebene ↔ Stift beginnt die Sitzung neu (andere Maske). */
     private fun updateAdjust(next: AdjustSettings) {
@@ -219,7 +245,7 @@ class MainActivity : ComponentActivity() {
                 return
             }
         }
-        controller.updateAdjust(next.params(longSide()))
+        controller.updateAdjust(adjustParams(next))
     }
 
     /** Anpassung beenden: anwenden (ein Rückgängig-Schritt) oder verwerfen. */
@@ -1110,9 +1136,25 @@ class MainActivity : ComponentActivity() {
                             val mapping = canvasMapping()
                             val activeAdjust = adjustSettings
                             if (activeAdjust != null) {
+                                if (mapping != null) {
+                                    val docSize = controller.document
+                                    val focus = when {
+                                        activeAdjust.kind == AdjustmentKind.PerspectiveBlur -> activeAdjust.focusOr(docSize.width, docSize.height)
+                                        activeAdjust.kind == AdjustmentKind.ChromaticAberration && !activeAdjust.chromaDisplace ->
+                                            activeAdjust.focusOr(docSize.width, docSize.height)
+                                        else -> null
+                                    }
+                                    val source = if (activeAdjust.kind == AdjustmentKind.Clone) {
+                                        activeAdjust.cloneSource ?: Offset(docSize.width / 2f, docSize.height / 2f)
+                                    } else {
+                                        null
+                                    }
+                                    AdjustOverlay(activeAdjust, focus?.let(mapping::toScreen), source?.let(mapping::toScreen))
+                                }
                                 AdjustPanel(
                                     settings = activeAdjust,
                                     onChange = ::updateAdjust,
+                                    onReset = ::resetAdjust,
                                     onPreview = { controller.previewAdjust(it) },
                                     onCancel = { finishAdjust(apply = false) },
                                     onApply = { finishAdjust(apply = true) },
@@ -1450,14 +1492,34 @@ class MainActivity : ComponentActivity() {
                 actionsOpen = false
             }
             if (closingPanel || event.pointerCount > 1) return true
+            if (adjustMarkerTouch(event, settings, p)) return true
+            if (settings.kind == AdjustmentKind.Liquify) {
+                // Verflüssigen: jeder Punkt geht an das Verschiebungsfeld, leere Punkte beenden den Strich.
+                val mapping = canvasMapping() ?: return true
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                        val c = mapping.toCanvas(p)
+                        controller.paintAdjust(floatArrayOf(c.x, c.y), settings.liquifyRadius(longSide()), 1f)
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> controller.paintAdjust(FloatArray(0), 0f, 1f)
+                }
+                return true
+            }
             if (settings.mode == AdjustMode.Pen) {
                 val mapping = canvasMapping() ?: return true
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
                         val c = mapping.toCanvas(p)
+                        if (settings.kind == AdjustmentKind.Clone && settings.cloneOffset == null) {
+                            // Erster Strich nach dem Setzen der Quelle: Versatz Quelle − Ziel festhalten.
+                            val doc = controller.document
+                            val source = settings.cloneSource ?: Offset(doc.width / 2f, doc.height / 2f)
+                            updateAdjust(settings.copy(cloneOffset = source - c))
+                        }
                         val last = adjustLastPoint ?: c
                         adjustLastPoint = c
                         controller.paintAdjust(floatArrayOf(last.x, last.y, c.x, c.y), tools.brushDiameter / 2f, tools.current.opacity)
+                        adjustPainted = true
                     }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> adjustLastPoint = null
                 }
@@ -1481,6 +1543,51 @@ class MainActivity : ComponentActivity() {
                 }
             }
             return true
+        }
+
+        /**
+         * Markierungen ziehen: Punkt der perspektivischen Unschärfe bzw. Aberration, Quelle des Klonens. Eine neue Quelle
+         * nach dem Malen wendet das bisher Geklonte an und beginnt einen neuen Schritt.
+         */
+        private fun adjustMarkerTouch(event: MotionEvent, settings: AdjustSettings, p: Offset): Boolean {
+            val mapping = canvasMapping() ?: return false
+            val doc = controller.document
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    val grab = ADJUST_MARKER_RADIUS.value * resources.displayMetrics.density * 1.5f
+                    val focusKind = settings.kind == AdjustmentKind.PerspectiveBlur ||
+                        (settings.kind == AdjustmentKind.ChromaticAberration && !settings.chromaDisplace)
+                    adjustMarkerDrag = when {
+                        focusKind && (mapping.toScreen(settings.focusOr(doc.width, doc.height)) - p).getDistance() < grab -> 1
+                        settings.kind == AdjustmentKind.Clone &&
+                            (mapping.toScreen(settings.cloneSource ?: Offset(doc.width / 2f, doc.height / 2f)) - p).getDistance() < grab -> 2
+                        else -> 0
+                    }
+                    if (adjustMarkerDrag == 2 && adjustPainted) {
+                        controller.endAdjust(apply = true)
+                        if (!controller.beginAdjust(pen = true)) {
+                            adjustSettings = null
+                            adjustMarkerDrag = 0
+                            return true
+                        }
+                        adjustPainted = false
+                    }
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val c = mapping.toCanvas(p)
+                    val clamped = Offset(c.x.coerceIn(0f, doc.width.toFloat()), c.y.coerceIn(0f, doc.height.toFloat()))
+                    when (adjustMarkerDrag) {
+                        1 -> updateAdjust(settings.copy(focus = clamped))
+                        2 -> updateAdjust(settings.copy(cloneSource = clamped, cloneOffset = null))
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    val dragging = adjustMarkerDrag != 0
+                    adjustMarkerDrag = 0
+                    return dragging
+                }
+            }
+            return adjustMarkerDrag != 0
         }
 
         /** Zuschneiden (Spec 06 §4): Rahmen ziehen und verschieben. */

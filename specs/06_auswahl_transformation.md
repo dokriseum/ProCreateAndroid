@@ -61,6 +61,8 @@ Slider: **Größe**, **Druck**, **Verzerrung**, **Schwung (Momentum)**. Buttons:
 
 Implementierung: Verschiebungsfeld (Vektor-Textur RG16F in halber Auflösung), Rendering per Shader-Lookup, Anwenden beim Verlassen.
 
+> **Stand M2-FX-02:** Verflüssigen steht im Anpassungsmenü unter „Werkzeuge" und wirkt immer auf die ganze Ebene (bzw. Auswahl). Der Native-Kern hält ein Verschiebungsfeld in halber Leinwandauflösung auf der CPU (zwei Gleitkommawerte je Zelle, Ausgabe(p) = Original(p + Feld(p) · Menge), bilinear); jeder Strich ändert das Feld mit weichen, runden Dabs im Abstand eines Viertels des Radius und rechnet nur dort neu. Schieben verschiebt um die Bewegung, Wirbel drehen die abgetastete Stelle um den Dab, Zusammenziehen/Ausdehnen skalieren sie, Kristalle setzen zufällige Versätze je Zelle, Kante zieht quer zur Strichrichtung zusammen, Rekonstruieren führt das Feld zum Original zurück. Größe (bis 25 % der langen Kante), Druck und Verzerrung (zufällige Schwankung der Wirkung) als Regler; „Anpassen" ist der Regler Menge, der die Gesamtwirkung ohne Neuberechnung des Felds zurücknimmt. Zurücksetzen verwirft das Feld. Anwenden wie bei den Anpassungen (ein Schritt). Offen: Schwung (Momentum), Rendering per Shader-Lookup, Pinselkreis als Anzeige.
+
 ## 4. Zuschneiden & Größe ändern (Aktionen > Leinwand)
 - Rahmen ziehen oder Werte eingeben (px/mm/cm/in, DPI)
 - „Leinwand neu berechnen" an/aus (an = Inhalt skalieren, aus = nur Leinwand zuschneiden/erweitern)

@@ -154,3 +154,104 @@ TEST(Adjust, SchaerfenHebtKantenUndRauschenBleibtReproduzierbar) {
     EXPECT_GT(distinct, 10) << "es entsteht ein Muster";
     EXPECT_EQ(run(image(0, 0, 0, true), noise)[3], 0) << "Transparenz bleibt";
 }
+
+// --- M2-FX-02 ---
+
+TEST(Adjust, PerspektivischeUnschaerfeLaesstDenPunktScharf) {
+    auto src = image(255, 0, 0, true);
+    AdjustParams p;
+    p.kind = AdjustKind::PerspectiveBlur;
+    p.v[0] = 1.0f;
+    p.v[1] = 16.5f;  // Punkt auf der linken Kante des Quadrats
+    p.v[2] = 32.0f;
+    auto out = run(src, p);
+    EXPECT_EQ(at(out, 16, 32)[3], 255) << "am Punkt scharf";
+    EXPECT_GT(at(out, 55, 32)[3], 0) << "weit weg nach außen verwischt";
+    EXPECT_LT(at(out, 55, 32)[3], 255);
+    p.v[3] = 1;  // richtungsabhängig nach rechts
+    p.v[4] = 0;
+    out = run(src, p);
+    EXPECT_GT(at(out, 50, 32)[3], 0) << "Spur nach rechts";
+    EXPECT_EQ(at(out, 13, 32)[3], 0) << "nicht nach links";
+    EXPECT_TRUE(atelier::adjustCoversCanvas(p));
+}
+
+TEST(Adjust, BloomLaesstHellesUeberstrahlenUndDunklesNicht) {
+    AdjustParams p;
+    p.kind = AdjustKind::Bloom;
+    p.v[0] = 0.5f;
+    p.v[1] = 4.0f;
+    p.v[2] = 0.0f;
+    p.v[3] = 1.0f;
+    auto out = run(image(255, 255, 255, true), p);
+    EXPECT_GT(at(out, 13, 32)[3], 0) << "Glanz außerhalb";
+    out = run(image(40, 40, 40, true), p);
+    EXPECT_EQ(at(out, 13, 32)[3], 0) << "dunkel unter dem Übergang";
+    EXPECT_EQ(at(out, 32, 32)[0], 40);
+}
+
+TEST(Adjust, GlitchDivergierenTrenntRotUndBlau) {
+    AdjustParams p;
+    p.kind = AdjustKind::Glitch;
+    p.v[0] = 3;
+    p.v[1] = 1.0f;
+    p.v[2] = 8;
+    p.v[3] = 1;
+    auto out = run(image(255, 255, 255, true), p);
+    // Rechts vom Quadrat bleibt nur Rot, links nur Blau.
+    EXPECT_GT(at(out, 49, 32)[0], 0);
+    EXPECT_EQ(at(out, 49, 32)[2], 0);
+    EXPECT_GT(at(out, 14, 32)[2], 0);
+    EXPECT_EQ(at(out, 14, 32)[0], 0);
+    p.v[0] = 0;
+    EXPECT_EQ(run(image(255, 255, 255, true), p), run(image(255, 255, 255, true), p)) << "gleicher Seed, gleiches Bild";
+}
+
+TEST(Adjust, HalbtonMachtPunkteNachDunkelheit) {
+    AdjustParams p;
+    p.kind = AdjustKind::Halftone;
+    p.v[0] = 1;  // Zeitung
+    p.v[1] = 8;
+    auto dark = run(image(30, 30, 30), p);
+    auto light = run(image(220, 220, 220), p);
+    int darkCover = 0, lightCover = 0;
+    for (int i = 0; i < kW * kH; ++i) {
+        darkCover += dark[static_cast<size_t>(i) * 4 + 3] > 128;
+        lightCover += light[static_cast<size_t>(i) * 4 + 3] > 128;
+        ASSERT_EQ(dark[static_cast<size_t>(i) * 4], 0) << "schwarze Punkte";
+    }
+    EXPECT_GT(darkCover, lightCover * 2);
+    EXPECT_GT(lightCover, 0);
+    p.v[0] = 2;  // Bildschirmdruck auf Rot: Magenta und Gelb, kein Cyan
+    auto print = run(image(255, 0, 0), p);
+    EXPECT_EQ(at(print, 20, 20)[0], 255) << "Rot bleibt ohne Cyan";
+}
+
+TEST(Adjust, ChromatischeAberrationVerschiebtRotUndBlauGegenlaeufig) {
+    AdjustParams p;
+    p.kind = AdjustKind::ChromaticAberration;
+    p.v[0] = 1;  // Verschieben
+    p.v[1] = 3;
+    p.v[5] = 0;
+    p.v[6] = 0;  // nach rechts
+    auto out = run(image(255, 255, 255, true), p);
+    EXPECT_GT(at(out, 49, 32)[0], 0) << "Rot nach rechts";
+    EXPECT_EQ(at(out, 49, 32)[2], 0);
+    EXPECT_GT(at(out, 14, 32)[2], 0) << "Blau nach links";
+    p.v[0] = 0;  // perspektivisch: Mitte unverändert
+    p.v[2] = 32;
+    p.v[3] = 32;
+    out = run(image(255, 255, 255, true), p);
+    EXPECT_EQ(at(out, 32, 32)[0], 255);
+}
+
+TEST(Adjust, KlonenVersetztDasOriginal) {
+    auto src = image(255, 0, 0, true);
+    AdjustParams p;
+    p.kind = AdjustKind::Clone;
+    p.v[0] = 20;
+    p.v[1] = 0;
+    auto out = run(src, p);
+    EXPECT_EQ(at(out, 0, 32)[3], 255) << "zeigt die Quelle 20 px rechts";
+    EXPECT_EQ(at(out, 30, 32)[3], 0);
+}

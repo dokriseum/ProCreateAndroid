@@ -492,7 +492,7 @@ Java_app_atelier_engine_JniEngineNative_nativeAdjustBegin(JNIEnv* /* env */, job
 JNIEXPORT void JNICALL
 Java_app_atelier_engine_JniEngineNative_nativeAdjustSet(JNIEnv* env, jobject /* this */, jlong handle, jint kind,
                                                         jfloatArray values, jfloatArray lut) {
-    if (kind < 0 || kind > static_cast<jint>(atelier::AdjustKind::Noise)) return;
+    if (kind < 0 || kind > static_cast<jint>(atelier::AdjustKind::Liquify)) return;
     atelier::AdjustParams p;
     p.kind = static_cast<atelier::AdjustKind>(kind);
     const jsize n = std::min<jsize>(env->GetArrayLength(values), 12);

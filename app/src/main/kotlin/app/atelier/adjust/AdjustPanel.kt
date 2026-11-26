@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -63,6 +64,13 @@ fun adjustmentLabel(kind: AdjustmentKind): Int = when (kind) {
     AdjustmentKind.MotionBlur -> R.string.adjust_motion
     AdjustmentKind.Sharpen -> R.string.adjust_sharpen
     AdjustmentKind.Noise -> R.string.adjust_noise
+    AdjustmentKind.PerspectiveBlur -> R.string.adjust_perspective_blur
+    AdjustmentKind.Bloom -> R.string.adjust_bloom
+    AdjustmentKind.Glitch -> R.string.adjust_glitch
+    AdjustmentKind.Halftone -> R.string.adjust_halftone
+    AdjustmentKind.ChromaticAberration -> R.string.adjust_chromatic
+    AdjustmentKind.Clone -> R.string.adjust_clone
+    AdjustmentKind.Liquify -> R.string.adjust_liquify
 }
 
 /**
@@ -82,18 +90,24 @@ fun AdjustMenu(expanded: Boolean, onDismiss: () -> Unit, onSelect: (AdjustmentKi
                 label = { Text(stringResource(R.string.adjust_mode_pen)) }, modifier = Modifier.testTag("adjust-mode-Pen"),
             )
         }
-        for ((title, color) in listOf(R.string.adjust_group_color to true, R.string.adjust_group_filters to false)) {
+        val groups = listOf<Pair<Int, (AdjustmentKind) -> Boolean>>(
+            R.string.adjust_group_color to { it.isColor },
+            R.string.adjust_group_filters to { !it.isColor && !it.isTool },
+            R.string.adjust_group_tools to { it.isTool },
+        )
+        for ((title, member) in groups) {
             HorizontalDivider()
             Text(
                 stringResource(title), style = MaterialTheme.typography.labelMedium,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             )
-            for (kind in AdjustmentKind.entries.filter { it.isColor == color }) {
+            for (kind in AdjustmentKind.entries.filter(member)) {
                 DropdownMenuItem(
                     text = { Text(stringResource(adjustmentLabel(kind))) },
                     onClick = {
                         onDismiss()
-                        onSelect(kind, mode)
+                        // Klonen malt immer, Verflüssigen wirkt immer auf die Ebene.
+                        onSelect(kind, if (kind == AdjustmentKind.Clone) AdjustMode.Pen else if (kind == AdjustmentKind.Liquify) AdjustMode.Layer else mode)
                     },
                     modifier = Modifier.testTag("adjust-${kind.name}"),
                 )
@@ -114,6 +128,7 @@ fun AdjustPanel(
     onCancel: () -> Unit,
     onApply: () -> Unit,
     modifier: Modifier = Modifier,
+    onReset: () -> Unit = { onChange(settings.reset()) },
 ) {
     val current by rememberUpdatedState(settings)
     Surface(
@@ -125,7 +140,7 @@ fun AdjustPanel(
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(adjustmentLabel(settings.kind)), style = MaterialTheme.typography.titleSmall)
-                if (settings.kind != AdjustmentKind.Curves) {
+                if (settings.hasMainValue) {
                     Text(
                         stringResource(R.string.adjust_drag_hint, settings.mainPercent),
                         color = Color.White,
@@ -137,18 +152,20 @@ fun AdjustPanel(
                             .testTag("adjust-percent"),
                     )
                 }
-                FilterChip(
-                    selected = settings.mode == AdjustMode.Layer,
-                    onClick = { onChange(current.copy(mode = AdjustMode.Layer)) },
-                    label = { Text(stringResource(R.string.adjust_mode_layer)) },
-                    modifier = Modifier.testTag("adjust-panel-mode-Layer"),
-                )
-                FilterChip(
-                    selected = settings.mode == AdjustMode.Pen,
-                    onClick = { onChange(current.copy(mode = AdjustMode.Pen)) },
-                    label = { Text(stringResource(R.string.adjust_mode_pen)) },
-                    modifier = Modifier.testTag("adjust-panel-mode-Pen"),
-                )
+                if (!settings.modeFixed) {
+                    FilterChip(
+                        selected = settings.mode == AdjustMode.Layer,
+                        onClick = { onChange(current.copy(mode = AdjustMode.Layer)) },
+                        label = { Text(stringResource(R.string.adjust_mode_layer)) },
+                        modifier = Modifier.testTag("adjust-panel-mode-Layer"),
+                    )
+                    FilterChip(
+                        selected = settings.mode == AdjustMode.Pen,
+                        onClick = { onChange(current.copy(mode = AdjustMode.Pen)) },
+                        label = { Text(stringResource(R.string.adjust_mode_pen)) },
+                        modifier = Modifier.testTag("adjust-panel-mode-Pen"),
+                    )
+                }
             }
             AdjustControls(settings, onChange)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -171,7 +188,7 @@ fun AdjustPanel(
                         }
                         .testTag("adjust-preview"),
                 )
-                TextButton(onClick = { onChange(current.reset()) }, modifier = Modifier.testTag("adjust-reset")) {
+                TextButton(onClick = onReset, modifier = Modifier.testTag("adjust-reset")) {
                     Text(stringResource(R.string.adjust_reset))
                 }
                 OutlinedButton(onClick = onCancel, modifier = Modifier.testTag("adjust-cancel")) {
@@ -289,6 +306,147 @@ private fun AdjustControls(s: AdjustSettings, onChange: (AdjustSettings) -> Unit
                     Text(stringResource(R.string.adjust_noise_new))
                 }
             }
+        }
+        AdjustmentKind.PerspectiveBlur -> {
+            LabeledSlider(stringResource(R.string.adjust_amount, pct(s.amount)), s.amount, 0f..1f, "adjust-amount") { onChange(s.copy(amount = it)) }
+            Choices(
+                listOf(false to R.string.adjust_positional, true to R.string.adjust_directional), s.directional, "adjust-directional",
+            ) { onChange(s.copy(directional = it)) }
+            if (s.directional) DirectionSlider(s, onChange)
+            Hint(R.string.adjust_focus_hint)
+        }
+        AdjustmentKind.Bloom -> {
+            LabeledSlider(stringResource(R.string.adjust_amount, pct(s.amount)), s.amount, 0f..1f, "adjust-amount") { onChange(s.copy(amount = it)) }
+            LabeledSlider(stringResource(R.string.adjust_transition, pct(s.bloomTransition)), s.bloomTransition, 0f..0.95f, "adjust-bloom-transition") {
+                onChange(s.copy(bloomTransition = it))
+            }
+            LabeledSlider(stringResource(R.string.adjust_size, pct(s.bloomSize)), s.bloomSize, 0f..1f, "adjust-bloom-size") { onChange(s.copy(bloomSize = it)) }
+            LabeledSlider(stringResource(R.string.adjust_burn, pct(s.bloomBurn)), s.bloomBurn, 0f..1f, "adjust-bloom-burn") { onChange(s.copy(bloomBurn = it)) }
+        }
+        AdjustmentKind.Glitch -> {
+            Choices(
+                listOf(
+                    GlitchType.Artifact to R.string.adjust_glitch_artifact, GlitchType.Wave to R.string.adjust_glitch_wave,
+                    GlitchType.Signal to R.string.adjust_glitch_signal, GlitchType.Diverge to R.string.adjust_glitch_diverge,
+                ),
+                s.glitchType, "adjust-glitch",
+            ) { onChange(s.copy(glitchType = it)) }
+            LabeledSlider(stringResource(R.string.adjust_amount, pct(s.amount)), s.amount, 0f..1f, "adjust-amount") { onChange(s.copy(amount = it)) }
+            LabeledSlider(stringResource(R.string.adjust_block_size, pct(s.glitchBlock)), s.glitchBlock, 0f..1f, "adjust-glitch-block") {
+                onChange(s.copy(glitchBlock = it))
+            }
+            LabeledSlider(stringResource(R.string.adjust_zoom, pct(s.glitchZoom)), s.glitchZoom, 0f..1f, "adjust-glitch-zoom") { onChange(s.copy(glitchZoom = it)) }
+            TextButton(onClick = { onChange(s.copy(seed = s.seed + 1)) }, modifier = Modifier.testTag("adjust-glitch-seed")) {
+                Text(stringResource(R.string.adjust_noise_new))
+            }
+        }
+        AdjustmentKind.Halftone -> {
+            Choices(
+                listOf(
+                    HalftoneType.FullColor to R.string.adjust_halftone_full, HalftoneType.ScreenPrint to R.string.adjust_halftone_screen,
+                    HalftoneType.Newspaper to R.string.adjust_halftone_newspaper,
+                ),
+                s.halftoneType, "adjust-halftone",
+            ) { onChange(s.copy(halftoneType = it)) }
+            LabeledSlider(stringResource(R.string.adjust_size, pct(s.amount)), s.amount, 0f..1f, "adjust-amount") { onChange(s.copy(amount = it)) }
+        }
+        AdjustmentKind.ChromaticAberration -> {
+            Choices(
+                listOf(false to R.string.adjust_chroma_perspective, true to R.string.adjust_chroma_displace), s.chromaDisplace, "adjust-chroma",
+            ) { onChange(s.copy(chromaDisplace = it)) }
+            LabeledSlider(stringResource(R.string.adjust_amount, pct(s.amount)), s.amount, 0f..1f, "adjust-amount") { onChange(s.copy(amount = it)) }
+            if (s.chromaDisplace) {
+                DirectionSlider(s, onChange)
+            } else {
+                LabeledSlider(stringResource(R.string.adjust_falloff, pct(s.chromaFalloff)), s.chromaFalloff, 0f..1f, "adjust-chroma-falloff") {
+                    onChange(s.copy(chromaFalloff = it))
+                }
+            }
+            LabeledSlider(stringResource(R.string.adjust_transparency, pct(s.chromaTransparency)), s.chromaTransparency, 0f..1f, "adjust-chroma-transparency") {
+                onChange(s.copy(chromaTransparency = it))
+            }
+            if (!s.chromaDisplace) Hint(R.string.adjust_focus_hint)
+        }
+        AdjustmentKind.Clone -> Hint(R.string.adjust_clone_hint)
+        AdjustmentKind.Liquify -> {
+            val modes = listOf(
+                LiquifyMode.Push to R.string.adjust_liquify_push, LiquifyMode.TwirlLeft to R.string.adjust_liquify_twirl_left,
+                LiquifyMode.TwirlRight to R.string.adjust_liquify_twirl_right, LiquifyMode.Pinch to R.string.adjust_liquify_pinch,
+                LiquifyMode.Expand to R.string.adjust_liquify_expand, LiquifyMode.Crystals to R.string.adjust_liquify_crystals,
+                LiquifyMode.Edge to R.string.adjust_liquify_edge, LiquifyMode.Reconstruct to R.string.adjust_liquify_reconstruct,
+            )
+            Choices(modes, s.liquifyMode, "adjust-liquify") { onChange(s.copy(liquifyMode = it)) }
+            // Zwei Regler je Zeile, damit das Feld wenig von der Leinwand verdeckt.
+            Row {
+                LabeledSlider(stringResource(R.string.adjust_size, pct(s.liquifySize)), s.liquifySize, 0f..1f, "adjust-liquify-size") {
+                    onChange(s.copy(liquifySize = it))
+                }
+                LabeledSlider(stringResource(R.string.adjust_pressure, pct(s.liquifyPressure)), s.liquifyPressure, 0f..1f, "adjust-liquify-pressure") {
+                    onChange(s.copy(liquifyPressure = it))
+                }
+            }
+            Row {
+                LabeledSlider(stringResource(R.string.adjust_distortion, pct(s.liquifyDistortion)), s.liquifyDistortion, 0f..1f, "adjust-liquify-distortion") {
+                    onChange(s.copy(liquifyDistortion = it))
+                }
+                LabeledSlider(stringResource(R.string.adjust_liquify_amount, pct(s.liquifyAmount)), s.liquifyAmount, 0f..1f, "adjust-liquify-amount") {
+                    onChange(s.copy(liquifyAmount = it))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun <T> Choices(options: List<Pair<T, Int>>, selected: T, tag: String, onSelect: (T) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        for ((value, label) in options) {
+            FilterChip(
+                selected = value == selected, onClick = { onSelect(value) },
+                label = { Text(stringResource(label)) }, modifier = Modifier.testTag("$tag-$value"),
+            )
+        }
+    }
+}
+
+@Composable
+private fun DirectionSlider(s: AdjustSettings, onChange: (AdjustSettings) -> Unit) {
+    val degrees = Math.floorMod((s.angle * 180 / PI).roundToInt(), 360)
+    LabeledSlider(stringResource(R.string.adjust_direction, degrees), degrees.toFloat(), 0f..359f, "adjust-direction") {
+        onChange(s.copy(angle = (it * PI / 180).toFloat()))
+    }
+}
+
+@Composable
+private fun Hint(text: Int) {
+    Text(stringResource(text), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+/** Größe der Markierungen für Punkt und Klonquelle (Bildschirm), auch für das Greifen. */
+val ADJUST_MARKER_RADIUS = 28.dp
+
+/**
+ * Markierungen über der Leinwand (Bildschirmkoordinaten): Punkt der perspektivischen Unschärfe bzw. Aberration und
+ * Quelle des Klonens.
+ */
+@Composable
+fun AdjustOverlay(settings: AdjustSettings, focusScreen: Offset?, sourceScreen: Offset?) {
+    Canvas(modifier = Modifier.fillMaxSize().testTag("adjust-overlay")) {
+        val r = ADJUST_MARKER_RADIUS.toPx()
+        if (focusScreen != null) {
+            drawCircle(Color.Black.copy(alpha = 0.5f), radius = r, center = focusScreen, style = Stroke(width = 5f))
+            drawCircle(Color.White, radius = r, center = focusScreen, style = Stroke(width = 3f))
+            drawCircle(Color(0xFF2F80ED), radius = r * 0.25f, center = focusScreen)
+            if (settings.kind == AdjustmentKind.PerspectiveBlur && settings.directional) {
+                val tip = focusScreen + Offset(kotlin.math.cos(settings.angle), kotlin.math.sin(settings.angle)) * (r * 2.2f)
+                drawLine(Color.White, focusScreen, tip, strokeWidth = 4f)
+            }
+        }
+        if (sourceScreen != null) {
+            drawCircle(Color.Black.copy(alpha = 0.5f), radius = r, center = sourceScreen, style = Stroke(width = 5f))
+            drawCircle(Color.White, radius = r, center = sourceScreen, style = Stroke(width = 3f))
+            drawLine(Color.White, sourceScreen - Offset(r * 0.4f, 0f), sourceScreen + Offset(r * 0.4f, 0f), strokeWidth = 3f)
+            drawLine(Color.White, sourceScreen - Offset(0f, r * 0.4f), sourceScreen + Offset(0f, r * 0.4f), strokeWidth = 3f)
         }
     }
 }

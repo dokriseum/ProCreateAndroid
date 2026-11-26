@@ -36,20 +36,20 @@ class AdjustSettingsTest {
     fun `Hauptwert je Anpassung und Parameter fuer den Kern`() {
         val blur = AdjustSettings(AdjustmentKind.GaussianBlur).withMainValue(0.5f)
         assertEquals(50, blur.mainPercent)
-        assertEquals(0.5f * 2560 * AdjustSettings.BLUR_MAX, blur.params(2560).values[0], 1e-3f)
+        assertEquals(0.5f * 2560 * AdjustSettings.BLUR_MAX, blur.params(2560, 2560).values[0], 1e-3f)
         val hsb = AdjustSettings(AdjustmentKind.HueSaturationBrightness, hue = 0.5f).withMainValue(-2f)
         assertEquals(-1f, hsb.saturation)
-        assertEquals(90f, hsb.params(100).values[0], 1e-4f)
+        assertEquals(90f, hsb.params(100, 100).values[0], 1e-4f)
         val balance = AdjustSettings(AdjustmentKind.ColorBalance, balanceRange = 2).withMainValue(0.3f)
         assertEquals(0.3f, balance.balance[6])
-        assertEquals(9, balance.params(100).values.size)
+        assertEquals(9, balance.params(100, 100).values.size)
         val curves = AdjustSettings(AdjustmentKind.Curves).withCurve(listOf(Offset(1f, 0f), Offset(0f, 1f)))
-        assertEquals(4 * 256, curves.params(100).lut!!.size)
-        assertEquals(1f, curves.params(100).lut!![0], 1e-5f)  // Gesamt umgekehrt
+        assertEquals(4 * 256, curves.params(100, 100).lut!!.size)
+        assertEquals(1f, curves.params(100, 100).lut!![0], 1e-5f)  // Gesamt umgekehrt
         val map = AdjustSettings(AdjustmentKind.GradientMap, gradient = 3)
-        assertEquals(256 * 3, map.params(100).lut!!.size)
+        assertEquals(256 * 3, map.params(100, 100).lut!!.size)
         val noise = AdjustSettings(AdjustmentKind.Noise, noiseType = NoiseType.Ridges, noiseOverlay = true, seed = 7)
-        val v = noise.params(1000).values
+        val v = noise.params(1000, 1000).values
         assertEquals(2f, v[4])
         assertEquals(1f, v[5])
         assertEquals(7f, v[6])
@@ -62,5 +62,50 @@ class AdjustSettingsTest {
         assertEquals(0f, s.amount)
         val many = AdjustSettings(AdjustmentKind.Curves).withCurve(List(20) { Offset(it / 19f, it / 19f) })
         assertEquals(AdjustSettings.MAX_CURVE_POINTS, many.curves.getValue(CurveChannel.Master).size)
+    }
+
+    // --- M2-FX-02 ---
+
+    @Test
+    fun `Punkt liegt ohne Wahl in der Mitte und geht in Leinwandpixeln an den Kern`() {
+        val blur = AdjustSettings(AdjustmentKind.PerspectiveBlur, amount = 0.5f)
+        val v = blur.params(2000, 1000).values
+        assertEquals(listOf(0.5f, 1000f, 500f, 0f), v.take(4))
+        val moved = blur.copy(focus = Offset(10f, 20f), directional = true, angle = 1f).params(2000, 1000).values
+        assertEquals(listOf(10f, 20f, 1f, 1f), v.indices.drop(1).take(4).map { moved[it] })
+        val chroma = AdjustSettings(AdjustmentKind.ChromaticAberration, amount = 1f, chromaDisplace = true).params(1000, 500).values
+        assertEquals(1f, chroma[0])
+        assertEquals(1000 * AdjustSettings.CHROMA_MAX, chroma[1], 1e-4f)
+    }
+
+    @Test
+    fun `Halbton bei Menge 0 unveraendert, Stoerung und Bloom wachsen mit der Leinwand`() {
+        assertEquals(0f, AdjustSettings(AdjustmentKind.Halftone).params(1000, 1000).values[1])
+        val halftone = AdjustSettings(AdjustmentKind.Halftone, amount = 1f, halftoneType = HalftoneType.ScreenPrint).params(1000, 1000).values
+        assertEquals(2f, halftone[0])
+        assertEquals(2f + 1000 * AdjustSettings.HALFTONE_MAX, halftone[1], 1e-4f)
+        val glitch = AdjustSettings(AdjustmentKind.Glitch, glitchType = GlitchType.Diverge, seed = 7).params(1000, 1000).values
+        assertEquals(3f, glitch[0])
+        assertEquals(7f, glitch[4])
+        val bloom = AdjustSettings(AdjustmentKind.Bloom, bloomSize = 1f).params(2000, 100).values
+        assertEquals(1f + 2000 * AdjustSettings.BLOOM_MAX, bloom[1], 1e-3f)
+    }
+
+    @Test
+    fun `Klonen und Verfluessigen haben festen Modus und keinen Wischwert`() {
+        val clone = AdjustSettings(AdjustmentKind.Clone, AdjustMode.Pen)
+        assertTrue(clone.modeFixed)
+        assertTrue(!clone.hasMainValue)
+        assertEquals(listOf(0f, 0f), clone.params(100, 100).values.toList())
+        assertEquals(listOf(-30f, 5f), clone.copy(cloneOffset = Offset(-30f, 5f)).params(100, 100).values.toList())
+        val liquify = AdjustSettings(AdjustmentKind.Liquify, liquifyMode = LiquifyMode.Reconstruct, liquifyPressure = 0.25f)
+        assertEquals(listOf(7f, 0.25f, 0f, 1f), liquify.params(100, 100).values.toList())
+        assertEquals(0.4f, liquify.withMainValue(0.4f).liquifyAmount)
+        assertEquals(1000 * 0.3f * AdjustSettings.LIQUIFY_MAX, liquify.liquifyRadius(1000), 1e-3f)
+        // Zurücksetzen behält Modus, Punkt und Quelle.
+        val reset = liquify.copy(liquifyAmount = 0.2f, focus = Offset(1f, 2f)).reset()
+        assertEquals(LiquifyMode.Reconstruct, reset.liquifyMode)
+        assertEquals(1f, reset.liquifyAmount)
+        assertEquals(Offset(1f, 2f), reset.focus)
     }
 }

@@ -10,10 +10,20 @@ enum class AdjustmentKind {
     MotionBlur,
     Sharpen,
     Noise,
+    PerspectiveBlur,
+    Bloom,
+    Glitch,
+    Halftone,
+    ChromaticAberration,
+    Clone,
+    Liquify,
     ;
 
     /** Farbanpassung (sonst Filter), wie die Gruppen im Menü. */
     val isColor: Boolean get() = ordinal <= GradientMap.ordinal
+
+    /** Werkzeug mit eigenem Verhalten (Klonen, Verflüssigen) statt Filter: eigene Gruppe im Menü. */
+    val isTool: Boolean get() = this == Clone || this == Liquify
 }
 
 /**

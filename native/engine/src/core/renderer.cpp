@@ -2781,7 +2781,18 @@ void Renderer::adjustSet(rhi::Device& device, const AdjustParams& params) {
     const rhi::Rect all{0, 0, static_cast<float>(canvas.width), static_cast<float>(canvas.height)};
     const rhi::Rect before = s.region;
     s.params = params;
-    s.region = s.content.isEmpty() ? rhi::Rect{} : rhi::intersect(inflate(s.content, adjustReach(params)), all);
+    if (params.kind == AdjustKind::Liquify) {
+        s.region = s.fieldBounds;  // nur die Menge kann sich geändert haben
+    } else {
+        if (s.fieldWidth != 0) {
+            s.fieldX.clear();
+            s.fieldY.clear();
+            s.fieldWidth = s.fieldHeight = 0;
+            s.fieldBounds = {};
+        }
+        const bool covers = adjustCoversCanvas(params);
+        s.region = covers ? all : s.content.isEmpty() ? rhi::Rect{} : rhi::intersect(inflate(s.content, adjustReach(params)), all);
+    }
     // Gefiltertes Bild immer vom Original; außerhalb des Bereichs gleich dem Original.
     if (!before.isEmpty()) {
         const auto w = static_cast<size_t>(canvas.width);
@@ -2791,12 +2802,22 @@ void Renderer::adjustSet(rhi::Device& device, const AdjustParams& params) {
                         s.filtered.begin() + static_cast<std::ptrdiff_t>(i));
         }
     }
-    if (!s.region.isEmpty()) applyAdjustment(s.original, s.filtered, canvas.width, canvas.height, s.region, params);
+    if (!s.region.isEmpty()) {
+        if (params.kind == AdjustKind::Liquify) {
+            liquifyRender(s.region);
+        } else {
+            applyAdjustment(s.original, s.filtered, canvas.width, canvas.height, s.region, params);
+        }
+    }
     s.updated = true;
     adjustWrite(device, rhi::unite(before, s.region));
 }
 
 void Renderer::adjustPaint(rhi::Device& device, const std::vector<float>& points, float radius, float opacity) {
+    if (adjust_ && adjust_->params.kind == AdjustKind::Liquify) {
+        liquifyPaint(device, points, radius);
+        return;
+    }
     if (!adjust_ || !adjust_->pen || points.size() < 2) return;
     AdjustSession& s = *adjust_;
     const SurfaceSize canvas = canvasSize();
@@ -2884,6 +2905,183 @@ void Renderer::adjustWrite(rhi::Device& device, const rhi::Rect& area) {
     thumbnailsDirty_.insert(s.layer);
     fullRedraw_ = true;
     device.setRenderTarget(nullptr);
+}
+
+namespace {
+
+uint32_t liquifyHash(int32_t x, int32_t y) {
+    uint32_t v = static_cast<uint32_t>(x) * 374761393u + static_cast<uint32_t>(y) * 668265263u;
+    v = (v ^ (v >> 13)) * 1274126177u;
+    return v ^ (v >> 16);
+}
+
+}  // namespace
+
+void Renderer::liquifyPaint(rhi::Device& device, const std::vector<float>& points, float radius) {
+    AdjustSession& s = *adjust_;
+    if (points.size() < 2) {
+        s.lastLiquify = {-1e9f, -1e9f};  // Strich zu Ende
+        return;
+    }
+    const SurfaceSize canvas = canvasSize();
+    if (s.fieldWidth == 0) {
+        s.fieldWidth = (canvas.width + 1) / 2;
+        s.fieldHeight = (canvas.height + 1) / 2;
+        const size_t cells = static_cast<size_t>(s.fieldWidth) * static_cast<size_t>(s.fieldHeight);
+        s.fieldX.assign(cells, 0.0f);
+        s.fieldY.assign(cells, 0.0f);
+    }
+    const int mode = static_cast<int>(std::lround(s.params.v[0]));
+    const float pressure = std::clamp(s.params.v[1], 0.0f, 1.0f);
+    const float distortion = std::clamp(s.params.v[2], 0.0f, 1.0f);
+    const float r = std::max(2.0f, radius);
+    // Dabs im Abstand eines Viertels des Radius; ein neuer Aufruf setzt den Strich fort, wenn er nah genug beginnt.
+    std::vector<float> dabs;
+    Offset2 previous = s.lastLiquify;
+    if (std::hypot(points[0] - previous.x, points[1] - previous.y) > r * 4) previous = {points[0], points[1]};
+    for (size_t i = 0; i + 1 < points.size(); i += 2) {
+        const float d = std::hypot(points[i] - previous.x, points[i + 1] - previous.y);
+        const int steps = std::max(1, static_cast<int>(std::ceil(d / (r * 0.25f))));
+        for (int k = 1; k <= steps; ++k) {
+            const float t = static_cast<float>(k) / static_cast<float>(steps);
+            dabs.push_back(previous.x + (points[i] - previous.x) * t);
+            dabs.push_back(previous.y + (points[i + 1] - previous.y) * t);
+        }
+        previous = {points[i], points[i + 1]};
+    }
+    Offset2 last = s.lastLiquify;
+    if (std::hypot(dabs[0] - last.x, dabs[1] - last.y) > r * 4) last = {points[0], points[1]};
+    const auto fw = static_cast<size_t>(s.fieldWidth);
+    rhi::Rect touched;
+    for (size_t i = 0; i + 1 < dabs.size(); i += 2) {
+        const float cx = dabs[i], cy = dabs[i + 1];
+        float mx = cx - last.x, my = cy - last.y;
+        last = {cx, cy};
+        const float moved = std::hypot(mx, my);
+        const float dirX = moved > 1e-4f ? mx / moved : 1.0f, dirY = moved > 1e-4f ? my / moved : 0.0f;
+        if (mode == 0 && moved <= 1e-4f) continue;  // Schieben braucht Bewegung
+        // Feldzellen im Kreis (Zellmitte in Leinwandpixeln: 2·i + 1).
+        const auto fx0 = std::max<int32_t>(0, static_cast<int32_t>((cx - r) / 2) - 1);
+        const auto fy0 = std::max<int32_t>(0, static_cast<int32_t>((cy - r) / 2) - 1);
+        const auto fx1 = std::min<int32_t>(s.fieldWidth, static_cast<int32_t>((cx + r) / 2) + 2);
+        const auto fy1 = std::min<int32_t>(s.fieldHeight, static_cast<int32_t>((cy + r) / 2) + 2);
+        for (int32_t fy = fy0; fy < fy1; ++fy) {
+            for (int32_t fx = fx0; fx < fx1; ++fx) {
+                const float px = static_cast<float>(fx) * 2 + 1, py = static_cast<float>(fy) * 2 + 1;
+                const float dist = std::hypot(px - cx, py - cy) / r;
+                if (dist >= 1.0f) continue;
+                const float smooth = 1.0f - dist * dist;
+                float f = smooth * smooth;  // weicher Abfall zum Rand
+                if (distortion > 0) {
+                    const float noise = static_cast<float>(liquifyHash(fx, fy) & 0xFFFF) / 65535.0f;
+                    f *= 1.0f + distortion * (noise * 2.0f - 1.0f);
+                }
+                const size_t cell = static_cast<size_t>(fy) * fw + static_cast<size_t>(fx);
+                float& dx = s.fieldX[cell];
+                float& dy = s.fieldY[cell];
+                // Abgetastete Stelle q = p + d; die Modi verschieben q (Ausgabe(p) = Original(q)).
+                const float qx = px + dx - cx, qy = py + dy - cy;
+                switch (mode) {
+                    case 0:  // Schieben: Inhalt folgt dem Finger
+                        dx -= mx * f * pressure;
+                        dy -= my * f * pressure;
+                        break;
+                    case 1:
+                    case 2: {  // Wirbel links bzw. rechts
+                        const float angle = (mode == 1 ? 1.0f : -1.0f) * 0.12f * pressure * f;
+                        const float cs = std::cos(angle), sn = std::sin(angle);
+                        dx = cx + qx * cs - qy * sn - px;
+                        dy = cy + qx * sn + qy * cs - py;
+                        break;
+                    }
+                    case 3:  // Zusammenziehen: von weiter außen abtasten
+                    case 4: {  // Ausdehnen: von weiter innen abtasten
+                        const float k = (mode == 3 ? 1.0f : -1.0f) * 0.06f * pressure * f;
+                        dx += qx * k;
+                        dy += qy * k;
+                        break;
+                    }
+                    case 5: {  // Kristalle: zufällige Versätze je Zelle
+                        const uint32_t h = liquifyHash(fx * 7 + 3, fy * 13 + static_cast<int32_t>(i));
+                        const float ax = static_cast<float>(h & 0xFFFF) / 65535.0f - 0.5f;
+                        const float ay = static_cast<float>(h >> 16) / 65535.0f - 0.5f;
+                        dx += ax * r * 0.08f * pressure * f;
+                        dy += ay * r * 0.08f * pressure * f;
+                        break;
+                    }
+                    case 6: {  // Kante: quer zur Strichrichtung zusammenziehen
+                        const float across = -qx * dirY + qy * dirX;
+                        const float k = 0.06f * pressure * f;
+                        dx += -dirY * across * k;
+                        dy += dirX * across * k;
+                        break;
+                    }
+                    default: {  // Rekonstruieren: zurück zum Original
+                        const float k = 1.0f - std::clamp(0.15f * pressure * f, 0.0f, 1.0f);
+                        dx *= k;
+                        dy *= k;
+                        break;
+                    }
+                }
+            }
+        }
+        touched = rhi::unite(touched, {cx - r - 2, cy - r - 2, 2 * r + 4, 2 * r + 4});
+    }
+    s.lastLiquify = last;
+    const rhi::Rect all{0, 0, static_cast<float>(canvas.width), static_cast<float>(canvas.height)};
+    touched = rhi::intersect(touched, all);
+    if (touched.isEmpty()) return;
+    s.fieldBounds = rhi::unite(s.fieldBounds, touched);
+    s.region = s.fieldBounds;
+    liquifyRender(touched);
+    s.updated = true;
+    adjustWrite(device, touched);
+}
+
+void Renderer::liquifyRender(const rhi::Rect& area) {
+    if (!adjust_ || area.isEmpty()) return;
+    AdjustSession& s = *adjust_;
+    const SurfaceSize canvas = canvasSize();
+    const int32_t w = canvas.width, h = canvas.height;
+    const float amount = std::clamp(s.params.v[3], 0.0f, 1.0f);
+    const auto x0 = std::max<int32_t>(0, static_cast<int32_t>(area.x));
+    const auto y0 = std::max<int32_t>(0, static_cast<int32_t>(area.y));
+    const auto x1 = std::min<int32_t>(w, static_cast<int32_t>(std::ceil(area.x + area.width)));
+    const auto y1 = std::min<int32_t>(h, static_cast<int32_t>(std::ceil(area.y + area.height)));
+    const auto fieldAt = [&](float fx, float fy, float& ox, float& oy) {
+        ox = oy = 0;
+        if (s.fieldWidth == 0) return;
+        const auto ix = static_cast<int32_t>(std::floor(fx)), iy = static_cast<int32_t>(std::floor(fy));
+        const float tx = fx - static_cast<float>(ix), ty = fy - static_cast<float>(iy);
+        for (int k = 0; k < 4; ++k) {
+            const int32_t cx = std::clamp(ix + (k & 1), 0, s.fieldWidth - 1);
+            const int32_t cy = std::clamp(iy + (k >> 1), 0, s.fieldHeight - 1);
+            const float wt = ((k & 1) ? tx : 1 - tx) * ((k >> 1) ? ty : 1 - ty);
+            const size_t cell = static_cast<size_t>(cy) * static_cast<size_t>(s.fieldWidth) + static_cast<size_t>(cx);
+            ox += s.fieldX[cell] * wt;
+            oy += s.fieldY[cell] * wt;
+        }
+    };
+    for (int32_t y = y0; y < y1; ++y) {
+        for (int32_t x = x0; x < x1; ++x) {
+            float ox, oy;
+            fieldAt((static_cast<float>(x) + 0.5f) / 2 - 0.5f, (static_cast<float>(y) + 0.5f) / 2 - 0.5f, ox, oy);
+            // Original bilinear an p + Feld·Menge (außerhalb transparent).
+            const float sx = static_cast<float>(x) + ox * amount, sy = static_cast<float>(y) + oy * amount;
+            const auto ix = static_cast<int32_t>(std::floor(sx)), iy = static_cast<int32_t>(std::floor(sy));
+            const float tx = sx - static_cast<float>(ix), ty = sy - static_cast<float>(iy);
+            float out[4] = {0, 0, 0, 0};
+            for (int k = 0; k < 4; ++k) {
+                const int32_t px = ix + (k & 1), py = iy + (k >> 1);
+                if (px < 0 || py < 0 || px >= w || py >= h) continue;
+                const float wt = ((k & 1) ? tx : 1 - tx) * ((k >> 1) ? ty : 1 - ty);
+                const size_t i = (static_cast<size_t>(py) * static_cast<size_t>(w) + static_cast<size_t>(px)) * 4;
+                for (int c = 0; c < 4; ++c) out[c] += static_cast<float>(s.original[i + c]) * wt;
+            }
+            const size_t o = (static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 4;
+            for (int c = 0; c < 4; ++c) s.filtered[o + c] = static_cast<uint8_t>(std::lround(std::clamp(out[c], 0.0f, 255.0f)));
+        }
+    }
 }
 
 void Renderer::adjustCommit(uint64_t record) {

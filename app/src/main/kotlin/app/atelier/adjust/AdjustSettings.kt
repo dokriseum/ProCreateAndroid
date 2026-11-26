@@ -16,6 +16,15 @@ enum class CurveChannel { Master, Red, Green, Blue }
 /** Typ des Rauschens (Spec 07). */
 enum class NoiseType { Clouds, Billows, Ridges }
 
+/** Art der Störung (Spec 07). Reihenfolge = Code im Native-Kern. */
+enum class GlitchType { Artifact, Wave, Signal, Diverge }
+
+/** Art des Halbtons (Spec 07). Reihenfolge = Code im Native-Kern. */
+enum class HalftoneType { FullColor, Newspaper, ScreenPrint }
+
+/** Modi des Verflüssigens (Spec 06 §3). Reihenfolge = Code im Native-Kern. */
+enum class LiquifyMode { Push, TwirlLeft, TwirlRight, Pinch, Expand, Crystals, Edge, Reconstruct }
+
 /** Verlauf aus Farbstopps (Position 0..1 → ARGB) für die Verlaufsumsetzung. */
 data class GradientStops(val stops: List<Pair<Float, Int>>) {
     init {
@@ -53,13 +62,44 @@ data class AdjustSettings(
     val noiseType: NoiseType = NoiseType.Clouds,
     val noiseOverlay: Boolean = false,
     val seed: Int = 1,
+    /** Perspektivische Unschärfe und chromatische Aberration: Punkt in Leinwandpixeln (null = Mitte). */
+    val focus: Offset? = null,
+    /** Perspektivische Unschärfe: richtungsabhängig statt positionell (Richtung = [angle]). */
+    val directional: Boolean = false,
+    /** Bloom: Übergang, Größe, Brennen (0..1). */
+    val bloomTransition: Float = 0.5f,
+    val bloomSize: Float = 0.3f,
+    val bloomBurn: Float = 0f,
+    val glitchType: GlitchType = GlitchType.Artifact,
+    val glitchBlock: Float = 0.3f,
+    val glitchZoom: Float = 0.5f,
+    val halftoneType: HalftoneType = HalftoneType.FullColor,
+    /** Chromatische Aberration: Verschieben (entlang [angle]) statt perspektivisch; Abfall und Transparenz 0..1. */
+    val chromaDisplace: Boolean = false,
+    val chromaFalloff: Float = 0.5f,
+    val chromaTransparency: Float = 0f,
+    /** Klonen: Quelle in Leinwandpixeln (null = Mitte) und der beim ersten Strich festgelegte Versatz Quelle − Ziel. */
+    val cloneSource: Offset? = null,
+    val cloneOffset: Offset? = null,
+    val liquifyMode: LiquifyMode = LiquifyMode.Push,
+    /** Verflüssigen: Größe (Anteil von [LIQUIFY_MAX] der langen Kante), Druck, Verzerrung, Menge (Anpassen). */
+    val liquifySize: Float = 0.3f,
+    val liquifyPressure: Float = 0.5f,
+    val liquifyDistortion: Float = 0f,
+    val liquifyAmount: Float = 1f,
 ) {
+    /** Klonen ist immer Stift, Verflüssigen immer Ebene; sonst wählbar. */
+    val modeFixed: Boolean get() = kind == AdjustmentKind.Clone || kind == AdjustmentKind.Liquify
+
+    /** Hat einen Hauptwert, den waagerechtes Wischen ändert (und der als Prozent erscheint)? */
+    val hasMainValue: Boolean get() = kind != AdjustmentKind.Curves && !modeFixed
     /** Hauptwert (−1…1 bei HSB-Sättigung, sonst 0…1). */
     val mainValue: Float
         get() = when (kind) {
             AdjustmentKind.HueSaturationBrightness -> saturation
             AdjustmentKind.ColorBalance -> balance[balanceRange * 3]
-            AdjustmentKind.Curves -> 0f
+            AdjustmentKind.Curves, AdjustmentKind.Clone -> 0f
+            AdjustmentKind.Liquify -> liquifyAmount
             AdjustmentKind.GradientMap -> gradientStrength
             else -> amount
         }
@@ -70,7 +110,8 @@ data class AdjustSettings(
     fun withMainValue(value: Float): AdjustSettings = when (kind) {
         AdjustmentKind.HueSaturationBrightness -> copy(saturation = value.coerceIn(-1f, 1f))
         AdjustmentKind.ColorBalance -> copy(balance = balance.toMutableList().also { it[balanceRange * 3] = value.coerceIn(-1f, 1f) })
-        AdjustmentKind.Curves -> this
+        AdjustmentKind.Curves, AdjustmentKind.Clone -> this
+        AdjustmentKind.Liquify -> copy(liquifyAmount = value.coerceIn(0f, 1f))
         AdjustmentKind.GradientMap -> copy(gradientStrength = value.coerceIn(0f, 1f))
         else -> copy(amount = value.coerceIn(0f, 1f))
     }
@@ -79,8 +120,14 @@ data class AdjustSettings(
     val mainMin: Float
         get() = if (kind == AdjustmentKind.HueSaturationBrightness || kind == AdjustmentKind.ColorBalance) -1f else 0f
 
-    /** Zurücksetzen: dieselbe Anpassung und derselbe Modus, alle Werte neutral. */
-    fun reset(): AdjustSettings = AdjustSettings(kind, mode, seed = seed)
+    /** Zurücksetzen: dieselbe Anpassung und derselbe Modus, alle Werte neutral; Punkt, Quelle und Modus des Verflüssigens bleiben. */
+    fun reset(): AdjustSettings = AdjustSettings(kind, mode, seed = seed, focus = focus, cloneSource = cloneSource, liquifyMode = liquifyMode)
+
+    /** Punkt der perspektivischen Unschärfe bzw. Aberration in Leinwandpixeln. */
+    fun focusOr(width: Int, height: Int): Offset = focus ?: Offset(width / 2f, height / 2f)
+
+    /** Pinselradius des Verflüssigens in Leinwandpixeln. */
+    fun liquifyRadius(longSide: Int): Float = max(4f, liquifySize * longSide * LIQUIFY_MAX)
 
     /** Kurvenknoten setzen bzw. hinzufügen (Kanal [curveChannel]); Endpunkte behalten ihr x. */
     fun withCurve(points: List<Offset>): AdjustSettings {
@@ -88,8 +135,13 @@ data class AdjustSettings(
         return copy(curves = curves + (curveChannel to sorted))
     }
 
-    /** Parameter für den Native-Kern; [longSide] = lange Leinwandkante (Radien wachsen mit der Leinwand). */
-    fun params(longSide: Int): AdjustmentParams = when (kind) {
+    /**
+     * Parameter für den Native-Kern; [width] × [height] = Leinwand (Radien wachsen mit der langen Kante, Punkte ohne
+     * eigene Wahl liegen in der Mitte).
+     */
+    fun params(width: Int, height: Int): AdjustmentParams = params(max(width, height), focusOr(width, height))
+
+    private fun params(longSide: Int, point: Offset): AdjustmentParams = when (kind) {
         AdjustmentKind.HueSaturationBrightness ->
             AdjustmentParams(kind, floatArrayOf(hue * 180f, saturation, brightness))
         AdjustmentKind.ColorBalance -> AdjustmentParams(kind, balance.toFloatArray())
@@ -110,6 +162,35 @@ data class AdjustSettings(
                 noiseType.ordinal.toFloat(), if (noiseOverlay) 1f else 0f, seed.toFloat(),
             ),
         )
+        AdjustmentKind.PerspectiveBlur ->
+            AdjustmentParams(kind, floatArrayOf(amount, point.x, point.y, if (directional) 1f else 0f, angle))
+        AdjustmentKind.Bloom -> AdjustmentParams(
+            kind, floatArrayOf(bloomTransition, 1f + bloomSize * longSide * BLOOM_MAX, bloomBurn, amount),
+        )
+        AdjustmentKind.Glitch -> AdjustmentParams(
+            kind,
+            floatArrayOf(
+                glitchType.ordinal.toFloat(), amount, 2f + glitchBlock * longSide * GLITCH_BLOCK_MAX, 0.25f + glitchZoom * 3.75f,
+                seed.toFloat(),
+            ),
+        )
+        AdjustmentKind.Halftone -> AdjustmentParams(
+            kind, floatArrayOf(halftoneType.ordinal.toFloat(), if (amount <= 0f) 0f else 2f + amount * longSide * HALFTONE_MAX),
+        )
+        AdjustmentKind.ChromaticAberration -> AdjustmentParams(
+            kind,
+            floatArrayOf(
+                if (chromaDisplace) 1f else 0f, amount * longSide * CHROMA_MAX, point.x, point.y, chromaFalloff, chromaTransparency,
+                angle,
+            ),
+        )
+        AdjustmentKind.Clone -> {
+            val offset = cloneOffset ?: Offset.Zero
+            AdjustmentParams(kind, floatArrayOf(offset.x, offset.y))
+        }
+        AdjustmentKind.Liquify -> AdjustmentParams(
+            kind, floatArrayOf(liquifyMode.ordinal.toFloat(), liquifyPressure, liquifyDistortion, liquifyAmount),
+        )
     }
 
     companion object {
@@ -120,6 +201,13 @@ data class AdjustSettings(
         const val BLUR_MAX = 0.078f
         const val MOTION_MAX = 0.1f
         const val NOISE_SCALE_MAX = 0.1f
+        const val BLOOM_MAX = 0.05f
+        const val GLITCH_BLOCK_MAX = 0.05f
+        const val HALFTONE_MAX = 0.03f
+        const val CHROMA_MAX = 0.02f
+
+        /** Verflüssigen bei Größe 100 %: Radius als Anteil der langen Kante. */
+        const val LIQUIFY_MAX = 0.25f
 
         /** Acht Verläufe für die Verlaufsumsetzung (Spec 07, R03 §4). */
         val GRADIENT_PRESETS: List<GradientStops> = listOf(

@@ -158,14 +158,48 @@ float perlin(float x, float y, uint32_t seed) {
     return nx0 + (nx1 - nx0) * v;  // etwa −0,7…0,7
 }
 
+/// Bilineare Probe (premultiplied, 0…255) eines RGBA8-Bilds; außerhalb transparent.
+struct Bilinear {
+    const std::vector<uint8_t>& img;
+    int32_t w, h;
+    void at(float x, float y, float* out) const {
+        const float fx = x - 0.5f, fy = y - 0.5f;
+        const auto x0 = static_cast<int32_t>(std::floor(fx)), y0 = static_cast<int32_t>(std::floor(fy));
+        const float tx = fx - static_cast<float>(x0), ty = fy - static_cast<float>(y0);
+        out[0] = out[1] = out[2] = out[3] = 0;
+        const float wt[4] = {(1 - tx) * (1 - ty), tx * (1 - ty), (1 - tx) * ty, tx * ty};
+        const int32_t ox[4] = {0, 1, 0, 1}, oy[4] = {0, 0, 1, 1};
+        for (int k = 0; k < 4; ++k) {
+            const int32_t sx = x0 + ox[k], sy = y0 + oy[k];
+            if (sx < 0 || sy < 0 || sx >= w || sy >= h || wt[k] == 0) continue;
+            const size_t i = (static_cast<size_t>(sy) * static_cast<size_t>(w) + static_cast<size_t>(sx)) * 4;
+            for (int c = 0; c < 4; ++c) out[c] += img[i + c] * wt[k];
+        }
+    }
+};
+
 float overlay(float base, float blend) {
     return base < 0.5f ? 2 * base * blend : 1 - 2 * (1 - base) * (1 - blend);
 }
 
 }  // namespace
 
+bool adjustCoversCanvas(const AdjustParams& p) {
+    switch (p.kind) {
+        case AdjustKind::PerspectiveBlur:
+        case AdjustKind::Glitch:
+        case AdjustKind::ChromaticAberration:
+        case AdjustKind::Clone:
+            return true;
+        default:
+            return false;
+    }
+}
+
 float adjustReach(const AdjustParams& p) {
     switch (p.kind) {
+        case AdjustKind::Bloom: return std::max(0.0f, p.v[1]) * 1.8f + 2.0f;
+        case AdjustKind::Halftone: return std::max(2.0f, p.v[1]);
         case AdjustKind::GaussianBlur: return std::max(0.0f, p.v[0]) * 1.8f + 2.0f;
         case AdjustKind::MotionBlur: return std::max(0.0f, p.v[0]) + 2.0f;
         case AdjustKind::Sharpen: return 4.0f;
@@ -286,6 +320,241 @@ void applyAdjustment(const std::vector<uint8_t>& src, std::vector<uint8_t>& dst,
             }
             break;
         }
+        case AdjustKind::PerspectiveBlur: {
+            // Positionell: Zoom-Unschärfe zum Punkt (cx, cy); richtungsabhängig: einseitig entlang der Richtung.
+            const float amount = std::clamp(p.v[0], 0.0f, 1.0f);
+            const float cx = p.v[1], cy = p.v[2];
+            const bool directional = p.v[3] > 0.5f;
+            const float dx = std::cos(p.v[4]), dy = std::sin(p.v[4]);
+            const float diagonal = std::hypot(static_cast<float>(w), static_cast<float>(h));
+            constexpr int kSamples = 24;
+            float t[4];
+            const Bilinear sampler{src, w, h};
+            for (int32_t y = a.y0; y < a.y1; ++y) {
+                for (int32_t x = a.x0; x < a.x1; ++x) {
+                    float sum[4] = {0, 0, 0, 0};
+                    const float px = static_cast<float>(x) + 0.5f, py = static_cast<float>(y) + 0.5f;
+                    for (int s = 0; s < kSamples; ++s) {
+                        const float f = static_cast<float>(s) / static_cast<float>(kSamples - 1);
+                        float sx, sy;
+                        if (directional) {
+                            sx = px - dx * f * amount * diagonal * 0.15f;
+                            sy = py - dy * f * amount * diagonal * 0.15f;
+                        } else {
+                            const float k = f * amount * 0.25f;
+                            sx = px + (cx - px) * k;
+                            sy = py + (cy - py) * k;
+                        }
+                        sampler.at(sx, sy, t);
+                        for (int c = 0; c < 4; ++c) sum[c] += t[c];
+                    }
+                    const size_t i = (static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 4;
+                    for (int c = 0; c < 4; ++c) dst[i + c] = static_cast<uint8_t>(std::lround(std::clamp(sum[c] / kSamples, 0.0f, 255.0f)));
+                }
+            }
+            break;
+        }
+        case AdjustKind::Bloom: {
+            // Helles über dem Übergang weichzeichnen und per „Negativ multiplizieren" darüberlegen.
+            const float threshold = std::clamp(p.v[0], 0.0f, 0.99f);
+            const float size = std::max(1.0f, p.v[1]);
+            const float burn = std::clamp(p.v[2], 0.0f, 1.0f);
+            const float amount = std::clamp(p.v[3], 0.0f, 1.0f);
+            const Area wide{std::max(0, a.x0 - static_cast<int32_t>(size * 2)), std::max(0, a.y0 - static_cast<int32_t>(size * 2)),
+                            std::min(w, a.x1 + static_cast<int32_t>(size * 2)), std::min(h, a.y1 + static_cast<int32_t>(size * 2))};
+            std::vector<uint8_t> bright(src.size(), 0);
+            for (int32_t y = wide.y0; y < wide.y1; ++y) {
+                for (int32_t x = wide.x0; x < wide.x1; ++x) {
+                    const size_t i = (static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 4;
+                    const float l = lum(src[i], src[i + 1], src[i + 2]) / 255.0f;
+                    const float k = std::clamp((l - threshold) / (1 - threshold), 0.0f, 1.0f);
+                    for (int c = 0; c < 4; ++c) bright[i + c] = static_cast<uint8_t>(std::lround(src[i + c] * k));
+                }
+            }
+            const std::vector<float> glow = gaussian(bright, w, h, size, a);
+            for (int32_t y = a.y0; y < a.y1; ++y) {
+                for (int32_t x = a.x0; x < a.x1; ++x) {
+                    const size_t i = (static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 4;
+                    const float gain = amount * (1.0f + burn * 2.0f);
+                    float out[4];
+                    for (int c = 0; c < 4; ++c) {
+                        const float base = src[i + c] / 255.0f;
+                        const float add = std::clamp(glow[i + c] / 255.0f * gain, 0.0f, 1.0f);
+                        out[c] = base + add - base * add;  // Screen auf premultiplied Werten
+                    }
+                    for (int c = 0; c < 3; ++c) out[c] = std::min(out[c], out[3]);
+                    for (int c = 0; c < 4; ++c) dst[i + c] = to8(out[c]);
+                }
+            }
+            break;
+        }
+        case AdjustKind::Glitch: {
+            const int mode = static_cast<int>(std::lround(p.v[0]));
+            const float amount = std::clamp(p.v[1], 0.0f, 1.0f);
+            const auto block = std::max(2, static_cast<int32_t>(std::lround(p.v[2])));
+            const float zoom = std::max(0.1f, p.v[3]);
+            const auto seed = static_cast<uint32_t>(p.v[4]);
+            const float maxShift = amount * static_cast<float>(w) * 0.08f;
+            const Bilinear sampler{src, w, h};
+            float t[4];
+            for (int32_t y = a.y0; y < a.y1; ++y) {
+                for (int32_t x = a.x0; x < a.x1; ++x) {
+                    float sx = static_cast<float>(x) + 0.5f, sy = static_cast<float>(y) + 0.5f;
+                    float split = 0;
+                    const auto by = static_cast<int32_t>(static_cast<float>(y) / (static_cast<float>(block) * zoom));
+                    const auto bx = static_cast<int32_t>(static_cast<float>(x) / (static_cast<float>(block) * zoom * 4));
+                    const float r1 = static_cast<float>(hash(bx, by, seed) & 0xFFFF) / 65535.0f;
+                    const float r2 = static_cast<float>(hash(by, bx, seed + 7) & 0xFFFF) / 65535.0f;
+                    if (mode == 0) {  // Artefakt: einzelne Blöcke versetzt, mit Kanalversatz
+                        if (r1 > 1.0f - amount * 0.6f) {
+                            sx += (r2 - 0.5f) * 2 * maxShift;
+                            split = maxShift * 0.2f;
+                        }
+                    } else if (mode == 1) {  // Welle: Zeilen sinusförmig verschoben
+                        sx += std::sin(static_cast<float>(y) / (static_cast<float>(block) * zoom) * 2 * kPi / 8) * maxShift * 0.5f;
+                    } else if (mode == 2) {  // Signal: Zeilenstreifen verschoben, Kanäle auseinander
+                        const float row = static_cast<float>(hash(0, by, seed) & 0xFFFF) / 65535.0f;
+                        if (row > 1.0f - amount) sx += (row - 0.5f) * maxShift;
+                        split = maxShift * 0.1f * amount;
+                    } else {  // Divergieren: Rot und Blau auseinander
+                        split = maxShift * 0.5f;
+                    }
+                    const size_t i = (static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 4;
+                    float out[4];
+                    sampler.at(sx, sy, t);
+                    for (int c = 0; c < 4; ++c) out[c] = t[c];
+                    if (split != 0) {
+                        sampler.at(sx - split, sy, t);
+                        out[0] = t[0];
+                        out[3] = std::max(out[3], t[3]);
+                        sampler.at(sx + split, sy, t);
+                        out[2] = t[2];
+                        out[3] = std::max(out[3], t[3]);
+                    }
+                    for (int c = 0; c < 3; ++c) out[c] = std::min(out[c], out[3]);
+                    for (int c = 0; c < 4; ++c) dst[i + c] = static_cast<uint8_t>(std::lround(std::clamp(out[c], 0.0f, 255.0f)));
+                }
+            }
+            break;
+        }
+        case AdjustKind::Halftone: {
+            // Rasterpunkte: Größe nach Dunkelheit der Zellmitte. Vollfarbe = Punkte in der Zellfarbe (45°),
+            // Zeitung = schwarze Punkte (45°), Bildschirmdruck = Cyan/Magenta/Gelb mit 15°/75°/0°.
+            const int mode = static_cast<int>(std::lround(p.v[0]));
+            if (p.v[1] < 2.0f) break;  // Menge 0: unverändert
+            const float cell = p.v[1];
+            const Bilinear sampler{src, w, h};
+            const auto dot = [&](float x, float y, float angle, float darkness, float& coverage) {
+                const float cs = std::cos(angle), sn = std::sin(angle);
+                const float u = (x * cs + y * sn) / cell, v = (-x * sn + y * cs) / cell;
+                const float fu = u - std::floor(u) - 0.5f, fv = v - std::floor(v) - 0.5f;
+                const float radius = std::sqrt(std::clamp(darkness, 0.0f, 1.0f)) * 0.7071f;
+                const float d = std::hypot(fu, fv);
+                coverage = radius > 0 ? std::clamp((radius - d) * cell + 0.5f, 0.0f, 1.0f) : 0.0f;  // 1 px geglättet
+                // Zellmitte zurück in Bildkoordinaten (für die Farbe der Zelle).
+                const float cu = (std::floor(u) + 0.5f) * cell, cv = (std::floor(v) + 0.5f) * cell;
+                return std::array<float, 2>{cu * cs - cv * sn, cu * sn + cv * cs};
+            };
+            float t[4];
+            for (int32_t y = a.y0; y < a.y1; ++y) {
+                for (int32_t x = a.x0; x < a.x1; ++x) {
+                    const float px = static_cast<float>(x) + 0.5f, py = static_cast<float>(y) + 0.5f;
+                    const size_t i = (static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 4;
+                    float out[4] = {0, 0, 0, 0};
+                    if (mode == 2) {
+                        // Cyan, Magenta, Gelb je mit eigenem Winkel; subtraktiv auf Weiß.
+                        const float angles[3] = {15 * kPi / 180, 75 * kPi / 180, 0};
+                        float ink[3] = {1, 1, 1};
+                        float alpha = 0;
+                        for (int k = 0; k < 3; ++k) {
+                            float coverage = 0;
+                            float probe = 0;
+                            const auto center = dot(px, py, angles[k], 0.0f, coverage);
+                            sampler.at(center[0], center[1], t);
+                            alpha = std::max(alpha, t[3]);
+                            probe = t[3] > 0 ? 1.0f - t[k] / t[3] : 0.0f;  // Anteil dieser Druckfarbe
+                            dot(px, py, angles[k], probe, coverage);
+                            ink[k] = 1.0f - coverage;
+                        }
+                        sampler.at(px, py, t);
+                        const float al = t[3] / 255.0f;
+                        for (int k = 0; k < 3; ++k) out[k] = ink[k] * al * 255.0f;
+                        out[3] = t[3];
+                    } else {
+                        float coverage = 0;
+                        const auto center = dot(px, py, 45 * kPi / 180, 0.0f, coverage);
+                        sampler.at(center[0], center[1], t);
+                        const float al = t[3] / 255.0f;
+                        const float darkness = al > 0 ? 1.0f - lum(t[0], t[1], t[2]) / t[3] : 0.0f;
+                        dot(px, py, 45 * kPi / 180, mode == 1 ? darkness * al : std::max(darkness, 0.25f) * (al > 0 ? 1.0f : 0.0f), coverage);
+                        if (mode == 1) {
+                            out[3] = coverage * 255.0f;  // schwarze Punkte
+                        } else {
+                            for (int c = 0; c < 4; ++c) out[c] = al > 0 ? t[c] / al * coverage : 0.0f;
+                            out[3] = coverage * 255.0f;
+                        }
+                    }
+                    for (int c = 0; c < 4; ++c) dst[i + c] = static_cast<uint8_t>(std::lround(std::clamp(out[c], 0.0f, 255.0f)));
+                }
+            }
+            break;
+        }
+        case AdjustKind::ChromaticAberration: {
+            // Perspektivisch: Rot und Blau vom Fokuspunkt weg bzw. hin skaliert, mit Abfall; Verschieben: entlang der Richtung.
+            const bool displace = p.v[0] > 0.5f;
+            const float amount = std::max(0.0f, p.v[1]);
+            const float cx = p.v[2], cy = p.v[3];
+            const float falloff = std::clamp(p.v[4], 0.0f, 1.0f);
+            const float opacity = 1.0f - std::clamp(p.v[5], 0.0f, 1.0f);
+            const float dx = std::cos(p.v[6]), dy = std::sin(p.v[6]);
+            const float maxDist = std::hypot(static_cast<float>(w), static_cast<float>(h)) * 0.5f;
+            const Bilinear sampler{src, w, h};
+            float t[4];
+            for (int32_t y = a.y0; y < a.y1; ++y) {
+                for (int32_t x = a.x0; x < a.x1; ++x) {
+                    const float px = static_cast<float>(x) + 0.5f, py = static_cast<float>(y) + 0.5f;
+                    float ox, oy;
+                    if (displace) {
+                        ox = dx * amount;
+                        oy = dy * amount;
+                    } else {
+                        const float rx = px - cx, ry = py - cy;
+                        const float dist = std::hypot(rx, ry);
+                        const float k = dist > 1e-3f ? std::pow(std::min(1.0f, dist / maxDist), 1.0f + falloff * 2) * amount / dist : 0.0f;
+                        ox = rx * k;
+                        oy = ry * k;
+                    }
+                    const size_t i = (static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 4;
+                    float out[4] = {static_cast<float>(src[i]), static_cast<float>(src[i + 1]), static_cast<float>(src[i + 2]),
+                                    static_cast<float>(src[i + 3])};
+                    sampler.at(px - ox, py - oy, t);
+                    const float red = t[0], ra = t[3];
+                    sampler.at(px + ox, py + oy, t);
+                    const float blue = t[2], ba = t[3];
+                    out[0] += (red - out[0]) * opacity;
+                    out[2] += (blue - out[2]) * opacity;
+                    out[3] = std::max(out[3], std::max(ra, ba) * opacity);
+                    for (int c = 0; c < 3; ++c) out[c] = std::min(out[c], out[3]);
+                    for (int c = 0; c < 4; ++c) dst[i + c] = static_cast<uint8_t>(std::lround(std::clamp(out[c], 0.0f, 255.0f)));
+                }
+            }
+            break;
+        }
+        case AdjustKind::Clone: {
+            // Klonen: das Original um (v[0], v[1]) versetzt; aufgetragen wird es im Stift-Modus.
+            const Bilinear sampler{src, w, h};
+            float t[4];
+            for (int32_t y = a.y0; y < a.y1; ++y) {
+                for (int32_t x = a.x0; x < a.x1; ++x) {
+                    sampler.at(static_cast<float>(x) + 0.5f + p.v[0], static_cast<float>(y) + 0.5f + p.v[1], t);
+                    const size_t i = (static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 4;
+                    for (int c = 0; c < 4; ++c) dst[i + c] = static_cast<uint8_t>(std::lround(std::clamp(t[c], 0.0f, 255.0f)));
+                }
+            }
+            break;
+        }
+        case AdjustKind::Liquify:
+            break;  // rechnet der Renderer mit seinem Verschiebungsfeld
         case AdjustKind::Noise: {
             const float amount = std::clamp(p.v[0], 0.0f, 1.0f);
             const float scale = std::max(1.0f, p.v[1]);

@@ -119,3 +119,77 @@ TEST(GpuAdjust, AuswahlBegrenztUndWeichzeichnerReichtUeberDenInhalt) {
     EXPECT_EQ(px(g, 300, 130)[3], 0) << "außerhalb der Auswahl nicht";
     EXPECT_EQ(px(g, 300, 100)[3], 255);
 }
+
+namespace {
+
+DocumentCommand liquify(int mode, float amount) {
+    AdjustParams p;
+    p.kind = AdjustKind::Liquify;
+    p.v[0] = static_cast<float>(mode);
+    p.v[1] = 1.0f;
+    p.v[3] = amount;
+    DocumentCommand c = DocumentCommand::adjustCommand(DocumentCommand::Type::AdjustSet);
+    c.adjust = std::make_shared<const AdjustParams>(p);
+    return c;
+}
+
+DocumentCommand paintAt(std::vector<float> points, float radius) {
+    DocumentCommand c = DocumentCommand::adjustCommand(DocumentCommand::Type::AdjustPaint);
+    c.points = std::make_shared<const std::vector<float>>(std::move(points));
+    c.amount = radius;
+    c.threshold = 1;
+    return c;
+}
+
+}  // namespace
+
+TEST(GpuAdjust, VerfluessigenSchiebtMengeSkaliertUndRekonstruierenStelltHer) {
+    GpuRenderer g;
+    ASSERT_TRUE(g.device);
+    redLine(g);  // y 80…120
+    g.submit(begin(false));
+    g.submit(liquify(0, 1.0f));
+    g.submit(paintAt({200, 100, 200, 110, 200, 120, 200, 130, 200, 140}, 40));
+    EXPECT_GT(px(g, 200, 135)[3], 0) << "Linie nach unten geschoben";
+    g.submit(liquify(0, 0.0f));  // Menge 0: wie das Original
+    EXPECT_EQ(px(g, 200, 135)[3], 0);
+    g.submit(liquify(0, 1.0f));
+    EXPECT_GT(px(g, 200, 135)[3], 0);
+    g.submit(paintAt({}, 0));  // Strich zu Ende
+    g.submit(liquify(7, 1.0f));
+    for (int k = 0; k < 60; ++k) g.submit(paintAt({200, 120}, 60));
+    EXPECT_EQ(px(g, 200, 135)[3], 0) << "rekonstruiert";
+    DocumentCommand commit = DocumentCommand::adjustCommand(DocumentCommand::Type::AdjustCommit);
+    commit.record = kRecord;
+    g.submit(commit);
+    EXPECT_EQ(px(g, 300, 100)[3], 255);
+}
+
+TEST(GpuAdjust, VerfluessigenWirbelUndAusdehnen) {
+    GpuRenderer g;
+    ASSERT_TRUE(g.device);
+    redLine(g);
+    g.submit(begin(false));
+    g.submit(liquify(4, 1.0f));  // Ausdehnen: Linie wird um den Punkt dicker
+    for (int k = 0; k < 20; ++k) g.submit(paintAt({250, 100}, 60));
+    EXPECT_GT(px(g, 250, 126)[3], 0);
+    EXPECT_EQ(px(g, 450, 126)[3], 0) << "außerhalb des Radius unverändert";
+}
+
+TEST(GpuAdjust, KlonenMaltDieVersetzteQuelle) {
+    GpuRenderer g;
+    ASSERT_TRUE(g.device);
+    redLine(g);
+    g.submit(begin(true));
+    AdjustParams p;
+    p.kind = AdjustKind::Clone;
+    p.v[0] = 0;
+    p.v[1] = -200;  // Ziel bei y 300 zeigt die Linie bei y 100
+    DocumentCommand set = DocumentCommand::adjustCommand(DocumentCommand::Type::AdjustSet);
+    set.adjust = std::make_shared<const AdjustParams>(p);
+    g.submit(set);
+    EXPECT_EQ(px(g, 100, 300)[3], 0) << "ohne Malen nichts";
+    g.submit(paintAt({100, 300, 200, 300}, 30));
+    EXPECT_NEAR(px(g, 150, 300)[0], 255, 2) << "geklont";
+    EXPECT_EQ(px(g, 400, 300)[3], 0);
+}
