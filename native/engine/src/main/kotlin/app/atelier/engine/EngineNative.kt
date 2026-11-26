@@ -35,6 +35,12 @@ internal interface EngineNative {
     ) {}
     fun copySelection(handle: Long, from: Long, to: Long) {}
     fun transformBegin(handle: Long, layers: LongArray) {}
+    fun adjustBegin(handle: Long, layer: Long, pen: Boolean) {}
+    fun adjustSet(handle: Long, kind: Int, values: FloatArray, lut: FloatArray?) {}
+    fun adjustPaint(handle: Long, points: FloatArray, radius: Float, opacity: Float) {}
+    fun adjustPreview(handle: Long, original: Boolean) {}
+    fun adjustCommit(handle: Long, record: Long) {}
+    fun adjustCancel(handle: Long) {}
     /** Object[3] = { long[], int[], byte[][] } oder null bei ungültigen Angaben. Braucht keine Engine. */
     fun resizeTiles(
         layers: LongArray, tiles: IntArray, data: Array<ByteArray>, oldWidth: Int, oldHeight: Int, newWidth: Int,
@@ -127,6 +133,13 @@ internal object JniEngineNative : EngineNative {
     ) = nativeSelect(handle, op, subtract, points, x, y, threshold, amount, layer, mask, record)
     override fun copySelection(handle: Long, from: Long, to: Long) = nativeCopySelection(handle, from, to)
     override fun transformBegin(handle: Long, layers: LongArray) = nativeTransformBegin(handle, layers)
+    override fun adjustBegin(handle: Long, layer: Long, pen: Boolean) = nativeAdjustBegin(handle, layer, pen)
+    override fun adjustSet(handle: Long, kind: Int, values: FloatArray, lut: FloatArray?) = nativeAdjustSet(handle, kind, values, lut)
+    override fun adjustPaint(handle: Long, points: FloatArray, radius: Float, opacity: Float) =
+        nativeAdjustPaint(handle, points, radius, opacity)
+    override fun adjustPreview(handle: Long, original: Boolean) = nativeAdjustPreview(handle, original)
+    override fun adjustCommit(handle: Long, record: Long) = nativeAdjustCommit(handle, record)
+    override fun adjustCancel(handle: Long) = nativeAdjustCancel(handle)
     override fun resizeTiles(
         layers: LongArray, tiles: IntArray, data: Array<ByteArray>, oldWidth: Int, oldHeight: Int, newWidth: Int,
         newHeight: Int, transform: FloatArray, interpolation: Int,
@@ -204,6 +217,12 @@ internal object JniEngineNative : EngineNative {
     )
     private external fun nativeCopySelection(handle: Long, from: Long, to: Long)
     private external fun nativeTransformBegin(handle: Long, layers: LongArray)
+    private external fun nativeAdjustBegin(handle: Long, layer: Long, pen: Boolean)
+    private external fun nativeAdjustSet(handle: Long, kind: Int, values: FloatArray, lut: FloatArray?)
+    private external fun nativeAdjustPaint(handle: Long, points: FloatArray, radius: Float, opacity: Float)
+    private external fun nativeAdjustPreview(handle: Long, original: Boolean)
+    private external fun nativeAdjustCommit(handle: Long, record: Long)
+    private external fun nativeAdjustCancel(handle: Long)
     private external fun nativeResizeTiles(
         layers: LongArray, tiles: IntArray, data: Array<ByteArray>, oldWidth: Int, oldHeight: Int, newWidth: Int,
         newHeight: Int, transform: FloatArray, interpolation: Int,

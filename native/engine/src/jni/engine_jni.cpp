@@ -479,6 +479,66 @@ Java_app_atelier_engine_JniEngineNative_nativeResizeTiles(JNIEnv* env, jobject /
     return result;
 }
 
+// Anpassungen (Spec 07)
+JNIEXPORT void JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeAdjustBegin(JNIEnv* /* env */, jobject /* this */, jlong handle, jlong layer,
+                                                          jboolean pen) {
+    auto c = atelier::DocumentCommand::adjustCommand(atelier::DocumentCommand::Type::AdjustBegin);
+    c.target = layer;
+    c.subtract = pen == JNI_TRUE;
+    fromHandle(handle)->submit(std::move(c));
+}
+
+JNIEXPORT void JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeAdjustSet(JNIEnv* env, jobject /* this */, jlong handle, jint kind,
+                                                        jfloatArray values, jfloatArray lut) {
+    if (kind < 0 || kind > static_cast<jint>(atelier::AdjustKind::Noise)) return;
+    atelier::AdjustParams p;
+    p.kind = static_cast<atelier::AdjustKind>(kind);
+    const jsize n = std::min<jsize>(env->GetArrayLength(values), 12);
+    env->GetFloatArrayRegion(values, 0, n, p.v);
+    if (lut != nullptr) {
+        p.lut.resize(static_cast<size_t>(env->GetArrayLength(lut)));
+        env->GetFloatArrayRegion(lut, 0, static_cast<jsize>(p.lut.size()), p.lut.data());
+    }
+    auto c = atelier::DocumentCommand::adjustCommand(atelier::DocumentCommand::Type::AdjustSet);
+    c.adjust = std::make_shared<const atelier::AdjustParams>(std::move(p));
+    fromHandle(handle)->submit(std::move(c));
+}
+
+JNIEXPORT void JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeAdjustPaint(JNIEnv* env, jobject /* this */, jlong handle,
+                                                          jfloatArray points, jfloat radius, jfloat opacity) {
+    std::vector<float> values(static_cast<size_t>(env->GetArrayLength(points)));
+    env->GetFloatArrayRegion(points, 0, static_cast<jsize>(values.size()), values.data());
+    auto c = atelier::DocumentCommand::adjustCommand(atelier::DocumentCommand::Type::AdjustPaint);
+    c.points = std::make_shared<const std::vector<float>>(std::move(values));
+    c.amount = radius;
+    c.threshold = opacity;
+    fromHandle(handle)->submit(std::move(c));
+}
+
+JNIEXPORT void JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeAdjustPreview(JNIEnv* /* env */, jobject /* this */, jlong handle,
+                                                            jboolean original) {
+    auto c = atelier::DocumentCommand::adjustCommand(atelier::DocumentCommand::Type::AdjustPreview);
+    c.subtract = original == JNI_TRUE;
+    fromHandle(handle)->submit(std::move(c));
+}
+
+JNIEXPORT void JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeAdjustCommit(JNIEnv* /* env */, jobject /* this */, jlong handle,
+                                                           jlong record) {
+    auto c = atelier::DocumentCommand::adjustCommand(atelier::DocumentCommand::Type::AdjustCommit);
+    c.record = static_cast<uint64_t>(record);
+    fromHandle(handle)->submit(std::move(c));
+}
+
+JNIEXPORT void JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeAdjustCancel(JNIEnv* /* env */, jobject /* this */, jlong handle) {
+    fromHandle(handle)->submit(atelier::DocumentCommand::adjustCommand(atelier::DocumentCommand::Type::AdjustCancel));
+}
+
 // Transformieren (Spec 06 §2)
 JNIEXPORT void JNICALL
 Java_app_atelier_engine_JniEngineNative_nativeTransformBegin(JNIEnv* env, jobject /* this */, jlong handle,

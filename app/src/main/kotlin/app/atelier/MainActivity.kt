@@ -47,7 +47,12 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.graphics.createBitmap
 import app.atelier.canvas.CanvasController
 import app.atelier.core.document.Interpolation
+import app.atelier.adjust.AdjustMenu
+import app.atelier.adjust.AdjustMode
+import app.atelier.adjust.AdjustPanel
+import app.atelier.adjust.AdjustSettings
 import app.atelier.canvas.toCanvasColors
+import app.atelier.core.document.AdjustmentKind
 import app.atelier.crop.CropModel
 import app.atelier.crop.CropOverlay
 import app.atelier.crop.CropPanel
@@ -173,6 +178,57 @@ class MainActivity : ComponentActivity() {
     private var tools by mutableStateOf(ToolState())
     private var layersOpen by mutableStateOf(false)
 
+    // Anpassungen (Spec 07)
+    private var adjustSettings by mutableStateOf<AdjustSettings?>(null)
+    private var adjustMenuOpen by mutableStateOf(false)
+    private var adjustDragStart = Offset.Zero
+    private var adjustDragValue = 0f
+    private var adjustLastPoint: Offset? = null
+
+    private fun startAdjust(kind: AdjustmentKind, mode: AdjustMode) {
+        finishAdjust(apply = true)
+        finishTransform()
+        endContinueFill()
+        if (selecting) {
+            selecting = false
+            selectionTool.reset()
+        }
+        if (engine.isClosed || !controller.beginAdjust(mode == AdjustMode.Pen)) {
+            Toast.makeText(this, R.string.adjust_not_possible, Toast.LENGTH_SHORT).show()
+            return
+        }
+        layersOpen = false
+        libraryOpen = false
+        colorOpen = false
+        actionsOpen = false
+        val settings = AdjustSettings(kind, mode, seed = (System.currentTimeMillis() % 100000).toInt())
+        adjustSettings = settings
+        controller.updateAdjust(settings.params(longSide()))
+    }
+
+    private fun longSide(): Int = controller.document.let { maxOf(it.width, it.height) }
+
+    /** Neue Einstellungen übernehmen; ein Wechsel Ebene ↔ Stift beginnt die Sitzung neu (andere Maske). */
+    private fun updateAdjust(next: AdjustSettings) {
+        val previous = adjustSettings ?: return
+        adjustSettings = next
+        if (next.mode != previous.mode) {
+            controller.endAdjust(apply = false)
+            if (!controller.beginAdjust(next.mode == AdjustMode.Pen)) {
+                adjustSettings = null
+                return
+            }
+        }
+        controller.updateAdjust(next.params(longSide()))
+    }
+
+    /** Anpassung beenden: anwenden (ein Rückgängig-Schritt) oder verwerfen. */
+    private fun finishAdjust(apply: Boolean) {
+        if (adjustSettings == null) return
+        controller.endAdjust(apply)
+        adjustSettings = null
+    }
+
     // Zuschneiden & Größe ändern (Spec 06 §4)
     private var cropTool by mutableStateOf<CropTool?>(null)
     private var cropBusy by mutableStateOf(false)
@@ -290,6 +346,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startTransform() {
+        finishAdjust(apply = true)
         if (transformTool != null || transformStarting) return
         endContinueFill()
         if (selecting) {
@@ -531,6 +588,7 @@ class MainActivity : ComponentActivity() {
     private fun closeToGallery() {
         if (cropBusy) return
         if (cropTool != null) cancelCrop()
+        finishAdjust(apply = true)
         finishTransform()
         if (closing) return
         closing = true
@@ -689,6 +747,10 @@ class MainActivity : ComponentActivity() {
     /** Werkzeug antippen: wählt es; ist es schon aktiv, öffnet oder schließt es die Pinselbibliothek. */
     private fun onToolTap(tool: Tool) {
         endContinueFill()
+        if (adjustSettings != null) {
+            finishAdjust(apply = true)  // anderes Werkzeug = Anwenden (Spec 07 §1)
+            if (tool == tools.tool) return
+        }
         if (transformTool != null) {
             finishTransform()
             if (tool == tools.tool) return
@@ -716,11 +778,13 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun undo() {
+        finishAdjust(apply = true)
         finishTransform()
         controller.undo()?.let { showBanner(it, undone = true) }
     }
 
     private fun redo() {
+        finishAdjust(apply = true)
         finishTransform()
         controller.redo()?.let { showBanner(it, undone = false) }
     }
@@ -979,6 +1043,17 @@ class MainActivity : ComponentActivity() {
                                 tools = tools,
                                 layersOpen = layersOpen,
                                 onSelectTool = ::onToolTap,
+                                adjustActive = adjustSettings != null || adjustMenuOpen,
+                                onAdjust = {
+                                    if (adjustSettings != null) finishAdjust(apply = true) else adjustMenuOpen = !adjustMenuOpen
+                                },
+                                adjustMenu = {
+                                    AdjustMenu(
+                                        expanded = adjustMenuOpen,
+                                        onDismiss = { adjustMenuOpen = false },
+                                        onSelect = ::startAdjust,
+                                    )
+                                },
                                 transformActive = transformTool != null,
                                 onTransform = { if (transformTool != null) finishTransform() else startTransform() },
                                 selectionActive = selecting,
@@ -1033,6 +1108,17 @@ class MainActivity : ComponentActivity() {
                             val doc0 = document
                             val activeTransform = transformTool
                             val mapping = canvasMapping()
+                            val activeAdjust = adjustSettings
+                            if (activeAdjust != null) {
+                                AdjustPanel(
+                                    settings = activeAdjust,
+                                    onChange = ::updateAdjust,
+                                    onPreview = { controller.previewAdjust(it) },
+                                    onCancel = { finishAdjust(apply = false) },
+                                    onApply = { finishAdjust(apply = true) },
+                                    modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 16.dp),
+                                )
+                            }
                             val activeCrop = cropTool
                             if (activeCrop != null && mapping != null) {
                                 CropOverlay(activeCrop, mapping)
@@ -1349,6 +1435,54 @@ class MainActivity : ComponentActivity() {
         }
 
         // Striche sind keine Klicks (siehe EngineInputListener).
+        /**
+         * Anpassung (Spec 07 §1): im Modus Ebene ändert waagerechtes Wischen den Hauptwert (Bewegungsunschärfe: Richtung
+         * und Länge aus dem Wischen), im Stift-Modus malt der Finger bzw. Stift die Wirkung auf.
+         */
+        private fun adjustTouch(event: MotionEvent): Boolean {
+            val settings = adjustSettings ?: return true
+            val p = Offset(event.getX(0), event.getY(0))
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                closingPanel = layersOpen || libraryOpen || colorOpen || actionsOpen
+                layersOpen = false
+                libraryOpen = false
+                colorOpen = false
+                actionsOpen = false
+            }
+            if (closingPanel || event.pointerCount > 1) return true
+            if (settings.mode == AdjustMode.Pen) {
+                val mapping = canvasMapping() ?: return true
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                        val c = mapping.toCanvas(p)
+                        val last = adjustLastPoint ?: c
+                        adjustLastPoint = c
+                        controller.paintAdjust(floatArrayOf(last.x, last.y, c.x, c.y), tools.brushDiameter / 2f, tools.current.opacity)
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> adjustLastPoint = null
+                }
+                return true
+            }
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    adjustDragStart = p
+                    adjustDragValue = settings.mainValue
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val d = p - adjustDragStart
+                    if (settings.kind == AdjustmentKind.MotionBlur) {
+                        if (d.getDistance() > 8f) {
+                            updateAdjust(settings.copy(angle = kotlin.math.atan2(d.y, d.x), amount = (d.getDistance() / (surfaceWidth * 0.5f)).coerceIn(0f, 1f)))
+                        }
+                    } else if (settings.kind != AdjustmentKind.Curves) {
+                        val range = 1f - settings.mainMin
+                        updateAdjust(settings.withMainValue(adjustDragValue + d.x / (surfaceWidth * 0.6f) * range))
+                    }
+                }
+            }
+            return true
+        }
+
         /** Zuschneiden (Spec 06 §4): Rahmen ziehen und verschieben. */
         private fun cropTouch(event: MotionEvent): Boolean {
             val tool = cropTool ?: return true
@@ -1406,6 +1540,7 @@ class MainActivity : ComponentActivity() {
 
         @SuppressLint("ClickableViewAccessibility")
         override fun onTouch(view: View, event: MotionEvent): Boolean {
+            if (adjustSettings != null) return adjustTouch(event)
             if (cropTool != null) return cropTouch(event)
             if (transformTool != null) return transformTouch(event)
             if (selecting) return selectionTouch(event)

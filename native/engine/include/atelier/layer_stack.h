@@ -10,6 +10,7 @@
 
 #include "atelier/blend.h"
 #include "atelier/tile_codec.h"
+#include "atelier/adjust.h"
 #include "atelier/rhi/rhi.h"
 #include "atelier/tiles.h"
 
@@ -109,6 +110,18 @@ struct DocumentCommand {
         TransformCommit,
         /// Verwerfen: Originale zurückschreiben.
         TransformCancel,
+        /// Anpassung (Spec 07) auf target beginnen; subtract = Stift-Modus (Wirkung nur, wo gemalt wird).
+        AdjustBegin,
+        /// Parameter der Anpassung (adjust); Vorschau immer vom Original.
+        AdjustSet,
+        /// Stift-Modus: Punkte (Leinwandpixel, x/y abwechselnd) mit Radius amount und Deckkraft threshold auftragen.
+        AdjustPaint,
+        /// Vorschau: subtract = Original zeigen (Vorher), sonst das Ergebnis.
+        AdjustPreview,
+        /// Anwenden; den Stand davor unter record sichern.
+        AdjustCommit,
+        /// Verwerfen.
+        AdjustCancel,
     };
     Type type = Type::SyncLayers;
     LayerStack stack;
@@ -128,6 +141,7 @@ struct DocumentCommand {
     float amount = 0.0f;                                 ///< nur Select (Feather)
     std::shared_ptr<const std::vector<float>> points;    ///< nur Select (Polygon)
     std::shared_ptr<const TransformMesh> mesh;           ///< nur TransformUpdate
+    std::shared_ptr<const AdjustParams> adjust;          ///< nur AdjustSet
 
     static DocumentCommand sync(LayerStack s) { return {Type::SyncLayers, std::move(s), {}, 0, 0, {}}; }
     static DocumentCommand copy(int64_t from, int64_t to) { return {Type::CopyLayer, {}, {from}, to, 0, {}}; }
@@ -229,6 +243,11 @@ struct DocumentCommand {
     static DocumentCommand transformCancel() {
         DocumentCommand c;
         c.type = Type::TransformCancel;
+        return c;
+    }
+    static DocumentCommand adjustCommand(Type type) {
+        DocumentCommand c;
+        c.type = type;
         return c;
     }
     static DocumentCommand retain(std::vector<int64_t> layers, std::vector<uint64_t> records) {

@@ -59,6 +59,21 @@ class CanvasControllerTest {
         override fun copySelectionPixels(from: LayerId, to: LayerId) {
             calls += "copySel($from>$to)"
         }
+        override fun adjustBegin(layer: LayerId, pen: Boolean) {
+            calls += "adjustBegin($layer,$pen)"
+        }
+        override fun adjustSet(params: app.atelier.core.document.AdjustmentParams) {
+            calls += "adjustSet(${params.kind})"
+        }
+        override fun adjustPaint(points: FloatArray, radius: Float, opacity: Float) {
+            calls += "adjustPaint(${points.size / 2})"
+        }
+        override fun adjustCommit(record: Long) {
+            calls += "adjustCommit(#${record - CanvasController.FIRST_DOCUMENT_RECORD})"
+        }
+        override fun adjustCancel() {
+            calls += "adjustCancel"
+        }
         override fun placeImage(id: LayerId, canvasPixels: ByteArray) {
             calls += "place($id,${canvasPixels.size})"
         }
@@ -421,5 +436,41 @@ class CanvasControllerTest {
         c.selectLayerContent(LayerId(1))
         assertEquals("select(FromLayer#0)", renderer.calls.first())
         assertTrue(c.document.selectionActive)
+    }
+
+    // --- Anpassungen (Spec 07) ---
+
+    @Test
+    fun `Anpassung anwenden ist ein Schritt, ohne Aenderung oder abgebrochen keiner`() {
+        val c = controller()
+        renderer.calls.clear()
+        assertTrue(c.beginAdjust(pen = false))
+        c.updateAdjust(app.atelier.core.document.AdjustmentParams(app.atelier.core.document.AdjustmentKind.Sharpen, floatArrayOf(0.5f)))
+        c.endAdjust(apply = true)
+        assertEquals(listOf("adjustBegin(1,false)", "adjustSet(Sharpen)", "adjustCommit(#0)"), renderer.calls)
+        assertEquals(HistoryLabel.Adjustment, c.undo()!!.label)
+        renderer.calls.clear()
+        c.beginAdjust(pen = true)
+        c.paintAdjust(floatArrayOf(1f, 2f, 3f, 4f), 10f, 1f)
+        c.endAdjust(apply = false)
+        assertEquals(listOf("adjustBegin(1,true)", "adjustPaint(2)", "adjustCancel"), renderer.calls)
+        renderer.calls.clear()
+        c.beginAdjust(pen = false)
+        c.endAdjust(apply = true)  // nichts geändert
+        assertEquals(listOf("adjustBegin(1,false)", "adjustCancel"), renderer.calls)
+    }
+
+    @Test
+    fun `Anpassung nicht auf Gruppen und auf der Maske, wenn sie ausgewaehlt ist`() {
+        val c = controller()
+        c.addMask(LayerId(1))
+        renderer.calls.clear()
+        assertTrue(c.beginAdjust(pen = false))
+        assertEquals("adjustBegin(2,false)", renderer.calls.first())
+        c.endAdjust(apply = false)
+        c.select(LayerId(1))
+        c.group(listOf(LayerId(1)))
+        c.select(LayerId(3))
+        assertFalse(c.beginAdjust(pen = false))
     }
 }

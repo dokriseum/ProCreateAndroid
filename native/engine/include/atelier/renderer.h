@@ -195,6 +195,8 @@ public:
     /// Transformieren (Spec 06 §2): Rahmen des Inhalts bei TransformBegin (leer ohne Inhalt oder Sitzung).
     rhi::Rect transformBounds() const { return transform_ ? transform_->bounds : rhi::Rect{}; }
     bool transformActive() const { return transform_.has_value(); }
+    /// Läuft eine Anpassung (Spec 07)?
+    bool adjustActive() const { return adjust_.has_value(); }
     /// Auswahl (Spec 06 §1): Maske in Leinwandgröße, 1 Byte je Pixel (255 = ausgewählt); leer = keine Auswahl.
     const std::vector<uint8_t>& selectionMask() const { return selection_; }
     bool hasSelection() const { return !selection_.empty(); }
@@ -248,6 +250,14 @@ private:
     void transformUpdate(rhi::Device& device, const TransformMesh& mesh);
     void transformCommit(uint64_t record);
     void transformCancel(rhi::Device& device);
+    void adjustBegin(rhi::Device& device, int64_t layer, bool pen);
+    void adjustSet(rhi::Device& device, const AdjustParams& params);
+    void adjustPaint(rhi::Device& device, const std::vector<float>& points, float radius, float opacity);
+    void adjustPreview(rhi::Device& device, bool showOriginal);
+    /// Ergebnis (Original, Gefiltertes, Maske, Auswahl) im Bereich area in die Ebene schreiben.
+    void adjustWrite(rhi::Device& device, const rhi::Rect& area);
+    void adjustCommit(uint64_t record);
+    void adjustCancel(rhi::Device& device);
     void copySelection(rhi::Device& device, int64_t from, int64_t to);
     /// Auswahl als Fläche eines Polygons in Leinwandpixeln (geglättet, 4 Teilzeilen je Pixel).
     std::vector<uint8_t> rasterizePolygon(const std::vector<float>& canvasPoints) const;
@@ -480,6 +490,22 @@ private:
         bool updated = false;
     };
     std::optional<TransformSession> transform_;
+    // Anpassung: Original und gefiltertes Bild der Ebene (RGBA8 der ganzen Leinwand), im Stift-Modus die Maske.
+    struct AdjustSession {
+        int64_t layer = 0;
+        bool pen = false;
+        bool showOriginal = false;
+        bool updated = false;
+        std::vector<uint8_t> original;
+        std::vector<uint8_t> filtered;
+        std::vector<uint8_t> mask;  ///< 1 Byte je Pixel, nur Stift-Modus
+        std::vector<bool> empty;
+        rhi::Rect content;
+        rhi::Rect region;  ///< zuletzt gerechneter Bereich
+        AdjustParams params;
+        std::set<size_t> written;
+    };
+    std::optional<AdjustSession> adjust_;
     TileLayer below_;
     TileLayer above_;
     TileLayer final_;

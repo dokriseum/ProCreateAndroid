@@ -147,9 +147,7 @@ class CanvasChromeTest {
         compose.onNodeWithTag("tool-smudge").assertIsSelected()
         compose.onNodeWithContentDescription("Selection").assertIsEnabled()  // seit M2-SEL-01
         compose.onNodeWithContentDescription("Transform").assertIsEnabled()  // seit M2-SEL-02
-        for (name in listOf("Adjustments")) {
-            compose.onNodeWithContentDescription(name).assertIsNotEnabled()
-        }
+        compose.onNodeWithContentDescription("Adjustments").assertIsEnabled()  // seit M2-FX-01
     }
 
     @Test

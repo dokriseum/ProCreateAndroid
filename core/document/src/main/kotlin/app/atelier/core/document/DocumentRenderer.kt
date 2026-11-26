@@ -57,6 +57,23 @@ interface DocumentRenderer {
     /** Ausgewählte Pixel von [from] nach [to] kopieren (Kopieren & Einfügen); ohne Auswahl alles. */
     fun copySelectionPixels(from: LayerId, to: LayerId) {}
 
+    /** Anpassung (Spec 07) auf der Ebene bzw. Maske [layer] beginnen; [pen] = Stift-Modus (nur, wo gemalt wird). */
+    fun adjustBegin(layer: LayerId, pen: Boolean) {}
+
+    /** Parameter der Anpassung; die Vorschau rechnet immer vom Original. */
+    fun adjustSet(params: AdjustmentParams) {}
+
+    /** Stift-Modus: Punkte (Leinwandpixel, x/y abwechselnd) mit [radius] und [opacity] 0..1 auftragen. */
+    fun adjustPaint(points: FloatArray, radius: Float, opacity: Float) {}
+
+    /** Vorher/Nachher: mit [original] das unveränderte Bild zeigen. */
+    fun adjustPreview(original: Boolean) {}
+
+    /** Anwenden; den Stand davor unter [record] sichern. */
+    fun adjustCommit(record: Long) {}
+
+    fun adjustCancel() {}
+
     /** Transformieren (Spec 06 §2) beginnen: Inhalt der Ebenen (in der Auswahl) als Original merken. */
     fun transformBegin(layers: List<LayerId>) {}
 

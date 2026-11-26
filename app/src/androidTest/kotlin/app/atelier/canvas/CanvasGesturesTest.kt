@@ -195,4 +195,22 @@ class CanvasGesturesTest {
         compose.onNodeWithTag("crop-apply").assertIsEnabled().performClick()
         compose.waitUntil(10000) { compose.activityRule.scenario.state == androidx.lifecycle.Lifecycle.State.DESTROYED }
     }
+
+    @Test
+    fun anpassungWaehlenWischenUndAnwenden() {
+        compose.waitForIdle()
+        SystemClock.sleep(1500)
+        drawFingerStroke(900f, 600f, 1500f)
+        SystemClock.sleep(300)
+        compose.onNodeWithTag("topbar-adjust").performClick()
+        compose.onNodeWithTag("adjust-GaussianBlur").performClick()
+        compose.onNodeWithTag("adjust-panel").assertExists()
+        drag(800f, 900f, 1300f, 900f)  // waagerecht: Stärke erhöhen
+        compose.waitForIdle()
+        compose.onNode(hasText("%", substring = true) and hasTestTag("adjust-percent")).assertExists()
+        SystemClock.sleep(500)
+        screenshot("7_anpassung")
+        compose.onNodeWithTag("adjust-apply").performClick()
+        compose.onNodeWithTag("adjust-panel").assertDoesNotExist()
+    }
 }

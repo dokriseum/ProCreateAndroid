@@ -1,5 +1,6 @@
 package app.atelier.canvas
 
+import app.atelier.core.document.AdjustmentParams
 import app.atelier.core.document.BlendMode
 import app.atelier.core.document.Document
 import app.atelier.core.document.DocumentRenderer
@@ -261,6 +262,52 @@ class CanvasController(
         endSelection()
         select(SelectionOp.FromLayer(id))
         endSelection()
+    }
+
+    // --- Anpassungen (Spec 07) ---
+
+    var adjustActive: Boolean = false
+        private set
+    private var adjustChanged = false
+
+    /** Beginnt eine Anpassung der aktiven Ebene bzw. Maske; false, wenn dort nicht gemalt werden darf. */
+    fun beginAdjust(pen: Boolean): Boolean {
+        if (adjustActive) return true
+        if (!canPaint()) return false
+        renderer.adjustBegin(document.paintTargetId, pen)
+        adjustActive = true
+        adjustChanged = false
+        return true
+    }
+
+    fun updateAdjust(params: AdjustmentParams) {
+        if (!adjustActive) return
+        renderer.adjustSet(params)
+        adjustChanged = true
+    }
+
+    /** Stift-Modus: Punkte in Leinwandpixeln. */
+    fun paintAdjust(points: FloatArray, radius: Float, opacity: Float) {
+        if (!adjustActive) return
+        renderer.adjustPaint(points, radius, opacity)
+        adjustChanged = true
+    }
+
+    fun previewAdjust(original: Boolean) {
+        if (adjustActive) renderer.adjustPreview(original)
+    }
+
+    /** Beendet die Anpassung: mit [apply] (und einer Änderung) als Schritt „Anpassung", sonst verworfen. */
+    fun endAdjust(apply: Boolean) {
+        if (!adjustActive) return
+        adjustActive = false
+        if (!apply || !adjustChanged) {
+            renderer.adjustCancel()
+            return
+        }
+        val record = nextRecord++
+        renderer.adjustCommit(record)
+        push(DocumentStep(HistoryLabel.Adjustment, document, document, record))
     }
 
     // --- Transformieren (Spec 06 §2) ---

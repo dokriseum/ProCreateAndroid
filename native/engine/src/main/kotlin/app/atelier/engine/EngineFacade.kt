@@ -1,6 +1,7 @@
 package app.atelier.engine
 
 import android.view.Surface
+import app.atelier.core.document.AdjustmentParams
 import app.atelier.core.document.Document
 import app.atelier.core.document.DocumentRenderer
 import app.atelier.core.document.Interpolation
@@ -127,6 +128,36 @@ class EngineFacade internal constructor(
             is SelectionOp.FromLayer -> native.select(handle, 6, op.subtract, null, 0f, 0f, 0f, 0f, op.layer.value, null, record)
             is SelectionOp.Load -> native.select(handle, 7, false, null, 0f, 0f, 0f, 0f, 0, op.mask, record)
         }
+    }
+
+    override fun adjustBegin(layer: LayerId, pen: Boolean) {
+        checkUsable()
+        native.adjustBegin(handle, layer.value, pen)
+    }
+
+    override fun adjustSet(params: AdjustmentParams) {
+        checkUsable()
+        native.adjustSet(handle, params.kind.ordinal, params.values, params.lut)
+    }
+
+    override fun adjustPaint(points: FloatArray, radius: Float, opacity: Float) {
+        checkUsable()
+        native.adjustPaint(handle, points, radius, opacity)
+    }
+
+    override fun adjustPreview(original: Boolean) {
+        checkUsable()
+        native.adjustPreview(handle, original)
+    }
+
+    override fun adjustCommit(record: Long) {
+        checkUsable()
+        native.adjustCommit(handle, record)
+    }
+
+    override fun adjustCancel() {
+        checkUsable()
+        native.adjustCancel(handle)
     }
 
     override fun transformBegin(layers: List<LayerId>) {

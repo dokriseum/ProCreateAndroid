@@ -1315,6 +1315,11 @@ bool Renderer::needsDevice(const DocumentCommand& command) const {
         case DocumentCommand::Type::TransformBegin:
         case DocumentCommand::Type::TransformUpdate:
         case DocumentCommand::Type::TransformCancel:
+        case DocumentCommand::Type::AdjustBegin:
+        case DocumentCommand::Type::AdjustSet:
+        case DocumentCommand::Type::AdjustPaint:
+        case DocumentCommand::Type::AdjustPreview:
+        case DocumentCommand::Type::AdjustCancel:
             return true;
         case DocumentCommand::Type::Select:  // Flächen und Ebenen werden aus den Tiles gelesen
             return command.selectionOp == SelectionOp::Flood || command.selectionOp == SelectionOp::FromLayer;
@@ -1402,6 +1407,24 @@ void Renderer::execute(const DocumentCommand& command, rhi::Device* device) {
             break;
         case DocumentCommand::Type::TransformCancel:
             if (device != nullptr) transformCancel(*device);
+            break;
+        case DocumentCommand::Type::AdjustBegin:
+            if (device != nullptr) adjustBegin(*device, command.target, command.subtract);
+            break;
+        case DocumentCommand::Type::AdjustSet:
+            if (device != nullptr && command.adjust) adjustSet(*device, *command.adjust);
+            break;
+        case DocumentCommand::Type::AdjustPaint:
+            if (device != nullptr && command.points) adjustPaint(*device, *command.points, command.amount, command.threshold);
+            break;
+        case DocumentCommand::Type::AdjustPreview:
+            if (device != nullptr) adjustPreview(*device, command.subtract);
+            break;
+        case DocumentCommand::Type::AdjustCommit:
+            adjustCommit(command.record);
+            break;
+        case DocumentCommand::Type::AdjustCancel:
+            if (device != nullptr) adjustCancel(*device);
             break;
     }
 }
@@ -2711,6 +2734,195 @@ void Renderer::transformCancel(rhi::Device& device) {
         markSelectionChanged();
     }
     transform_.reset();
+    fullRedraw_ = true;
+    device.setRenderTarget(nullptr);
+}
+
+// --- Anpassungen (Spec 07) ---------------------------------------------------------
+
+void Renderer::adjustBegin(rhi::Device& device, int64_t layer, bool pen) {
+    if (adjust_) adjustCancel(device);
+    const size_t index = layerIndex(layer);
+    if (index >= layers_.size() || layers_[index].kind == LayerKind::Group) return;
+    AdjustSession session;
+    session.layer = layer;
+    session.pen = pen;
+    const SurfaceSize canvas = canvasSize();
+    const size_t count = static_cast<size_t>(canvas.width) * static_cast<size_t>(canvas.height);
+    session.original.assign(count * 4, 0);
+    session.empty.assign(grid_.tileCount(), true);
+    readLayerCanvas(device, layers_[index], session.original, &session.empty);
+    session.filtered = session.original;
+    if (pen) session.mask.assign(count, 0);
+    // Rahmen des Inhalts: nur dort (und in der Reichweite von Weichzeichnern) wird gerechnet.
+    const auto width = static_cast<size_t>(canvas.width);
+    float x0 = static_cast<float>(canvas.width), y0 = static_cast<float>(canvas.height), x1 = 0, y1 = 0;
+    for (size_t tile : layers_[index].allocatedTiles()) {
+        const rhi::Rect r = grid_.tileRect(tile);
+        for (size_t y = static_cast<size_t>(r.y); y < static_cast<size_t>(r.y + r.height); ++y) {
+            for (size_t x = static_cast<size_t>(r.x); x < static_cast<size_t>(r.x + r.width); ++x) {
+                if (session.original[(y * width + x) * 4 + 3] == 0) continue;
+                x0 = std::min(x0, static_cast<float>(x));
+                y0 = std::min(y0, static_cast<float>(y));
+                x1 = std::max(x1, static_cast<float>(x + 1));
+                y1 = std::max(y1, static_cast<float>(y + 1));
+            }
+        }
+    }
+    session.content = x1 > x0 ? rhi::Rect{x0, y0, x1 - x0, y1 - y0} : rhi::Rect{};
+    adjust_ = std::move(session);
+    device.setRenderTarget(nullptr);
+}
+
+void Renderer::adjustSet(rhi::Device& device, const AdjustParams& params) {
+    if (!adjust_) return;
+    AdjustSession& s = *adjust_;
+    const SurfaceSize canvas = canvasSize();
+    const rhi::Rect all{0, 0, static_cast<float>(canvas.width), static_cast<float>(canvas.height)};
+    const rhi::Rect before = s.region;
+    s.params = params;
+    s.region = s.content.isEmpty() ? rhi::Rect{} : rhi::intersect(inflate(s.content, adjustReach(params)), all);
+    // Gefiltertes Bild immer vom Original; außerhalb des Bereichs gleich dem Original.
+    if (!before.isEmpty()) {
+        const auto w = static_cast<size_t>(canvas.width);
+        for (auto y = static_cast<size_t>(before.y); y < static_cast<size_t>(before.y + before.height); ++y) {
+            const size_t i = (y * w + static_cast<size_t>(before.x)) * 4;
+            std::copy_n(s.original.begin() + static_cast<std::ptrdiff_t>(i), static_cast<size_t>(before.width) * 4,
+                        s.filtered.begin() + static_cast<std::ptrdiff_t>(i));
+        }
+    }
+    if (!s.region.isEmpty()) applyAdjustment(s.original, s.filtered, canvas.width, canvas.height, s.region, params);
+    s.updated = true;
+    adjustWrite(device, rhi::unite(before, s.region));
+}
+
+void Renderer::adjustPaint(rhi::Device& device, const std::vector<float>& points, float radius, float opacity) {
+    if (!adjust_ || !adjust_->pen || points.size() < 2) return;
+    AdjustSession& s = *adjust_;
+    const SurfaceSize canvas = canvasSize();
+    const auto w = static_cast<size_t>(canvas.width);
+    const float r = std::max(1.0f, radius);
+    const float strength = std::clamp(opacity, 0.0f, 1.0f);
+    rhi::Rect touched;
+    // Runde, weiche Dabs entlang der Punkte (Abstand ein Viertel des Radius); die Maske nimmt das Maximum.
+    std::vector<float> dabs;
+    for (size_t i = 0; i + 1 < points.size(); i += 2) {
+        if (i >= 2) {
+            const float px = points[i - 2], py = points[i - 1];
+            const float d = std::hypot(points[i] - px, points[i + 1] - py);
+            const int steps = static_cast<int>(d / (r * 0.25f));
+            for (int k = 1; k < steps; ++k) {
+                const float t = static_cast<float>(k) / static_cast<float>(steps);
+                dabs.push_back(px + (points[i] - px) * t);
+                dabs.push_back(py + (points[i + 1] - py) * t);
+            }
+        }
+        dabs.push_back(points[i]);
+        dabs.push_back(points[i + 1]);
+    }
+    for (size_t i = 0; i + 1 < dabs.size(); i += 2) {
+        const float cx = dabs[i], cy = dabs[i + 1];
+        const rhi::Rect box = rhi::intersect({cx - r - 1, cy - r - 1, 2 * r + 2, 2 * r + 2},
+                                             {0, 0, static_cast<float>(canvas.width), static_cast<float>(canvas.height)});
+        if (box.isEmpty()) continue;
+        touched = rhi::unite(touched, box);
+        for (auto y = static_cast<int32_t>(box.y); y < static_cast<int32_t>(box.y + box.height); ++y) {
+            for (auto x = static_cast<int32_t>(box.x); x < static_cast<int32_t>(box.x + box.width); ++x) {
+                const float d = std::hypot(static_cast<float>(x) + 0.5f - cx, static_cast<float>(y) + 0.5f - cy) / r;
+                if (d >= 1.0f) continue;
+                const float v = std::clamp((1.0f - d) * 2.0f, 0.0f, 1.0f) * strength;  // weicher Rand außen
+                uint8_t& m = s.mask[static_cast<size_t>(y) * w + static_cast<size_t>(x)];
+                m = std::max<uint8_t>(m, static_cast<uint8_t>(std::lround(v * 255.0f)));
+            }
+        }
+    }
+    s.updated = true;
+    adjustWrite(device, touched);
+}
+
+void Renderer::adjustPreview(rhi::Device& device, bool showOriginal) {
+    if (!adjust_ || adjust_->showOriginal == showOriginal) return;
+    adjust_->showOriginal = showOriginal;
+    adjustWrite(device, adjust_->region);
+}
+
+void Renderer::adjustWrite(rhi::Device& device, const rhi::Rect& area) {
+    if (!adjust_ || area.isEmpty()) return;
+    AdjustSession& s = *adjust_;
+    const size_t index = layerIndex(s.layer);
+    if (index >= layers_.size()) return;
+    const auto width = static_cast<size_t>(canvasSize().width);
+    for (size_t tile : grid_.tilesIn(area)) {
+        const rhi::Rect rect = grid_.tileRect(tile);
+        const auto w = static_cast<size_t>(rect.width), h = static_cast<size_t>(rect.height);
+        tilePixels_.assign(w * h * 4, 0);
+        bool any = false;
+        for (size_t y = 0; y < h; ++y) {
+            for (size_t x = 0; x < w; ++x) {
+                const size_t px = (static_cast<size_t>(rect.y) + y) * width + static_cast<size_t>(rect.x) + x;
+                float weight = s.showOriginal ? 0.0f : 1.0f;
+                if (s.pen) weight *= static_cast<float>(s.mask[px]) / 255.0f;
+                if (!selection_.empty()) weight *= static_cast<float>(selection_[px]) / 255.0f;
+                uint8_t* d = tilePixels_.data() + (y * w + x) * 4;
+                for (int c = 0; c < 4; ++c) {
+                    const float o = s.original[px * 4 + c];
+                    d[c] = static_cast<uint8_t>(std::lround(o + (static_cast<float>(s.filtered[px * 4 + c]) - o) * weight));
+                }
+                any = any || d[3] != 0;
+            }
+        }
+        TileLayer& layer = layers_[index];
+        if (!any) {
+            if (layer.has(tile)) layerAtlas_.release(layer.take(tile));
+        } else {
+            if (!layer.has(tile)) layer.set(tile, allocateSlot(device, layerAtlas_, layerPages_));
+            device.writeRegion(*pageOf(layerPages_, layer.slot(tile)), slotRegion(layer.slot(tile), tile), tilePixels_.data());
+        }
+        markLayerChanged(index, tile);
+        s.written.insert(tile);
+    }
+    thumbnailsDirty_.insert(s.layer);
+    fullRedraw_ = true;
+    device.setRenderTarget(nullptr);
+}
+
+void Renderer::adjustCommit(uint64_t record) {
+    if (!adjust_) return;
+    AdjustSession& s = *adjust_;
+    if (record != 0 && s.updated && !s.written.empty()) {
+        std::vector<TileSnapshot> before;
+        const auto stride = static_cast<size_t>(canvasSize().width) * 4;
+        for (size_t tile : s.written) {
+            TileSnapshot snapshot;
+            snapshot.layerId = s.layer;
+            snapshot.tile = tile;
+            snapshot.empty = s.empty[tile];
+            if (!snapshot.empty) {
+                const rhi::Rect rect = grid_.tileRect(tile);
+                const auto w = static_cast<size_t>(rect.width);
+                std::vector<uint8_t> pixels(w * static_cast<size_t>(rect.height) * 4);
+                for (size_t y = 0; y < static_cast<size_t>(rect.height); ++y) {
+                    std::copy_n(s.original.begin() + static_cast<std::ptrdiff_t>((static_cast<size_t>(rect.y) + y) * stride +
+                                                                                  static_cast<size_t>(rect.x) * 4),
+                                w * 4, pixels.begin() + static_cast<std::ptrdiff_t>(y * w * 4));
+                }
+                snapshot.data = PixelRecords::compress(pixels.data(), pixels.size());
+            }
+            before.push_back(std::move(snapshot));
+        }
+        records_.put(record, std::move(before));
+    }
+    adjust_.reset();
+}
+
+void Renderer::adjustCancel(rhi::Device& device) {
+    if (!adjust_) return;
+    const size_t index = layerIndex(adjust_->layer);
+    if (index < layers_.size()) {
+        for (size_t tile : adjust_->written) writeCanvasTile(device, index, tile, adjust_->original);
+        thumbnailsDirty_.insert(adjust_->layer);
+    }
+    adjust_.reset();
     fullRedraw_ = true;
     device.setRenderTarget(nullptr);
 }

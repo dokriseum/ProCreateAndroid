@@ -29,6 +29,7 @@ enum class HistoryLabel {
     Selection,
     CopyPaste,
     Transform,
+    Adjustment,
 }
 
 /** Ein Schritt der Historie (Architektur §6). */
