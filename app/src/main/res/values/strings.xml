@@ -619,4 +619,19 @@
     <string name="adjust_distortion">Distortion: %d %%</string>
     <string name="adjust_liquify_amount">Adjust: %d %%</string>
     <string name="history_adjustment">Adjustment</string>
+    <!-- QuickShape (Spec 08 §2) -->
+    <string name="quickshape_edit">Edit shape</string>
+    <string name="quickshape_done">Done</string>
+    <string name="quickshape_perfect_snap">Snap 15°</string>
+    <string name="quickshape_perfect_circle">Circle</string>
+    <string name="quickshape_perfect_ellipse">Ellipse</string>
+    <string name="quickshape_perfect_triangle">Equilateral</string>
+    <string name="quickshape_perfect_square">Square</string>
+    <string name="quickshape_type_line">Line</string>
+    <string name="quickshape_type_arc">Arc</string>
+    <string name="quickshape_type_polyline">Polyline</string>
+    <string name="quickshape_type_ellipse">Ellipse</string>
+    <string name="quickshape_type_circle">Circle</string>
+    <string name="quickshape_type_triangle">Triangle</string>
+    <string name="quickshape_type_quad">Quadrilateral</string>
 </resources>

@@ -23,6 +23,9 @@ enum class InputPhase(val code: Int) {
     /** Stift über dem Display ohne Kontakt. */
     Hover(4),
     HoverExit(5),
+
+    /** QuickShape (Spec 08 §2): Strich des Zeigers in eine Form umwandeln; Lage und Druck zählen nicht. */
+    Shape(6),
 }
 
 /** Bitmaske im Feld `flags`; entspricht `atelier::InputFlags`. */
@@ -34,6 +37,9 @@ object InputFlags {
 
     /** Vorhergesagt, nicht gemessen: nur zur Anzeige, vom nächsten echten Sample ersetzt. */
     const val PREDICTED = 1 shl 3
+
+    /** Nur [InputPhase.Shape]: perfekte Form und Drehen in 15°-Schritten (zweiter Finger). */
+    const val SHAPE_PERFECT = 1 shl 4
 }
 
 /**

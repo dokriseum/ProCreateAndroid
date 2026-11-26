@@ -81,6 +81,12 @@ internal interface EngineNative {
 
     /** Übernommene Striche als Paare (Pixel-Eintrag, Ebene) nach out; Rückgabe: Anzahl der Paare. */
     fun takeStrokeEvents(handle: Long, out: LongArray): Int
+
+    /** QuickShape: jüngste Form nach out = [Typ, perfekt möglich, Anzahl Griffe, x0, y0, …]; Rückgabe Eintrag, 0 = keine. */
+    fun takeShape(handle: Long, out: FloatArray): Long
+
+    /** QuickShape bearbeiten: op 0 Griff [index] nach (x, y), 1 skalieren mit [amount], 2 perfekt. */
+    fun shapeEdit(handle: Long, record: Long, op: Int, index: Int, x: Float, y: Float, amount: Float)
     fun historyBytes(handle: Long): Long
 
     /** Neueres Vorschaubild nach buffer (RGBA8), Breite/Höhe nach size; Rückgabe Version, 0 = keins/kein neueres. */
@@ -179,6 +185,9 @@ internal object JniEngineNative : EngineNative {
     override fun retainHistory(handle: Long, layers: LongArray, records: LongArray) =
         nativeRetainHistory(handle, layers, records)
     override fun takeStrokeEvents(handle: Long, out: LongArray): Int = nativeTakeStrokeEvents(handle, out)
+    override fun takeShape(handle: Long, out: FloatArray): Long = nativeTakeShape(handle, out)
+    override fun shapeEdit(handle: Long, record: Long, op: Int, index: Int, x: Float, y: Float, amount: Float) =
+        nativeShapeEdit(handle, record, op, index, x, y, amount)
     override fun historyBytes(handle: Long): Long = nativeHistoryBytes(handle)
     override fun thumbnail(handle: Long, layer: Long, knownVersion: Long, buffer: ByteBuffer, size: IntArray): Long =
         nativeThumbnail(handle, layer, knownVersion, buffer, size)
@@ -259,6 +268,8 @@ internal object JniEngineNative : EngineNative {
     private external fun nativeSwapPixels(handle: Long, record: Long)
     private external fun nativeRetainHistory(handle: Long, layers: LongArray, records: LongArray)
     private external fun nativeTakeStrokeEvents(handle: Long, out: LongArray): Int
+    private external fun nativeTakeShape(handle: Long, out: FloatArray): Long
+    private external fun nativeShapeEdit(handle: Long, record: Long, op: Int, index: Int, x: Float, y: Float, amount: Float)
     private external fun nativeHistoryBytes(handle: Long): Long
     private external fun nativeThumbnail(
         handle: Long,

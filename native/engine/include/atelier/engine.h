@@ -167,6 +167,9 @@ public:
     /// der Rest bleibt für den nächsten Aufruf.
     std::vector<StrokeEvent> takeStrokeEvents(size_t maxCount = SIZE_MAX);
 
+    /// QuickShape (Spec 08 §2): jüngste übernommene oder bearbeitete Form, seit dem letzten Abholen. false ohne.
+    bool takeShapeEvent(Renderer::ShapeEvent& out);
+
     /// Speicher der Undo-Snapshots in Bytes, Stand nach dem letzten Frame bzw. Befehl.
     size_t historyBytes() const { return historyBytes_.load(std::memory_order_relaxed); }
 
@@ -267,6 +270,7 @@ private:
     std::atomic<size_t> historyBytes_{0};
     mutable std::mutex eventMutex_;
     std::vector<StrokeEvent> strokeEvents_;
+    std::optional<Renderer::ShapeEvent> shapeEvent_;  ///< unter eventMutex_
 
     std::thread renderThread_;
 };

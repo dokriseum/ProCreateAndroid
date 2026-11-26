@@ -58,6 +58,11 @@ import app.atelier.core.io.palette.PaletteLibrary
 import app.atelier.core.io.palette.PaletteStore
 import app.atelier.adjust.AdjustMenu
 import app.atelier.adjust.AdjustOverlay
+import app.atelier.canvas.QuickShapeBanner
+import app.atelier.canvas.QuickShapeHandles
+import app.atelier.canvas.SHAPE_HANDLE_GRAB
+import app.atelier.canvas.ShapeEditTouch
+import app.atelier.engine.QuickShapeInfo
 import app.atelier.adjust.AdjustMode
 import app.atelier.adjust.AdjustPanel
 import app.atelier.adjust.AdjustSettings
@@ -796,6 +801,16 @@ class MainActivity : ComponentActivity() {
     private lateinit var colorDrop: ColorDrop
     private var boxOrigin = Offset.Zero
     private var continueOffer by mutableStateOf(false)
+
+    // QuickShape (Spec 08 §2): Angebot „Form bearbeiten" nach dem Einrasten; gilt, bis sich die Historie ändert.
+    private var shapeOffer by mutableStateOf<QuickShapeInfo?>(null)
+    private var shapeOfferVersion = 0
+    private var shapeEditing by mutableStateOf(false)
+
+    private fun dismissShape() {
+        shapeOffer = null
+        shapeEditing = false
+    }
     private var continueOfferToken by mutableIntStateOf(0)
     private var continueFill by mutableStateOf(false)
     private var barHeightPx = 0f
@@ -1128,10 +1143,17 @@ class MainActivity : ComponentActivity() {
                             var tick = 0
                             while (true) {
                                 if (!engine.isClosed) {
+                                    // Vor den Strichen abholen: der Strich zur Form ist dann sicher schon dabei.
+                                    val shape = engine.takeShape()
                                     engine.drainStrokeEvents { record, layer ->
                                         controller.onStrokeCommitted(record, layer)
                                         // Verlauf: Farben, mit denen gemalt wurde (Spec 05 §1).
                                         if (tools.tool == Tool.Paint) updateColors(colors.used(colors.primary.argb))
+                                    }
+                                    if (shape != null) {
+                                        if (shape.record != shapeOffer?.record) shapeEditing = false
+                                        shapeOffer = shape
+                                        shapeOfferVersion = historyVersion
                                     }
                                     engine.takeColorSample()?.let(eyedropper::onSample)
                                     colorDrop.poll(android.os.SystemClock.uptimeMillis(), colorDrop.y > barHeightPx)
@@ -1420,6 +1442,29 @@ class MainActivity : ComponentActivity() {
                             ThresholdBar(
                                 colorDrop.threshold,
                                 Modifier.align(Alignment.TopCenter).padding(top = BAR_HEIGHT + 12.dp),
+                            )
+                        }
+                        // Andere Werkzeug-Modi beenden das Angebot (sie ändern die Ebene unabhängig davon).
+                        LaunchedEffect(adjustSettings != null, transformTool != null, cropTool != null, selecting) {
+                            dismissShape()
+                        }
+                        // Rückgängig, Wiederholen oder jede andere Änderung beenden das Angebot.
+                        LaunchedEffect(historyVersion) {
+                            if (shapeOffer != null && historyVersion != shapeOfferVersion) dismissShape()
+                        }
+                        shapeOffer?.let { shape ->
+                            if (shapeEditing) {
+                                canvasMapping()?.let { m ->
+                                    QuickShapeHandles(shape.handles.map { m.toScreen(Offset(it.x, it.y)) })
+                                }
+                            }
+                            QuickShapeBanner(
+                                shape = shape,
+                                editing = shapeEditing,
+                                onEdit = { shapeEditing = true },
+                                onPerfect = { if (!engine.isClosed) engine.perfectShape(shape.record) },
+                                onDone = ::dismissShape,
+                                modifier = Modifier.align(Alignment.TopCenter).padding(top = BAR_HEIGHT + 12.dp),
                             )
                         }
                         if (continueOffer || continueFill) {
@@ -1795,12 +1840,57 @@ class MainActivity : ComponentActivity() {
             return true
         }
 
+        private var shapeTouch: ShapeEditTouch? = null
+        private var shapeTouchFinished = false
+
+        /** Form bearbeiten (Spec 08 §2): Griffe ziehen, in der Form ziehen skaliert, daneben tippen beendet. */
+        private fun shapeEditTouch(view: View, event: MotionEvent): Boolean {
+            val shape = shapeOffer ?: return true
+            val mapping = canvasMapping() ?: return true
+            val touch = shapeTouch ?: ShapeEditTouch(SHAPE_HANDLE_GRAB.value * view.resources.displayMetrics.density)
+                .also { shapeTouch = it }
+            val p = Offset(event.getX(0), event.getY(0))
+            fun apply(edit: ShapeEditTouch.Edit?) {
+                when (edit) {
+                    is ShapeEditTouch.Edit.MoveHandle -> {
+                        val c = mapping.toCanvas(edit.screen)
+                        if (!engine.isClosed) engine.moveShapeHandle(shape.record, edit.index, c.x, c.y)
+                    }
+                    is ShapeEditTouch.Edit.Scale -> if (!engine.isClosed) engine.scaleShape(shape.record, edit.factor)
+                    ShapeEditTouch.Edit.Finish -> {
+                        dismissShape()
+                        shapeTouchFinished = true
+                    }
+                    null -> Unit
+                }
+            }
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    shapeTouchFinished = false
+                    apply(touch.down(p, shape.handles.map { mapping.toScreen(Offset(it.x, it.y)) }))
+                }
+                MotionEvent.ACTION_MOVE -> if (event.pointerCount == 1) apply(touch.move(p))
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> touch.up()
+            }
+            return true
+        }
+
         @SuppressLint("ClickableViewAccessibility")
         override fun onTouch(view: View, event: MotionEvent): Boolean {
             if (adjustSettings != null) return adjustTouch(event)
             if (cropTool != null) return cropTouch(event)
             if (transformTool != null) return transformTouch(event)
             if (selecting) return selectionTouch(event)
+            if (shapeEditing) return shapeEditTouch(view, event)
+            // Das Tippen, das das Bearbeiten beendet hat, malt bis zum Abheben nicht.
+            if (shapeTouchFinished) {
+                if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                    shapeTouchFinished = false
+                }
+                return true
+            }
+            // Weitermalen verwirft das Angebot „Form bearbeiten".
+            if (event.actionMasked == MotionEvent.ACTION_DOWN && shapeOffer != null) dismissShape()
             if (event.actionMasked == MotionEvent.ACTION_DOWN) {
                 closingPanel = layersOpen || libraryOpen || colorOpen || actionsOpen
                 actionsOpen = false

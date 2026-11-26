@@ -277,6 +277,14 @@ std::vector<Engine::StrokeEvent> Engine::takeStrokeEvents(size_t maxCount) {
     return events;
 }
 
+bool Engine::takeShapeEvent(Renderer::ShapeEvent& out) {
+    std::lock_guard lock(eventMutex_);
+    if (!shapeEvent_) return false;
+    out = std::move(*shapeEvent_);
+    shapeEvent_.reset();
+    return true;
+}
+
 bool Engine::thumbnail(int64_t layerId, uint64_t knownVersion, std::vector<uint8_t>& rgba, int32_t& width,
                        int32_t& height, uint64_t& version) const {
     std::lock_guard lock(thumbnailMutex_);
@@ -338,6 +346,10 @@ void Engine::renderLoop() {
     renderer.setStrokeSink([this](uint64_t record, int64_t layerId) {
         std::lock_guard lock(eventMutex_);
         strokeEvents_.push_back({record, layerId});
+    });
+    renderer.setShapeSink([this](const Renderer::ShapeEvent& event) {
+        std::lock_guard lock(eventMutex_);
+        shapeEvent_ = event;
     });
     uint64_t deviceGeneration = 0;
     int mismatchedFrames = 0;

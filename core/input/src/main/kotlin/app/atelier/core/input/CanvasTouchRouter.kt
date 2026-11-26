@@ -10,6 +10,8 @@ import android.view.MotionEvent
  * - Handflächenerkennung: Solange der Stift die Leinwand berührt oder darüber schwebt, zählen Finger nicht.
  *   Kontakte mit einer Kontaktfläche über [palmMajorPx] gelten als Handballen; ein schon malender wird verworfen.
  *   Vom System verworfene Kontakte (`FLAG_CANCELED`, `ACTION_CANCEL`) beenden Strich und Geste ohne Wirkung.
+ * - QuickShape (Spec 08 §2): liegt der malende Zeiger nach einer Bewegung ruhig ([ShapeHoldDetector]), wird sein
+ *   Strich zur Form. Ein Finger, der danach dazukommt, macht die Form perfekt statt eine Geste zu beginnen.
  *
  * Nur auf dem Main-Thread benutzen.
  */
@@ -20,6 +22,17 @@ class CanvasTouchRouter(
     private val palmMajorPx: Float,
 ) {
     private val recognizer = GestureRecognizer(touchSlopPx, gestures, onStrokeAbandoned = ::abandon)
+    private val shapeHold = ShapeHoldDetector(stillRadiusPx = touchSlopPx * 0.4f, minTravelPx = touchSlopPx * 2f)
+
+    /** Haltezeit für QuickShape in Millisekunden; 0 schaltet es aus. */
+    var quickShapeDelayMs: Long
+        get() = shapeHold.delayMs
+        set(value) {
+            shapeHold.delayMs = value
+        }
+
+    /** Der laufende Strich ist zur Form geworden (Zeiger liegt noch). */
+    val shapeActive: Boolean get() = shapeHold.fired && shapeHold.pointerId >= 0
 
     private var stylusNear = false
     private var eventNanos = 0L
@@ -34,14 +47,26 @@ class CanvasTouchRouter(
         sampler.pointerFilter = ::forwards
     }
 
-    /** Siehe [GestureRecognizer.awaitingHold]: dann zur [holdDeadline] [poll] aufrufen. */
-    val awaitingHold: Boolean get() = recognizer.awaitingHold
-    val holdDeadline: Long get() = recognizer.holdDeadline
+    /** Halten einer Geste ([GestureRecognizer.awaitingHold]) oder eines Strichs (QuickShape) möglich: dann zur
+     * [holdDeadline] [poll] aufrufen. */
+    val awaitingHold: Boolean get() = recognizer.awaitingHold || shapeHold.armed
+    val holdDeadline: Long
+        get() = when {
+            recognizer.awaitingHold && shapeHold.armed -> minOf(recognizer.holdDeadline, shapeHold.deadline)
+            shapeHold.armed -> shapeHold.deadline
+            else -> recognizer.holdDeadline
+        }
 
-    fun poll(timeMs: Long) = recognizer.poll(timeMs)
+    fun poll(timeMs: Long) {
+        recognizer.poll(timeMs)
+        if (shapeHold.poll(timeMs)) {
+            sampler.sendShape(shapeHold.pointerId, shapeHold.tool, perfect = false, timestampNanos = timeMs * NANOS_PER_MILLI)
+        }
+    }
 
     fun process(event: MotionEvent, predicted: MotionEvent? = null): Boolean {
         eventNanos = event.eventTime * NANOS_PER_MILLI
+        var shapeNow = false
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 if (event.actionMasked == MotionEvent.ACTION_DOWN) {
@@ -52,6 +77,11 @@ class CanvasTouchRouter(
             }
             MotionEvent.ACTION_MOVE -> for (i in 0 until event.pointerCount) {
                 val id = event.getPointerId(i)
+                if (id == shapeHold.pointerId && id !in ignored &&
+                    shapeHold.move(id, event.getX(i), event.getY(i), event.eventTime)
+                ) {
+                    shapeNow = true
+                }
                 if (!isFinger(event, i) || id in ignored) continue
                 if (isPalm(event, i)) {
                     rejectPalm(id)
@@ -71,15 +101,21 @@ class CanvasTouchRouter(
                     }
                 }
             }
-            MotionEvent.ACTION_CANCEL -> recognizer.cancel()
+            MotionEvent.ACTION_CANCEL -> {
+                recognizer.cancel()
+                shapeHold.reset()
+            }
             MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> if (isStylus(event, 0)) stylusNear = true
             MotionEvent.ACTION_HOVER_EXIT -> stylusNear = false
         }
         val handled = sampler.process(event, predicted)
+        // Erst nach den Samples dieses Events: der Native-Kern nimmt den Strich bis hierher als Form.
+        if (shapeNow) sampler.sendShape(shapeHold.pointerId, shapeHold.tool, perfect = false, timestampNanos = eventNanos)
         if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_POINTER_UP) {
             val id = event.getPointerId(event.actionIndex)
             ignored -= id
             painting -= id
+            if (id == shapeHold.pointerId) shapeHold.reset()
         }
         return handled
     }
@@ -96,25 +132,39 @@ class CanvasTouchRouter(
                     if (isFinger(event, i)) ignored += event.getPointerId(i)
                 }
                 painting.clear()
+                shapeHold.down(id, toolTypeOf(event, index), event.getX(index), event.getY(index), event.eventTime)
             }
             isFinger(event, index) -> {
+                if (shapeActive) {
+                    // Zweiter Finger während einer eingerasteten Form: perfekt machen, keine Geste.
+                    ignored += id
+                    sampler.sendShape(shapeHold.pointerId, shapeHold.tool, perfect = true, timestampNanos = eventNanos)
+                    return
+                }
                 if (stylusNear || isPalm(event, index)) {
                     ignored += id
                     return
                 }
                 recognizer.pointerDown(id, event.getX(index), event.getY(index), event.eventTime)
-                if (!recognizer.isGesturePointer(id)) painting += id
+                if (!recognizer.isGesturePointer(id)) {
+                    painting += id
+                    if (painting.size == 1) {
+                        shapeHold.down(id, ToolType.Finger, event.getX(index), event.getY(index), event.eventTime)
+                    }
+                }
             }
         }
     }
 
     private fun rejectPalm(id: Int) {
         ignored += id
+        if (id == shapeHold.pointerId) shapeHold.reset()
         if (painting.remove(id)) sampler.cancelPointer(id, ToolType.Finger, eventNanos)
         if (recognizer.isGesturePointer(id)) recognizer.cancel()
     }
 
     private fun abandon(pointerId: Int) {
+        if (pointerId == shapeHold.pointerId) shapeHold.reset()
         if (painting.remove(pointerId)) sampler.cancelPointer(pointerId, ToolType.Finger, eventNanos)
     }
 
@@ -131,6 +181,8 @@ class CanvasTouchRouter(
     private fun isStylus(event: MotionEvent, index: Int) = event.getToolType(index).let {
         it == MotionEvent.TOOL_TYPE_STYLUS || it == MotionEvent.TOOL_TYPE_ERASER
     }
+
+    private fun toolTypeOf(event: MotionEvent, index: Int) = MotionEventSampler.toolTypeOf(event.getToolType(index))
 
     private fun isPalm(event: MotionEvent, index: Int) = event.getTouchMajor(index) > palmMajorPx
 

@@ -34,6 +34,13 @@ class MotionEventSampler(
         flush()
     }
 
+    /** QuickShape (Spec 08 §2): Strich des Zeigers zur Form machen bzw. mit [perfect] die Form perfekt machen. */
+    fun sendShape(pointerId: Int, tool: ToolType, perfect: Boolean, timestampNanos: Long) {
+        val flags = if (perfect) InputFlags.SHAPE_PERFECT else 0
+        batch.add(timestampNanos, 0f, 0f, 0f, 0f, 0f, pointerId, tool, InputPhase.Shape, flags)
+        flush()
+    }
+
     /**
      * Verarbeitet ein Event und gibt alle entstandenen Samples an den [sink] weiter. false = Event ignoriert.
      * [predicted] (z. B. von MotionEventPredictor) wird nur bei Down und Move übernommen; danach ist es frei.

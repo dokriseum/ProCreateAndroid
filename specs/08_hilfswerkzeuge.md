@@ -26,6 +26,8 @@ Gemeinsame Optionen: Farbe der Hilfslinien (Farbtonbalken), Deckkraft, Dicke, **
 - Erkennung: Douglas-Peucker-Vereinfachung → Klassifikation über Fehlerschwellen (Linie, Kreis-Fit nach Kåsa, Ellipsen-Fit nach Fitzgibbon, Polygon mit Ecken-Detektion)
 - Ersetzter Strich wird mit originaler Druckverteilung neu gerendert
 
+> **Stand M2-TL-01:** Auslöser ist „Zeichnen und halten": der malende Zeiger (Stift oder Finger) hat sich mindestens zwei Touch-Slop bewegt und liegt danach 0,4 s innerhalb von 0,4 Touch-Slop ruhig; der Kern bekommt dann ein Eingabe-Sample `Shape` in derselben Warteschlange wie der Strich. Erkennung im Native-Kern (`quickshape.cpp`) aus den geglätteten Strichpunkten: geschlossen, wenn das Ende nahe am Anfang liegt oder der Strich über den Anfang hinausläuft (Überschuss wird abgeschnitten); offen: Linie (Abweichung von der Sehne < 7 %), Bogen (Kåsa-Kreis, Fehler < 4,5 % des Radius, stetige Drehung 20–340°, keine Ecke über 65°), sonst Polylinie (Douglas-Peucker, höchstens 8 Strecken); geschlossen: Dreieck/Viereck (Ecken nach Douglas-Peucker, Scheinecken entfernt), Ellipse (Fitzgibbon nach Halíř/Flusser, Ersatz über Momente), sonst geschlossene Polylinie; Kritzeleien bleiben Strich. Der Strich wird mit demselben Seed und dem Druck-, Neigungs- und Tempoverlauf des Originals (gleicher Längenanteil) neu aufgebaut. Ziehen nach dem Einrasten dreht und skaliert um den Anfang (offene Formen, das Ende folgt dem Finger) bzw. die Mitte. Zweiter Finger: Linie in 15°-Schritten (absolut), Ellipse → Kreis, Dreieck → gleichseitig, Viereck → Quadrat, offene Polylinie → Strecken in 15°-Schritten; Drehungen rasten dann in 15°-Schritten. Banner „Form bearbeiten" (oben): Griffe an Ecken, Bogenpunkten bzw. den vier Achsenenden; Griff ziehen, in der Form ziehen = gleichmäßig skalieren, Knopf je Typ (15°-Schritte, Kreis, Ellipse zurück, Gleichseitig, Quadrat), Fertig oder daneben tippen beendet; Weitermalen, Rückgängig und andere Werkzeug-Modi verwerfen das Angebot. Bearbeiten setzt die Tiles des Strichs auf den Stand davor und zeichnet neu – der Rückgängig-Schritt bleibt derselbe. Testkorpus: 204 synthetisch verwackelte Formen (34 je Typ, Schwanken quer zum Pfad, Zittern, Lücke oder Überschuss am Schluss) werden vollständig erkannt; ein Korpus echter Handzeichnungen steht noch aus. Offen: Haltezeit einstellbar und andere Auslöser (Gestensteuerung, Spec 02), QuickShape auf den letzten Strich, Polygon-Optionen.
+
 ## 3. StreamLine / Stabilisierung
 Siehe Spec 03 §3.2 (pro Pinsel) und Spec 02 §4.2 (global).
 
@@ -83,7 +85,7 @@ Aktionen > Leinwand > Animationsassistent → Zeitleiste unten.
 
 ## 10. Akzeptanzkriterien
 - [ ] Alle Zeichenhilfen + Assistiertes Zeichnen
-- [ ] QuickShape-Erkennungsrate ≥ 95 % auf Testkorpus (200 handgezeichnete Formen)
+- [ ] QuickShape-Erkennungsrate ≥ 95 % auf Testkorpus (200 handgezeichnete Formen) – synthetischer Korpus (204 Formen) erfüllt, echte Handzeichnungen offen
 - [ ] Animationsexport GIF/MP4 korrekt inkl. Haltedauer
 - [ ] Zeitraffer-Aufnahme kostet < 2 ms pro Commit auf dem UI-Thread (Rest asynchron)
 - [ ] Textebenen mit RTL- und CJK-Text korrekt

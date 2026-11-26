@@ -617,4 +617,19 @@
     <string name="adjust_distortion">Verzerrung: %d %%</string>
     <string name="adjust_liquify_amount">Anpassen: %d %%</string>
     <string name="history_adjustment">Anpassung</string>
+    <!-- QuickShape (Spec 08 §2) -->
+    <string name="quickshape_edit">Form bearbeiten</string>
+    <string name="quickshape_done">Fertig</string>
+    <string name="quickshape_perfect_snap">15°-Schritte</string>
+    <string name="quickshape_perfect_circle">Kreis</string>
+    <string name="quickshape_perfect_ellipse">Ellipse</string>
+    <string name="quickshape_perfect_triangle">Gleichseitig</string>
+    <string name="quickshape_perfect_square">Quadrat</string>
+    <string name="quickshape_type_line">Linie</string>
+    <string name="quickshape_type_arc">Bogen</string>
+    <string name="quickshape_type_polyline">Polylinie</string>
+    <string name="quickshape_type_ellipse">Ellipse</string>
+    <string name="quickshape_type_circle">Kreis</string>
+    <string name="quickshape_type_triangle">Dreieck</string>
+    <string name="quickshape_type_quad">Viereck</string>
 </resources>

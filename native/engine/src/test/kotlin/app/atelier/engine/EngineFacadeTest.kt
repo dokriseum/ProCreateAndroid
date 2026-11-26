@@ -153,6 +153,16 @@ class EngineFacadeTest {
         override fun retainHistory(handle: Long, layers: LongArray, records: LongArray) {
             calls += "retain(${layers.joinToString()}|${records.joinToString()})"
         }
+        var shapeReply: Pair<Long, FloatArray>? = null
+        override fun takeShape(handle: Long, out: FloatArray): Long {
+            val (record, values) = shapeReply ?: return 0
+            values.copyInto(out)
+            shapeReply = null
+            return record
+        }
+        override fun shapeEdit(handle: Long, record: Long, op: Int, index: Int, x: Float, y: Float, amount: Float) {
+            calls += "shape($record,$op,$index,$x,$y,$amount)"
+        }
         val pendingStrokes = ArrayDeque<Pair<Long, Long>>()
         override fun takeStrokeEvents(handle: Long, out: LongArray): Int {
             var n = 0
@@ -582,6 +592,27 @@ class EngineFacadeTest {
         }
         assertEquals((1L..70L).toList(), seen)
         assertEquals(1234L, engine.historyBytes())
+    }
+
+    @Test
+    fun `QuickShape wird abgeholt und bearbeitet`() {
+        val native = FakeNative()
+        val engine = EngineFacade(native)
+        assertEquals(null, engine.takeShape())
+        native.shapeReply = 9L to floatArrayOf(5f, 1f, 2f, 10f, 20f, 30f, 40f)
+        assertEquals(
+            QuickShapeInfo(9, ShapeType.Circle, listOf(ShapeHandle(10f, 20f), ShapeHandle(30f, 40f)), canPerfect = true),
+            engine.takeShape(),
+        )
+        assertEquals(null, engine.takeShape())
+        engine.moveShapeHandle(9, 1, 3f, 4f)
+        engine.scaleShape(9, 0.5f)
+        engine.scaleShape(9, 0f)  // ungültig: nichts
+        engine.perfectShape(9)
+        assertEquals(
+            listOf("create", "shape(9,0,1,3.0,4.0,0.0)", "shape(9,1,0,0.0,0.0,0.5)", "shape(9,2,0,0.0,0.0,0.0)"),
+            native.calls,
+        )
     }
 
     @Test

@@ -48,10 +48,10 @@ class InputSampleBatchTest {
     fun `Codes stimmen mit atelier input h ueberein`() {
         assertEquals(listOf(0, 1, 2, 3, 4), ToolType.entries.map { it.code })
         assertEquals(listOf("Unknown", "Finger", "Stylus", "Eraser", "Mouse"), ToolType.entries.map { it.name })
-        assertEquals(listOf(0, 1, 2, 3, 4, 5), InputPhase.entries.map { it.code })
+        assertEquals(listOf(0, 1, 2, 3, 4, 5, 6), InputPhase.entries.map { it.code })
         assertEquals(
-            listOf(1, 2, 4, 8),
-            listOf(InputFlags.HISTORICAL, InputFlags.STYLUS_PRIMARY, InputFlags.STYLUS_SECONDARY, InputFlags.PREDICTED),
+            listOf(1, 2, 4, 8, 16),
+            listOf(InputFlags.HISTORICAL, InputFlags.STYLUS_PRIMARY, InputFlags.STYLUS_SECONDARY, InputFlags.PREDICTED, InputFlags.SHAPE_PERFECT),
         )
     }
 

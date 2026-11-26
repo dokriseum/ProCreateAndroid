@@ -14,6 +14,7 @@
 #include "atelier/brush.h"
 #include "atelier/input.h"
 #include "atelier/layer_stack.h"
+#include "atelier/quickshape.h"
 #include "atelier/rhi/rhi.h"
 #include "atelier/stroke_filter.h"
 #include "atelier/tiles.h"
@@ -131,6 +132,24 @@ public:
     /// Striche nummerieren ihre Pixel-Einträge ab 1; Kotlin vergibt eigene Nummern ab kFirstDocumentRecord.
     static constexpr uint64_t kFirstDocumentRecord = 1ull << 40;
 
+    /// QuickShape (Spec 08 §2): eine Form wurde übernommen oder bearbeitet. record ist der Pixel-Eintrag des Strichs
+    /// (derselbe wie im StrokeSink; Bearbeiten ersetzt ihn, statt einen neuen anzulegen), handles in Leinwandpixeln.
+    struct ShapeEvent {
+        uint64_t record = 0;
+        int64_t layerId = 0;
+        ShapeType type = ShapeType::None;
+        std::vector<ShapePoint> handles;
+        bool canPerfect = false;  ///< Banner-Knopf: Kreis, Ellipse (zurück), 15°, gleichseitig, Quadrat
+    };
+    using ShapeSink = std::function<void(const ShapeEvent&)>;
+    void setShapeSink(ShapeSink sink) { shapeSink_ = std::move(sink); }
+    /// Läuft gerade eine eingerastete Form (Zeiger liegt noch)?
+    bool shapeActive() const { return shape_.has_value(); }
+    /// Ist die zuletzt übernommene Form noch bearbeitbar? (Pixel-Eintrag, 0 = nein)
+    uint64_t editableShape() const { return lastShape_ ? lastShape_->record : 0; }
+    /// Abtastung des Formpfads in Leinwandpixeln.
+    static constexpr float kShapeStep = 2.0f;
+
     /// Speicher der Undo-Snapshots in Bytes (für das Budget der Historie).
     size_t historyBytes() const { return records_.bytes(); }
     size_t historyRecords() const { return records_.count(); }
@@ -227,12 +246,14 @@ public:
     int32_t layerPageCount() const { return layerAtlas_.pageCount(); }
 
 private:
-    enum class OpType { BeginStroke, Dabs, SecondaryDabs, CommitStroke, CancelStroke };
+    /// ShapeRestore: Tiles des Eintrags record auf den Stand davor zurücksetzen (Form neu zeichnen).
+    enum class OpType { BeginStroke, Dabs, SecondaryDabs, CommitStroke, CancelStroke, ShapeRestore };
     struct Op {
         OpType type;
         size_t first = 0;  ///< nur Dabs und SecondaryDabs (Dual Brush): Bereich in dabs_
         size_t count = 0;
         BrushParams brush;  ///< nur BeginStroke: Pinsel des Strichs
+        uint64_t record = 0;  ///< ShapeRestore; CommitStroke: diesen Eintrag ersetzen (0 = neuer Eintrag)
     };
     using Pages = std::vector<std::unique_ptr<rhi::Texture>>;
     using Flags = std::vector<bool>;
@@ -320,6 +341,35 @@ private:
     void executeOps(rhi::Device& device);
     void commitStroke(rhi::Device& device);
     void cancelStroke();
+    /// Pixel-Eintrag eines übernommenen Strichs anlegen (oder replaceRecord_ ersetzen) und melden.
+    void storeStrokeRecord(std::vector<TileSnapshot> before, int64_t layerId);
+
+    // QuickShape (Spec 08 §2)
+    struct ShapeSession {
+        QuickShape base;     ///< erkannt (ggf. perfekt), vor dem Ziehen
+        QuickShape current;  ///< so wird gezeichnet
+        QuickShape ellipse;  ///< Ellipse vor „Kreis" (Zurückschalten beim Bearbeiten)
+        ShapePoint hold;     ///< Lage beim Einrasten
+        ShapePoint finger;   ///< aktuelle Lage des Zeigers
+        ShapePoint anchor;   ///< Drehpunkt beim Ziehen
+        bool perfect = false;
+        std::vector<StrokePoint> profile;  ///< Punkte des Originalstrichs: Druck und Neigung entlang des Pfads
+        std::vector<float> profileLength;
+        BrushParams brush;
+        uint64_t seed = 0;
+        bool touch = false;
+        bool stale = false;   ///< beim Übernehmen nicht mehr bearbeitbar (ein neuer Strich begann schon)
+        uint64_t record = 0;  ///< nach dem Übernehmen
+        int64_t layerId = 0;
+    };
+    /// Erkennt die Form des laufenden Strichs; ohne Treffer läuft der Strich normal weiter.
+    void beginShape(bool perfect);
+    /// Ziehen nach dem Einrasten: Form um den Anker drehen und skalieren (perfekt: Drehung in 15°-Schritten).
+    void dragShape();
+    /// Strich aus der Form neu aufbauen; replace != 0: übernommenen Strich unter diesem Eintrag ersetzen.
+    void emitShapeStroke(const ShapeSession& shape, uint64_t replace);
+    void editShape(const DocumentCommand& command);
+    void publishShape(const ShapeSession& shape);
 
     // Zusammensetzen. Der Ebenenbaum (Spec 04 §2) zerfällt oben in Einheiten: eine Ebene samt den auf sie beschnittenen
     // Ebenen oder eine Gruppe samt Inhalt. Die Caches unten und oben fassen die Einheiten unter bzw. über der Einheit
@@ -417,6 +467,13 @@ private:
     BrushParams brush_;        ///< zuletzt gesetzter Pinsel (für den nächsten Strich)
     BrushParams drawnBrush_;  ///< Pinsel des Strichs, dessen Ops gerade auf der GPU ausgeführt werden
     int32_t strokePointer_ = -1;
+    std::vector<StrokePoint> strokePath_;  ///< gefilterte Punkte des laufenden Strichs (QuickShape)
+    bool strokeTouch_ = false;
+    std::optional<ShapeSession> shape_;            ///< eingerastet, Zeiger liegt noch
+    std::optional<ShapeSession> committingShape_;  ///< wartet auf das Übernehmen in executeOps
+    std::optional<ShapeSession> lastShape_;        ///< übernommen und noch bearbeitbar
+    bool shapeDirty_ = false;
+    uint64_t replaceRecord_ = 0;  ///< beim Übernehmen: diesen Eintrag ersetzen
     std::vector<rhi::DabInstance> dabs_;
     std::vector<Op> ops_;
     std::vector<rhi::DabInstance> predictionDabs_;
@@ -547,6 +604,7 @@ private:
     std::unordered_map<int64_t, TileLayer> removed_;  ///< entfernte Ebenen mit Pixeln, solange die Historie sie braucht
     uint64_t nextStrokeRecord_ = 1;
     StrokeSink strokeSink_;
+    ShapeSink shapeSink_;
     std::vector<uint8_t> tilePixels_;  ///< Zwischenspeicher für ein Tile (RGBA8)
     TileAtlas undoAtlas_;              ///< GPU-Kopien von Tiles für Rückgängig, bis sie zurückgelesen sind
     Pages undoPages_;

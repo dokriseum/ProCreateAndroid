@@ -24,6 +24,9 @@ enum class InputPhase : int32_t {
     Cancel = 3,     ///< Kontakt verworfen (z. B. Handballen erkannt): Strich zurücknehmen
     Hover = 4,      ///< Stift über dem Display ohne Kontakt
     HoverExit = 5,  ///< Stift verlässt den Hover-Bereich
+    /// QuickShape (Spec 08 §2): Strich des Zeigers liegt ruhig, in eine Form umwandeln; mit InputFlags::ShapePerfect
+    /// (zweiter Finger) die Form perfekt machen und Drehungen in 15°-Schritten. Lage und Druck werden nicht gelesen.
+    Shape = 6,
 };
 
 /// Bitmaske in InputSample::flags.
@@ -32,6 +35,7 @@ inline constexpr int32_t Historical = 1 << 0;        ///< aus getHistorical*: zw
 inline constexpr int32_t StylusPrimary = 1 << 1;     ///< erste Seitentaste gedrückt
 inline constexpr int32_t StylusSecondary = 1 << 2;   ///< zweite Seitentaste gedrückt
 inline constexpr int32_t Predicted = 1 << 3;         ///< vorhergesagt, nicht gemessen: nur zur Anzeige (Spec 10 §3)
+inline constexpr int32_t ShapePerfect = 1 << 4;      ///< nur InputPhase::Shape: perfekte Form (Spec 08 §2)
 }  // namespace InputFlags
 
 /// Ein Abtastwert eines Zeigers. Koordinaten in Pixeln der Leinwand-Oberfläche, Ursprung oben links.

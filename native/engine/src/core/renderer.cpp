@@ -17,6 +17,7 @@ constexpr rhi::Color kTransparent{0.0f, 0.0f, 0.0f, 0.0f};
 /// Pinselcursor beim Hover (Spec 03 §7): halbtransparente Scheibe in Pinselgröße.
 constexpr rhi::Color kHoverColor{0.5f, 0.5f, 0.5f, 1.0f};
 constexpr float kHoverOpacity = 0.35f;
+constexpr float kPi = 3.14159265358979f;
 constexpr float kHoverHardness = 0.9f;
 /// Zuschlag um Dabs: 1 px Kantenglättung im Shader plus Rundung.
 constexpr float kDabPadding = 2.0f;
@@ -446,7 +447,7 @@ void Renderer::applyInput(const InputSample* samples, size_t count, SurfaceSize 
 
         // Vorhersage (Spec 10 §3): verlängert den Strich nur zur Anzeige, bis das nächste echte Sample sie ersetzt.
         if ((s.flags & InputFlags::Predicted) != 0) {
-            if (owner && s.phase == InputPhase::Move) updatePreview(&point, s.timestampNanos);
+            if (owner && s.phase == InputPhase::Move && !shape_) updatePreview(&point, s.timestampNanos);
             continue;
         }
         if (s.phase == InputPhase::Down) predictionDabs_.clear();
@@ -479,6 +480,11 @@ void Renderer::applyInput(const InputSample* samples, size_t count, SurfaceSize 
                 filtered_.clear();
                 filter_.begin(point, s.timestampNanos, filtered_);
                 stroke_.begin(filtered_.front(), dabs_, strokeSeed_, s.tool == ToolType::Finger);
+                strokePath_.assign(filtered_.begin(), filtered_.end());
+                strokeTouch_ = s.tool == ToolType::Finger;
+                shape_.reset();
+                lastShape_.reset();  // ein neuer Strich beendet das Bearbeiten der letzten Form
+                if (committingShape_) committingShape_->stale = true;
                 if (brush.dual()) {
                     appendDabs(before);
                     const size_t mid = dabs_.size();
@@ -494,14 +500,33 @@ void Renderer::applyInput(const InputSample* samples, size_t count, SurfaceSize 
             }
             case InputPhase::Move:
                 if (!owner) break;
+                if (shape_) {
+                    shape_->finger = {point.x, point.y};
+                    dragShape();
+                    break;
+                }
                 filtered_.clear();
                 filter_.add(point, s.timestampNanos, filtered_);
+                strokePath_.insert(strokePath_.end(), filtered_.begin(), filtered_.end());
                 for (const StrokePoint& p : filtered_) stroke_.moveTo(p, dabs_);
                 secondary([&] { for (const StrokePoint& p : filtered_) secondaryStroke_.moveTo(p, dabs_); });
                 updatePreview(nullptr, s.timestampNanos);
                 break;
             case InputPhase::Up: {
                 if (!owner) break;
+                if (shape_) {
+                    // Eingerastete Form: der zuletzt gezeichnete Stand wird übernommen.
+                    if (shapeDirty_) emitShapeStroke(*shape_, 0);
+                    shapeDirty_ = false;
+                    stroke_.end();
+                    secondaryStroke_.end();
+                    predictionDabs_.clear();
+                    strokePointer_ = -1;
+                    committingShape_ = std::move(shape_);
+                    shape_.reset();
+                    ops_.push_back({OpType::CommitStroke});
+                    continue;
+                }
                 // Viele Geräte melden beim Abheben Druck 0; das würde das Strichende zu einer Spitze verjüngen.
                 // Verjüngung ist ein eigener Pinselparameter (§3.3), daher hier der letzte Druck. Der Filter holt den
                 // Strich bis zum Endpunkt auf, dann kommt das zurückgehaltene Ende mit Verjüngung.
@@ -521,8 +546,21 @@ void Renderer::applyInput(const InputSample* samples, size_t count, SurfaceSize 
                 ops_.push_back({OpType::CommitStroke});
                 continue;
             }
+            case InputPhase::Shape:
+                if (!owner) break;
+                if (!shape_) {
+                    beginShape((s.flags & InputFlags::ShapePerfect) != 0);
+                } else if ((s.flags & InputFlags::ShapePerfect) != 0 && !shape_->perfect) {
+                    shape_->perfect = true;
+                    if (shape_->base.type == ShapeType::Ellipse) shape_->ellipse = shape_->base;
+                    shape_->base = perfectShape(shape_->base);
+                    dragShape();
+                }
+                break;
             case InputPhase::Cancel:
                 if (!owner) break;
+                shape_.reset();
+                shapeDirty_ = false;
                 predictionDabs_.clear();
                 stroke_.end();
                 secondaryStroke_.end();
@@ -538,10 +576,189 @@ void Renderer::applyInput(const InputSample* samples, size_t count, SurfaceSize 
         }
         appendDabs(before);
     }
+    // Eingerastete Form: höchstens einmal je Eingabe-Paket neu zeichnen.
+    if (shapeDirty_ && shape_) emitShapeStroke(*shape_, 0);
+    shapeDirty_ = false;
+}
+
+// --- QuickShape (Spec 08 §2) -----------------------------------------------------
+
+void Renderer::beginShape(bool perfect) {
+    if (strokePath_.size() < 3) return;
+    std::vector<ShapePoint> points;
+    points.reserve(strokePath_.size());
+    for (const StrokePoint& p : strokePath_) points.push_back({p.x, p.y});
+    QuickShape shape = recognizeShape(points);
+    if (!shape) return;
+    ShapeSession session;
+    session.base = shape;
+    if (perfect && hasPerfectShape(shape.type)) {
+        if (shape.type == ShapeType::Ellipse) session.ellipse = shape;
+        session.base = perfectShape(shape);
+    }
+    session.perfect = perfect;
+    session.current = session.base;
+    session.hold = session.finger = {strokePath_.back().x, strokePath_.back().y};
+    session.anchor = shapeAnchor(session.base);
+    session.profile = strokePath_;
+    session.profileLength.reserve(strokePath_.size());
+    float total = 0.0f;
+    for (size_t i = 0; i < strokePath_.size(); ++i) {
+        if (i > 0) total += std::hypot(strokePath_[i].x - strokePath_[i - 1].x, strokePath_[i].y - strokePath_[i - 1].y);
+        session.profileLength.push_back(total);
+    }
+    session.brush = stroke_.brush();
+    session.seed = strokeSeed_;
+    session.touch = strokeTouch_;
+    shape_ = std::move(session);
+    predictionDabs_.clear();
+    shapeDirty_ = true;
+}
+
+void Renderer::dragShape() {
+    ShapeSession& s = *shape_;
+    const float hx = s.hold.x - s.anchor.x, hy = s.hold.y - s.anchor.y;
+    const float fx = s.finger.x - s.anchor.x, fy = s.finger.y - s.anchor.y;
+    const float holdLength = std::hypot(hx, hy);
+    if (holdLength < 1.0f) {
+        s.current = s.base;
+    } else {
+        const float scale = std::max(std::hypot(fx, fy) / holdLength, 0.01f);
+        float angle = std::atan2(fy, fx) - std::atan2(hy, hx);
+        if (s.perfect && s.base.type != ShapeType::Line) angle = std::round(angle / (kPi / 12.0f)) * (kPi / 12.0f);
+        s.current = transformShape(s.base, s.anchor, scale, angle);
+        if (s.perfect && s.base.type == ShapeType::Line) s.current = perfectShape(s.current);  // Linie: absolut 15°
+    }
+    shapeDirty_ = true;
+}
+
+void Renderer::emitShapeStroke(const ShapeSession& shape, uint64_t replace) {
+    const std::vector<ShapePoint> path = shapePath(shape.current, kShapeStep);
+    if (path.size() < 2) return;
+    // Stift-Werte entlang des Pfads aus dem Originalstrich (gleicher Anteil der Länge).
+    std::vector<float> lengths(path.size(), 0.0f);
+    for (size_t i = 1; i < path.size(); ++i) {
+        lengths[i] = lengths[i - 1] + std::hypot(path[i].x - path[i - 1].x, path[i].y - path[i - 1].y);
+    }
+    const float pathTotal = std::max(lengths.back(), 1e-3f);
+    const float profileTotal = shape.profileLength.empty() ? 0.0f : shape.profileLength.back();
+    std::vector<StrokePoint> points;
+    points.reserve(path.size());
+    for (size_t i = 0; i < path.size(); ++i) {
+        StrokePoint p = shape.profile.front();
+        if (profileTotal > 0.0f) {
+            const float target = lengths[i] / pathTotal * profileTotal;
+            const auto it = std::lower_bound(shape.profileLength.begin(), shape.profileLength.end(), target);
+            const size_t b = std::min(static_cast<size_t>(it - shape.profileLength.begin()), shape.profile.size() - 1);
+            const size_t a = b == 0 ? 0 : b - 1;
+            const float span = shape.profileLength[b] - shape.profileLength[a];
+            const float t = span > 0.0f ? std::clamp((target - shape.profileLength[a]) / span, 0.0f, 1.0f) : 0.0f;
+            p = interpolate(shape.profile[a], shape.profile[b], t);
+        }
+        p.x = path[i].x;
+        p.y = path[i].y;
+        points.push_back(p);
+    }
+    if (replace != 0) {
+        ops_.push_back({OpType::ShapeRestore, 0, 0, {}, replace});
+    } else {
+        ops_.push_back({OpType::CancelStroke});
+    }
+    ops_.push_back({OpType::BeginStroke, 0, 0, shape.brush});
+    // Gleicher Seed wie der Originalstrich: Zufall (Streuung, Körnung) bleibt beim Neuzeichnen gleich.
+    StrokeBuilder builder(shape.brush);
+    size_t before = dabs_.size();
+    builder.begin(points.front(), dabs_, shape.seed, shape.touch);
+    for (size_t i = 1; i < points.size(); ++i) builder.moveTo(points[i], dabs_);
+    builder.finish(dabs_);
+    appendDabs(before);
+    if (shape.brush.dual()) {
+        StrokeBuilder second(secondaryFor(shape.brush));
+        before = dabs_.size();
+        second.begin(points.front(), dabs_, shape.seed * 0x9E3779B97F4A7C15ull + 1, shape.touch);
+        for (size_t i = 1; i < points.size(); ++i) second.moveTo(points[i], dabs_);
+        second.finish(dabs_);
+        appendDabs(before, OpType::SecondaryDabs);
+    }
+    if (replace != 0) ops_.push_back({OpType::CommitStroke, 0, 0, {}, replace});
+}
+
+void Renderer::editShape(const DocumentCommand& command) {
+    if (!lastShape_ || lastShape_->record != command.record || stroke_.active()) return;
+    // Neu gezeichnet wird auf die aktive Ebene: hat sie gewechselt oder ist der Eintrag weg, ist die Form erledigt.
+    if (layerIndex(lastShape_->layerId) != active_ || records_.find(command.record) == nullptr) {
+        lastShape_.reset();
+        return;
+    }
+    ShapeSession& s = *lastShape_;
+    switch (command.shapeOp) {
+        case 0:
+            if (command.index >= 0) s.current = moveShapeHandle(s.current, static_cast<size_t>(command.index), {command.x, command.y});
+            break;
+        case 1:
+            if (command.amount > 0.0f && std::isfinite(command.amount)) {
+                s.current = transformShape(s.current, shapeCenter(s.current), command.amount, 0.0f);
+            }
+            break;
+        case 2:
+            if (s.current.type == ShapeType::Circle && s.ellipse.type == ShapeType::Ellipse) {
+                // Zurück zur Ellipse: Achsen wie vorher, aber an der aktuellen Mitte.
+                QuickShape back = s.ellipse;
+                const float dx = s.current.points[0].x - back.points[0].x;
+                const float dy = s.current.points[0].y - back.points[0].y;
+                for (ShapePoint& p : back.points) p = {p.x + dx, p.y + dy};
+                s.current = back;
+            } else if (hasPerfectShape(s.current.type)) {
+                if (s.current.type == ShapeType::Ellipse) s.ellipse = s.current;
+                s.current = perfectShape(s.current);
+            }
+            break;
+        default:
+            return;
+    }
+    emitShapeStroke(s, command.record);
+}
+
+void Renderer::publishShape(const ShapeSession& shape) {
+    if (!shapeSink_) return;
+    ShapeEvent event;
+    event.record = shape.record;
+    event.layerId = shape.layerId;
+    event.type = shape.current.type;
+    event.handles = shapeHandles(shape.current);
+    event.canPerfect = hasPerfectShape(shape.current.type) ||
+                       (shape.current.type == ShapeType::Circle && shape.ellipse.type == ShapeType::Ellipse);
+    if (shape.current.type == ShapeType::Polyline && shape.current.closed) event.canPerfect = false;
+    shapeSink_(event);
+}
+
+void Renderer::storeStrokeRecord(std::vector<TileSnapshot> before, int64_t layerId) {
+    if (replaceRecord_ != 0) {
+        // Bearbeitete Form: der Rückgängig-Schritt bleibt derselbe, nur sein Inhalt wird ersetzt.
+        if (std::vector<TileSnapshot>* old = records_.find(replaceRecord_)) {
+            for (TileSnapshot& snapshot : *old) releaseGpuSnapshot(snapshot);
+        }
+        records_.put(replaceRecord_, std::move(before));
+        if (lastShape_ && lastShape_->record == replaceRecord_) publishShape(*lastShape_);
+        return;
+    }
+    std::optional<ShapeSession> shape = std::move(committingShape_);
+    committingShape_.reset();
+    if (before.empty()) return;
+    const uint64_t record = nextStrokeRecord_++;
+    records_.put(record, std::move(before));
+    if (strokeSink_) strokeSink_(record, layerId);
+    if (shape && !shape->stale) {
+        shape->record = record;
+        shape->layerId = layerId;
+        lastShape_ = std::move(shape);
+        publishShape(*lastShape_);
+    }
 }
 
 void Renderer::updatePreview(const StrokePoint* predicted, int64_t timestampNanos) {
     predictionDabs_.clear();
+    if (shape_) return;
     // Radieren und Wischen hängen am Ebeneninhalt; eine Vorschau in Pinselfarbe wäre falsch.
     if (!stroke_.active() || stroke_.brush().tool != BrushTool::Paint) return;
     // Kopien von Filter und Builder führen Abstand und Zufall nahtlos fort, ohne den echten Strich zu verändern.
@@ -611,11 +828,7 @@ void Renderer::commitStroke(rhi::Device& device) {
     }
     markTiles(finalDirty_, strokeBounds_);  // jetzt ohne Strich-Puffer, dafür mit der beschriebenen Ebene
     thumbnailsDirty_.insert(layer.id);
-    if (!touched.empty()) {
-        const uint64_t record = nextStrokeRecord_++;
-        records_.put(record, std::move(before));
-        if (strokeSink_) strokeSink_(record, layer.id);
-    }
+    storeStrokeRecord(std::move(before), layer.id);
 }
 
 void Renderer::commitErase(rhi::Device& device) {
@@ -635,11 +848,7 @@ void Renderer::commitErase(rhi::Device& device) {
     }
     markTiles(finalDirty_, strokeBounds_);
     thumbnailsDirty_.insert(layer.id);
-    if (!before.empty()) {
-        const uint64_t record = nextStrokeRecord_++;
-        records_.put(record, std::move(before));
-        if (strokeSink_) strokeSink_(record, layer.id);
-    }
+    storeStrokeRecord(std::move(before), layer.id);
 }
 
 void Renderer::executeOps(rhi::Device& device) {
@@ -735,14 +944,31 @@ void Renderer::executeOps(rhi::Device& device) {
                 break;
             }
             case OpType::CommitStroke:
+                replaceRecord_ = op.record;
                 if (direct_) {
                     commitDirect();
+                    replaceRecord_ = 0;
                     break;
                 }
                 commitStroke(device);
+                replaceRecord_ = 0;
                 strokeVisible_ = false;
                 dirtyCanvas_ = rhi::unite(dirtyCanvas_, strokeBounds_);
                 break;
+            case OpType::ShapeRestore: {
+                // Form bearbeiten: die Tiles des Strichs auf den Stand davor, dann zeichnet BeginStroke neu.
+                std::vector<TileSnapshot>* tiles = records_.find(op.record);
+                if (tiles == nullptr) break;
+                for (const TileSnapshot& stored : *tiles) {
+                    size_t index = 0;
+                    TileLayer* layer = findLayer(stored.layerId, index);
+                    if (layer == nullptr) continue;
+                    restoreTile(device, *layer, stored.tile, stored);
+                    markLayerChanged(index, stored.tile);
+                    if (index < layers_.size()) thumbnailsDirty_.insert(stored.layerId);
+                }
+                break;
+            }
             case OpType::CancelStroke:
                 if (direct_) {
                     cancelDirect(device);
@@ -922,14 +1148,11 @@ void Renderer::drawSmudge(rhi::Device& device, size_t first, size_t count, const
 }
 
 void Renderer::commitDirect() {
-    if (directSnapshots_.empty()) return;
     std::vector<TileSnapshot> before;
     before.reserve(directSnapshots_.size());
     for (auto& [tile, snapshot] : directSnapshots_) before.push_back(std::move(snapshot));
     directSnapshots_.clear();
-    const uint64_t record = nextStrokeRecord_++;
-    records_.put(record, std::move(before));
-    if (strokeSink_) strokeSink_(record, directLayer_);
+    storeStrokeRecord(std::move(before), directLayer_);
 }
 
 void Renderer::cancelDirect(rhi::Device& device) {
@@ -1347,6 +1570,11 @@ void Renderer::flushCommands(rhi::Device& device) {
 }
 
 void Renderer::execute(const DocumentCommand& command, rhi::Device* device) {
+    // Jede andere Pixel-Änderung (auch Rückgängig) macht die letzte Form unbearbeitbar: ihr Stand davor stimmt nicht mehr.
+    if (command.type != DocumentCommand::Type::SyncLayers && command.type != DocumentCommand::Type::RetainHistory &&
+        command.type != DocumentCommand::Type::ShapeEdit) {
+        lastShape_.reset();
+    }
     switch (command.type) {
         case DocumentCommand::Type::SyncLayers:
             syncLayers(command.stack);
@@ -1425,6 +1653,9 @@ void Renderer::execute(const DocumentCommand& command, rhi::Device* device) {
             break;
         case DocumentCommand::Type::AdjustCancel:
             if (device != nullptr) adjustCancel(*device);
+            break;
+        case DocumentCommand::Type::ShapeEdit:
+            editShape(command);
             break;
     }
 }

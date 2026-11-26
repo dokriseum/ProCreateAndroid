@@ -122,6 +122,10 @@ struct DocumentCommand {
         AdjustCommit,
         /// Verwerfen.
         AdjustCancel,
+        /// QuickShape (Spec 08 §2): die zuletzt übernommene Form (Pixel-Eintrag record) bearbeiten und neu zeichnen.
+        /// shapeOp 0: Griff index nach (x, y) in Leinwandpixeln; 1: um die Mitte mit Faktor amount skalieren;
+        /// 2: perfekt (Ellipse ↔ Kreis, Linie 15°, Dreieck gleichseitig, Viereck Quadrat).
+        ShapeEdit,
     };
     Type type = Type::SyncLayers;
     LayerStack stack;
@@ -142,6 +146,8 @@ struct DocumentCommand {
     std::shared_ptr<const std::vector<float>> points;    ///< nur Select (Polygon)
     std::shared_ptr<const TransformMesh> mesh;           ///< nur TransformUpdate
     std::shared_ptr<const AdjustParams> adjust;          ///< nur AdjustSet
+    int32_t shapeOp = 0;                                 ///< nur ShapeEdit
+    int32_t index = 0;                                   ///< nur ShapeEdit: Griff
 
     static DocumentCommand sync(LayerStack s) { return {Type::SyncLayers, std::move(s), {}, 0, 0, {}}; }
     static DocumentCommand copy(int64_t from, int64_t to) { return {Type::CopyLayer, {}, {from}, to, 0, {}}; }
@@ -238,6 +244,17 @@ struct DocumentCommand {
         DocumentCommand c;
         c.type = Type::TransformCommit;
         c.record = record;
+        return c;
+    }
+    static DocumentCommand shapeEdit(uint64_t record, int32_t op, int32_t index, float x, float y, float amount) {
+        DocumentCommand c;
+        c.type = Type::ShapeEdit;
+        c.record = record;
+        c.shapeOp = op;
+        c.index = index;
+        c.x = x;
+        c.y = y;
+        c.amount = amount;
         return c;
     }
     static DocumentCommand transformCancel() {

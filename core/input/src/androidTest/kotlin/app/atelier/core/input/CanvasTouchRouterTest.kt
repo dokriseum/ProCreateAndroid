@@ -133,4 +133,43 @@ class CanvasTouchRouterTest {
         send(70, MotionEvent.ACTION_UP, a)
         assertTrue(gestures.isEmpty())
     }
+
+    @Test
+    fun ruhigerStiftMachtDenStrichZurFormUndFingerMachtSiePerfekt() {
+        val pen = MotionEvent.TOOL_TYPE_STYLUS
+        send(0, MotionEvent.ACTION_DOWN, P(0, 100f, 100f, pen))
+        send(50, MotionEvent.ACTION_MOVE, P(0, 200f, 100f, pen))
+        send(200, MotionEvent.ACTION_MOVE, P(0, 201f, 101f, pen))
+        assertTrue(router.awaitingHold)
+        assertEquals(450L, router.holdDeadline)
+        send(460, MotionEvent.ACTION_MOVE, P(0, 200f, 100f, pen))  // Stift zittert in Ruhe weiter
+        assertTrue(router.shapeActive)
+        // Ein Finger kommt dazu: perfekte Form statt Geste.
+        send(500, pointerAction(MotionEvent.ACTION_POINTER_DOWN, 1), P(0, 200f, 100f, pen), P(1, 400f, 400f))
+        send(600, pointerAction(MotionEvent.ACTION_POINTER_UP, 1), P(0, 200f, 100f, pen), P(1, 400f, 400f))
+        send(700, MotionEvent.ACTION_UP, P(0, 200f, 100f, pen))
+        val phases = samples.map { it.second }
+        assertEquals(2, phases.count { it == InputPhase.Shape })
+        assertTrue(phases.indexOf(InputPhase.Shape) < phases.indexOf(InputPhase.Up))
+        assertTrue("der Finger malt nicht", samples.none { it.first == 1 })
+        assertTrue(gestures.isEmpty())
+        assertTrue(!router.shapeActive)
+    }
+
+    @Test
+    fun ruhigerFingerLoestUeberPollAus() {
+        send(0, MotionEvent.ACTION_DOWN, P(0, 100f, 100f))
+        send(40, MotionEvent.ACTION_MOVE, P(0, 180f, 100f))
+        assertTrue(router.awaitingHold)
+        router.poll(300)
+        assertTrue(samples.none { it.second == InputPhase.Shape })
+        router.poll(router.holdDeadline)
+        assertEquals(InputPhase.Shape, samples.last().second)
+        router.quickShapeDelayMs = 0
+        send(500, MotionEvent.ACTION_UP, P(0, 180f, 100f))
+        send(600, MotionEvent.ACTION_DOWN, P(0, 100f, 100f))
+        send(640, MotionEvent.ACTION_MOVE, P(0, 180f, 100f))
+        router.poll(5000)
+        assertEquals(1, samples.count { it.second == InputPhase.Shape })
+    }
 }

@@ -10,6 +10,7 @@ import androidx.input.motionprediction.MotionEventPredictor
 import app.atelier.core.input.CanvasTouchRouter
 import app.atelier.core.input.GestureListener
 import app.atelier.core.input.MotionEventSampler
+import app.atelier.core.input.ShapeHoldDetector
 
 /**
  * Leitet Berührungs- und Hover-Events einer Leinwand-View an die Engine weiter; Fingergesten gehen an
@@ -29,7 +30,21 @@ class EngineInputListener(
     private var router: CanvasTouchRouter? = null
     private var predictor: MotionEventPredictor? = null
     private var pollTarget: View? = null
-    private val poll = Runnable { router?.poll(SystemClock.uptimeMillis()) }
+    private val poll = Runnable {
+        val router = router ?: return@Runnable
+        val now = SystemClock.uptimeMillis()
+        router.poll(now)
+        // Halten einer Geste und QuickShape haben eigene Fristen: die spätere noch abwarten.
+        val view = pollTarget ?: return@Runnable
+        if (router.awaitingHold && router.holdDeadline > now) scheduleHoldCheck(view, router)
+    }
+
+    /** Haltezeit für QuickShape (Spec 08 §2) in Millisekunden; 0 schaltet es aus. */
+    var quickShapeDelayMs: Long = ShapeHoldDetector.DEFAULT_DELAY_MS
+        set(value) {
+            field = value
+            router?.quickShapeDelayMs = value
+        }
 
     // Striche sind keine Klicks: performClick würde Bedienungshilfen bei jedem Strich einen Klick melden.
     @SuppressLint("ClickableViewAccessibility")
@@ -62,7 +77,10 @@ class EngineInputListener(
             gestures,
             touchSlopPx = ViewConfiguration.get(view.context).scaledTouchSlop.toFloat(),
             palmMajorPx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_MM, PALM_MAJOR_MM, metrics),
-        ).also { router = it }
+        ).also {
+            it.quickShapeDelayMs = quickShapeDelayMs
+            router = it
+        }
     }
 
     /** Ruhig liegende Finger melden keine Ereignisse; das Halten wird daher zur Frist nachgeprüft. */

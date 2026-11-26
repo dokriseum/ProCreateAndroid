@@ -435,6 +435,37 @@ class EngineFacade internal constructor(
         }
     }
 
+    private val shapeBuffer = FloatArray(3 + MAX_SHAPE_HANDLES * 2)
+
+    /** QuickShape (Spec 08 §2): jüngste übernommene oder bearbeitete Form seit dem letzten Aufruf, sonst null. */
+    fun takeShape(): QuickShapeInfo? {
+        checkUsable()
+        val record = native.takeShape(handle, shapeBuffer)
+        if (record == 0L) return null
+        val type = ShapeType.entries.firstOrNull { it.code == shapeBuffer[0].toInt() } ?: return null
+        val count = shapeBuffer[2].toInt().coerceIn(0, MAX_SHAPE_HANDLES)
+        val handles = List(count) { ShapeHandle(shapeBuffer[3 + it * 2], shapeBuffer[4 + it * 2]) }
+        return QuickShapeInfo(record, type, handles, canPerfect = shapeBuffer[1] != 0f)
+    }
+
+    /** Griff [index] der Form [record] nach ([x], [y]) in Leinwandpixeln verschieben. */
+    fun moveShapeHandle(record: Long, index: Int, x: Float, y: Float) {
+        checkUsable()
+        native.shapeEdit(handle, record, SHAPE_MOVE, index, x, y, 0f)
+    }
+
+    /** Form [record] um ihre Mitte mit [factor] skalieren. */
+    fun scaleShape(record: Long, factor: Float) {
+        checkUsable()
+        if (factor > 0f && factor.isFinite()) native.shapeEdit(handle, record, SHAPE_SCALE, 0, 0f, 0f, factor)
+    }
+
+    /** Form [record] perfekt machen (Kreis, 15°, gleichseitig, Quadrat) bzw. Kreis zurück zur Ellipse. */
+    fun perfectShape(record: Long) {
+        checkUsable()
+        native.shapeEdit(handle, record, SHAPE_PERFECT, 0, 0f, 0f, 0f)
+    }
+
     /** Speicher der Undo-Snapshots im Native-Kern in Bytes (für das Budget der Historie). */
     fun historyBytes(): Long {
         checkUsable()
@@ -503,6 +534,10 @@ class EngineFacade internal constructor(
 
         /** Striche je Abholung; mehr werden in weiteren Runden geholt. */
         private const val STROKE_EVENT_BATCH = 32
+        private const val MAX_SHAPE_HANDLES = 16
+        private const val SHAPE_MOVE = 0
+        private const val SHAPE_SCALE = 1
+        private const val SHAPE_PERFECT = 2
 
         /** Versionsstring des Native-Kerns. */
         fun engineVersion(): String = JniEngineNative.version()
