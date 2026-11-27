@@ -13,6 +13,7 @@
 
 #include "atelier/brush.h"
 #include "atelier/input.h"
+#include "atelier/guides.h"
 #include "atelier/layer_stack.h"
 #include "atelier/quickshape.h"
 #include "atelier/rhi/rhi.h"
@@ -200,6 +201,11 @@ public:
     /// Pinsel für den nächsten Strich (ein laufender Strich behält seinen); Cursor-Größe gilt sofort.
     void setBrush(const BrushParams& brush);
     bool strokeActive() const { return stroke_.active(); }
+    /// Zeichenhilfe (Spec 08 §1) für folgende Striche; ein laufender Strich behält seine.
+    void setGuide(GuideParams guide) { guide_ = std::move(guide); }
+    const GuideParams& guide() const { return guide_; }
+    /// Abstand in Bildschirmpixeln, nach dem das Assistierte Zeichnen die Richtung wählt (Spec 08 §1: 10 px).
+    static constexpr float kAssistDecidePx = 10.0f;
 
     /// Hinterlegt ein Form- oder Körnungsbild unter id (> 0), auf das BrushParams::shape und ::grain verweisen; ein
     /// ungültiges Bild entfernt die Id. Das Bild bleibt auf der CPU und übersteht so Gerätewechsel; auf die GPU kommt
@@ -468,6 +474,12 @@ private:
     BrushParams drawnBrush_;  ///< Pinsel des Strichs, dessen Ops gerade auf der GPU ausgeführt werden
     int32_t strokePointer_ = -1;
     std::vector<StrokePoint> strokePath_;  ///< gefilterte Punkte des laufenden Strichs (QuickShape)
+    GuideParams guide_;
+    StrokeAssist assist_;                     ///< Raster, Isometrisch, Perspektive: Strich auf eine Gerade
+    std::vector<SymmetryCopy> strokeCopies_;  ///< Symmetrie des laufenden Strichs (leer = keine)
+    float symmetryX_ = 0.0f, symmetryY_ = 0.0f;
+    /// Hängt die Symmetrie-Kopien der Dabs [first, dabs_.size()) an dabs_ an.
+    void mirrorDabs(std::vector<rhi::DabInstance>& dabs, size_t first) const;
     bool strokeTouch_ = false;
     std::optional<ShapeSession> shape_;            ///< eingerastet, Zeiger liegt noch
     std::optional<ShapeSession> committingShape_;  ///< wartet auf das Übernehmen in executeOps

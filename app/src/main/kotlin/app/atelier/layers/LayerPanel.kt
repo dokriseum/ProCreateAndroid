@@ -98,6 +98,9 @@ interface LayerActions {
     fun setCollapsed(id: LayerId, collapsed: Boolean)
     fun setAlphaLock(id: LayerId, on: Boolean)
     fun setClipping(id: LayerId, on: Boolean)
+
+    /** Assistiertes Zeichnen (Spec 08 §1: Ebenenoption „Zeichenhilfe"). */
+    fun setAssisted(id: LayerId, on: Boolean)
     fun setReference(id: LayerId, on: Boolean)
     fun addMask(id: LayerId)
     fun deleteMask(id: LayerId)
@@ -598,6 +601,7 @@ private fun LayerRow(
                     if (layer.locked) add(stringResource(R.string.layers_locked))
                     if (layer.alphaLock) add(stringResource(R.string.layers_alpha_lock))
                     if (layer.reference) add(stringResource(R.string.layers_reference))
+                    if (layer.assisted) add(stringResource(R.string.layers_assisted))
                 }
                 if (labels.isNotEmpty()) {
                     Text(
@@ -760,6 +764,9 @@ private fun LayerOptionsMenu(
                 actions.setClipping(id, !layer.clipping)
             }
             MenuEntry(R.string.layers_invert, "layer-option-invert", !layer.locked, onDismiss = onDismiss) { actions.invert(id) }
+            MenuEntry(R.string.layers_drawing_guide, "layer-option-assisted", checked = layer.assisted, onDismiss = onDismiss) {
+                actions.setAssisted(id, !layer.assisted)
+            }
             MenuEntry(R.string.layers_reference, "layer-option-reference", checked = layer.reference, onDismiss = onDismiss) {
                 actions.setReference(id, !layer.reference)
             }

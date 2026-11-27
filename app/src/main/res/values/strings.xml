@@ -634,4 +634,28 @@
     <string name="quickshape_type_circle">Circle</string>
     <string name="quickshape_type_triangle">Triangle</string>
     <string name="quickshape_type_quad">Quadrilateral</string>
+    <!-- Zeichenhilfen (Spec 08 §1) -->
+    <string name="actions_drawing_guide">Drawing guide</string>
+    <string name="actions_edit_drawing_guide">Edit drawing guide</string>
+    <string name="guide_edit_title">Drawing guide</string>
+    <string name="guide_cancel">Cancel</string>
+    <string name="guide_done">Done</string>
+    <string name="guide_type_grid">2D grid</string>
+    <string name="guide_type_isometric">Isometric</string>
+    <string name="guide_type_perspective">Perspective</string>
+    <string name="guide_type_symmetry">Symmetry</string>
+    <string name="guide_hue">Color</string>
+    <string name="guide_opacity">Opacity</string>
+    <string name="guide_thickness">Thickness</string>
+    <string name="guide_grid_size">Grid size</string>
+    <string name="guide_perspective_hint">Tap to add vanishing points (%1$d of 3). Drag to move, tap a point to delete it.</string>
+    <string name="guide_symmetry_vertical">Vertical</string>
+    <string name="guide_symmetry_horizontal">Horizontal</string>
+    <string name="guide_symmetry_quadrant">Quadrant</string>
+    <string name="guide_symmetry_radial">Radial</string>
+    <string name="guide_rotational">Rotational symmetry</string>
+    <string name="guide_assisted">Assisted drawing</string>
+    <string name="layers_drawing_guide">Drawing assist</string>
+    <string name="layers_assisted">Assisted</string>
+    <string name="history_assisted">Drawing assist</string>
 </resources>

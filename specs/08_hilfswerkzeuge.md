@@ -16,6 +16,8 @@ Gemeinsame Optionen: Farbe der Hilfslinien (Farbtonbalken), Deckkraft, Dicke, **
 - Perspektive-Assist: Strichrichtung wird auf Linie zum nächstgelegenen Fluchtpunkt bzw. horizontal/vertikal projiziert (Richtung aus erstem 10-px-Segment bestimmt)
 - Symmetrie: Strich wird in Echtzeit gespiegelt/rotiert (Dab-Instanzen vervielfältigen, nicht nachträglich)
 
+> **Stand M2-TL-02:** Aktionen › Leinwand: Schalter „Zeichenhilfe" und „Zeichenhilfe bearbeiten". Die Hilfe gehört zur Leinwand (Manifest-Feld `guide`, nicht im Rückgängig-Verlauf); erstes Mal 2D-Raster. Der Editor passt die Ansicht ein und zeigt unten ein flaches Panel: Typ, Farbe (Farbton), Deckkraft, Dicke, Rastergröße (10–1000 px), bei Symmetrie die vier Varianten und Rotationssymmetrie, dazu „Assistiertes Zeichnen"; Abbrechen stellt die vorige Hilfe wieder her. Knoten: blau = Ursprung verschieben, grün = drehen, antippen = zurücksetzen; Perspektive: Tippen setzt Fluchtpunkte (höchstens 3), Ziehen verschiebt, Antippen löscht; der Horizont läuft durch die ersten beiden Punkte (bei einem waagerecht). Linien: Raster mit Abstand = Rastergröße, Isometrisch als Dreiecksgitter (30°, 90°, 150°), Perspektive 36 Strahlen je Fluchtpunkt, Symmetrie die Achsen; beschnitten auf die Leinwand, unter Leisten und Panels. **Assistiertes Zeichnen** hängt an der Ebene (`assisted`, Untertitel „Unterstützt", Ebenenoption „Zeichenhilfe", als Rückgängig-Schritt); Einschalten über die Ebene schaltet die letzte Hilfe wieder an, Wahl von Symmetrie im Editor schaltet die Assistenz der aktiven Ebene ein. Im Kern: Raster/Isometrisch/Perspektive halten den Strichanfang fest, wählen nach 10 Bildschirm-px die nächstliegende Richtung (Raster 2, Isometrisch 3, Perspektive je Fluchtpunkt plus Waagerechte/Senkrechte bei 1–2 Punkten) und projizieren jeden weiteren Punkt auf diese Gerade (auch die Vorhersage); Symmetrie hängt an jede Gruppe neuer Dabs ihre Kopien (Spiegelung mit gespiegelter Dab-Form bzw. Drehung um den Ursprung; Vertikal/Horizontal 2, Quadrant 4, Radial 8 Segmente), im selben Strich und Rückgängig-Schritt, auch mit QuickShape. Offen: Horizontlinie ziehen, Symmetrie beim Wischen (die Kopien würden die Farbaufnahme stören), Rastergröße in mm/in, Auslöser in der Gestensteuerung.
+
 ## 2. QuickShape
 - Nach Strich am Ende halten (Standard 0,4 s, einstellbar) → Strich wird zur erkannten Form:
   **Linie, Bogen, Polylinie, Ellipse, Dreieck, Viereck**
@@ -84,7 +86,7 @@ Aktionen > Leinwand > Animationsassistent → Zeitleiste unten.
 - Bei angeschlossenem Display (Samsung DeX, USB-C): Projekt-Leinwand zeigt nur das Kunstwerk ohne UI (Android `Presentation` API)
 
 ## 10. Akzeptanzkriterien
-- [ ] Alle Zeichenhilfen + Assistiertes Zeichnen
+- [x] Alle Zeichenhilfen + Assistiertes Zeichnen (offen: Horizont ziehen, Symmetrie beim Wischen)
 - [ ] QuickShape-Erkennungsrate ≥ 95 % auf Testkorpus (200 handgezeichnete Formen) – synthetischer Korpus (204 Formen) erfüllt, echte Handzeichnungen offen
 - [ ] Animationsexport GIF/MP4 korrekt inkl. Haltedauer
 - [ ] Zeitraffer-Aufnahme kostet < 2 ms pro Commit auf dem UI-Thread (Rest asynchron)

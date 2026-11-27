@@ -100,6 +100,9 @@ public:
     /// Pinsel für folgende Striche (Größe, Deckkraft, Farbe aus Seitenleiste und Farbpanel); der jüngste gilt.
     void setBrush(const BrushParams& brush);
 
+    /// Zeichenhilfe (Spec 08 §1) für folgende Striche: Assistiertes Zeichnen und Symmetrie; die jüngste gilt.
+    void setGuide(GuideParams guide);
+
     /// Form- oder Körnungsbild für Pinsel (Renderer::defineBrushImage); wird vor dem nächsten Pinsel übernommen.
     void defineBrushImage(int32_t id, BrushImage image);
 
@@ -218,6 +221,8 @@ private:
     std::deque<DocumentCommand> commands_;
     BrushParams brush_;
     bool brushPending_ = false;
+    GuideParams guide_;
+    bool guidePending_ = false;
     std::vector<std::pair<int32_t, BrushImage>> brushImages_;  ///< noch nicht an den Renderer übergeben
     std::optional<ViewTransform> view_;
     bool viewPending_ = false;

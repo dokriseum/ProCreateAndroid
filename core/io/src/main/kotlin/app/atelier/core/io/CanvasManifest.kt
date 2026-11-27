@@ -4,10 +4,14 @@ import app.atelier.core.document.Background
 import app.atelier.core.document.BlendMode
 import app.atelier.core.document.Document
 import app.atelier.core.document.DocumentId
+import app.atelier.core.document.DrawingGuide
+import app.atelier.core.document.GuidePoint
+import app.atelier.core.document.GuideType
 import app.atelier.core.document.Layer
 import app.atelier.core.document.LayerId
 import app.atelier.core.document.LayerKind
 import app.atelier.core.document.LayerMask
+import app.atelier.core.document.SymmetryMode
 import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
@@ -45,6 +49,8 @@ data class CanvasManifest(
     val nextLayerNumber: Int,
     val nextLayerId: Long,
     val colors: CanvasColors? = null,
+    /** Zeichenhilfe der Leinwand (Spec 08 §1); null = nie eingerichtet. */
+    val guide: ManifestGuide? = null,
 ) {
     fun toDocument(): Document = Document(
         id = DocumentId(id),
@@ -92,6 +98,8 @@ data class ManifestLayer(
     /** Nur Gruppen: Durchreichen. */
     val passThrough: Boolean = true,
     val mask: ManifestMask? = null,
+    /** Folgt der Zeichenhilfe (Assistiertes Zeichnen). */
+    val assisted: Boolean = false,
 ) {
     fun toLayer() = Layer(
         id = LayerId(id),
@@ -108,6 +116,7 @@ data class ManifestLayer(
         mask = mask?.takeIf { !group }?.let { LayerMask(LayerId(it.id), it.visible) },
         collapsed = collapsed && group,
         passThrough = passThrough,
+        assisted = assisted && !group,
     )
 }
 
@@ -118,6 +127,52 @@ data class ManifestMask(
     val visible: Boolean = true,
     val tiles: Map<String, String> = emptyMap(),
 )
+
+/** Zeichenhilfe (Spec 08 §1): Typ und Symmetrie als Codes, Fluchtpunkte als x/y-Paare in Leinwandpixeln. */
+@Serializable
+data class ManifestGuide(
+    val enabled: Boolean = false,
+    val type: Int = GuideType.Grid.code,
+    val hue: Float = DrawingGuide.DEFAULT_HUE,
+    val opacity: Float = 0.6f,
+    val thickness: Float = 0.3f,
+    val gridSize: Float = DrawingGuide.DEFAULT_GRID,
+    val origin: List<Float>? = null,
+    val rotation: Float = 0f,
+    val vanishing: List<Float> = emptyList(),
+    val symmetry: Int = 0,
+    val rotational: Boolean = false,
+) {
+    fun toGuide() = DrawingGuide(
+        enabled = enabled,
+        type = GuideType.entries.firstOrNull { it.code == type } ?: GuideType.Grid,
+        hue = hue.coerceIn(0f, 360f),
+        opacity = opacity.coerceIn(0f, 1f),
+        thickness = thickness.coerceIn(0f, 1f),
+        gridSize = gridSize.coerceIn(DrawingGuide.MIN_GRID, DrawingGuide.MAX_GRID),
+        origin = origin?.takeIf { it.size == 2 }?.let { GuidePoint(it[0], it[1]) },
+        rotation = rotation,
+        vanishing = vanishing.chunked(2).filter { it.size == 2 }.take(DrawingGuide.MAX_VANISHING).map { GuidePoint(it[0], it[1]) },
+        symmetry = SymmetryMode.entries.firstOrNull { it.code == symmetry } ?: SymmetryMode.Vertical,
+        rotational = rotational,
+    )
+
+    companion object {
+        fun of(guide: DrawingGuide) = ManifestGuide(
+            enabled = guide.enabled,
+            type = guide.type.code,
+            hue = guide.hue,
+            opacity = guide.opacity,
+            thickness = guide.thickness,
+            gridSize = guide.gridSize,
+            origin = guide.origin?.let { listOf(it.x, it.y) },
+            rotation = guide.rotation,
+            vanishing = guide.vanishing.flatMap { listOf(it.x, it.y) },
+            symmetry = guide.symmetry.code,
+            rotational = guide.rotational,
+        )
+    }
+}
 
 /**
  * Farben der Leinwand (Spec 05 §1: Verlauf pro Kunstwerk): Primär- und Sekundärfarbe als Farbton (0..360),

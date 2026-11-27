@@ -59,6 +59,12 @@ import app.atelier.core.io.palette.PaletteStore
 import app.atelier.adjust.AdjustMenu
 import app.atelier.adjust.AdjustOverlay
 import app.atelier.canvas.QuickShapeBanner
+import app.atelier.core.document.DrawingGuide
+import app.atelier.guide.GUIDE_GRAB
+import app.atelier.guide.GUIDE_ROTATE_HANDLE
+import app.atelier.guide.GuideEditTouch
+import app.atelier.guide.GuideEditorPanel
+import app.atelier.guide.GuideOverlay
 import app.atelier.canvas.QuickShapeHandles
 import app.atelier.canvas.SHAPE_HANDLE_GRAB
 import app.atelier.canvas.ShapeEditTouch
@@ -513,6 +519,10 @@ class MainActivity : ComponentActivity() {
 
         override fun cropCanvas() = startCrop()
 
+        override fun setDrawingGuide(on: Boolean) = updateGuide(guide.copy(enabled = on))
+
+        override fun editDrawingGuide() = startGuideEdit()
+
         override fun insertPhoto() =
             pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
 
@@ -780,7 +790,7 @@ class MainActivity : ComponentActivity() {
 
     private fun saveCanvas(force: Boolean = false) {
         if (engine.isClosed || canvasReplaced) return
-        val snapshot = CanvasSnapshot(controller.document, canvasName, colors)
+        val snapshot = CanvasSnapshot(controller.document, canvasName, colors, guide)
         val previous = saveJob
         saveJob = saveScope.launch {
             previous?.join()
@@ -790,6 +800,39 @@ class MainActivity : ComponentActivity() {
 
     /** Farben (Spec 05 §1); die Primärfarbe malt. Verlauf pro Leinwand, bis M1-IO-01 nur im Speicher. */
     private var colors by mutableStateOf(ColorState())
+
+    // Zeichenhilfe (Spec 08 §1): gehört zur Leinwand, nicht zum Rückgängig-Verlauf.
+    private var guide by mutableStateOf(DrawingGuide())
+    private var guideEditing by mutableStateOf(false)
+    private var guideBeforeEdit: DrawingGuide? = null
+    private var lastAssisted = false
+
+    private fun updateGuide(next: DrawingGuide) {
+        if (next == guide) return
+        guide = next
+        persistence.markChanged()
+    }
+
+    /** Zeichenhilfe bearbeiten: Ansicht auf das ganze Bild, Hilfe an, Editor unten. */
+    private fun startGuideEdit() {
+        finishAdjust(apply = true)
+        finishTransform()
+        actionsOpen = false
+        layersOpen = false
+        libraryOpen = false
+        colorOpen = false
+        guideBeforeEdit = guide
+        updateGuide(guide.copy(enabled = true))
+        guideEditing = true
+        viewport = null
+        if (!engine.isClosed) engine.fitView()
+    }
+
+    private fun endGuideEdit(apply: Boolean) {
+        if (!apply) guideBeforeEdit?.let(::updateGuide)
+        guideBeforeEdit = null
+        guideEditing = false
+    }
     private var colorOpen by mutableStateOf(false)
 
     /** Pipette (Spec 05 §2): Modify getippt (nächste Berührung) bzw. gehalten (jede Berührung). */
@@ -1051,6 +1094,8 @@ class MainActivity : ComponentActivity() {
         if (loaded != null) {
             engine.importTiles(loaded.tiles)
             loaded.colors?.let { colors = it.toColorState() }
+            loaded.guide?.let { guide = it }
+            lastAssisted = initial.layer(initial.activeLayerId)?.assisted == true
         } else {
             // Neue Leinwand: gleich anlegen, damit sie nach einem Neustart wieder da ist (nicht, wenn das Öffnen scheiterte).
             if (!openFailed) persistence.markChanged()
@@ -1210,6 +1255,11 @@ class MainActivity : ComponentActivity() {
                             }
                         }
 
+                        // Linien der Zeichenhilfe liegen über der Leinwand, aber unter Leisten und Panels.
+                        val overlayDoc = document
+                        if (overlayDoc != null && (guide.enabled || guideEditing)) {
+                            canvasMapping()?.let { m -> GuideOverlay(guide, overlayDoc.width, overlayDoc.height, m, guideEditing) }
+                        }
                         historyVersion  // liest den Zähler: Pfeile nach jeder Änderung neu bewerten
                         if (!fullscreen) {
                             val sidebarRange = ((maxHeight - SIDEBAR_HEIGHT) / 2).coerceAtLeast(0.dp)
@@ -1369,6 +1419,7 @@ class MainActivity : ComponentActivity() {
                                 ActionsPanel(
                                     actions = canvasActions,
                                     busy = exporting,
+                                    guideEnabled = guide.enabled,
                                     modifier = Modifier.align(Alignment.TopStart).padding(top = BAR_HEIGHT + 8.dp, start = 72.dp),
                                 )
                             }
@@ -1442,6 +1493,30 @@ class MainActivity : ComponentActivity() {
                             ThresholdBar(
                                 colorDrop.threshold,
                                 Modifier.align(Alignment.TopCenter).padding(top = BAR_HEIGHT + 12.dp),
+                            )
+                        }
+                        val guideDoc = document
+                        val activeAssisted = guideDoc?.layer(guideDoc.activeLayerId)?.assisted == true
+                        // Der Kern braucht Hilfe und Assistenz der aktiven Ebene für Striche (Ausrichten, Symmetrie).
+                        LaunchedEffect(guide, activeAssisted, guideDoc?.width, guideDoc?.height) {
+                            if (guideDoc != null && !engine.isClosed) {
+                                engine.setGuide(guide, activeAssisted, guideDoc.width, guideDoc.height)
+                            }
+                        }
+                        // Ebenenoption „Zeichenhilfe" eingeschaltet: die letzte Hilfe der Leinwand kommt wieder.
+                        LaunchedEffect(activeAssisted) {
+                            if (activeAssisted && !lastAssisted && !guide.enabled) updateGuide(guide.copy(enabled = true))
+                            lastAssisted = activeAssisted
+                        }
+                        if (guideEditing && guideDoc != null) {
+                            GuideEditorPanel(
+                                guide = guide,
+                                assisted = activeAssisted,
+                                onChange = ::updateGuide,
+                                onAssisted = { controller.setAssisted(guideDoc.activeLayerId, it) },
+                                onCancel = { endGuideEdit(apply = false) },
+                                onDone = { endGuideEdit(apply = true) },
+                                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 16.dp),
                             )
                         }
                         // Andere Werkzeug-Modi beenden das Angebot (sie ändern die Ebene unabhängig davon).
@@ -1840,6 +1915,30 @@ class MainActivity : ComponentActivity() {
             return true
         }
 
+        private var guideTouch: GuideEditTouch? = null
+
+        /** Zeichenhilfe bearbeiten (Spec 08 §1): Knoten ziehen und antippen, Fluchtpunkte setzen. */
+        private fun guideEditTouch(view: View, event: MotionEvent): Boolean {
+            val doc = document ?: return true
+            val mapping = canvasMapping() ?: return true
+            val density = view.resources.displayMetrics.density
+            val touch = guideTouch ?: GuideEditTouch(
+                grabPx = GUIDE_GRAB.value * density,
+                rotatePx = GUIDE_ROTATE_HANDLE.value * density,
+                slopPx = android.view.ViewConfiguration.get(view.context).scaledTouchSlop.toFloat(),
+            ).also { guideTouch = it }
+            val p = Offset(event.getX(0), event.getY(0))
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> touch.down(p, guide, doc.width, doc.height, mapping)
+                MotionEvent.ACTION_MOVE -> if (event.pointerCount == 1) {
+                    touch.move(p, guide, doc.width, doc.height, mapping)?.let(::updateGuide)
+                }
+                MotionEvent.ACTION_UP -> touch.up(p, guide, mapping)?.let(::updateGuide)
+                MotionEvent.ACTION_CANCEL -> touch.up(p, guide, mapping)
+            }
+            return true
+        }
+
         private var shapeTouch: ShapeEditTouch? = null
         private var shapeTouchFinished = false
 
@@ -1881,6 +1980,7 @@ class MainActivity : ComponentActivity() {
             if (cropTool != null) return cropTouch(event)
             if (transformTool != null) return transformTouch(event)
             if (selecting) return selectionTouch(event)
+            if (guideEditing) return guideEditTouch(view, event)
             if (shapeEditing) return shapeEditTouch(view, event)
             // Das Tippen, das das Bearbeiten beendet hat, malt bis zum Abheben nicht.
             if (shapeTouchFinished) {

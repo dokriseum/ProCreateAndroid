@@ -20,6 +20,7 @@ enum class HistoryLabel {
     Group,
     Flatten,
     AlphaLock,
+    Assisted,
     Clipping,
     Reference,
     Mask,

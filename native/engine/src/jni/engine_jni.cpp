@@ -774,6 +774,30 @@ Java_app_atelier_engine_JniEngineNative_nativeTakeShape(JNIEnv* env, jobject /* 
     return static_cast<jlong>(event.record);
 }
 
+// Zeichenhilfe (Spec 08 §1): Typ und Symmetrie als Codes, vanishing = x/y-Paare der Fluchtpunkte (Leinwandpixel).
+JNIEXPORT void JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeSetGuide(JNIEnv* env, jobject /* this */, jlong handle, jint type,
+                                                       jboolean assist, jfloat originX, jfloat originY,
+                                                       jfloat rotation, jfloatArray vanishing, jint symmetry,
+                                                       jboolean rotational) {
+    atelier::GuideParams guide;
+    guide.type = type >= 0 && type <= 4 ? static_cast<atelier::GuideType>(type) : atelier::GuideType::None;
+    guide.assist = assist == JNI_TRUE;
+    guide.originX = originX;
+    guide.originY = originY;
+    guide.rotation = rotation;
+    guide.symmetry = symmetry >= 0 && symmetry <= 3 ? static_cast<atelier::SymmetryMode>(symmetry)
+                                                     : atelier::SymmetryMode::Vertical;
+    guide.rotational = rotational == JNI_TRUE;
+    if (vanishing != nullptr) {
+        const jsize n = std::min<jsize>(env->GetArrayLength(vanishing) / 2, 3);
+        std::vector<jfloat> values(static_cast<size_t>(n) * 2);
+        env->GetFloatArrayRegion(vanishing, 0, n * 2, values.data());
+        for (jsize i = 0; i < n; ++i) guide.vanishing.push_back({values[i * 2], values[i * 2 + 1]});
+    }
+    fromHandle(handle)->setGuide(std::move(guide));
+}
+
 // Form bearbeiten (DocumentCommand::ShapeEdit): op 0 Griff nach (x, y), 1 skalieren mit amount, 2 perfekt.
 JNIEXPORT void JNICALL
 Java_app_atelier_engine_JniEngineNative_nativeShapeEdit(JNIEnv* /* env */, jobject /* this */, jlong handle,

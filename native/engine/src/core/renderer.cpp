@@ -422,7 +422,18 @@ void Renderer::syncLayers(const LayerStack& stack) {
 
 // --- Eingabe -------------------------------------------------------------------
 
+void Renderer::mirrorDabs(std::vector<rhi::DabInstance>& dabs, size_t first) const {
+    if (strokeCopies_.empty()) return;
+    const size_t end = dabs.size();
+    dabs.reserve(end + (end - first) * strokeCopies_.size());
+    for (const SymmetryCopy& copy : strokeCopies_) {
+        for (size_t i = first; i < end; ++i) dabs.push_back(mirrorDab(dabs[i], copy, symmetryX_, symmetryY_));
+    }
+}
+
 void Renderer::appendDabs(size_t firstNewDab, OpType type) {
+    // Symmetrie (Spec 08 §1): jede Gruppe neuer Dabs gleich mit ihren Kopien, im selben Op.
+    mirrorDabs(dabs_, firstNewDab);
     const size_t added = dabs_.size() - firstNewDab;
     if (added == 0) {
         return;
@@ -447,7 +458,11 @@ void Renderer::applyInput(const InputSample* samples, size_t count, SurfaceSize 
 
         // Vorhersage (Spec 10 §3): verlängert den Strich nur zur Anzeige, bis das nächste echte Sample sie ersetzt.
         if ((s.flags & InputFlags::Predicted) != 0) {
-            if (owner && s.phase == InputPhase::Move && !shape_) updatePreview(&point, s.timestampNanos);
+            if (owner && s.phase == InputPhase::Move && !shape_) {
+                if (assist_.active() && !assist_.decided()) continue;
+                if (assist_.active()) assist_.apply(point.x, point.y);
+                updatePreview(&point, s.timestampNanos);
+            }
             continue;
         }
         if (s.phase == InputPhase::Down) predictionDabs_.clear();
@@ -481,6 +496,18 @@ void Renderer::applyInput(const InputSample* samples, size_t count, SurfaceSize 
                 filter_.begin(point, s.timestampNanos, filtered_);
                 stroke_.begin(filtered_.front(), dabs_, strokeSeed_, s.tool == ToolType::Finger);
                 strokePath_.assign(filtered_.begin(), filtered_.end());
+                // Zeichenhilfe des Strichs festhalten: eine Änderung währenddessen gilt erst für den nächsten.
+                if (guide_.projects()) {
+                    assist_.begin(guide_, point.x, point.y, kAssistDecidePx / std::max(layout.scale, 1e-3f));
+                } else {
+                    assist_.end();
+                }
+                strokeCopies_.clear();
+                if (guide_.mirrors() && brush.tool != BrushTool::Smudge) {
+                    strokeCopies_ = symmetryCopies(guide_);
+                    symmetryX_ = guide_.originX;
+                    symmetryY_ = guide_.originY;
+                }
                 strokeTouch_ = s.tool == ToolType::Finger;
                 shape_.reset();
                 lastShape_.reset();  // ein neuer Strich beendet das Bearbeiten der letzten Form
@@ -505,6 +532,7 @@ void Renderer::applyInput(const InputSample* samples, size_t count, SurfaceSize 
                     dragShape();
                     break;
                 }
+                if (!assist_.apply(point.x, point.y)) break;  // Richtung noch offen
                 filtered_.clear();
                 filter_.add(point, s.timestampNanos, filtered_);
                 strokePath_.insert(strokePath_.end(), filtered_.begin(), filtered_.end());
@@ -530,6 +558,8 @@ void Renderer::applyInput(const InputSample* samples, size_t count, SurfaceSize 
                 // Viele Geräte melden beim Abheben Druck 0; das würde das Strichende zu einer Spitze verjüngen.
                 // Verjüngung ist ein eigener Pinselparameter (§3.3), daher hier der letzte Druck. Der Filter holt den
                 // Strich bis zum Endpunkt auf, dann kommt das zurückgehaltene Ende mit Verjüngung.
+                assist_.apply(point.x, point.y, /* final = */ true);
+                assist_.end();
                 filtered_.clear();
                 StrokePoint end = point;
                 end.pressure = stroke_.lastPoint().pressure;
@@ -560,6 +590,7 @@ void Renderer::applyInput(const InputSample* samples, size_t count, SurfaceSize 
             case InputPhase::Cancel:
                 if (!owner) break;
                 shape_.reset();
+                assist_.end();
                 shapeDirty_ = false;
                 predictionDabs_.clear();
                 stroke_.end();
@@ -769,6 +800,7 @@ void Renderer::updatePreview(const StrokePoint* predicted, int64_t timestampNano
     filter.previewTail(tail);
     for (const StrokePoint& p : tail) preview.moveTo(p, predictionDabs_);
     preview.flushPreview(predictionDabs_);
+    mirrorDabs(predictionDabs_, 0);
 }
 
 // --- GPU-Arbeit: Strich ---------------------------------------------------------

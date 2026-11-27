@@ -4,14 +4,15 @@ import android.view.Surface
 import app.atelier.core.document.AdjustmentParams
 import app.atelier.core.document.Document
 import app.atelier.core.document.DocumentRenderer
+import app.atelier.core.document.DrawingGuide
 import app.atelier.core.document.Interpolation
 import app.atelier.core.document.LayerId
 import app.atelier.core.document.SelectionOp
-import app.atelier.core.document.TransformMesh
 import app.atelier.core.document.TileBlob
+import app.atelier.core.document.TransformMesh
+import app.atelier.core.input.InputSampleBatch
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import app.atelier.core.input.InputSampleBatch
 
 /**
  * Typisierte Hülle um eine Native-Engine-Instanz (eine pro geöffneter Leinwand).
@@ -433,6 +434,22 @@ class EngineFacade internal constructor(
             for (i in 0 until count) consumer(strokeEvents[i * 2], LayerId(strokeEvents[i * 2 + 1]))
             if (count < STROKE_EVENT_BATCH) return
         }
+    }
+
+    /**
+     * Zeichenhilfe für folgende Striche (Spec 08 §1). [assist] = die aktive Ebene folgt ihr: dann richten Raster,
+     * Isometrisch und Perspektive den Strich aus, Symmetrie malt gespiegelt. Ausgeschaltet (null) wirkt nichts.
+     */
+    fun setGuide(guide: DrawingGuide?, assist: Boolean, canvasWidth: Int, canvasHeight: Int) {
+        checkUsable()
+        val g = guide?.takeIf { it.enabled }
+        if (g == null) {
+            native.setGuide(handle, 0, false, 0f, 0f, 0f, FloatArray(0), 0, false)
+            return
+        }
+        val origin = g.originOr(canvasWidth, canvasHeight)
+        val vanishing = FloatArray(g.vanishing.size * 2) { if (it % 2 == 0) g.vanishing[it / 2].x else g.vanishing[it / 2].y }
+        native.setGuide(handle, g.type.code, assist, origin.x, origin.y, g.rotation, vanishing, g.symmetry.code, g.rotational)
     }
 
     private val shapeBuffer = FloatArray(3 + MAX_SHAPE_HANDLES * 2)

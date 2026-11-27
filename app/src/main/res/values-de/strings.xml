@@ -632,4 +632,28 @@
     <string name="quickshape_type_circle">Kreis</string>
     <string name="quickshape_type_triangle">Dreieck</string>
     <string name="quickshape_type_quad">Viereck</string>
+    <!-- Zeichenhilfen (Spec 08 §1) -->
+    <string name="actions_drawing_guide">Zeichenhilfe</string>
+    <string name="actions_edit_drawing_guide">Zeichenhilfe bearbeiten</string>
+    <string name="guide_edit_title">Zeichenhilfe</string>
+    <string name="guide_cancel">Abbrechen</string>
+    <string name="guide_done">Fertig</string>
+    <string name="guide_type_grid">2D-Raster</string>
+    <string name="guide_type_isometric">Isometrisch</string>
+    <string name="guide_type_perspective">Perspektive</string>
+    <string name="guide_type_symmetry">Symmetrie</string>
+    <string name="guide_hue">Farbe</string>
+    <string name="guide_opacity">Deckkraft</string>
+    <string name="guide_thickness">Dicke</string>
+    <string name="guide_grid_size">Rastergröße</string>
+    <string name="guide_perspective_hint">Tippen setzt Fluchtpunkte (%1$d von 3). Ziehen verschiebt, Tippen auf einen Punkt löscht ihn.</string>
+    <string name="guide_symmetry_vertical">Vertikal</string>
+    <string name="guide_symmetry_horizontal">Horizontal</string>
+    <string name="guide_symmetry_quadrant">Quadrant</string>
+    <string name="guide_symmetry_radial">Radial</string>
+    <string name="guide_rotational">Rotationssymmetrie</string>
+    <string name="guide_assisted">Assistiertes Zeichnen</string>
+    <string name="layers_drawing_guide">Zeichenhilfe</string>
+    <string name="layers_assisted">Unterstützt</string>
+    <string name="history_assisted">Zeichenhilfe</string>
 </resources>

@@ -57,11 +57,13 @@ data class Layer(
     val collapsed: Boolean = false,
     /** Nur Gruppen: Füllmethode „Durchreichen". */
     val passThrough: Boolean = true,
+    /** Folgt der Zeichenhilfe (Spec 08 §1, Assistiertes Zeichnen); im Panel „Unterstützt". */
+    val assisted: Boolean = false,
 ) {
     init {
         require(opacity in 0f..1f) { "Deckkraft muss in 0..1 liegen, war $opacity" }
-        require(kind == LayerKind.Raster || (mask == null && !clipping && !alphaLock && !reference)) {
-            "Gruppen haben keine Maske, kein Clipping, keine Alpha-Sperre und sind keine Referenz"
+        require(kind == LayerKind.Raster || (mask == null && !clipping && !alphaLock && !reference && !assisted)) {
+            "Gruppen haben keine Maske, kein Clipping, keine Alpha-Sperre, sind keine Referenz und nicht unterstützt"
         }
     }
 

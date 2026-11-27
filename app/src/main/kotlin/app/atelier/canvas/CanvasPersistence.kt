@@ -3,6 +3,7 @@ package app.atelier.canvas
 import app.atelier.color.ColorState
 import app.atelier.color.Hsb
 import app.atelier.core.document.Document
+import app.atelier.core.document.DrawingGuide
 import app.atelier.core.document.LayerId
 import app.atelier.core.document.TileBlob
 import app.atelier.core.io.CanvasColors
@@ -17,7 +18,12 @@ import java.io.IOException
 class SaveData(val tiles: List<TileBlob>, val thumbnail: ByteArray? = null)
 
 /** Was zu einem Zeitpunkt gespeichert wird (auf dem Main-Thread erfasst). */
-data class CanvasSnapshot(val document: Document, val name: String, val colors: ColorState)
+data class CanvasSnapshot(
+    val document: Document,
+    val name: String,
+    val colors: ColorState,
+    val guide: DrawingGuide? = null,
+)
 
 /**
  * Speichern der geöffneten Leinwand (Spec 09 §1): merkt sich Änderungen ([markChanged]) und schreibt bei [save] die
@@ -61,7 +67,7 @@ class CanvasPersistence(
                 try {
                     store.save(
                         document, snapshot.name, snapshot.colors.toCanvasColors(), data.tiles,
-                        now = clock(), created = created, thumbnail = data.thumbnail,
+                        now = clock(), created = created, thumbnail = data.thumbnail, guide = snapshot.guide,
                     )
                     exportEverything = false
                     true

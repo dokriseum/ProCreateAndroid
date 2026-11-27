@@ -182,6 +182,8 @@ class CanvasController(
 
     override fun setClipping(id: LayerId, on: Boolean) = change(HistoryLabel.Clipping, document.setClipping(id, on))
 
+    override fun setAssisted(id: LayerId, on: Boolean) = change(HistoryLabel.Assisted, document.setAssisted(id, on))
+
     override fun setReference(id: LayerId, on: Boolean) = change(HistoryLabel.Reference, document.setReference(id, on))
 
     override fun addMask(id: LayerId) = change(HistoryLabel.Mask, document.addMask(id))

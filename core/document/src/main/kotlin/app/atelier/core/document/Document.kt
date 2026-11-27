@@ -161,6 +161,9 @@ data class Document(
 
     fun setClipping(id: LayerId, on: Boolean): Document = updateRaster(id) { it.copy(clipping = on) }
 
+    /** Assistiertes Zeichnen auf der Ebene (Spec 08 §1). */
+    fun setAssisted(id: LayerId, on: Boolean): Document = updateRaster(id) { it.copy(assisted = on) }
+
     /** Referenz-Ebene setzen; eine andere verliert die Markierung (es gibt nur eine). */
     fun setReference(id: LayerId, on: Boolean): Document {
         require(layer(id)?.isGroup == false) { "Nur Rasterebenen können Referenz sein" }

@@ -3,7 +3,11 @@ package app.atelier.core.io
 import app.atelier.core.document.BlendMode
 import app.atelier.core.document.Document
 import app.atelier.core.document.DocumentId
+import app.atelier.core.document.DrawingGuide
+import app.atelier.core.document.GuidePoint
+import app.atelier.core.document.GuideType
 import app.atelier.core.document.LayerId
+import app.atelier.core.document.SymmetryMode
 import app.atelier.core.document.TileBlob
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -170,5 +174,28 @@ class CanvasStoreTest {
         assertTrue(tileFiles(doc, 1).isEmpty(), "alte Tiles entfernt")
         assertFalse(File(store.directory(doc.id), CanvasStore.THUMBNAIL).exists())
         assertFalse(File(store.directory(doc.id), CanvasStore.SELECTIONS).exists())
+    }
+
+    @Test
+    fun `Zeichenhilfe und Unterstuetzt ueberstehen Speichern und Laden`() {
+        val doc = document().setAssisted(LayerId(2), true)
+        val guide = DrawingGuide(
+            enabled = true,
+            type = GuideType.Perspective,
+            hue = 120f,
+            gridSize = 80f,
+            origin = GuidePoint(10f, 20f),
+            rotation = 0.5f,
+            vanishing = listOf(GuidePoint(1f, 2f), GuidePoint(3f, 4f)),
+            symmetry = SymmetryMode.Radial,
+            rotational = true,
+        )
+        store.save(doc, "Skizze", colors, emptyList(), now = 1000, guide = guide)
+        val loaded = store.load(doc.id)
+        assertEquals(doc, loaded.document)
+        assertEquals(guide, loaded.guide)
+        // Ohne neue Hilfe bleibt die gespeicherte erhalten.
+        store.save(doc, "Skizze", colors, emptyList(), now = 2000)
+        assertEquals(guide, store.load(doc.id).guide)
     }
 }

@@ -2,6 +2,7 @@ package app.atelier.core.io
 
 import app.atelier.core.document.Document
 import app.atelier.core.document.DocumentId
+import app.atelier.core.document.DrawingGuide
 import app.atelier.core.document.LayerId
 import app.atelier.core.document.TileBlob
 import kotlinx.serialization.SerializationException
@@ -21,6 +22,8 @@ class LoadedCanvas(
     val tiles: List<TileBlob>,
     /** Auflösung für Druck und Maße (Spec 01 §2). */
     val dpi: Int = CanvasManifest.DEFAULT_DPI,
+    /** Zeichenhilfe (Spec 08 §1); null = nie eingerichtet. */
+    val guide: DrawingGuide? = null,
 )
 
 /** Kachel der Galerie (Spec 01): Name, Maße, Zeiten und das Vorschaubild, falls es schon eins gibt. */
@@ -125,6 +128,8 @@ class CanvasStore(private val root: File, private val appVersion: String = "") {
         /** Vorschaubild (fertig kodiert); null = das bisherige behalten. */
         thumbnail: ByteArray? = null,
         dpi: Int? = null,
+        /** Zeichenhilfe; null = die bisherige behalten. */
+        guide: DrawingGuide? = null,
         /**
          * Alle Tiles ersetzen (Zuschneiden & Größe ändern, Spec 06 §4): [tiles] ist der vollständige neue Inhalt; bisherige
          * Tiles, Vorschaubild und gespeicherte Auswahlen (andere Größe) entfallen.
@@ -182,6 +187,7 @@ class CanvasStore(private val root: File, private val appVersion: String = "") {
                     reference = layer.reference,
                     collapsed = layer.collapsed,
                     passThrough = layer.passThrough,
+                    assisted = layer.assisted,
                     mask = layer.mask?.let { ManifestMask(it.id.value, it.visible, sortedTiles(maps[it.id.value])) },
                 )
             },
@@ -190,6 +196,7 @@ class CanvasStore(private val root: File, private val appVersion: String = "") {
             nextLayerNumber = document.nextLayerNumber,
             nextLayerId = document.nextLayerId,
             colors = colors,
+            guide = guide?.let(ManifestGuide::of) ?: previous?.guide,
         )
         if (thumbnail != null) writeAtomically(File(dir, THUMBNAIL), thumbnail)
         if (replaceAll) {
@@ -228,7 +235,7 @@ class CanvasStore(private val root: File, private val appVersion: String = "") {
             }
         }
         cache[id] = manifest
-        return LoadedCanvas(document, manifest.name, manifest.created, manifest.colors, tiles, manifest.dpi)
+        return LoadedCanvas(document, manifest.name, manifest.created, manifest.colors, tiles, manifest.dpi, manifest.guide?.toGuide())
     }
 
     fun delete(id: DocumentId) {

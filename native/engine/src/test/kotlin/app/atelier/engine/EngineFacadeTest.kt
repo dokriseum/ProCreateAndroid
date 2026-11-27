@@ -4,6 +4,9 @@ import android.graphics.SurfaceTexture
 import android.view.Surface
 import app.atelier.core.document.Document
 import app.atelier.core.document.DocumentId
+import app.atelier.core.document.DrawingGuide
+import app.atelier.core.document.GuidePoint
+import app.atelier.core.document.GuideType
 import app.atelier.core.document.LayerId
 import app.atelier.core.input.InputPhase
 import app.atelier.core.input.InputSampleBatch
@@ -152,6 +155,19 @@ class EngineFacadeTest {
         override fun readImage(handle: Long): Array<Any>? = imageReply
         override fun retainHistory(handle: Long, layers: LongArray, records: LongArray) {
             calls += "retain(${layers.joinToString()}|${records.joinToString()})"
+        }
+        override fun setGuide(
+            handle: Long,
+            type: Int,
+            assist: Boolean,
+            originX: Float,
+            originY: Float,
+            rotation: Float,
+            vanishing: FloatArray,
+            symmetry: Int,
+            rotational: Boolean,
+        ) {
+            calls += "guide($type,$assist,$originX,$originY,${vanishing.joinToString()},$symmetry,$rotational)"
         }
         var shapeReply: Pair<Long, FloatArray>? = null
         override fun takeShape(handle: Long, out: FloatArray): Long {
@@ -592,6 +608,27 @@ class EngineFacadeTest {
         }
         assertEquals((1L..70L).toList(), seen)
         assertEquals(1234L, engine.historyBytes())
+    }
+
+    @Test
+    fun `Zeichenhilfe geht mit Ursprung und Fluchtpunkten an den Kern`() {
+        val native = FakeNative()
+        val engine = EngineFacade(native)
+        engine.setGuide(DrawingGuide(enabled = true, type = GuideType.Symmetry), assist = true, canvasWidth = 100, canvasHeight = 60)
+        engine.setGuide(
+            DrawingGuide(enabled = true, type = GuideType.Perspective, vanishing = listOf(GuidePoint(1f, 2f))),
+            assist = false, canvasWidth = 100, canvasHeight = 60,
+        )
+        engine.setGuide(DrawingGuide(enabled = false), assist = true, canvasWidth = 100, canvasHeight = 60)
+        assertEquals(
+            listOf(
+                "create",
+                "guide(4,true,50.0,30.0,,0,false)",
+                "guide(3,false,50.0,30.0,1.0, 2.0,0,false)",
+                "guide(0,false,0.0,0.0,,0,false)",
+            ),
+            native.calls,
+        )
     }
 
     @Test

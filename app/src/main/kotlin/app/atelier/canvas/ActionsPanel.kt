@@ -14,6 +14,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
@@ -42,6 +43,12 @@ interface CanvasActions {
 
     /** Leinwand › Zuschneiden & Größe ändern (Spec 06 §4). */
     fun cropCanvas() {}
+
+    /** Leinwand › Zeichenhilfe an/aus (Spec 08 §1). */
+    fun setDrawingGuide(on: Boolean) {}
+
+    /** Leinwand › Zeichenhilfe bearbeiten. */
+    fun editDrawingGuide() {}
 }
 
 private enum class ActionsTab { Add, Canvas, Share }
@@ -52,7 +59,7 @@ private enum class ActionsTab { Add, Canvas, Share }
  * Teilen, solange ein Bild erstellt wird.
  */
 @Composable
-fun ActionsPanel(actions: CanvasActions, busy: Boolean, modifier: Modifier = Modifier) {
+fun ActionsPanel(actions: CanvasActions, busy: Boolean, modifier: Modifier = Modifier, guideEnabled: Boolean = false) {
     var tab by rememberSaveable { mutableStateOf(ActionsTab.Add) }
     var format by rememberSaveable { mutableStateOf(ExportFormat.Png) }
     var quality by rememberSaveable { mutableIntStateOf(DEFAULT_JPEG_QUALITY) }
@@ -90,6 +97,19 @@ fun ActionsPanel(actions: CanvasActions, busy: Boolean, modifier: Modifier = Mod
                 }
                 ActionsTab.Canvas -> {
                     ActionRow(stringResource(R.string.actions_crop), "actions-crop", actions::cropCanvas)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            stringResource(R.string.actions_drawing_guide),
+                            style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
+                        )
+                        Switch(
+                            checked = guideEnabled,
+                            onCheckedChange = actions::setDrawingGuide,
+                            modifier = Modifier.testTag("actions-drawing-guide"),
+                        )
+                    }
+                    ActionRow(stringResource(R.string.actions_edit_drawing_guide), "actions-edit-drawing-guide", actions::editDrawingGuide)
                 }
                 ActionsTab.Share -> {
                     Text(stringResource(R.string.actions_format), style = MaterialTheme.typography.labelLarge)

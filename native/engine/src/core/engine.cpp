@@ -181,6 +181,15 @@ void Engine::setBrush(const BrushParams& brush) {
     wake_.notify_all();
 }
 
+void Engine::setGuide(GuideParams guide) {
+    {
+        std::lock_guard lock(mutex_);
+        guide_ = std::move(guide);
+        guidePending_ = true;
+    }
+    wake_.notify_all();
+}
+
 void Engine::defineBrushImage(int32_t id, BrushImage image) {
     {
         std::lock_guard lock(mutex_);
@@ -372,7 +381,7 @@ void Engine::renderLoop() {
             if (quit_) return true;
             // Während eines Oberflächenwechsels nur die Freigabe bestätigen, nichts erzeugen.
             if (surfaceChanging_) return !deviceReleased_;
-            return !commands_.empty() || inputPending_ || brushPending_ || viewPending_ || !brushImages_.empty() ||
+            return !commands_.empty() || inputPending_ || brushPending_ || guidePending_ || viewPending_ || !brushImages_.empty() ||
                    recordStart_ || recordStop_ || exportRequest_.has_value() || imageRequest_ ||
                    (surface_ && (renderRequested_ || generation_ != deviceGeneration));
         };
@@ -479,6 +488,11 @@ void Engine::renderLoop() {
                 renderer.defineBrushImage(id, std::move(image));
             }
             brushImages_.clear();
+        }
+
+        if (guidePending_) {
+            renderer.setGuide(guide_);
+            guidePending_ = false;
         }
 
         if (brushPending_) {

@@ -85,6 +85,19 @@ internal interface EngineNative {
     /** QuickShape: jüngste Form nach out = [Typ, perfekt möglich, Anzahl Griffe, x0, y0, …]; Rückgabe Eintrag, 0 = keine. */
     fun takeShape(handle: Long, out: FloatArray): Long
 
+    /** Zeichenhilfe: Typ-Code (0 = keine), Assistenz, Ursprung, Drehung, Fluchtpunkte als x/y-Paare, Symmetrie. */
+    fun setGuide(
+        handle: Long,
+        type: Int,
+        assist: Boolean,
+        originX: Float,
+        originY: Float,
+        rotation: Float,
+        vanishing: FloatArray,
+        symmetry: Int,
+        rotational: Boolean,
+    )
+
     /** QuickShape bearbeiten: op 0 Griff [index] nach (x, y), 1 skalieren mit [amount], 2 perfekt. */
     fun shapeEdit(handle: Long, record: Long, op: Int, index: Int, x: Float, y: Float, amount: Float)
     fun historyBytes(handle: Long): Long
@@ -186,6 +199,17 @@ internal object JniEngineNative : EngineNative {
         nativeRetainHistory(handle, layers, records)
     override fun takeStrokeEvents(handle: Long, out: LongArray): Int = nativeTakeStrokeEvents(handle, out)
     override fun takeShape(handle: Long, out: FloatArray): Long = nativeTakeShape(handle, out)
+    override fun setGuide(
+        handle: Long,
+        type: Int,
+        assist: Boolean,
+        originX: Float,
+        originY: Float,
+        rotation: Float,
+        vanishing: FloatArray,
+        symmetry: Int,
+        rotational: Boolean,
+    ) = nativeSetGuide(handle, type, assist, originX, originY, rotation, vanishing, symmetry, rotational)
     override fun shapeEdit(handle: Long, record: Long, op: Int, index: Int, x: Float, y: Float, amount: Float) =
         nativeShapeEdit(handle, record, op, index, x, y, amount)
     override fun historyBytes(handle: Long): Long = nativeHistoryBytes(handle)
@@ -269,6 +293,17 @@ internal object JniEngineNative : EngineNative {
     private external fun nativeRetainHistory(handle: Long, layers: LongArray, records: LongArray)
     private external fun nativeTakeStrokeEvents(handle: Long, out: LongArray): Int
     private external fun nativeTakeShape(handle: Long, out: FloatArray): Long
+    private external fun nativeSetGuide(
+        handle: Long,
+        type: Int,
+        assist: Boolean,
+        originX: Float,
+        originY: Float,
+        rotation: Float,
+        vanishing: FloatArray,
+        symmetry: Int,
+        rotational: Boolean,
+    )
     private external fun nativeShapeEdit(handle: Long, record: Long, op: Int, index: Int, x: Float, y: Float, amount: Float)
     private external fun nativeHistoryBytes(handle: Long): Long
     private external fun nativeThumbnail(
