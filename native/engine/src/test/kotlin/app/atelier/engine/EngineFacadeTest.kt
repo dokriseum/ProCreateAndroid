@@ -169,6 +169,20 @@ class EngineFacadeTest {
         ) {
             calls += "guide($type,$assist,$originX,$originY,${vanishing.joinToString()},$symmetry,$rotational)"
         }
+        var captureRequests = mutableListOf<Int>()
+        var capture: Pair<IntArray, ByteArray>? = null
+        override fun requestFrameCapture(handle: Long, maxSide: Int) {
+            captureRequests += maxSide
+        }
+        override fun takeFrameCapture(handle: Long, buffer: ByteBuffer, size: IntArray): Int {
+            val (dims, bytes) = capture ?: return 0
+            dims.copyInto(size)
+            if (buffer.capacity() < bytes.size) return -1
+            buffer.clear()
+            buffer.put(bytes)
+            capture = null
+            return 1
+        }
         var shapeReply: Pair<Long, FloatArray>? = null
         override fun takeShape(handle: Long, out: FloatArray): Long {
             val (record, values) = shapeReply ?: return 0
@@ -629,6 +643,23 @@ class EngineFacadeTest {
             ),
             native.calls,
         )
+    }
+
+    @Test
+    fun `Zeitraffer-Aufnahme waechst den Puffer bei Bedarf`() {
+        val native = FakeNative()
+        val engine = EngineFacade(native)
+        engine.requestFrameCapture(1920)
+        engine.requestFrameCapture(0)  // ungültig: nichts
+        assertEquals(listOf(1920), native.captureRequests)
+        assertEquals(null, engine.takeFrameCapture())
+        native.capture = intArrayOf(2, 1) to byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8)
+        val frame = engine.takeFrameCapture()!!
+        assertEquals(2, frame.width)
+        assertEquals(1, frame.height)
+        assertEquals(8, frame.pixels.remaining())
+        assertEquals(5.toByte(), frame.pixels.get(4))
+        assertEquals(null, engine.takeFrameCapture())
     }
 
     @Test

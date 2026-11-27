@@ -774,6 +774,32 @@ Java_app_atelier_engine_JniEngineNative_nativeTakeShape(JNIEnv* env, jobject /* 
     return static_cast<jlong>(event.record);
 }
 
+// Zeitraffer (Spec 08 §7): Aufnahme nach dem nächsten Frame anfordern.
+JNIEXPORT void JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeRequestFrameCapture(JNIEnv* /* env */, jobject /* this */, jlong handle,
+                                                                  jint maxSide) {
+    fromHandle(handle)->requestFrameCapture(maxSide);
+}
+
+// Ältestes aufgenommenes Bild nach buffer (Direct-ByteBuffer, RGBA8), Breite/Höhe nach size. Rückgabe 1 = entnommen;
+// 0 = keins da; -1 = Puffer zu klein (size enthält dann die nötigen Maße, das Bild bleibt in der Schlange).
+JNIEXPORT jint JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeTakeFrameCapture(JNIEnv* env, jobject /* this */, jlong handle,
+                                                               jobject buffer, jintArray size) {
+    atelier::Engine* engine = fromHandle(handle);
+    int32_t w = 0, h = 0;
+    if (!engine->peekFrameCapture(w, h)) return 0;
+    const jint dims[2] = {w, h};
+    env->SetIntArrayRegion(size, 0, 2, dims);
+    const auto need = static_cast<jlong>(w) * h * 4;
+    auto* dst = static_cast<uint8_t*>(env->GetDirectBufferAddress(buffer));
+    if (dst == nullptr || env->GetDirectBufferCapacity(buffer) < need) return -1;
+    atelier::Engine::Image image;
+    if (!engine->takeFrameCapture(image)) return 0;
+    std::memcpy(dst, image.rgba.data(), std::min(image.rgba.size(), static_cast<size_t>(need)));
+    return 1;
+}
+
 // Zeichenhilfe (Spec 08 §1): Typ und Symmetrie als Codes, vanishing = x/y-Paare der Fluchtpunkte (Leinwandpixel).
 JNIEXPORT void JNICALL
 Java_app_atelier_engine_JniEngineNative_nativeSetGuide(JNIEnv* env, jobject /* this */, jlong handle, jint type,

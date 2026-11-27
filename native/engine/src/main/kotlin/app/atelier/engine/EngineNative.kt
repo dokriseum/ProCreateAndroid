@@ -85,6 +85,12 @@ internal interface EngineNative {
     /** QuickShape: jüngste Form nach out = [Typ, perfekt möglich, Anzahl Griffe, x0, y0, …]; Rückgabe Eintrag, 0 = keine. */
     fun takeShape(handle: Long, out: FloatArray): Long
 
+    /** Zeitraffer: Aufnahme nach dem nächsten Frame anfordern (lange Kante höchstens [maxSide]). */
+    fun requestFrameCapture(handle: Long, maxSide: Int)
+
+    /** Ältestes Bild nach [buffer], Maße nach [size]; 1 = entnommen, 0 = keins, -1 = Puffer zu klein. */
+    fun takeFrameCapture(handle: Long, buffer: ByteBuffer, size: IntArray): Int
+
     /** Zeichenhilfe: Typ-Code (0 = keine), Assistenz, Ursprung, Drehung, Fluchtpunkte als x/y-Paare, Symmetrie. */
     fun setGuide(
         handle: Long,
@@ -199,6 +205,9 @@ internal object JniEngineNative : EngineNative {
         nativeRetainHistory(handle, layers, records)
     override fun takeStrokeEvents(handle: Long, out: LongArray): Int = nativeTakeStrokeEvents(handle, out)
     override fun takeShape(handle: Long, out: FloatArray): Long = nativeTakeShape(handle, out)
+    override fun requestFrameCapture(handle: Long, maxSide: Int) = nativeRequestFrameCapture(handle, maxSide)
+    override fun takeFrameCapture(handle: Long, buffer: ByteBuffer, size: IntArray): Int =
+        nativeTakeFrameCapture(handle, buffer, size)
     override fun setGuide(
         handle: Long,
         type: Int,
@@ -293,6 +302,8 @@ internal object JniEngineNative : EngineNative {
     private external fun nativeRetainHistory(handle: Long, layers: LongArray, records: LongArray)
     private external fun nativeTakeStrokeEvents(handle: Long, out: LongArray): Int
     private external fun nativeTakeShape(handle: Long, out: FloatArray): Long
+    private external fun nativeRequestFrameCapture(handle: Long, maxSide: Int)
+    private external fun nativeTakeFrameCapture(handle: Long, buffer: ByteBuffer, size: IntArray): Int
     private external fun nativeSetGuide(
         handle: Long,
         type: Int,

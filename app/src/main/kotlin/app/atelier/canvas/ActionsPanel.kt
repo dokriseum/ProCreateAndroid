@@ -31,6 +31,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import app.atelier.R
+import app.atelier.core.io.timelapse.TimelapseQuality
 import app.atelier.share.ExportFormat
 import kotlin.math.roundToInt
 
@@ -52,9 +53,22 @@ interface CanvasActions {
 
     /** Leinwand › Zeichenhilfe bearbeiten. */
     fun editDrawingGuide() {}
+
+    /** Video › Zeitraffer-Wiedergabe (Spec 08 §7). */
+    fun playTimelapse() {}
+
+    /** Video › Zeitraffer exportieren: volle Länge oder auf 30 Sekunden gekürzt. */
+    fun exportTimelapse(short: Boolean) {}
+
+    fun setTimelapseRecording(on: Boolean) {}
+
+    fun setTimelapseQuality(quality: TimelapseQuality) {}
 }
 
-private enum class ActionsTab { Add, Canvas, Share }
+/** Stand des Zeitraffers für den Tab „Video". */
+data class TimelapseState(val frames: Int, val recording: Boolean, val quality: TimelapseQuality)
+
+private enum class ActionsTab { Add, Canvas, Share, Video }
 
 /**
  * Aktionen-Menü (Schraubenschlüssel, Spec 02 §4): bisher die Tabs „Hinzufügen" (Datei/Foto einfügen) und „Teilen"
@@ -62,12 +76,18 @@ private enum class ActionsTab { Add, Canvas, Share }
  * Teilen, solange ein Bild erstellt wird.
  */
 @Composable
-fun ActionsPanel(actions: CanvasActions, busy: Boolean, modifier: Modifier = Modifier, guideEnabled: Boolean = false) {
+fun ActionsPanel(
+    actions: CanvasActions,
+    busy: Boolean,
+    modifier: Modifier = Modifier,
+    guideEnabled: Boolean = false,
+    timelapse: TimelapseState? = null,
+) {
     var tab by rememberSaveable { mutableStateOf(ActionsTab.Add) }
     var format by rememberSaveable { mutableStateOf(ExportFormat.Png) }
     var quality by rememberSaveable { mutableIntStateOf(DEFAULT_JPEG_QUALITY) }
     Surface(
-        modifier = modifier.width(320.dp).testTag("actions-panel"),
+        modifier = modifier.width(400.dp).testTag("actions-panel"),
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
         tonalElevation = 4.dp,
@@ -86,6 +106,7 @@ fun ActionsPanel(actions: CanvasActions, busy: Boolean, modifier: Modifier = Mod
                                         ActionsTab.Add -> R.string.actions_tab_add
                                         ActionsTab.Canvas -> R.string.actions_tab_canvas
                                         ActionsTab.Share -> R.string.actions_tab_share
+                                        ActionsTab.Video -> R.string.actions_tab_video
                                     },
                                 ),
                             )
@@ -114,6 +135,41 @@ fun ActionsPanel(actions: CanvasActions, busy: Boolean, modifier: Modifier = Mod
                         )
                     }
                     ActionRow(stringResource(R.string.actions_edit_drawing_guide), "actions-edit-drawing-guide", actions::editDrawingGuide)
+                }
+                ActionsTab.Video -> {
+                    val frames = timelapse?.frames ?: 0
+                    Text(
+                        stringResource(R.string.timelapse_summary, frames, app.atelier.timelapse.clock(frames * 1000 / 30)),
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.testTag("timelapse-summary"),
+                    )
+                    ActionRow(stringResource(R.string.timelapse_replay), "timelapse-replay", actions::playTimelapse)
+                    ActionRow(stringResource(R.string.timelapse_export_full), "timelapse-export-full") { actions.exportTimelapse(short = false) }
+                    ActionRow(stringResource(R.string.timelapse_export_short), "timelapse-export-short") { actions.exportTimelapse(short = true) }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            stringResource(R.string.timelapse_record),
+                            style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
+                        )
+                        Switch(
+                            checked = timelapse?.recording ?: true,
+                            onCheckedChange = actions::setTimelapseRecording,
+                            modifier = Modifier.testTag("timelapse-recording"),
+                        )
+                    }
+                    // Die Auflösung lässt sich nur vor dem ersten Bild wählen: die Stücke müssen zusammenpassen.
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TimelapseQuality.entries.forEach { q ->
+                            FilterChip(
+                                selected = timelapse?.quality == q,
+                                enabled = frames == 0,
+                                onClick = { actions.setTimelapseQuality(q) },
+                                label = { Text(stringResource(qualityLabel(q))) },
+                                modifier = Modifier.testTag("timelapse-quality-${q.name}"),
+                            )
+                        }
+                    }
                 }
                 ActionsTab.Share -> {
                     Text(stringResource(R.string.actions_format), style = MaterialTheme.typography.labelLarge)
@@ -168,6 +224,12 @@ private fun ActionRow(text: String, tag: String, onClick: () -> Unit) {
             .padding(vertical = 10.dp, horizontal = 4.dp)
             .testTag(tag),
     )
+}
+
+private fun qualityLabel(q: TimelapseQuality): Int = when (q) {
+    TimelapseQuality.P1080 -> R.string.timelapse_quality_1080
+    TimelapseQuality.K2 -> R.string.timelapse_quality_2k
+    TimelapseQuality.K4 -> R.string.timelapse_quality_4k
 }
 
 /** Voreinstellung der JPEG-Qualität. */

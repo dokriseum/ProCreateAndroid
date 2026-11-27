@@ -547,6 +547,7 @@ void Engine::renderLoop() {
 
         if (device) {
             const std::optional<SampleRequest> sample = std::exchange(sampleRequest_, std::nullopt);
+            const int32_t capture = std::exchange(captureSide_, 0);
             // Ohne Sperre zeichnen; ein Oberflächenwechsel wartet über deviceReleased_ auf das Frame-Ende.
             lock.unlock();
             const SurfaceSize drawn = renderer.renderFrame(*device, size);
@@ -563,6 +564,16 @@ void Engine::renderLoop() {
                 if (c && c->a > 0.0f) result.color = {c->r / c->a, c->g / c->a, c->b / c->a, c->a};
                 std::lock_guard sampleLock(sampleMutex_);
                 sampleResult_ = result;
+            }
+            if (capture > 0) {
+                // Zeitraffer: aus dem Dokument, nicht vom Bildschirm – keine Oberfläche erscheint im Video.
+                Image image;
+                image.rgba = renderer.readThumbnail(*device, capture, image.width, image.height);
+                if (!image.rgba.empty()) {
+                    std::lock_guard captureLock(sampleMutex_);
+                    if (captures_.size() >= kMaxFrameCaptures) captures_.pop_front();
+                    captures_.push_back(std::move(image));
+                }
             }
             historyBytes_.store(renderer.historyBytes(), std::memory_order_relaxed);
             if (!drawn.isEmpty()) {
@@ -592,6 +603,30 @@ uint64_t Engine::requestColorSample(float x, float y, bool activeLayerOnly, int3
     if (surface_) renderRequested_ = true;
     wake_.notify_all();
     return sampleSerial_;
+}
+
+void Engine::requestFrameCapture(int32_t maxSide) {
+    if (maxSide <= 0) return;
+    std::lock_guard lock(mutex_);
+    captureSide_ = maxSide;
+    if (surface_) renderRequested_ = true;
+    wake_.notify_all();
+}
+
+bool Engine::takeFrameCapture(Image& out) {
+    std::lock_guard lock(sampleMutex_);
+    if (captures_.empty()) return false;
+    out = std::move(captures_.front());
+    captures_.pop_front();
+    return true;
+}
+
+bool Engine::peekFrameCapture(int32_t& width, int32_t& height) const {
+    std::lock_guard lock(sampleMutex_);
+    if (captures_.empty()) return false;
+    width = captures_.front().width;
+    height = captures_.front().height;
+    return true;
 }
 
 bool Engine::takeColorSample(ColorSample& out) {

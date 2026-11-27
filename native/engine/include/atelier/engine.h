@@ -157,6 +157,16 @@ public:
     std::optional<Image> readImage(int timeoutMillis = 15000);
     /// Auswahl (Spec 06 §1) wie readImage, aber als Maske mit 1 Byte je Pixel; leere rgba = keine Auswahl.
     std::optional<Image> readSelection(int timeoutMillis = 15000);
+    /// Zeitraffer (Spec 08 §7): fertiges Bild nach dem nächsten Frame aufnehmen, lange Kante höchstens maxSide
+    /// (RGBA8 premultiplied, Zeile 0 oben). Asynchron und ohne Warten: Ergebnisse liegen in einer kleinen Schlange,
+    /// bei Überlauf fällt das älteste weg. Mehrere Anforderungen vor dem nächsten Frame ergeben ein Bild.
+    void requestFrameCapture(int32_t maxSide);
+    /// Ältestes aufgenommenes Bild; false, wenn keins wartet.
+    bool takeFrameCapture(Image& out);
+    /// Abmessungen des ältesten wartenden Bilds, ohne es zu entnehmen; false ohne.
+    bool peekFrameCapture(int32_t& width, int32_t& height) const;
+    static constexpr size_t kMaxFrameCaptures = 6;
+
     /// Rahmen des Inhalts der laufenden Transformation (Spec 06 §2), sobald alles vorher Übergebene angewendet ist;
     /// leer ohne Inhalt, nullopt ohne Antwort.
     std::optional<rhi::Rect> readTransformBounds(int timeoutMillis = 15000);
@@ -237,6 +247,8 @@ private:
     uint64_t sampleSerial_ = 0;
     mutable std::mutex sampleMutex_;
     std::optional<ColorSample> sampleResult_;  ///< unter sampleMutex_
+    int32_t captureSide_ = 0;                  ///< unter mutex_: angeforderte Zeitraffer-Aufnahme (0 = keine)
+    std::deque<Image> captures_;               ///< unter sampleMutex_
     StrokeRecorder recorder_;  ///< nur auf dem Render-Thread
     bool recordStart_ = false;
     bool recordStop_ = false;

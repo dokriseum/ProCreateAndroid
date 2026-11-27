@@ -67,6 +67,12 @@ import app.atelier.guide.GuideEditorPanel
 import app.atelier.guide.GuideOverlay
 import app.atelier.core.document.TextContent
 import app.atelier.text.FontLibrary
+import app.atelier.canvas.TimelapseState
+import app.atelier.core.io.timelapse.TimelapseQuality
+import app.atelier.core.io.timelapse.TimelapseStore
+import app.atelier.timelapse.TimelapseExporter
+import app.atelier.timelapse.TimelapsePlayer
+import app.atelier.timelapse.TimelapseRecorder
 import app.atelier.text.TEXT_HANDLE_GRAB
 import app.atelier.text.TextBoxOverlay
 import app.atelier.text.TextBoxTouch
@@ -539,6 +545,26 @@ class MainActivity : ComponentActivity() {
 
         override fun editDrawingGuide() = startGuideEdit()
 
+        override fun playTimelapse() = this@MainActivity.playTimelapse()
+
+        override fun exportTimelapse(short: Boolean) = this@MainActivity.exportTimelapse(short)
+
+        override fun setTimelapseRecording(on: Boolean) {
+            val rec = timelapse ?: return
+            lifecycleScope.launch {
+                rec.setEnabled(on)
+                refreshTimelapseState()
+            }
+        }
+
+        override fun setTimelapseQuality(quality: TimelapseQuality) {
+            val rec = timelapse ?: return
+            lifecycleScope.launch {
+                rec.setQuality(quality)
+                refreshTimelapseState()
+            }
+        }
+
         override fun insertPhoto() =
             pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
 
@@ -819,6 +845,59 @@ class MainActivity : ComponentActivity() {
 
     // Zeichenhilfe (Spec 08 §1): gehört zur Leinwand, nicht zum Rückgängig-Verlauf.
     private var guide by mutableStateOf(DrawingGuide())
+
+    // Zeitraffer (Spec 08 §7)
+    private var timelapse: TimelapseRecorder? = null
+    private var timelapseState by mutableStateOf<TimelapseState?>(null)
+    private var timelapseVideo by mutableStateOf<File?>(null)
+    private var timelapseBusy = false
+
+    private fun refreshTimelapseState() {
+        val rec = timelapse ?: return
+        timelapseState = TimelapseState(rec.frames, rec.meta.enabled, rec.meta.quality)
+    }
+
+    /** Wiedergabe: laufendes Stück abschließen, alles zusammenfügen, im Vollbild abspielen. */
+    private fun playTimelapse() {
+        val rec = timelapse ?: return
+        if (timelapseBusy) return
+        timelapseBusy = true
+        actionsOpen = false
+        lifecycleScope.launch {
+            rec.flush()
+            val out = File(cacheDir, TIMELAPSE_PLAY_FILE)
+            val ok = withContext(Dispatchers.IO) { runCatching { TimelapseExporter.merge(rec.store, rec.meta, out) }.getOrDefault(false) }
+            timelapseBusy = false
+            if (ok) timelapseVideo = out else Toast.makeText(this@MainActivity, R.string.timelapse_empty, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    /** Export: volle Länge (zusammengefügt) oder 30 Sekunden (gleichmäßig gekürzt, neu kodiert), dann Teilen. */
+    private fun exportTimelapse(short: Boolean) {
+        val rec = timelapse ?: return
+        if (timelapseBusy) return
+        timelapseBusy = true
+        actionsOpen = false
+        Toast.makeText(this, R.string.timelapse_exporting, Toast.LENGTH_SHORT).show()
+        lifecycleScope.launch {
+            rec.flush()
+            val name = canvasName.replace(Regex("[\\\\/:*?\"<>|]"), "_").ifBlank { "Atelier" }
+            val file = withContext(Dispatchers.IO) {
+                val dir = File(cacheDir, "share").apply { listFiles()?.forEach { it.delete() }; mkdirs() }
+                val out = File(dir, getString(R.string.timelapse_file_name, name))
+                val ok = runCatching {
+                    if (short) TimelapseExporter.short(rec.store, rec.meta, out) else TimelapseExporter.merge(rec.store, rec.meta, out)
+                }.getOrDefault(false)
+                out.takeIf { ok && it.isFile }
+            }
+            timelapseBusy = false
+            if (file == null) {
+                Toast.makeText(this@MainActivity, R.string.timelapse_empty, Toast.LENGTH_SHORT).show()
+            } else {
+                startActivity(ImageShare.chooser(this@MainActivity, file, "video/mp4", getString(R.string.timelapse_share_title)))
+            }
+        }
+    }
 
     // Textebenen (Spec 08 §4): Pixel entstehen aus dem Inhalt; gerendert wird im Hintergrund, je Ebene das Neueste.
     private val fontLibrary by lazy { FontLibrary(File(filesDir, FONT_DIR)) }
@@ -1180,6 +1259,8 @@ class MainActivity : ComponentActivity() {
             },
             onHistoryChange = {
                 historyVersion++
+                // Zeitraffer: jede Änderung ein Bild (Anforderung ohne Warten, Rest im Hintergrund).
+                timelapse?.onChange()
                 persistence.markChanged()
             },
         )
@@ -1194,6 +1275,14 @@ class MainActivity : ComponentActivity() {
             created = loaded?.created ?: System.currentTimeMillis(),
         )
         canvasDpi = loaded?.dpi ?: CanvasTemplates.SCREEN_DPI
+        timelapse = TimelapseRecorder(
+            TimelapseStore(File(canvasStore.directory(initial.id), TIMELAPSE_DIR)),
+            engine,
+            initial.width,
+            initial.height,
+            onFramesChanged = { runOnUiThread(::refreshTimelapseState) },
+        )
+        refreshTimelapseState()
         savedSelections.clear()
         savedSelections += canvasStore.loadSelections(initial.id, initial.width * initial.height)
         if (loaded != null) {
@@ -1525,6 +1614,7 @@ class MainActivity : ComponentActivity() {
                                     actions = canvasActions,
                                     busy = exporting,
                                     guideEnabled = guide.enabled,
+                                    timelapse = timelapseState,
                                     modifier = Modifier.align(Alignment.TopStart).padding(top = BAR_HEIGHT + 8.dp, start = 72.dp),
                                 )
                             }
@@ -1723,6 +1813,11 @@ class MainActivity : ComponentActivity() {
                                 stats = { if (engine.isClosed) null else engine.latencyStats() },
                                 modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp),
                             )
+                        }
+                        // Zeitraffer-Wiedergabe im Vollbild (Spec 08 §7); Zurück schließt sie.
+                        timelapseVideo?.let { video ->
+                            BackHandler { timelapseVideo = null }
+                            TimelapsePlayer(video, onClose = { timelapseVideo = null })
                         }
                         // Pinselstudio als Vollbild über allem (Spec 03 §3); Zurück verwirft wie „Abbrechen".
                         val studioLib = library
@@ -2287,6 +2382,8 @@ class MainActivity : ComponentActivity() {
         const val LIBRARY_FILE = "pinsel/bibliothek.json"
         const val PALETTE_FILE = "paletten.json"
         const val FONT_DIR = "fonts"
+        const val TIMELAPSE_DIR = "timelapse"
+        const val TIMELAPSE_PLAY_FILE = "timelapse_play.mp4"
         const val MAX_FONT_FILE = 64 * 1024 * 1024
         const val MAX_PALETTE_FILE = 4 * 1024 * 1024
         /** Lange Kante, auf die Fotos für die Farbextraktion verkleinert werden. */
@@ -2337,6 +2434,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        // Das laufende Zeitraffer-Stück abschließen: wird die App beendet, bleibt es sonst unbrauchbar.
+        timelapse?.let { rec -> lifecycleScope.launch { rec.flush() } }
         // Beim Verlassen nichts Ungespeichertes zurücklassen (kleine Datei, einmaliges Schreiben).
         val lib = library
         if (libraryDirty && lib != null) {
@@ -2350,11 +2449,14 @@ class MainActivity : ComponentActivity() {
         // Ein laufendes Speichern braucht die Engine noch: sie wird erst danach geschlossen. Nicht blockierend warten –
         // das Speichern setzt nach dem Schreiben auf dem Main-Thread fort und käme sonst nie an (ANR beim Zurück).
         val job = saveJob
-        if (job == null || job.isCompleted) {
+        val rec = timelapse
+        timelapse = null
+        if ((job == null || job.isCompleted) && rec == null) {
             engine.close()
         } else {
             saveScope.launch {
-                job.join()
+                rec?.close()  // braucht die Engine für die letzten Bilder
+                job?.join()
                 engine.close()
             }
         }

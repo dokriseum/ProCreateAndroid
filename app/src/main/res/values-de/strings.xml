@@ -683,4 +683,21 @@
     <string name="history_add_text">Text hinzufügen</string>
     <string name="history_edit_text">Text bearbeiten</string>
     <string name="history_rasterize">Rasterisieren</string>
+    <!-- Zeitraffer (Spec 08 §7) -->
+    <string name="actions_tab_video">Video</string>
+    <string name="timelapse_summary">Zeitraffer: %1$d Bilder (%2$s)</string>
+    <string name="timelapse_replay">Zeitraffer-Wiedergabe</string>
+    <string name="timelapse_export_full">Zeitraffer exportieren – volle Länge</string>
+    <string name="timelapse_export_short">Zeitraffer exportieren – 30 Sekunden</string>
+    <string name="timelapse_record">Zeitraffer aufnehmen</string>
+    <string name="timelapse_quality_1080">1080p</string>
+    <string name="timelapse_quality_2k">2K</string>
+    <string name="timelapse_quality_4k">4K</string>
+    <string name="timelapse_play">Abspielen</string>
+    <string name="timelapse_pause">Pause</string>
+    <string name="timelapse_close">Fertig</string>
+    <string name="timelapse_empty">Noch kein Zeitraffer aufgenommen.</string>
+    <string name="timelapse_exporting">Zeitraffer wird erstellt …</string>
+    <string name="timelapse_file_name">%1$s Zeitraffer.mp4</string>
+    <string name="timelapse_share_title">Zeitraffer teilen</string>
 </resources>

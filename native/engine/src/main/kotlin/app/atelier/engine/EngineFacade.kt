@@ -452,6 +452,35 @@ class EngineFacade internal constructor(
         native.setGuide(handle, g.type.code, assist, origin.x, origin.y, g.rotation, vanishing, g.symmetry.code, g.rotational)
     }
 
+    /** Zeitraffer (Spec 08 §7): fertiges Bild nach dem nächsten Frame aufnehmen; kostet den Aufrufer fast nichts. */
+    fun requestFrameCapture(maxSide: Int) {
+        checkUsable()
+        if (maxSide > 0) native.requestFrameCapture(handle, maxSide)
+    }
+
+    /** Aufgenommenes Bild: RGBA8 premultiplied, Zeile 0 oben; [pixels] gilt bis zum nächsten [takeFrameCapture]. */
+    class FrameCapture(val width: Int, val height: Int, val pixels: ByteBuffer)
+
+    private var captureBuffer: ByteBuffer = ByteBuffer.allocateDirect(0)
+    private val captureSize = IntArray(2)
+
+    /**
+     * Ältestes aufgenommene Bild oder null. Wie [exportForSave] von einem Hintergrund-Thread aus (genau einem: der
+     * Zeitraffer-Aufnahme); die Engine darf erst geschlossen werden, wenn dieser Thread fertig ist.
+     */
+    fun takeFrameCapture(): FrameCapture? {
+        if (isClosed) return null
+        var result = native.takeFrameCapture(handle, captureBuffer, captureSize)
+        if (result < 0) {
+            captureBuffer = ByteBuffer.allocateDirect(captureSize[0] * captureSize[1] * 4).order(ByteOrder.nativeOrder())
+            result = native.takeFrameCapture(handle, captureBuffer, captureSize)
+        }
+        if (result != 1) return null
+        captureBuffer.rewind()
+        captureBuffer.limit(captureSize[0] * captureSize[1] * 4)
+        return FrameCapture(captureSize[0], captureSize[1], captureBuffer)
+    }
+
     private val shapeBuffer = FloatArray(3 + MAX_SHAPE_HANDLES * 2)
 
     /** QuickShape (Spec 08 §2): jüngste übernommene oder bearbeitete Form seit dem letzten Aufruf, sonst null. */

@@ -75,6 +75,8 @@ Aktionen > Leinwand > Animationsassistent → Zeitleiste unten.
 - UI-Elemente erscheinen nie im Zeitraffer (wird aus Dokument gerendert, nicht vom Bildschirm)
 - Undo-Schritte erscheinen im Zeitraffer als Rücknahme (wie Original)
 
+> **Stand M2-TL-04:** Jede Änderung der Historie (übernommener Strich, Dokumentschritt, Rückgängig/Wiederholen) ruft auf dem Main-Thread nur `requestFrameCapture` auf (setzt eine Anforderung, kein Warten – deutlich unter 2 ms). Der Render-Thread liest nach dem nächsten Frame das fertige Bild aus dem Dokument (flächengemittelt verkleinert, nie die Oberfläche) in eine kleine Schlange (6 Bilder, älteste fallen weg); mehrere Anforderungen vor einem Frame ergeben ein Bild. Ein eigener Thread „Zeitraffer" holt die Bilder ab, passt sie mittig in die Videogröße ein (Leinwand in 1920×1080, 2560×1440 bzw. 3840×2160, Kanten auf Vielfache von 16) und kodiert mit MediaCodec H.264 (YUV-Eingabe, Bild n = n/30 s, ohne B-Frames, rund 4 Bit je Bildpunkt und Sekunde). Je 300 Bilder ein MP4-Stück unter `timelapse/` der Leinwand samt `meta.json` (Stücke, Bildzahlen, Größe, Auflösung, an/aus); beim Verlassen der App wird das laufende Stück abgeschlossen, nie fertig gewordene Dateien werden beim nächsten Öffnen entfernt. Aktionen › Video: Bildzahl und Dauer, „Zeitraffer-Wiedergabe" (Stücke zusammengefügt, Vollbild mit Abspielen/Pause und Scrubben über eine Leiste), „Exportieren – volle Länge" (Stücke ohne Neukodieren aneinandergehängt) und „– 30 Sekunden" (900 gleichmäßig verteilte Bilder inklusive erstem und letztem, neu kodiert) jeweils ins Teilen-Menü, Schalter „Zeitraffer aufnehmen", Auflösung (nur vor dem ersten Bild, damit die Stücke zusammenpassen). Offen: HEVC, Wasserzeichen/Signatur aus dem Künstlerprofil, Pinch in der Wiedergabe, Auflösung bei der Leinwand-Erstellung wählen.
+
 ## 8. 3D-Malen (Phase 3)
 - Import `.obj` (mit UV), `.usdz` (über Konvertierung, optional), `.glb/.gltf` (Android-freundlich, empfohlen)
 - Ansicht: Orbit/Pan/Zoom mit Gesten; Malen projiziert auf UV-Texturen (Raycast auf Mesh → UV → Dab in Textur-Raum)
@@ -91,7 +93,7 @@ Aktionen > Leinwand > Animationsassistent → Zeitleiste unten.
 - [x] Alle Zeichenhilfen + Assistiertes Zeichnen (offen: Horizont ziehen, Symmetrie beim Wischen)
 - [ ] QuickShape-Erkennungsrate ≥ 95 % auf Testkorpus (200 handgezeichnete Formen) – synthetischer Korpus (204 Formen) erfüllt, echte Handzeichnungen offen
 - [ ] Animationsexport GIF/MP4 korrekt inkl. Haltedauer
-- [ ] Zeitraffer-Aufnahme kostet < 2 ms pro Commit auf dem UI-Thread (Rest asynchron)
+- [x] Zeitraffer-Aufnahme kostet < 2 ms pro Commit auf dem UI-Thread (Rest asynchron): nur eine Anforderung ohne Warten; Lesen, Kopieren und Kodieren laufen auf Render- bzw. Zeitraffer-Thread
 - [x] Textebenen mit RTL- und CJK-Text korrekt (Gerätetest: Arabisch rechts-nach-links, Kanji/Kana gesetzt)
 
 ## 11. Seitenassistent (Page Assist) – neu aus Handbuch
