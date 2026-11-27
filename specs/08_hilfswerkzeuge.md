@@ -46,6 +46,8 @@ Siehe Spec 03 §3.2 (pro Pinsel) und Spec 02 §4.2 (global).
 - Textebene bleibt editierbar bis „Rasterisieren"; Transformation (inkl. Verzerren/Warp) erfordert Rasterisierung (Dialog)
 - Rendering: HarfBuzz + FreeType (Native) für Konsistenz, Shaping inkl. RTL
 
+> **Stand M2-TL-03:** Textebenen sind Rasterebenen mit Inhalt (`Layer.text`: Text, Schrift, Größe in pt, Farbe, Ausrichtung, Fett/Kursiv/Unterstrichen/Kontur/Großbuchstaben, Laufweite in em, Zeilenabstand als Faktor, Grundlinie, Rahmen x/y und Umbruchbreite). Die Pixel entstehen aus dem Inhalt: nach jeder Änderung (auch Rückgängig, Wiederholen, Laden, DPI) wird im Hintergrund neu gesetzt und per PlaceImage in die Ebene geschrieben; im Kern gilt die Ebene als gesperrt, Striche malen also nicht hinein (eine Maske der Textebene bleibt bemalbar). **Abweichung:** gesetzt wird mit dem Android-Textstapel (StaticLayout; Minikin mit HarfBuzz-Shaping, Bidi für RTL, Ersatzschriften für CJK), nicht mit eigenem HarfBuzz/FreeType im Kern – auf Android dieselbe Grundlage ohne zusätzliche Bibliotheken. Text hinzufügen legt über der aktiven Ebene einen Rahmen mit „Text" in der aktuellen Farbe an (Leinwandmitte) und öffnet den Editor oben: Eingabe (ganz markiert, Tippen ersetzt), Schrift (Systemfamilien und importierte Schriften, jede in ihrer eigenen Schrift; „Schrift importieren" für TTF/OTF/TTC, am Inhalt erkannt, App-weit im Schriftordner), Größe 4–600 pt (logarithmisch), Ausrichtung links/Mitte/rechts/Blocksatz, F/K/U/Kontur/AA, Laufweite, Zeilenabstand, „Farbe übernehmen". Auf der Leinwand: gestrichelter Rahmen, Ziehen verschiebt, blauer Seitengriff = Umbruchbreite, daneben tippen = Fertig; Abbrechen verwirft, alle Änderungen einer Sitzung sind ein Rückgängig-Schritt. Ebenen-Panel: „A" auf der Miniatur, der Name folgt der ersten Textzeile (bis umbenannt), Optionen „Text bearbeiten" und „Rasterisieren" statt Füllen/Leeren/Alpha-Sperre/Umkehren; Transformieren und Anpassungen rastern betroffene Textebenen zuerst (eigener Schritt), Zusammenführen ergibt eine Rasterebene. Offen: vertikaler Text, Kerning zwischen zwei Zeichen, Schnitte (Thin, Black …), Grundlinien-Regler, gleichmäßiges Transformieren als Vektor, Doppeltipp-Begleiter, Systemschriften über SystemFonts.
+
 ## 5. Referenz-Fenster
 Aktionen > Leinwand > Referenz → schwebendes, skalierbares Fenster:
 - **Leinwand:** verkleinerte Live-Ansicht des gesamten Dokuments
@@ -90,7 +92,7 @@ Aktionen > Leinwand > Animationsassistent → Zeitleiste unten.
 - [ ] QuickShape-Erkennungsrate ≥ 95 % auf Testkorpus (200 handgezeichnete Formen) – synthetischer Korpus (204 Formen) erfüllt, echte Handzeichnungen offen
 - [ ] Animationsexport GIF/MP4 korrekt inkl. Haltedauer
 - [ ] Zeitraffer-Aufnahme kostet < 2 ms pro Commit auf dem UI-Thread (Rest asynchron)
-- [ ] Textebenen mit RTL- und CJK-Text korrekt
+- [x] Textebenen mit RTL- und CJK-Text korrekt (Gerätetest: Arabisch rechts-nach-links, Kanji/Kana gesetzt)
 
 ## 11. Seitenassistent (Page Assist) – neu aus Handbuch
 

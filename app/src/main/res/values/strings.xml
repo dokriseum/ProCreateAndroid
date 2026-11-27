@@ -658,4 +658,31 @@
     <string name="layers_drawing_guide">Drawing assist</string>
     <string name="layers_assisted">Assisted</string>
     <string name="history_assisted">Drawing assist</string>
+    <!-- Textebenen (Spec 08 §4) -->
+    <string name="actions_add_text">Add text</string>
+    <string name="text_placeholder">Text</string>
+    <string name="text_edit_title">Edit text</string>
+    <string name="text_cancel">Cancel</string>
+    <string name="text_done">Done</string>
+    <string name="text_size">%1$d pt</string>
+    <string name="text_import_font">Import font…</string>
+    <string name="text_font_error">This file is not a readable font (TTF, OTF or TTC).</string>
+    <string name="text_font_imported">Font “%1$s” imported</string>
+    <string name="text_align_left">Left</string>
+    <string name="text_align_center">Center</string>
+    <string name="text_align_right">Right</string>
+    <string name="text_align_justify">Justify</string>
+    <string name="text_bold">B</string>
+    <string name="text_italic">I</string>
+    <string name="text_underline">U</string>
+    <string name="text_outline">Outline</string>
+    <string name="text_uppercase">AA</string>
+    <string name="text_tracking">Tracking</string>
+    <string name="text_line_spacing">Leading</string>
+    <string name="text_use_color">Use color</string>
+    <string name="layers_edit_text">Edit text</string>
+    <string name="layers_rasterize">Rasterize</string>
+    <string name="history_add_text">Add text</string>
+    <string name="history_edit_text">Edit text</string>
+    <string name="history_rasterize">Rasterize</string>
 </resources>

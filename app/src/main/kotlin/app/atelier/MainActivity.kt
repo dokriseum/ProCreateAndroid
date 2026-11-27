@@ -65,6 +65,13 @@ import app.atelier.guide.GUIDE_ROTATE_HANDLE
 import app.atelier.guide.GuideEditTouch
 import app.atelier.guide.GuideEditorPanel
 import app.atelier.guide.GuideOverlay
+import app.atelier.core.document.TextContent
+import app.atelier.text.FontLibrary
+import app.atelier.text.TEXT_HANDLE_GRAB
+import app.atelier.text.TextBoxOverlay
+import app.atelier.text.TextBoxTouch
+import app.atelier.text.TextEditorPanel
+import app.atelier.text.TextRenderer
 import app.atelier.canvas.QuickShapeHandles
 import app.atelier.canvas.SHAPE_HANDLE_GRAB
 import app.atelier.canvas.ShapeEditTouch
@@ -514,8 +521,17 @@ class MainActivity : ComponentActivity() {
         writePendingSave(it)
     }
 
+    /** Ebenen-Panel: wie der Controller, „Text bearbeiten" öffnet den Editor. */
+    private val layerActions by lazy {
+        object : app.atelier.layers.LayerActions by controller {
+            override fun editText(id: LayerId) = startTextEdit(id)
+        }
+    }
+
     private val canvasActions = object : CanvasActions {
         override fun insertFile() = pickFile.launch(arrayOf("image/*"))
+
+        override fun addText() = this@MainActivity.addText()
 
         override fun cropCanvas() = startCrop()
 
@@ -803,6 +819,93 @@ class MainActivity : ComponentActivity() {
 
     // Zeichenhilfe (Spec 08 §1): gehört zur Leinwand, nicht zum Rückgängig-Verlauf.
     private var guide by mutableStateOf(DrawingGuide())
+
+    // Textebenen (Spec 08 §4): Pixel entstehen aus dem Inhalt; gerendert wird im Hintergrund, je Ebene das Neueste.
+    private val fontLibrary by lazy { FontLibrary(File(filesDir, FONT_DIR)) }
+    private var fonts by mutableStateOf<List<FontLibrary.Font>>(emptyList())
+    private var textEditing by mutableStateOf<LayerId?>(null)
+    private val renderedText = HashMap<LayerId, Pair<TextContent, Int>>()
+    private val textJobs = HashMap<LayerId, kotlinx.coroutines.Job>()
+    private val pickFont = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(::importFont) }
+
+    /** Pixel aller Textebenen nachziehen, deren Inhalt (oder die DPI) sich seit dem letzten Zeichnen geändert hat. */
+    private fun syncTextLayers(doc: Document) {
+        val present = doc.layers.filter { it.isText }.associate { it.id to it.text!! }
+        renderedText.keys.retainAll(present.keys)
+        for ((id, content) in present) {
+            val key = content to canvasDpi
+            if (renderedText[id] == key) continue
+            renderedText[id] = key
+            textJobs[id]?.cancel()
+            val dpi = canvasDpi
+            textJobs[id] = lifecycleScope.launch {
+                val pixels = withContext(Dispatchers.Default) {
+                    TextRenderer.render(content, fontLibrary.typeface(content.font, content.bold, content.italic), dpi, doc.width, doc.height)
+                }
+                if (!engine.isClosed && controller.document.layer(id)?.text == content) engine.placeImage(id, pixels)
+            }
+        }
+    }
+
+    /** Aktionen › Hinzufügen › Text hinzufügen: Rahmen mit „Text" in der aktuellen Farbe, gleich im Editor. */
+    private fun addText() {
+        val doc = document ?: return
+        finishAdjust(apply = true)
+        finishTransform()
+        val content = TextContent(text = getString(R.string.text_placeholder), color = colors.primary.argb)
+        val box = TextRenderer.box(content, fontLibrary.typeface(content.font, false, false), canvasDpi)
+        val placed = content.copy(x = (doc.width - box.width()) / 2f, y = (doc.height - box.height()) / 2f)
+        controller.addText(placed, getString(R.string.text_placeholder))
+        startTextEdit(controller.document.activeLayerId)
+    }
+
+    private fun startTextEdit(id: LayerId) {
+        if (controller.document.layer(id)?.isText != true) return
+        actionsOpen = false
+        layersOpen = false
+        libraryOpen = false
+        colorOpen = false
+        if (fonts.isEmpty()) fonts = fontLibrary.fonts()
+        controller.beginTextEdit()
+        textEditing = id
+    }
+
+    private fun endTextEdit(apply: Boolean) {
+        if (textEditing == null) return
+        textEditing = null
+        controller.endTextEdit(apply)
+    }
+
+    private fun updateText(content: TextContent) {
+        val id = textEditing ?: return
+        controller.previewText(id, content, getString(R.string.text_placeholder))
+    }
+
+    private fun importFont(uri: Uri) {
+        lifecycleScope.launch {
+            val font = withContext(Dispatchers.IO) {
+                try {
+                    val name = contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                        ?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: "font"
+                    val bytes = contentResolver.openInputStream(uri)?.use { readBounded(it, MAX_FONT_FILE) } ?: return@withContext null
+                    fontLibrary.import(bytes, name)
+                } catch (e: IOException) {
+                    null
+                } catch (e: SecurityException) {
+                    null
+                }
+            }
+            if (font == null) {
+                Toast.makeText(this@MainActivity, R.string.text_font_error, Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            fonts = fontLibrary.fonts()
+            val id = textEditing
+            val content = id?.let { controller.document.layer(it)?.text }
+            if (content != null) updateText(content.copy(font = font.id))
+            Toast.makeText(this@MainActivity, getString(R.string.text_font_imported, font.label), Toast.LENGTH_SHORT).show()
+        }
+    }
     private var guideEditing by mutableStateOf(false)
     private var guideBeforeEdit: DrawingGuide? = null
     private var lastAssisted = false
@@ -1007,12 +1110,14 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun undo() {
+        endTextEdit(apply = true)
         finishAdjust(apply = true)
         finishTransform()
         controller.undo()?.let { showBanner(it, undone = true) }
     }
 
     private fun redo() {
+        endTextEdit(apply = true)
         finishAdjust(apply = true)
         finishTransform()
         controller.redo()?.let { showBanner(it, undone = false) }
@@ -1465,7 +1570,7 @@ class MainActivity : ComponentActivity() {
                                 LayerPanel(
                                     document = doc,
                                     thumbnails = thumbnails,
-                                    actions = controller,
+                                    actions = layerActions,
                                     fillColor = colors.primary.argb,
                                     modifier = Modifier.align(Alignment.TopEnd).padding(top = BAR_HEIGHT + 8.dp, end = 12.dp),
                                 )
@@ -1502,6 +1607,33 @@ class MainActivity : ComponentActivity() {
                             if (guideDoc != null && !engine.isClosed) {
                                 engine.setGuide(guide, activeAssisted, guideDoc.width, guideDoc.height)
                             }
+                        }
+                        // Textebenen: Pixel aus dem Inhalt (auch nach Rückgängig, Wiederholen und Laden).
+                        LaunchedEffect(guideDoc) { guideDoc?.let(::syncTextLayers) }
+                        val editingId = textEditing
+                        val editingText = editingId?.let { guideDoc?.layer(it)?.text }
+                        if (editingId != null && editingText == null) LaunchedEffect(editingId) { endTextEdit(apply = true) }
+                        if (editingText != null) {
+                            canvasMapping()?.let { m ->
+                                val box = TextRenderer.box(editingText, fontLibrary.typeface(editingText.font, editingText.bold, editingText.italic), canvasDpi)
+                                TextBoxOverlay(
+                                    listOf(
+                                        Offset(box.left, box.top), Offset(box.right, box.top), Offset(box.right, box.bottom), Offset(box.left, box.bottom),
+                                    ).map(m::toScreen),
+                                )
+                            }
+                            TextEditorPanel(
+                                content = editingText,
+                                fonts = fonts,
+                                typefaceOf = { fontLibrary.typeface(it, false, false) },
+                                onChange = ::updateText,
+                                onImportFont = { pickFont.launch(arrayOf("font/*", "application/x-font-ttf", "application/x-font-otf", "application/octet-stream")) },
+                                onUseColor = { updateText(editingText.copy(color = colors.primary.argb)) },
+                                colorArgb = editingText.color,
+                                onCancel = { endTextEdit(apply = false) },
+                                onDone = { endTextEdit(apply = true) },
+                                modifier = Modifier.align(Alignment.TopCenter).padding(top = BAR_HEIGHT + 8.dp),
+                            )
                         }
                         // Ebenenoption „Zeichenhilfe" eingeschaltet: die letzte Hilfe der Leinwand kommt wieder.
                         LaunchedEffect(activeAssisted) {
@@ -1915,6 +2047,36 @@ class MainActivity : ComponentActivity() {
             return true
         }
 
+        private var textTouch: TextBoxTouch? = null
+
+        /** Text bearbeiten (Spec 08 §4): Rahmen verschieben, Seitengriff = Umbruchbreite, daneben tippen = Fertig. */
+        private fun textEditTouch(view: View, event: MotionEvent): Boolean {
+            val id = textEditing ?: return true
+            val content = controller.document.layer(id)?.text ?: return true
+            val mapping = canvasMapping() ?: return true
+            val touch = textTouch ?: TextBoxTouch(TEXT_HANDLE_GRAB.value * view.resources.displayMetrics.density)
+                .also { textTouch = it }
+            val p = Offset(event.getX(0), event.getY(0))
+            val c = mapping.toCanvas(p)
+            fun apply(result: TextBoxTouch.Result?) {
+                when (result) {
+                    is TextBoxTouch.Result.Change -> updateText(result.content)
+                    TextBoxTouch.Result.Finish -> endTextEdit(apply = true)
+                    null -> Unit
+                }
+            }
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    val box = TextRenderer.box(content, fontLibrary.typeface(content.font, content.bold, content.italic), canvasDpi)
+                    val handle = mapping.toScreen(Offset(box.right, (box.top + box.bottom) / 2f))
+                    apply(touch.down(p, c, androidx.compose.ui.geometry.Rect(box.left, box.top, box.right, box.bottom), handle))
+                }
+                MotionEvent.ACTION_MOVE -> if (event.pointerCount == 1) apply(touch.move(c, content))
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> touch.up()
+            }
+            return true
+        }
+
         private var guideTouch: GuideEditTouch? = null
 
         /** Zeichenhilfe bearbeiten (Spec 08 §1): Knoten ziehen und antippen, Fluchtpunkte setzen. */
@@ -1980,6 +2142,7 @@ class MainActivity : ComponentActivity() {
             if (cropTool != null) return cropTouch(event)
             if (transformTool != null) return transformTouch(event)
             if (selecting) return selectionTouch(event)
+            if (textEditing != null) return textEditTouch(view, event)
             if (guideEditing) return guideEditTouch(view, event)
             if (shapeEditing) return shapeEditTouch(view, event)
             // Das Tippen, das das Bearbeiten beendet hat, malt bis zum Abheben nicht.
@@ -2123,6 +2286,8 @@ class MainActivity : ComponentActivity() {
         /** Pinselbibliothek im App-Speicher. */
         const val LIBRARY_FILE = "pinsel/bibliothek.json"
         const val PALETTE_FILE = "paletten.json"
+        const val FONT_DIR = "fonts"
+        const val MAX_FONT_FILE = 64 * 1024 * 1024
         const val MAX_PALETTE_FILE = 4 * 1024 * 1024
         /** Lange Kante, auf die Fotos für die Farbextraktion verkleinert werden. */
         const val PALETTE_IMAGE_SIDE = 400

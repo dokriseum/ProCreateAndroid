@@ -101,6 +101,12 @@ interface LayerActions {
 
     /** Assistiertes Zeichnen (Spec 08 §1: Ebenenoption „Zeichenhilfe"). */
     fun setAssisted(id: LayerId, on: Boolean)
+
+    /** Textebene in eine Rasterebene wandeln (Spec 08 §4). */
+    fun rasterize(id: LayerId)
+
+    /** Textebene bearbeiten (öffnet den Text-Editor; ohne Oberfläche wirkungslos). */
+    fun editText(id: LayerId) {}
     fun setReference(id: LayerId, on: Boolean)
     fun addMask(id: LayerId)
     fun deleteMask(id: LayerId)
@@ -593,7 +599,21 @@ private fun LayerRow(
                 if (layer.clipping) {
                     Text("↳", modifier = Modifier.padding(end = 4.dp).testTag("layer-clipping-${layer.id}"))
                 }
-                Thumbnail(thumbnail)
+                Box {
+                    Thumbnail(thumbnail)
+                    if (layer.isText) {
+                        // Textebenen tragen ein „A" auf der Miniatur (Spec 08 §4).
+                        Text(
+                            "A",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White,
+                            modifier = Modifier.align(Alignment.BottomEnd)
+                                .background(Color(0xCC2F80ED), RoundedCornerShape(3.dp))
+                                .padding(horizontal = 4.dp)
+                                .testTag("layer-text-${layer.id}"),
+                        )
+                    }
+                }
             }
             Column(modifier = Modifier.weight(1f).padding(start = 10.dp)) {
                 Text(layer.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -752,18 +772,30 @@ private fun LayerOptionsMenu(
                 actions.flatten(id)
             }
         } else {
-            MenuEntry(R.string.layers_fill, "layer-option-fill", !layer.locked, onDismiss = onDismiss) {
-                actions.fill(id, fillColor)
-            }
-            MenuEntry(R.string.layers_clear, "layer-option-clear", !layer.locked, onDismiss = onDismiss) { actions.clear(id) }
-            MenuEntry(R.string.layers_alpha_lock, "layer-option-alpha-lock", checked = layer.alphaLock, onDismiss = onDismiss) {
-                actions.setAlphaLock(id, !layer.alphaLock)
+            if (layer.isText) {
+                // Vektortext erlaubt nur Verschieben, Deckkraft, Maske, Clipping und Gruppieren; der Rest nach Rasterisieren.
+                MenuEntry(R.string.layers_edit_text, "layer-option-edit-text", !layer.locked, onDismiss = onDismiss) {
+                    actions.editText(id)
+                }
+                MenuEntry(R.string.layers_rasterize, "layer-option-rasterize", !layer.locked, onDismiss = onDismiss) {
+                    actions.rasterize(id)
+                }
+            } else {
+                MenuEntry(R.string.layers_fill, "layer-option-fill", !layer.locked, onDismiss = onDismiss) {
+                    actions.fill(id, fillColor)
+                }
+                MenuEntry(R.string.layers_clear, "layer-option-clear", !layer.locked, onDismiss = onDismiss) { actions.clear(id) }
+                MenuEntry(R.string.layers_alpha_lock, "layer-option-alpha-lock", checked = layer.alphaLock, onDismiss = onDismiss) {
+                    actions.setAlphaLock(id, !layer.alphaLock)
+                }
             }
             MenuEntry(R.string.layers_mask, "layer-option-mask", layer.mask == null, onDismiss = onDismiss) { actions.addMask(id) }
             MenuEntry(R.string.layers_clipping, "layer-option-clipping", checked = layer.clipping, onDismiss = onDismiss) {
                 actions.setClipping(id, !layer.clipping)
             }
-            MenuEntry(R.string.layers_invert, "layer-option-invert", !layer.locked, onDismiss = onDismiss) { actions.invert(id) }
+            MenuEntry(R.string.layers_invert, "layer-option-invert", !layer.locked && !layer.isText, onDismiss = onDismiss) {
+                actions.invert(id)
+            }
             MenuEntry(R.string.layers_drawing_guide, "layer-option-assisted", checked = layer.assisted, onDismiss = onDismiss) {
                 actions.setAssisted(id, !layer.assisted)
             }

@@ -128,6 +128,25 @@ data class Document(
         )
     }
 
+    /** Neue Textebene direkt über der aktiven (Spec 08 §4: Text hinzufügen); sie wird aktiv. */
+    fun addTextLayer(content: TextContent, fallbackName: String): Document {
+        val added = addLayer(content.layerName(fallbackName))
+        return added.update(added.activeLayerId) { it.copy(text = content) }
+    }
+
+    /**
+     * Inhalt einer Textebene ändern. Der Ebenenname folgt dem Text, solange er noch der aus dem alten Text ist
+     * (ein umbenannter Name bleibt).
+     */
+    fun setText(id: LayerId, content: TextContent, fallbackName: String): Document = updateRaster(id) { layer ->
+        val old = requireNotNull(layer.text) { "Ebene $id ist keine Textebene" }
+        val followsText = layer.name == old.layerName(fallbackName)
+        layer.copy(text = content, name = if (followsText) content.layerName(fallbackName) else layer.name)
+    }
+
+    /** Textebene in eine gewöhnliche Rasterebene wandeln; die Pixel bleiben. */
+    fun rasterize(id: LayerId): Document = updateRaster(id) { it.copy(text = null) }
+
     fun selectLayer(id: LayerId): Document {
         requireLayer(id)
         return if (id == activeLayerId && !maskSelected) this else copy(activeLayerId = id, maskSelected = false)

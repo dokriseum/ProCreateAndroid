@@ -59,15 +59,20 @@ data class Layer(
     val passThrough: Boolean = true,
     /** Folgt der Zeichenhilfe (Spec 08 §1, Assistiertes Zeichnen); im Panel „Unterstützt". */
     val assisted: Boolean = false,
+    /** Textebene (Spec 08 §4): Inhalt, aus dem die Pixel entstehen; null = Rasterebene (auch nach Rasterisieren). */
+    val text: TextContent? = null,
 ) {
     init {
         require(opacity in 0f..1f) { "Deckkraft muss in 0..1 liegen, war $opacity" }
-        require(kind == LayerKind.Raster || (mask == null && !clipping && !alphaLock && !reference && !assisted)) {
+        require(kind == LayerKind.Raster || (mask == null && !clipping && !alphaLock && !reference && !assisted && text == null)) {
             "Gruppen haben keine Maske, kein Clipping, keine Alpha-Sperre, sind keine Referenz und nicht unterstützt"
         }
     }
 
     val isGroup: Boolean get() = kind == LayerKind.Group
+
+    /** Textebene: wird nicht bemalt, ihre Pixel entstehen aus [text]. */
+    val isText: Boolean get() = text != null
 }
 
 /**

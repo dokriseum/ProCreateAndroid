@@ -8,6 +8,8 @@ import app.atelier.core.document.GuidePoint
 import app.atelier.core.document.GuideType
 import app.atelier.core.document.LayerId
 import app.atelier.core.document.SymmetryMode
+import app.atelier.core.document.TextAlign
+import app.atelier.core.document.TextContent
 import app.atelier.core.document.TileBlob
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -197,5 +199,17 @@ class CanvasStoreTest {
         // Ohne neue Hilfe bleibt die gespeicherte erhalten.
         store.save(doc, "Skizze", colors, emptyList(), now = 2000)
         assertEquals(guide, store.load(doc.id).guide)
+    }
+
+    @Test
+    fun `Textebenen ueberstehen Speichern und Laden`() {
+        val content = TextContent(
+            text = "Hallo\nWelt", font = "file:Eigen.ttf", sizePt = 36f, color = 0xFF112233.toInt(), align = TextAlign.Justify,
+            bold = true, italic = true, underline = true, outline = true, uppercase = true, tracking = 0.1f,
+            lineSpacing = 1.5f, baseline = 2f, x = 10f, y = 20f, wrapWidth = 300f,
+        )
+        val doc = document().addTextLayer(content, "Text")
+        store.save(doc, "Skizze", colors, emptyList(), now = 1000)
+        assertEquals(doc, store.load(doc.id).document)
     }
 }

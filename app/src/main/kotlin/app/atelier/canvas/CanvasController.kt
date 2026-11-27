@@ -11,8 +11,9 @@ import app.atelier.core.document.HistoryStep
 import app.atelier.core.document.LayerId
 import app.atelier.core.document.Placement
 import app.atelier.core.document.SelectionOp
-import app.atelier.core.document.TransformMesh
 import app.atelier.core.document.StrokeStep
+import app.atelier.core.document.TextContent
+import app.atelier.core.document.TransformMesh
 import app.atelier.layers.LayerActions
 
 /**
@@ -184,6 +185,48 @@ class CanvasController(
 
     override fun setAssisted(id: LayerId, on: Boolean) = change(HistoryLabel.Assisted, document.setAssisted(id, on))
 
+    // --- Textebenen (Spec 08 §4) ---
+
+    private var textBefore: Document? = null
+
+    /** Neue Textebene über der aktiven; ihre Pixel zeichnet der Aufrufer aus dem Inhalt. */
+    fun addText(content: TextContent, fallbackName: String) {
+        endSelection()
+        change(HistoryLabel.AddText, document.addTextLayer(content, fallbackName))
+    }
+
+    /** Bearbeiten beginnen: alle Änderungen bis [endTextEdit] werden ein Rückgängig-Schritt. */
+    fun beginTextEdit() {
+        if (textBefore == null) textBefore = document
+    }
+
+    /** Vorschau einer Änderung während des Bearbeitens (noch kein Schritt). */
+    fun previewText(id: LayerId, content: TextContent, fallbackName: String) {
+        if (document.layer(id)?.isText != true) return
+        show(document.setText(id, content, fallbackName))
+    }
+
+    /** Übernehmen (ein Schritt, falls sich etwas geändert hat) oder verwerfen. */
+    fun endTextEdit(apply: Boolean) {
+        val before = textBefore ?: return
+        textBefore = null
+        if (!apply) {
+            show(before)
+        } else if (document != before) {
+            push(DocumentStep(HistoryLabel.EditText, before, document))
+        }
+    }
+
+    override fun rasterize(id: LayerId) {
+        if (document.layer(id)?.isText != true) return
+        change(HistoryLabel.Rasterize, document.rasterize(id))
+    }
+
+    /** Vor Operationen, die Pixel verändern (Transformieren, Anpassungen …): Textebenen werden zuerst gerastert. */
+    fun rasterizeIfText(id: LayerId) {
+        if (document.layer(id)?.isText == true) rasterize(id)
+    }
+
     override fun setReference(id: LayerId, on: Boolean) = change(HistoryLabel.Reference, document.setReference(id, on))
 
     override fun addMask(id: LayerId) = change(HistoryLabel.Mask, document.addMask(id))
@@ -275,6 +318,8 @@ class CanvasController(
     /** Beginnt eine Anpassung der aktiven Ebene bzw. Maske; false, wenn dort nicht gemalt werden darf. */
     fun beginAdjust(pen: Boolean): Boolean {
         if (adjustActive) return true
+        // Anpassungen ändern Pixel: eine Textebene wird dafür zuerst gerastert (Spec 08 §4).
+        if (!document.maskSelected) rasterizeIfText(document.activeLayerId)
         if (!canPaint()) return false
         renderer.adjustBegin(document.paintTargetId, pen)
         adjustActive = true
@@ -333,6 +378,9 @@ class CanvasController(
         if (transformActive) return true
         val targets = transformTargets()
         if (targets.isEmpty()) return false
+        // Transformieren verändert Pixel: betroffene Textebenen in einem Schritt rastern (Spec 08 §4).
+        val texts = targets.filter { document.layer(it)?.isText == true }
+        if (texts.isNotEmpty()) change(HistoryLabel.Rasterize, texts.fold(document) { d, id -> d.rasterize(id) })
         renderer.transformBegin(targets)
         transformActive = true
         return true
@@ -359,7 +407,7 @@ class CanvasController(
     fun canPaint(): Boolean {
         val layer = document.activeLayer
         return !layer.isGroup && document.isShown(layer.id) && !document.isLockedEffectively(layer.id) &&
-            (!document.maskSelected || layer.mask!!.visible)
+            (!document.maskSelected || layer.mask!!.visible) && (!layer.isText || document.maskSelected)
     }
 
     /** Farbe, mit der gemalt wird: auf einer Maske die Graustufe (Spec 04 §4). */

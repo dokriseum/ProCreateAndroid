@@ -12,6 +12,8 @@ import app.atelier.core.document.LayerId
 import app.atelier.core.document.LayerKind
 import app.atelier.core.document.LayerMask
 import app.atelier.core.document.SymmetryMode
+import app.atelier.core.document.TextAlign
+import app.atelier.core.document.TextContent
 import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
@@ -100,6 +102,8 @@ data class ManifestLayer(
     val mask: ManifestMask? = null,
     /** Folgt der Zeichenhilfe (Assistiertes Zeichnen). */
     val assisted: Boolean = false,
+    /** Textebene (Spec 08 §4); die Tiles halten das zuletzt gezeichnete Bild. */
+    val text: ManifestText? = null,
 ) {
     fun toLayer() = Layer(
         id = LayerId(id),
@@ -117,6 +121,7 @@ data class ManifestLayer(
         collapsed = collapsed && group,
         passThrough = passThrough,
         assisted = assisted && !group,
+        text = text?.takeIf { !group }?.toContent(),
     )
 }
 
@@ -127,6 +132,53 @@ data class ManifestMask(
     val visible: Boolean = true,
     val tiles: Map<String, String> = emptyMap(),
 )
+
+/** Inhalt einer Textebene (Spec 08 §4); Ausrichtung als Name. */
+@Serializable
+data class ManifestText(
+    val text: String = "",
+    val font: String = TextContent.DEFAULT_FONT,
+    val sizePt: Float = TextContent.DEFAULT_SIZE_PT,
+    val color: Int = 0xFF000000.toInt(),
+    val align: String = TextAlign.Left.name,
+    val bold: Boolean = false,
+    val italic: Boolean = false,
+    val underline: Boolean = false,
+    val outline: Boolean = false,
+    val uppercase: Boolean = false,
+    val tracking: Float = 0f,
+    val lineSpacing: Float = 1f,
+    val baseline: Float = 0f,
+    val x: Float = 0f,
+    val y: Float = 0f,
+    val wrapWidth: Float = 0f,
+) {
+    fun toContent() = TextContent(
+        text = text,
+        font = font,
+        sizePt = sizePt.coerceIn(TextContent.MIN_SIZE_PT, TextContent.MAX_SIZE_PT),
+        color = color,
+        align = TextAlign.entries.firstOrNull { it.name == align } ?: TextAlign.Left,
+        bold = bold,
+        italic = italic,
+        underline = underline,
+        outline = outline,
+        uppercase = uppercase,
+        tracking = tracking,
+        lineSpacing = lineSpacing.coerceIn(0.5f, 4f),
+        baseline = baseline,
+        x = x,
+        y = y,
+        wrapWidth = wrapWidth.coerceAtLeast(0f),
+    )
+
+    companion object {
+        fun of(t: TextContent) = ManifestText(
+            t.text, t.font, t.sizePt, t.color, t.align.name, t.bold, t.italic, t.underline, t.outline, t.uppercase,
+            t.tracking, t.lineSpacing, t.baseline, t.x, t.y, t.wrapWidth,
+        )
+    }
+}
 
 /** Zeichenhilfe (Spec 08 §1): Typ und Symmetrie als Codes, Fluchtpunkte als x/y-Paare in Leinwandpixeln. */
 @Serializable

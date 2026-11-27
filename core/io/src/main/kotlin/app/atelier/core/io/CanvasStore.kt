@@ -188,6 +188,7 @@ class CanvasStore(private val root: File, private val appVersion: String = "") {
                     collapsed = layer.collapsed,
                     passThrough = layer.passThrough,
                     assisted = layer.assisted,
+                    text = layer.text?.let(ManifestText::of),
                     mask = layer.mask?.let { ManifestMask(it.id.value, it.visible, sortedTiles(maps[it.id.value])) },
                 )
             },

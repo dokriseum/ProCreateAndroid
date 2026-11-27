@@ -656,4 +656,31 @@
     <string name="layers_drawing_guide">Zeichenhilfe</string>
     <string name="layers_assisted">Unterstützt</string>
     <string name="history_assisted">Zeichenhilfe</string>
+    <!-- Textebenen (Spec 08 §4) -->
+    <string name="actions_add_text">Text hinzufügen</string>
+    <string name="text_placeholder">Text</string>
+    <string name="text_edit_title">Text bearbeiten</string>
+    <string name="text_cancel">Abbrechen</string>
+    <string name="text_done">Fertig</string>
+    <string name="text_size">%1$d pt</string>
+    <string name="text_import_font">Schrift importieren …</string>
+    <string name="text_font_error">Diese Datei ist keine lesbare Schrift (TTF, OTF oder TTC).</string>
+    <string name="text_font_imported">Schrift „%1$s" importiert</string>
+    <string name="text_align_left">Links</string>
+    <string name="text_align_center">Mitte</string>
+    <string name="text_align_right">Rechts</string>
+    <string name="text_align_justify">Blocksatz</string>
+    <string name="text_bold">F</string>
+    <string name="text_italic">K</string>
+    <string name="text_underline">U</string>
+    <string name="text_outline">Kontur</string>
+    <string name="text_uppercase">AA</string>
+    <string name="text_tracking">Laufweite</string>
+    <string name="text_line_spacing">Zeilenabstand</string>
+    <string name="text_use_color">Farbe übernehmen</string>
+    <string name="layers_edit_text">Text bearbeiten</string>
+    <string name="layers_rasterize">Rasterisieren</string>
+    <string name="history_add_text">Text hinzufügen</string>
+    <string name="history_edit_text">Text bearbeiten</string>
+    <string name="history_rasterize">Rasterisieren</string>
 </resources>

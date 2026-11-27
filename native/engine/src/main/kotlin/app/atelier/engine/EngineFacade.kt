@@ -580,7 +580,8 @@ internal fun nativeEntries(document: Document): List<NativeLayerEntry> = documen
     val flags = (if (layer.alphaLock) 1 else 0) or (if (layer.clipping) 2 else 0) or (if (layer.reference) 4 else 0) or
         (if (layer.isGroup && layer.passThrough) 8 else 0)
     val own = NativeLayerEntry(
-        layer.id.value, layer.visible, layer.opacity, layer.blendMode.code, layer.locked,
+        // Textebenen nimmt der Kern wie gesperrte: Striche malen nicht hinein, ihre Pixel entstehen aus dem Text.
+        layer.id.value, layer.visible, layer.opacity, layer.blendMode.code, layer.locked || layer.isText,
         if (layer.isGroup) 1 else 0, layer.parentId?.value ?: 0L, flags,
     )
     val mask = layer.mask?.let { NativeLayerEntry(it.id.value, it.visible, 1f, 0, layer.locked, 2, layer.id.value, 0) }

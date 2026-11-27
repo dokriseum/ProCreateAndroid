@@ -38,6 +38,9 @@ import kotlin.math.roundToInt
 interface CanvasActions {
     fun insertFile()
     fun insertPhoto()
+
+    /** Hinzufügen › Text hinzufügen (Spec 08 §4). */
+    fun addText() {}
     fun share(format: ExportFormat, quality: Int)
     fun saveAs(format: ExportFormat, quality: Int)
 
@@ -94,6 +97,7 @@ fun ActionsPanel(actions: CanvasActions, busy: Boolean, modifier: Modifier = Mod
                 ActionsTab.Add -> {
                     ActionRow(stringResource(R.string.actions_insert_file), "actions-insert-file", actions::insertFile)
                     ActionRow(stringResource(R.string.actions_insert_photo), "actions-insert-photo", actions::insertPhoto)
+                    ActionRow(stringResource(R.string.actions_add_text), "actions-add-text", actions::addText)
                 }
                 ActionsTab.Canvas -> {
                     ActionRow(stringResource(R.string.actions_crop), "actions-crop", actions::cropCanvas)
