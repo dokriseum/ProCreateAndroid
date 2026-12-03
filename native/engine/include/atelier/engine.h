@@ -167,6 +167,12 @@ public:
     bool peekFrameCapture(int32_t& width, int32_t& height) const;
     static constexpr size_t kMaxFrameCaptures = 6;
 
+    /// Referenzfenster (Spec 08 §5): verkleinerte Gesamtansicht nach dem nächsten Frame; ersetzt ein noch nicht
+    /// abgeholtes Bild (es zählt nur das neueste). Getrennt vom Zeitraffer, damit sich beide nichts wegnehmen.
+    void requestPreview(int32_t maxSide);
+    bool takePreview(Image& out);
+    bool peekPreview(int32_t& width, int32_t& height) const;
+
     /// Rahmen des Inhalts der laufenden Transformation (Spec 06 §2), sobald alles vorher Übergebene angewendet ist;
     /// leer ohne Inhalt, nullopt ohne Antwort.
     std::optional<rhi::Rect> readTransformBounds(int timeoutMillis = 15000);
@@ -249,6 +255,8 @@ private:
     std::optional<ColorSample> sampleResult_;  ///< unter sampleMutex_
     int32_t captureSide_ = 0;                  ///< unter mutex_: angeforderte Zeitraffer-Aufnahme (0 = keine)
     std::deque<Image> captures_;               ///< unter sampleMutex_
+    int32_t previewSide_ = 0;                  ///< unter mutex_
+    std::optional<Image> preview_;             ///< unter sampleMutex_
     StrokeRecorder recorder_;  ///< nur auf dem Render-Thread
     bool recordStart_ = false;
     bool recordStop_ = false;

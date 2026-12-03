@@ -169,6 +169,20 @@ class EngineFacadeTest {
         ) {
             calls += "guide($type,$assist,$originX,$originY,${vanishing.joinToString()},$symmetry,$rotational)"
         }
+        var previewRequests = mutableListOf<Int>()
+        var preview: Pair<IntArray, ByteArray>? = null
+        override fun requestPreview(handle: Long, maxSide: Int) {
+            previewRequests += maxSide
+        }
+        override fun takePreview(handle: Long, buffer: ByteBuffer, size: IntArray): Int {
+            val (dims, bytes) = preview ?: return 0
+            dims.copyInto(size)
+            if (buffer.capacity() < bytes.size) return -1
+            buffer.clear()
+            buffer.put(bytes)
+            preview = null
+            return 1
+        }
         var captureRequests = mutableListOf<Int>()
         var capture: Pair<IntArray, ByteArray>? = null
         override fun requestFrameCapture(handle: Long, maxSide: Int) {
@@ -643,6 +657,20 @@ class EngineFacadeTest {
             ),
             native.calls,
         )
+    }
+
+    @Test
+    fun `Gesamtansicht fuer das Referenzfenster`() {
+        val native = FakeNative()
+        val engine = EngineFacade(native)
+        engine.requestPreview(512)
+        assertEquals(listOf(512), native.previewRequests)
+        assertEquals(null, engine.takePreview())
+        native.preview = intArrayOf(1, 2) to byteArrayOf(9, 9, 9, 9, 7, 7, 7, 7)
+        val p = engine.takePreview()!!
+        assertEquals(1, p.width)
+        assertEquals(2, p.height)
+        assertEquals(7.toByte(), p.pixels.get(4))
     }
 
     @Test

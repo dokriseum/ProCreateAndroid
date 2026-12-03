@@ -700,4 +700,13 @@
     <string name="timelapse_exporting">Zeitraffer wird erstellt …</string>
     <string name="timelapse_file_name">%1$s Zeitraffer.mp4</string>
     <string name="timelapse_share_title">Zeitraffer teilen</string>
+    <!-- Referenzfenster (Spec 08 §5) -->
+    <string name="actions_reference">Referenz</string>
+    <string name="reference_mode_canvas">Leinwand</string>
+    <string name="reference_mode_image">Bild</string>
+    <string name="reference_mode_face">Gesicht</string>
+    <string name="reference_pick_image">Bild wählen</string>
+    <string name="reference_replace_image">Ersetzen</string>
+    <string name="reference_image_error">Das Bild ließ sich nicht lesen.</string>
+    <string name="reference_camera_permission">Kamera erlauben</string>
 </resources>

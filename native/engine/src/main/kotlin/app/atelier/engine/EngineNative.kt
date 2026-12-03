@@ -88,6 +88,10 @@ internal interface EngineNative {
     /** Zeitraffer: Aufnahme nach dem nächsten Frame anfordern (lange Kante höchstens [maxSide]). */
     fun requestFrameCapture(handle: Long, maxSide: Int)
 
+    /** Referenzfenster: Gesamtansicht anfordern; [takePreview] wie [takeFrameCapture]. */
+    fun requestPreview(handle: Long, maxSide: Int)
+    fun takePreview(handle: Long, buffer: ByteBuffer, size: IntArray): Int
+
     /** Ältestes Bild nach [buffer], Maße nach [size]; 1 = entnommen, 0 = keins, -1 = Puffer zu klein. */
     fun takeFrameCapture(handle: Long, buffer: ByteBuffer, size: IntArray): Int
 
@@ -206,6 +210,8 @@ internal object JniEngineNative : EngineNative {
     override fun takeStrokeEvents(handle: Long, out: LongArray): Int = nativeTakeStrokeEvents(handle, out)
     override fun takeShape(handle: Long, out: FloatArray): Long = nativeTakeShape(handle, out)
     override fun requestFrameCapture(handle: Long, maxSide: Int) = nativeRequestFrameCapture(handle, maxSide)
+    override fun requestPreview(handle: Long, maxSide: Int) = nativeRequestPreview(handle, maxSide)
+    override fun takePreview(handle: Long, buffer: ByteBuffer, size: IntArray): Int = nativeTakePreview(handle, buffer, size)
     override fun takeFrameCapture(handle: Long, buffer: ByteBuffer, size: IntArray): Int =
         nativeTakeFrameCapture(handle, buffer, size)
     override fun setGuide(
@@ -303,6 +309,8 @@ internal object JniEngineNative : EngineNative {
     private external fun nativeTakeStrokeEvents(handle: Long, out: LongArray): Int
     private external fun nativeTakeShape(handle: Long, out: FloatArray): Long
     private external fun nativeRequestFrameCapture(handle: Long, maxSide: Int)
+    private external fun nativeRequestPreview(handle: Long, maxSide: Int)
+    private external fun nativeTakePreview(handle: Long, buffer: ByteBuffer, size: IntArray): Int
     private external fun nativeTakeFrameCapture(handle: Long, buffer: ByteBuffer, size: IntArray): Int
     private external fun nativeSetGuide(
         handle: Long,

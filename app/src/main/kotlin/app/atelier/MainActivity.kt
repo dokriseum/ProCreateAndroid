@@ -67,6 +67,11 @@ import app.atelier.guide.GuideEditorPanel
 import app.atelier.guide.GuideOverlay
 import app.atelier.core.document.TextContent
 import app.atelier.text.FontLibrary
+import app.atelier.reference.FaceCamera
+import app.atelier.reference.ReferenceMode
+import app.atelier.reference.ReferenceView
+import app.atelier.reference.ReferenceWindow
+import app.atelier.reference.ReferenceWindowState
 import app.atelier.canvas.TimelapseState
 import app.atelier.core.io.timelapse.TimelapseQuality
 import app.atelier.core.io.timelapse.TimelapseStore
@@ -545,6 +550,8 @@ class MainActivity : ComponentActivity() {
 
         override fun editDrawingGuide() = startGuideEdit()
 
+        override fun setReference(on: Boolean) = showReference(on)
+
         override fun playTimelapse() = this@MainActivity.playTimelapse()
 
         override fun exportTimelapse(short: Boolean) = this@MainActivity.exportTimelapse(short)
@@ -845,6 +852,72 @@ class MainActivity : ComponentActivity() {
 
     // Zeichenhilfe (Spec 08 §1): gehört zur Leinwand, nicht zum Rückgängig-Verlauf.
     private var guide by mutableStateOf(DrawingGuide())
+
+    // Referenzfenster (Spec 08 §5): Fenster, Live-Gesamtansicht, Referenzbild (bei der Leinwand gespeichert).
+    private var referenceOpen by mutableStateOf(false)
+    private var referenceWindow by mutableStateOf(ReferenceWindowState())
+    private var referencePreview by mutableStateOf<ImageBitmap?>(null)
+    private var referenceImage by mutableStateOf<ImageBitmap?>(null)
+    private var referenceView by mutableStateOf(ReferenceView())
+    private var cameraAllowed by mutableStateOf(false)
+    private val referenceFile: File? get() = document?.id?.let { File(canvasStore.directory(it), REFERENCE_FILE) }
+    private val pickReferenceImage = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        uri?.let(::importReferenceImage)
+    }
+    private val requestCamera = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        cameraAllowed = granted
+    }
+
+    private fun requestReferencePreview() {
+        if (referenceOpen && referenceWindow.mode == ReferenceMode.Canvas && !engine.isClosed) {
+            engine.requestPreview(REFERENCE_PREVIEW_SIDE)
+        }
+    }
+
+    private fun showReference(open: Boolean) {
+        referenceOpen = open
+        if (open) {
+            cameraAllowed = checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (referenceImage == null) loadReferenceImage()
+            requestReferencePreview()
+        }
+    }
+
+    /** Referenzbild der Leinwand laden (falls eins gespeichert ist). */
+    private fun loadReferenceImage() {
+        val file = referenceFile ?: return
+        lifecycleScope.launch {
+            val bitmap = withContext(Dispatchers.IO) {
+                if (file.isFile) runCatching { android.graphics.BitmapFactory.decodeFile(file.path) }.getOrNull() else null
+            }
+            if (bitmap != null) referenceImage = bitmap.asImageBitmap()
+        }
+    }
+
+    /** Referenzbild wählen: verkleinert (lange Kante 2048) als PNG bei der Leinwand ablegen. */
+    private fun importReferenceImage(uri: Uri) {
+        val file = referenceFile ?: return
+        lifecycleScope.launch {
+            val bitmap = withContext(Dispatchers.IO) {
+                try {
+                    ImageCodec.decode(contentResolver, uri, REFERENCE_IMAGE_SIDE).also { b ->
+                        file.parentFile?.mkdirs()
+                        file.outputStream().use { b.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+                    }
+                } catch (e: IOException) {
+                    null
+                } catch (e: SecurityException) {
+                    null
+                }
+            }
+            if (bitmap == null) {
+                Toast.makeText(this@MainActivity, R.string.reference_image_error, Toast.LENGTH_SHORT).show()
+            } else {
+                referenceImage = bitmap.asImageBitmap()
+                referenceView = ReferenceView()
+            }
+        }
+    }
 
     // Zeitraffer (Spec 08 §7)
     private var timelapse: TimelapseRecorder? = null
@@ -1259,6 +1332,7 @@ class MainActivity : ComponentActivity() {
             },
             onHistoryChange = {
                 historyVersion++
+                requestReferencePreview()
                 // Zeitraffer: jede Änderung ein Bild (Anforderung ohne Warten, Rest im Hintergrund).
                 timelapse?.onChange()
                 persistence.markChanged()
@@ -1395,6 +1469,13 @@ class MainActivity : ComponentActivity() {
                                         shapeOfferVersion = historyVersion
                                     }
                                     engine.takeColorSample()?.let(eyedropper::onSample)
+                                    if (referenceOpen) {
+                                        engine.takePreview()?.let { p ->
+                                            val b = android.graphics.Bitmap.createBitmap(p.width, p.height, android.graphics.Bitmap.Config.ARGB_8888)
+                                            b.copyPixelsFromBuffer(p.pixels)
+                                            referencePreview = b.asImageBitmap()
+                                        }
+                                    }
                                     colorDrop.poll(android.os.SystemClock.uptimeMillis(), colorDrop.y > barHeightPx)
                                     if (++tick % BUDGET_CHECK_TICKS == 0) {
                                         controller.enforceBudget(engine.historyBytes(), HISTORY_BUDGET_BYTES)
@@ -1615,6 +1696,7 @@ class MainActivity : ComponentActivity() {
                                     busy = exporting,
                                     guideEnabled = guide.enabled,
                                     timelapse = timelapseState,
+                                    referenceOpen = referenceOpen,
                                     modifier = Modifier.align(Alignment.TopStart).padding(top = BAR_HEIGHT + 8.dp, start = 72.dp),
                                 )
                             }
@@ -1812,6 +1894,23 @@ class MainActivity : ComponentActivity() {
                                 engineVersion = engineVersion,
                                 stats = { if (engine.isClosed) null else engine.latencyStats() },
                                 modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp),
+                            )
+                        }
+                        if (referenceOpen) {
+                            LaunchedEffect(referenceWindow.mode) { requestReferencePreview() }
+                            ReferenceWindow(
+                                state = referenceWindow,
+                                onState = { referenceWindow = it },
+                                canvasPreview = referencePreview,
+                                image = referenceImage,
+                                imageView = referenceView,
+                                onImageView = { referenceView = it },
+                                onPickImage = {
+                                    pickReferenceImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                },
+                                onPickColor = { argb -> updateColors(colors.pick(Hsb.of(argb, colors.primary.h))) },
+                                onClose = { referenceOpen = false },
+                                face = { FaceCamera(cameraAllowed) { requestCamera.launch(android.Manifest.permission.CAMERA) } },
                             )
                         }
                         // Zeitraffer-Wiedergabe im Vollbild (Spec 08 §7); Zurück schließt sie.
@@ -2382,6 +2481,9 @@ class MainActivity : ComponentActivity() {
         const val LIBRARY_FILE = "pinsel/bibliothek.json"
         const val PALETTE_FILE = "paletten.json"
         const val FONT_DIR = "fonts"
+        const val REFERENCE_FILE = "reference.png"
+        const val REFERENCE_IMAGE_SIDE = 2048
+        const val REFERENCE_PREVIEW_SIDE = 640
         const val TIMELAPSE_DIR = "timelapse"
         const val TIMELAPSE_PLAY_FILE = "timelapse_play.mp4"
         const val MAX_FONT_FILE = 64 * 1024 * 1024

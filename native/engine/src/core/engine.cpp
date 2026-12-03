@@ -548,6 +548,7 @@ void Engine::renderLoop() {
         if (device) {
             const std::optional<SampleRequest> sample = std::exchange(sampleRequest_, std::nullopt);
             const int32_t capture = std::exchange(captureSide_, 0);
+            const int32_t previewSide = std::exchange(previewSide_, 0);
             // Ohne Sperre zeichnen; ein Oberflächenwechsel wartet über deviceReleased_ auf das Frame-Ende.
             lock.unlock();
             const SurfaceSize drawn = renderer.renderFrame(*device, size);
@@ -573,6 +574,14 @@ void Engine::renderLoop() {
                     std::lock_guard captureLock(sampleMutex_);
                     if (captures_.size() >= kMaxFrameCaptures) captures_.pop_front();
                     captures_.push_back(std::move(image));
+                }
+            }
+            if (previewSide > 0) {
+                Image image;
+                image.rgba = renderer.readThumbnail(*device, previewSide, image.width, image.height);
+                if (!image.rgba.empty()) {
+                    std::lock_guard previewLock(sampleMutex_);
+                    preview_ = std::move(image);
                 }
             }
             historyBytes_.store(renderer.historyBytes(), std::memory_order_relaxed);
@@ -626,6 +635,30 @@ bool Engine::peekFrameCapture(int32_t& width, int32_t& height) const {
     if (captures_.empty()) return false;
     width = captures_.front().width;
     height = captures_.front().height;
+    return true;
+}
+
+void Engine::requestPreview(int32_t maxSide) {
+    if (maxSide <= 0) return;
+    std::lock_guard lock(mutex_);
+    previewSide_ = maxSide;
+    if (surface_) renderRequested_ = true;
+    wake_.notify_all();
+}
+
+bool Engine::takePreview(Image& out) {
+    std::lock_guard lock(sampleMutex_);
+    if (!preview_) return false;
+    out = std::move(*preview_);
+    preview_.reset();
+    return true;
+}
+
+bool Engine::peekPreview(int32_t& width, int32_t& height) const {
+    std::lock_guard lock(sampleMutex_);
+    if (!preview_) return false;
+    width = preview_->width;
+    height = preview_->height;
     return true;
 }
 

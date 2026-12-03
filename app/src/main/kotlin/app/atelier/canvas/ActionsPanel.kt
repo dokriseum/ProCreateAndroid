@@ -54,6 +54,9 @@ interface CanvasActions {
     /** Leinwand › Zeichenhilfe bearbeiten. */
     fun editDrawingGuide() {}
 
+    /** Leinwand › Referenz (Spec 08 §5). */
+    fun setReference(on: Boolean) {}
+
     /** Video › Zeitraffer-Wiedergabe (Spec 08 §7). */
     fun playTimelapse() {}
 
@@ -82,6 +85,7 @@ fun ActionsPanel(
     modifier: Modifier = Modifier,
     guideEnabled: Boolean = false,
     timelapse: TimelapseState? = null,
+    referenceOpen: Boolean = false,
 ) {
     var tab by rememberSaveable { mutableStateOf(ActionsTab.Add) }
     var format by rememberSaveable { mutableStateOf(ExportFormat.Png) }
@@ -135,6 +139,14 @@ fun ActionsPanel(
                         )
                     }
                     ActionRow(stringResource(R.string.actions_edit_drawing_guide), "actions-edit-drawing-guide", actions::editDrawingGuide)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            stringResource(R.string.actions_reference),
+                            style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
+                        )
+                        Switch(checked = referenceOpen, onCheckedChange = actions::setReference, modifier = Modifier.testTag("actions-reference"))
+                    }
                 }
                 ActionsTab.Video -> {
                     val frames = timelapse?.frames ?: 0

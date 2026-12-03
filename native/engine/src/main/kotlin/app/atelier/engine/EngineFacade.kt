@@ -461,6 +461,29 @@ class EngineFacade internal constructor(
     /** Aufgenommenes Bild: RGBA8 premultiplied, Zeile 0 oben; [pixels] gilt bis zum nächsten [takeFrameCapture]. */
     class FrameCapture(val width: Int, val height: Int, val pixels: ByteBuffer)
 
+    /** Referenzfenster (Spec 08 §5): verkleinerte Gesamtansicht nach dem nächsten Frame anfordern. */
+    fun requestPreview(maxSide: Int) {
+        checkUsable()
+        if (maxSide > 0) native.requestPreview(handle, maxSide)
+    }
+
+    private var previewBuffer: ByteBuffer = ByteBuffer.allocateDirect(0)
+    private val previewSize = IntArray(2)
+
+    /** Neueste Gesamtansicht (RGBA8 premultiplied; [FrameCapture.pixels] gilt bis zum nächsten Aufruf) oder null. */
+    fun takePreview(): FrameCapture? {
+        checkUsable()
+        var result = native.takePreview(handle, previewBuffer, previewSize)
+        if (result < 0) {
+            previewBuffer = ByteBuffer.allocateDirect(previewSize[0] * previewSize[1] * 4).order(ByteOrder.nativeOrder())
+            result = native.takePreview(handle, previewBuffer, previewSize)
+        }
+        if (result != 1) return null
+        previewBuffer.rewind()
+        previewBuffer.limit(previewSize[0] * previewSize[1] * 4)
+        return FrameCapture(previewSize[0], previewSize[1], previewBuffer)
+    }
+
     private var captureBuffer: ByteBuffer = ByteBuffer.allocateDirect(0)
     private val captureSize = IntArray(2)
 

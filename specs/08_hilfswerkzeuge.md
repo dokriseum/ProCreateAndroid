@@ -55,6 +55,8 @@ Aktionen > Leinwand > Referenz → schwebendes, skalierbares Fenster:
 - **Gesicht:** Front-Kamera-Feed (optional, lokal, keine Aufnahme)
 - Fenster: an Rand andocken, Größe ändern, minimieren
 
+> **Stand M2-TL-05:** Aktionen › Leinwand › Schalter „Referenz". Das Fenster schwebt über der Leinwand: Titelleiste ziehen verschiebt (im Bildschirm gehalten, nahe am linken oder rechten Rand dockt es mit 8 dp Abstand an), Ecke unten rechts ändert die Größe (mindestens 200 × 150 dp), „–" klappt auf die Titelleiste ein, „×" schließt. **Leinwand:** verkleinerte Gesamtansicht (lange Kante 640 px) aus dem Kern – eigene Anforderung nach dem nächsten Frame, getrennt von der Zeitraffer-Aufnahme, neu nach jeder Änderung der Historie. **Bild:** Referenzbild über die Fotoauswahl, verkleinert auf 2048 px als `reference.png` bei der Leinwand gespeichert und beim nächsten Öffnen wieder da; Pinch, Drehen und Verschieben im Fenster, „Ersetzen" wählt ein anderes. **Gesicht:** Frontkamera (Camera2, ohne zusätzliche Bibliothek) als gespiegelte Vorschau, nichts wird aufgenommen; die Kameraberechtigung wird erst hier angefragt (Kamera optional im Manifest). **Pipette:** langes Drücken in Leinwand oder Bild übernimmt die Farbe darunter als Primärfarbe (Bildpunkt auch bei Zoom und Drehung richtig). Offen: Ausrichtung der Kameravorschau auf echten Geräten prüfen (der Emulator hat nur eine Rückkamera), Fensterlage und Modus über das Schließen hinaus merken, Tippen blendet Fenster-UI aus.
+
 ## 6. Animationsassistent (Animation Assist)
 Aktionen > Leinwand > Animationsassistent → Zeitleiste unten.
 
