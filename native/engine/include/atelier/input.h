@@ -36,6 +36,11 @@ inline constexpr int32_t StylusPrimary = 1 << 1;     ///< erste Seitentaste gedr
 inline constexpr int32_t StylusSecondary = 1 << 2;   ///< zweite Seitentaste gedrückt
 inline constexpr int32_t Predicted = 1 << 3;         ///< vorhergesagt, nicht gemessen: nur zur Anzeige (Spec 10 §3)
 inline constexpr int32_t ShapePerfect = 1 << 4;      ///< nur InputPhase::Shape: perfekte Form (Spec 08 §2)
+/// Nur InputPhase::Down – Gestensteuerung (Spec 02 §3.1): dieser Strich wischt, radiert bzw. zeichnet assistiert,
+/// unabhängig vom gewählten Werkzeug bzw. der Ebenenoption (Assistiert braucht eine Zeichenhilfe).
+inline constexpr int32_t ToolSmudge = 1 << 5;
+inline constexpr int32_t ToolErase = 1 << 6;
+inline constexpr int32_t Assisted = 1 << 7;
 }  // namespace InputFlags
 
 /// Ein Abtastwert eines Zeigers. Koordinaten in Pixeln der Leinwand-Oberfläche, Ursprung oben links.

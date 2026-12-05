@@ -52,6 +52,8 @@ Lange drücken auf Wischen/Radieren → „Mit aktuellem Pinsel" übernehmen.
 - Vier-Finger-Tipp oder Button in Aktionen → alle UI-Elemente ausblenden
 - Erneut Vier-Finger-Tipp → einblenden
 
+> **Stand M2-UI-03:** Zusätzlich Aktionen › Leinwand › Vollbild, als Auslöser auch Tippen auf □ und als QuickMenu-Aktion; der Vier-Finger-Tipp lässt sich in der Gestensteuerung abschalten. Automatisches Vollbild beim Malen folgt.
+
 ## 2. Leinwand-Navigation
 
 | Geste | Aktion |
@@ -92,6 +94,8 @@ Für jede Kategorie Auslöser wählbar: `Tippen auf □`, `□ + Stift`, `□ + 
 Allgemein: „Malen mit Finger" an/aus, „Wischen mit Finger", „Gesten bei Stifteingabe deaktivieren", „Handflächenerkennung" (Aus / Standard / Fein).
 Regeln: Jede Belegung einzeln an/aus; eine Funktion darf mehrere Auslöser haben, ein Auslöser aber nur eine Funktion (Konflikt = gelbes Warnsymbol). Halte-Auslöser haben einen Verzögerungs-Slider.
 
+> **Stand M2-UI-03:** Aktionen › Einstellungen › Gestensteuerung öffnet das Panel: links die Kategorien (⚠, wenn eine ihrer eingeschalteten Belegungen auch bei einer anderen Funktion an ist), rechts die Auslöser der Kategorie als Schalter und bei Halte-Auslösern die Verzögerung (0,1–1,5 s). Bei einem Konflikt gilt die Funktion weiter oben in der Liste. Auslöser: Berühren (der Finger wischt bzw. radiert statt zu malen), Tippen auf □, □ + Stift, □ + Berühren, Berühren und halten, Zeichnen und halten (QuickShape), Stift-Seitentaste 1/2 (gedrückt beim Aufsetzen), Vier-Finger-Tipp, Drei-Finger-Reiben (zweimal die Richtung wechseln), drei Finger nach unten wischen. Wischen, Radieren und Assistiertes Zeichnen gelten für den einen Strich über ein Flag des ersten Samples im Kern, ohne das Werkzeug zu wechseln (Assistiert braucht eine eingeschaltete Zeichenhilfe). Standard: □ tippen, □ + Stift/Berühren und Halten = Pipette (0,5 s), Zeichnen und halten = QuickShape (0,4 s), Seitentaste 1 = Radieren, Vier-Finger-Tipp = Vollbild, Reiben = Ebene leeren, drei Finger nach unten = Kopieren & Einfügen; QuickMenu aus. Allgemein: Malen mit Finger, „Fingermalen bei Stifteingabe deaktivieren" (sobald ein Stift die Leinwand berührt hat, malt der Finger nicht mehr – statt „Gesten bei Stifteingabe deaktivieren"), Zwei-/Drei-Finger-Tipp für Rückgängig/Wiederholen, Handflächenerkennung Aus (nur noch Stift-Nähe) / Standard (25 mm) / Fein (15 mm). Alles app-weit in `gesten.json`. Offen: Stift-Doppeltipp (Android meldet ihn nicht allgemein; Hersteller-SDKs folgen), Auslöser „Finger-Tipp mit 1/2/3 Fingern" für andere Funktionen.
+
 ### 3.1a Barrierefreiheit: Einzelfinger-Begleiter
 Optional einblendbare, verschiebbare Button-Leiste für Nutzer:innen, die keine Mehrfingergesten ausführen können: **Rückgängig, Wiederholen, Zoomen, Verschieben, Einpassen** (entspricht dem „Single Touch Gestures Companion" im Referenzprodukt).
 
@@ -130,8 +134,12 @@ Abmessungen, Ebenenanzahl/Max., Farbprofil, Video-Einstellungen, Statistik (Anza
 - Mehrere QuickMenu-Sets speicherbar, Umschalten über Titel in der Mitte
 - Gleitbedienung: Halten, zum Slot ziehen, loslassen = ausführen
 
+> **Stand M2-UI-03:** Sechs runde Felder im Uhrzeigersinn ab oben um den Punkt, an dem der Auslöser kam (Tippen auf □: Bildschirmmitte), immer ganz im Bild. Tippen führt aus, langes Drücken (oder Tippen auf ein leeres Feld) belegt aus 24 Aktionen: Neue Ebene, Ebene duplizieren, Nach unten zusammenführen, Ebene leeren, Ebene füllen, Horizontal/Vertikal spiegeln (an der Leinwandmitte, ein Rückgängig-Schritt), Kopieren, Ausschneiden, Einfügen, Alles kopieren, Duplizieren, Alpha-Sperre, Clipping-Maske, Ebene ausblenden, Auswählen, Auswahl umkehren, Auswahl aufheben, Transformieren, Pipette, Rückgängig, Wiederholen, Vollbild, Kopieren-&-Einfügen-Menü. Der Titel in der Mitte wechselt das Set oder legt ein neues an. Per Halten geöffnet folgt die Markierung dem Finger, Loslassen über einem Feld führt es aus, Loslassen in der Mitte lässt das Menü zum Antippen offen; ein Tipp daneben schließt. Standardbelegung nach Handbuch. Umbenennen und Löschen von Sets sowie die übrigen Aktionen folgen mit M2-UI-06.
+
 ## 6. Kopieren & Einfügen Menü (3-Finger nach unten)
 Ausschneiden · Kopieren · Alles kopieren · Duplizieren · Ausschneiden & Einfügen · Einfügen. System-Clipboard-Integration (Bild als PNG).
+
+> **Stand M2-UI-03:** Drei Finger nach unten öffnen eine Leiste unter der oberen Leiste mit den sechs Einträgen und ihren Nummern; die Zifferntasten 1–6 wählen. Kopieren liest die aktive Ebene (Alles kopieren: das fertige Bild) aus dem Kern, gewichtet mit der Auswahl, behält sie in Leinwandgröße für Einfügen an derselben Stelle und legt sie auf den Inhalt zugeschnitten als PNG (FileProvider) in die System-Zwischenablage. Einfügen nimmt die eigene Kopie, solange die System-Zwischenablage sie noch hält, sonst ein Bild aus der System-Zwischenablage (eingepasst wie „Datei einfügen"), jeweils als neue Ebene. Ausschneiden leert danach innerhalb der Auswahl; Duplizieren und Ausschneiden & Einfügen kopieren im Kern direkt auf eine neue Ebene. Dieselben Einträge (Ausschneiden, Kopieren, Leinwand kopieren, Einfügen) stehen in Aktionen › Hinzufügen.
 
 ## 7. Benachrichtigungs-Banner
 Oben mittig, kurz (1,2 s): „Rückgängig: Pinselstrich", „Ebene 3 geleert", „Ebene gesperrt" usw.

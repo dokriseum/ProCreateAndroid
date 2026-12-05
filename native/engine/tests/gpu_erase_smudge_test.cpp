@@ -262,3 +262,29 @@ TEST(GpuDualBrush, ZweiterTeilLiegtPerFuellmethodeAufDemErsten) {
     EXPECT_GT(q[0], 210);
     EXPECT_EQ(q[3], 255);
 }
+
+TEST(GpuErase, GestenFlagMachtDenStrichZumRadierenUndWischen) {
+    GpuRenderer g;
+    ASSERT_TRUE(g.device);
+    paintBand(g, {0.0f, 0.0f, 0.0f, 1.0f});
+    g.renderer.setBrush(solid({1.0f, 0.0f, 0.0f, 1.0f}, 20.0f));  // Malpinsel
+    // Gestensteuerung (Spec 02 §3.1): nur das Down-Sample trägt das Flag, es gilt für den ganzen Strich.
+    InputSample down = gpuSample(InputPhase::Down, g.sx(80), g.sy(100));
+    down.tool = ToolType::Finger;
+    down.flags = atelier::InputFlags::ToolErase;
+    g.renderer.applyInput(&down, 1, kGpuSurface);
+    move(g, InputPhase::Move, 180, 100, ToolType::Finger);
+    move(g, InputPhase::Up, 180, 100, ToolType::Finger);
+    EXPECT_EQ(alphaAt(g.tile(0), 128, 100), 0) << "radiert statt rot gemalt";
+    // Wischen: verschiebt nur vorhandene Farbe, fügt kein Rot hinzu.
+    InputSample smudge = gpuSample(InputPhase::Down, g.sx(40), g.sy(80));
+    smudge.tool = ToolType::Finger;
+    smudge.flags = atelier::InputFlags::ToolSmudge;
+    g.renderer.applyInput(&smudge, 1, kGpuSurface);
+    move(g, InputPhase::Move, 60, 80, ToolType::Finger);
+    move(g, InputPhase::Up, 60, 80, ToolType::Finger);
+    EXPECT_LT(pixel(g.tile(0), 50, 80)[0], 5) << "keine Pinselfarbe";
+    // Ohne Flag malt der nächste Strich wieder.
+    g.stroke(80, 180, 180, 180);
+    EXPECT_GT(pixel(g.tile(0), 128, 180)[0], 250);
+}

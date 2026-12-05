@@ -28,6 +28,9 @@ class MotionEventSampler(
     /** Nur Zeiger, für die das true liefert, werden weitergegeben (z. B. keine Gesten-Finger, keine Handballen). */
     var pointerFilter: (event: MotionEvent, index: Int) -> Boolean = { _, _ -> true }
 
+    /** Zusätzliche Flags für den Beginn eines Strichs (Gestensteuerung: [InputFlags.TOOL_SMUDGE] usw.). */
+    var downFlags: (event: MotionEvent, index: Int) -> Int = { _, _ -> 0 }
+
     /** Verwirft den Strich eines Zeigers, etwa wenn seine Berührung zur Geste wird oder ein Handballen ist. */
     fun cancelPointer(pointerId: Int, tool: ToolType, timestampNanos: Long) {
         batch.add(timestampNanos, 0f, 0f, 0f, 0f, 0f, pointerId, tool, InputPhase.Cancel, 0)
@@ -49,7 +52,7 @@ class MotionEventSampler(
         val buttons = buttonFlags(event.buttonState)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN ->
-                addCurrent(event, event.actionIndex, InputPhase.Down, buttons)
+                addCurrent(event, event.actionIndex, InputPhase.Down, buttons or downFlags(event, event.actionIndex))
 
             MotionEvent.ACTION_MOVE -> addAllWithHistory(event, InputPhase.Move, buttons)
 

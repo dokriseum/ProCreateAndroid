@@ -153,6 +153,13 @@ class EngineFacadeTest {
             calls += "place($layer,${rgba.size})"
         }
         override fun readImage(handle: Long): Array<Any>? = imageReply
+
+        var layerRead = 0L
+
+        override fun readLayer(handle: Long, layer: Long): Array<Any>? {
+            layerRead = layer
+            return imageReply
+        }
         override fun retainHistory(handle: Long, layers: LongArray, records: LongArray) {
             calls += "retain(${layers.joinToString()}|${records.joinToString()})"
         }
@@ -533,6 +540,10 @@ class EngineFacadeTest {
         assertEquals(7, image.rgba[31].toInt())
         native.imageReply = arrayOf(intArrayOf(0, 0), ByteArray(0))
         assertEquals(null, engine.readImage(), "ohne GPU kein Bild")
+        assertEquals(null, engine.readLayer(app.atelier.core.document.LayerId(5)), "leer: ohne GPU oder Ebene")
+        assertEquals(5L, native.layerRead)
+        native.imageReply = arrayOf(intArrayOf(4, 2), ByteArray(32) { 9 })
+        assertEquals(9, engine.readLayer(app.atelier.core.document.LayerId(5))!!.rgba[0].toInt())
     }
 
     @Test

@@ -21,6 +21,12 @@ interface GestureListener {
     fun onHoldStart(fingers: Int) {}
 
     fun onHoldEnd() {}
+
+    /** Drei oder mehr Finger nach unten gewischt (Spec 02 §6: Kopieren-&-Einfügen-Menü). */
+    fun onSwipeDown(fingers: Int) {}
+
+    /** Drei oder mehr Finger hin und her gerieben („Scrub", Spec 02 §3: Ebene leeren). */
+    fun onScrub(fingers: Int) {}
 }
 
 /**
@@ -28,8 +34,9 @@ interface GestureListener {
  *
  * Der erste Finger malt (Spec 02 §3.2, „Malen mit Finger"). Kommt binnen [multiTouchWindowMs] ein weiterer dazu,
  * wird sein Strich über [onStrokeAbandoned] verworfen und die Berührung zur Geste. Danach gilt (Architektur §7):
- * - Bewegt sich ein Finger um mehr als [touchSlop], wird es mit zwei Fingern eine Zoom/Pan/Dreh-Geste; drei und
- *   mehr bewegte Finger (Wischen, Spec 02 §3) folgen mit späteren Paketen und werden ignoriert.
+ * - Bewegt sich ein Finger um mehr als [touchSlop], wird es mit zwei Fingern eine Zoom/Pan/Dreh-Geste; mit drei und
+ *   mehr ein Wischen: der Schwerpunkt um [swipeDistance] nach unten (überwiegend senkrecht) = [GestureListener.onSwipeDown],
+ *   waagerecht zweimal die Richtung gewechselt (je mindestens [scrubDistance]) = [GestureListener.onScrub].
  * - Heben alle Finger ohne Bewegung binnen [tapTimeoutMs] ab: Tipp mit der Höchstzahl gleichzeitiger Finger.
  * - Liegen sie [holdTimeoutMs] ruhig: Halten, bis der erste Finger abhebt. Dafür muss [poll] regelmäßig kommen.
  *
@@ -42,8 +49,10 @@ class GestureRecognizer(
     private val multiTouchWindowMs: Long = 300,
     private val tapTimeoutMs: Long = 300,
     private val holdTimeoutMs: Long = 450,
+    private val swipeDistance: Float = touchSlop * 6,
+    private val scrubDistance: Float = touchSlop * 2,
 ) {
-    private enum class Mode { Idle, Single, Pending, Transform, Hold, Done }
+    private enum class Mode { Idle, Single, Pending, Transform, Hold, Swipe, Done }
 
     private class Finger(val startX: Float, val startY: Float) {
         var x = startX
@@ -61,6 +70,13 @@ class GestureRecognizer(
     private var lastSpan = 0f
     private var lastAngle = 0f
     private var totalScale = 1f
+
+    // Wischen mit drei und mehr Fingern: Schwerpunkt am Anfang, waagerechte Umkehrpunkte.
+    private var swipeStartX = 0f
+    private var swipeStartY = 0f
+    private var scrubExtreme = 0f
+    private var scrubDirection = 0
+    private var scrubTurns = 0
 
     /** true, solange noch ein Tipp oder Halten möglich ist: dann [poll] zur Haltezeit aufrufen. */
     val awaitingHold: Boolean get() = mode == Mode.Pending
@@ -103,9 +119,14 @@ class GestureRecognizer(
         finger.y = y
         when (mode) {
             Mode.Pending -> if (hypot(x - finger.startX, y - finger.startY) > touchSlop) {
-                if (fingers.size == 2) beginTransform() else mode = Mode.Done
+                when {
+                    fingers.size == 2 -> beginTransform()
+                    fingers.size >= 3 -> beginSwipe()
+                    else -> mode = Mode.Done
+                }
             }
             Mode.Transform -> stepTransform()
+            Mode.Swipe -> stepSwipe()
             Mode.Hold -> if (hypot(x - finger.startX, y - finger.startY) > touchSlop * 2) endHold()
             else -> Unit
         }
@@ -147,6 +168,52 @@ class GestureRecognizer(
         if (mode == Mode.Pending && timeMs - startTime >= holdTimeoutMs && fingers.size == maxFingers) {
             mode = Mode.Hold
             listener.onHoldStart(maxFingers)
+        }
+    }
+
+    private fun centroid(): Pair<Float, Float> {
+        var x = 0f
+        var y = 0f
+        for (f in fingers.values) {
+            x += f.x - f.startX
+            y += f.y - f.startY
+        }
+        return x / fingers.size to y / fingers.size
+    }
+
+    private fun beginSwipe() {
+        mode = Mode.Swipe
+        swipeStartX = 0f
+        swipeStartY = 0f
+        scrubExtreme = 0f
+        scrubDirection = 0
+        scrubTurns = 0
+        stepSwipe()
+    }
+
+    /** Schwerpunkt als Mittel der Verschiebungen: ein später aufgesetzter Finger verfälscht ihn nicht. */
+    private fun stepSwipe() {
+        val (dx, dy) = centroid()
+        if (dy - swipeStartY > swipeDistance && dy - swipeStartY > 2 * kotlin.math.abs(dx - swipeStartX)) {
+            mode = Mode.Done
+            listener.onSwipeDown(maxFingers)
+            return
+        }
+        when {
+            scrubDirection == 0 -> if (kotlin.math.abs(dx) > scrubDistance) {
+                scrubDirection = if (dx > 0) 1 else -1
+                scrubExtreme = dx
+            }
+            (dx - scrubExtreme) * scrubDirection > 0 -> scrubExtreme = dx  // weiter in derselben Richtung
+            (scrubExtreme - dx) * scrubDirection > scrubDistance -> {
+                scrubTurns++
+                scrubDirection = -scrubDirection
+                scrubExtreme = dx
+                if (scrubTurns >= SCRUB_TURNS) {
+                    mode = Mode.Done
+                    listener.onScrub(maxFingers)
+                }
+            }
         }
     }
 
@@ -213,5 +280,8 @@ class GestureRecognizer(
         /** Flick: schnell (≤ 350 ms) auf höchstens 60 % zusammengezogen. */
         const val FLICK_MS = 350L
         const val FLICK_SCALE = 0.6f
+
+        /** Scrub: so oft die Richtung wechseln (hin, her, hin). */
+        const val SCRUB_TURNS = 2
     }
 }

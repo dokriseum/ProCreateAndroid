@@ -613,6 +613,12 @@ Java_app_atelier_engine_JniEngineNative_nativeReadSelection(JNIEnv* env, jobject
     return imageResult(env, fromHandle(handle)->readSelection());
 }
 
+// Kopieren (Spec 02 §6): Object[]{int[]{Breite, Höhe}, byte[] RGBA (leer = keine Pixel)}; null ohne Antwort.
+JNIEXPORT jobjectArray JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeReadLayer(JNIEnv* env, jobject /* this */, jlong handle, jlong layer) {
+    return imageResult(env, fromHandle(handle)->readLayer(layer));
+}
+
 // Teilen (Spec 09 §3): Object[]{int[]{Breite, Höhe}, byte[] RGBA}; null ohne Antwort.
 JNIEXPORT jobjectArray JNICALL
 Java_app_atelier_engine_JniEngineNative_nativeReadImage(JNIEnv* env, jobject /* this */, jlong handle) {

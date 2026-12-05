@@ -46,6 +46,29 @@ class EngineInputListener(
             router?.quickShapeDelayMs = value
         }
 
+    /**
+     * Gestensteuerung (Spec 02 §3.1) für den Router: Malen mit Finger, Handflächenerkennung (Kontaktfläche in mm,
+     * unendlich = aus) und die Flags zu Beginn eines Strichs. Nach Änderungen [configure] aufrufen.
+     */
+    var fingerPainting = true
+    var fingerOffWithStylus = false
+    var palmMajorMm = PALM_MAJOR_MM
+    var strokeFlags: (tool: app.atelier.core.input.ToolType, buttonState: Int) -> Int = { _, _ -> 0 }
+    private var metricsView: View? = null
+
+    /** Übernimmt die Einstellungen in einen schon bestehenden Router. */
+    fun configure() {
+        val router = router ?: return
+        router.fingerPainting = fingerPainting
+        router.fingerOffWithStylus = fingerOffWithStylus
+        router.strokeFlags = strokeFlags
+        router.palmMajorPx = metricsView?.let { palmPx(it) } ?: router.palmMajorPx
+    }
+
+    private fun palmPx(view: View): Float =
+        if (palmMajorMm.isInfinite()) Float.POSITIVE_INFINITY
+        else TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_MM, palmMajorMm, view.resources.displayMetrics)
+
     // Striche sind keine Klicks: performClick würde Bedienungshilfen bei jedem Strich einen Klick melden.
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouch(view: View, event: MotionEvent): Boolean {
@@ -71,15 +94,16 @@ class EngineInputListener(
     }
 
     private fun routerFor(view: View): CanvasTouchRouter = router ?: run {
-        val metrics = view.resources.displayMetrics
+        metricsView = view
         CanvasTouchRouter(
             sampler,
             gestures,
             touchSlopPx = ViewConfiguration.get(view.context).scaledTouchSlop.toFloat(),
-            palmMajorPx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_MM, PALM_MAJOR_MM, metrics),
+            palmMajorPx = palmPx(view),
         ).also {
             it.quickShapeDelayMs = quickShapeDelayMs
             router = it
+            configure()
         }
     }
 
@@ -96,7 +120,7 @@ class EngineInputListener(
         return tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER
     }
 
-    private companion object {
+    companion object {
         /** Kontaktfläche, ab der eine Berührung als Handballen gilt (Fingerkuppen liegen bei 7–12 mm). */
         const val PALM_MAJOR_MM = 25f
     }

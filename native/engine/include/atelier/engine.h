@@ -157,6 +157,8 @@ public:
     std::optional<Image> readImage(int timeoutMillis = 15000);
     /// Auswahl (Spec 06 §1) wie readImage, aber als Maske mit 1 Byte je Pixel; leere rgba = keine Auswahl.
     std::optional<Image> readSelection(int timeoutMillis = 15000);
+    /// Kopieren (Spec 02 §6): Pixel einer Ebene wie readImage; leere rgba ohne Gerät oder ohne diese Ebene.
+    std::optional<Image> readLayer(int64_t layerId, int timeoutMillis = 15000);
     /// Zeitraffer (Spec 08 §7): fertiges Bild nach dem nächsten Frame aufnehmen, lange Kante höchstens maxSide
     /// (RGBA8 premultiplied, Zeile 0 oben). Asynchron und ohne Warten: Ergebnisse liegen in einer kleinen Schlange,
     /// bei Überlauf fällt das älteste weg. Mehrere Anforderungen vor dem nächsten Frame ergeben ein Bild.
@@ -268,6 +270,7 @@ private:
     bool imageRequest_ = false;
     bool imageSelection_ = false;  ///< readSelection statt readImage
     bool imageTransform_ = false;  ///< readTransformBounds statt readImage
+    int64_t imageLayer_ = 0;       ///< readLayer statt readImage (0 = keine)
     bool imageDone_ = false;
     Image imageResult_;
     std::string recordResult_;

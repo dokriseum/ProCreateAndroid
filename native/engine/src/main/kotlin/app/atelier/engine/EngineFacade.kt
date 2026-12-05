@@ -295,6 +295,20 @@ class EngineFacade internal constructor(
         return CanvasImage(size[0], size[1], rgba)
     }
 
+    /**
+     * Kopieren (Spec 02 §6): Pixel der Ebene [id] in Leinwandgröße (RGBA8 premultiplied, Zeile 0 oben), sobald alles
+     * vorher Übergebene angewendet ist. Blockiert – nicht auf dem Main-Thread aufrufen. null ohne Antwort, ohne GPU
+     * oder ohne diese Ebene.
+     */
+    fun readLayer(id: LayerId): CanvasImage? {
+        if (isClosed) return null
+        val result = native.readLayer(handle, id.value) ?: return null
+        val size = result[0] as IntArray
+        val rgba = result[1] as ByteArray
+        if (size[0] <= 0 || size[1] <= 0 || rgba.size != size[0] * size[1] * 4) return null
+        return CanvasImage(size[0], size[1], rgba)
+    }
+
     override fun fillPreview(id: LayerId, x: Float, y: Float, argb: Int, threshold: Float) {
         checkUsable()
         native.fillPreview(handle, id.value, x, y, argb, threshold.coerceIn(0f, 1f))

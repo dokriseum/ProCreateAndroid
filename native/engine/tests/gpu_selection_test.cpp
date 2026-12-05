@@ -197,3 +197,18 @@ TEST(GpuSelection, AuswahlAusEbeneUndLaden) {
     g.submit(load);
     EXPECT_EQ(g.renderer.selectionMask(), saved);
 }
+
+TEST(GpuSelection, EbeneLesenLiefertDieGanzeLeinwand) {
+    GpuRenderer g;
+    ASSERT_TRUE(g.device);
+    brush(g, {0, 0, 0, 1});
+    g.stroke(40, 300, 460, 300);  // über zwei Tiles der unteren Reihe
+    const std::vector<uint8_t> pixels = g.renderer.readLayer(*g.device, 1);
+    ASSERT_EQ(pixels.size(), static_cast<size_t>(512) * 512 * 4);
+    const auto alpha = [&](int x, int y) { return pixels[(static_cast<size_t>(y) * 512 + static_cast<size_t>(x)) * 4 + 3]; };
+    EXPECT_EQ(alpha(100, 300), 255);
+    EXPECT_EQ(alpha(400, 300), 255);
+    EXPECT_EQ(alpha(100, 100), 0) << "unbelegtes Tile bleibt leer";
+    EXPECT_EQ(alpha(100, 300), layerPixel(g, 1, 100, 300)[3]);
+    EXPECT_TRUE(g.renderer.readLayer(*g.device, 99).empty()) << "unbekannte Ebene";
+}

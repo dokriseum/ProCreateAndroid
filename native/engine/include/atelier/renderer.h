@@ -187,6 +187,9 @@ public:
     size_t unsavedTileCount() const;
     /// Das fertig zusammengesetzte Bild der ganzen Leinwand als RGBA8 premultiplied, Zeile 0 oben (Golden-Tests).
     std::vector<uint8_t> readCanvas(rhi::Device& device);
+    /// Kopieren (Spec 02 §6): Pixel einer Ebene in Leinwandgröße, RGBA8 premultiplied, Zeile 0 oben; leer, wenn es
+    /// die Ebene nicht gibt.
+    std::vector<uint8_t> readLayer(rhi::Device& device, int64_t layerId);
 
     size_t layerCount() const { return layers_.size(); }
     size_t activeLayer() const { return active_; }

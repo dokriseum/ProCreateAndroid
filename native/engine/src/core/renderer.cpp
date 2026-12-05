@@ -485,6 +485,11 @@ void Renderer::applyInput(const InputSample* samples, size_t count, SurfaceSize 
             {
                 BrushParams brush = brush_;
                 if (s.tool == ToolType::Eraser) brush.tool = BrushTool::Erase;  // Stift-Rückseite radiert (Spec 02 §3)
+                // Gestensteuerung (Spec 02 §3.1): Auslöser machen diesen Strich zum Wischen bzw. Radieren.
+                if ((s.flags & InputFlags::ToolSmudge) != 0) brush.tool = BrushTool::Smudge;
+                if ((s.flags & InputFlags::ToolErase) != 0) brush.tool = BrushTool::Erase;
+                GuideParams guide = guide_;
+                if ((s.flags & InputFlags::Assisted) != 0) guide.assist = true;
                 // Alpha-Sperre: Radieren nähme Deckung weg und bleibt daher wirkungslos (Spec 04 §4).
                 if (brush.tool == BrushTool::Erase && layers_[active_].alphaLock) break;
                 strokePointer_ = s.pointerId;
@@ -497,16 +502,16 @@ void Renderer::applyInput(const InputSample* samples, size_t count, SurfaceSize 
                 stroke_.begin(filtered_.front(), dabs_, strokeSeed_, s.tool == ToolType::Finger);
                 strokePath_.assign(filtered_.begin(), filtered_.end());
                 // Zeichenhilfe des Strichs festhalten: eine Änderung währenddessen gilt erst für den nächsten.
-                if (guide_.projects()) {
-                    assist_.begin(guide_, point.x, point.y, kAssistDecidePx / std::max(layout.scale, 1e-3f));
+                if (guide.projects()) {
+                    assist_.begin(guide, point.x, point.y, kAssistDecidePx / std::max(layout.scale, 1e-3f));
                 } else {
                     assist_.end();
                 }
                 strokeCopies_.clear();
-                if (guide_.mirrors() && brush.tool != BrushTool::Smudge) {
-                    strokeCopies_ = symmetryCopies(guide_);
-                    symmetryX_ = guide_.originX;
-                    symmetryY_ = guide_.originY;
+                if (guide.mirrors() && brush.tool != BrushTool::Smudge) {
+                    strokeCopies_ = symmetryCopies(guide);
+                    symmetryX_ = guide.originX;
+                    symmetryY_ = guide.originY;
                 }
                 strokeTouch_ = s.tool == ToolType::Finger;
                 shape_.reset();
@@ -2434,6 +2439,15 @@ std::optional<rhi::Color> Renderer::sampleColor(rhi::Device& device, float canva
     const double count = static_cast<double>(right - left) * static_cast<double>(bottom - top) * 255.0;
     return rhi::Color{static_cast<float>(sum[0] / count), static_cast<float>(sum[1] / count),
                       static_cast<float>(sum[2] / count), static_cast<float>(sum[3] / count)};
+}
+
+std::vector<uint8_t> Renderer::readLayer(rhi::Device& device, int64_t layerId) {
+    const size_t index = layerIndex(layerId);
+    if (index >= layers_.size()) return {};
+    const SurfaceSize canvas = canvasSize();
+    std::vector<uint8_t> out(static_cast<size_t>(canvas.width) * static_cast<size_t>(canvas.height) * 4, 0);
+    readLayerCanvas(device, layers_[index], out, nullptr);
+    return out;
 }
 
 std::vector<uint8_t> Renderer::readCanvas(rhi::Device& device) {

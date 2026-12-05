@@ -457,3 +457,22 @@ TEST(EngineDevice, StrichVorDemNeuenGeraetGehtNichtVerloren) {
     EXPECT_EQ(created.load(), 2);
     EXPECT_FALSE(exported->tiles.empty()) << "der Strich ist gezeichnet und exportiert";
 }
+
+TEST(EngineSave, EbeneLesenLiefertLeinwandgroesseUndSetztDenWunschZurueck) {
+    RenderingEngine r;
+    r.engine.attachSurface(std::make_unique<LoggingSurface>(&r.log));
+    ASSERT_TRUE(waitUntil([&] { return r.engine.framesRendered() >= 1; }));
+    const auto layer = r.engine.readLayer(1);
+    ASSERT_TRUE(layer.has_value());
+    EXPECT_EQ(layer->rgba.size(), static_cast<size_t>(layer->width) * static_cast<size_t>(layer->height) * 4u);
+    EXPECT_GT(layer->width, 0);
+    const auto missing = r.engine.readLayer(99);
+    ASSERT_TRUE(missing.has_value());
+    EXPECT_TRUE(missing->rgba.empty()) << "unbekannte Ebene";
+    EXPECT_FALSE(r.engine.readLayer(0).has_value());
+    const auto image = r.engine.readImage();
+    ASSERT_TRUE(image.has_value());
+    EXPECT_FALSE(image->rgba.empty()) << "danach wieder das ganze Bild";
+    atelier::Engine host;
+    EXPECT_FALSE(host.readLayer(1).has_value());
+}

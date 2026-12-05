@@ -15,8 +15,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -57,6 +57,21 @@ interface CanvasActions {
     /** Leinwand › Referenz (Spec 08 §5). */
     fun setReference(on: Boolean) {}
 
+    /** Hinzufügen › Ausschneiden, Kopieren, Leinwand kopieren, Einfügen (Spec 02 §4, §6). */
+    fun cut() {}
+
+    fun copy() {}
+
+    fun copyCanvas() {}
+
+    fun paste() {}
+
+    /** Leinwand › Vollbild (Spec 02 §1.4). */
+    fun fullscreen() {}
+
+    /** Einstellungen › Gestensteuerung (Spec 02 §3.1). */
+    fun gestureControls() {}
+
     /** Video › Zeitraffer-Wiedergabe (Spec 08 §7). */
     fun playTimelapse() {}
 
@@ -71,7 +86,7 @@ interface CanvasActions {
 /** Stand des Zeitraffers für den Tab „Video". */
 data class TimelapseState(val frames: Int, val recording: Boolean, val quality: TimelapseQuality)
 
-private enum class ActionsTab { Add, Canvas, Share, Video }
+private enum class ActionsTab { Add, Canvas, Share, Video, Prefs }
 
 /**
  * Aktionen-Menü (Schraubenschlüssel, Spec 02 §4): bisher die Tabs „Hinzufügen" (Datei/Foto einfügen) und „Teilen"
@@ -91,13 +106,13 @@ fun ActionsPanel(
     var format by rememberSaveable { mutableStateOf(ExportFormat.Png) }
     var quality by rememberSaveable { mutableIntStateOf(DEFAULT_JPEG_QUALITY) }
     Surface(
-        modifier = modifier.width(400.dp).testTag("actions-panel"),
+        modifier = modifier.width(480.dp).testTag("actions-panel"),
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
         tonalElevation = 4.dp,
     ) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            TabRow(selectedTabIndex = tab.ordinal) {
+            ScrollableTabRow(selectedTabIndex = tab.ordinal, edgePadding = 0.dp) {
                 ActionsTab.entries.forEach { t ->
                     Tab(
                         selected = tab == t,
@@ -111,6 +126,7 @@ fun ActionsPanel(
                                         ActionsTab.Canvas -> R.string.actions_tab_canvas
                                         ActionsTab.Share -> R.string.actions_tab_share
                                         ActionsTab.Video -> R.string.actions_tab_video
+                                        ActionsTab.Prefs -> R.string.actions_tab_prefs
                                     },
                                 ),
                             )
@@ -123,6 +139,10 @@ fun ActionsPanel(
                     ActionRow(stringResource(R.string.actions_insert_file), "actions-insert-file", actions::insertFile)
                     ActionRow(stringResource(R.string.actions_insert_photo), "actions-insert-photo", actions::insertPhoto)
                     ActionRow(stringResource(R.string.actions_add_text), "actions-add-text", actions::addText)
+                    ActionRow(stringResource(R.string.actions_cut), "actions-cut", actions::cut)
+                    ActionRow(stringResource(R.string.actions_copy), "actions-copy", actions::copy)
+                    ActionRow(stringResource(R.string.actions_copy_canvas), "actions-copy-canvas", actions::copyCanvas)
+                    ActionRow(stringResource(R.string.actions_paste), "actions-paste", actions::paste)
                 }
                 ActionsTab.Canvas -> {
                     ActionRow(stringResource(R.string.actions_crop), "actions-crop", actions::cropCanvas)
@@ -147,6 +167,10 @@ fun ActionsPanel(
                         )
                         Switch(checked = referenceOpen, onCheckedChange = actions::setReference, modifier = Modifier.testTag("actions-reference"))
                     }
+                    ActionRow(stringResource(R.string.actions_fullscreen), "actions-fullscreen", actions::fullscreen)
+                }
+                ActionsTab.Prefs -> {
+                    ActionRow(stringResource(R.string.actions_gestures), "actions-gestures", actions::gestureControls)
                 }
                 ActionsTab.Video -> {
                     val frames = timelapse?.frames ?: 0

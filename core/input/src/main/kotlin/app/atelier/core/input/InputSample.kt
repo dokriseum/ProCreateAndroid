@@ -40,6 +40,11 @@ object InputFlags {
 
     /** Nur [InputPhase.Shape]: perfekte Form und Drehen in 15°-Schritten (zweiter Finger). */
     const val SHAPE_PERFECT = 1 shl 4
+
+    /** Nur [InputPhase.Down], Gestensteuerung (Spec 02 §3.1): dieser Strich wischt, radiert bzw. zeichnet assistiert. */
+    const val TOOL_SMUDGE = 1 shl 5
+    const val TOOL_ERASE = 1 shl 6
+    const val ASSISTED = 1 shl 7
 }
 
 /**

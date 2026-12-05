@@ -56,6 +56,9 @@ internal interface EngineNative {
     fun transformBounds(handle: Long): FloatArray? = null
     /** Object[2] = { int[]{Breite, Höhe}, byte[] Maske } oder null ohne Antwort. */
     fun readSelection(handle: Long): Array<Any>? = null
+
+    /** Kopieren (Spec 02 §6): wie [readImage], aber die Pixel einer Ebene. */
+    fun readLayer(handle: Long, layer: Long): Array<Any>? = null
     /** Object[3] = { long[], int[], byte[][] } oder null bei Zeitüberschreitung. */
     fun exportTiles(handle: Long, fullLayers: LongArray, thumbnailSide: Int): Array<Any>?
     fun importTiles(handle: Long, layers: LongArray, tiles: IntArray, data: Array<ByteArray>)
@@ -181,6 +184,8 @@ internal object JniEngineNative : EngineNative {
     override fun transformCancel(handle: Long) = nativeTransformCancel(handle)
     override fun transformBounds(handle: Long): FloatArray? = nativeTransformBounds(handle)
     override fun readSelection(handle: Long): Array<Any>? = nativeReadSelection(handle)
+
+    override fun readLayer(handle: Long, layer: Long): Array<Any>? = nativeReadLayer(handle, layer)
     override fun exportTiles(handle: Long, fullLayers: LongArray, thumbnailSide: Int): Array<Any>? =
         nativeExportTiles(handle, fullLayers, thumbnailSide)
     override fun importTiles(handle: Long, layers: LongArray, tiles: IntArray, data: Array<ByteArray>) =
@@ -297,6 +302,8 @@ internal object JniEngineNative : EngineNative {
     private external fun nativeImportTiles(handle: Long, layers: LongArray, tiles: IntArray, data: Array<ByteArray>)
     private external fun nativePlaceImage(handle: Long, layer: Long, rgba: ByteArray)
     private external fun nativeReadImage(handle: Long): Array<Any>?
+
+    private external fun nativeReadLayer(handle: Long, layer: Long): Array<Any>?
     private external fun nativeFillPreview(handle: Long, layer: Long, x: Float, y: Float, argb: Int, threshold: Float)
     private external fun nativeFillCommit(handle: Long, record: Long)
     private external fun nativeFillCancel(handle: Long)

@@ -1,0 +1,223 @@
+package app.atelier.core.io.settings
+
+import kotlinx.serialization.Serializable
+
+/** Funktionen der Gestensteuerung (Spec 02 §3.1); die Reihenfolge entscheidet bei Konflikten. */
+@Serializable
+enum class GestureFunction(val triggers: List<GestureTrigger>, val defaultDelayMs: Int = 0) {
+    Smudge(GestureTrigger.strokeTriggers),
+    Erase(GestureTrigger.strokeTriggers),
+    AssistedDrawing(GestureTrigger.strokeTriggers - GestureTrigger.Touch),
+    Eyedropper(
+        listOf(
+            GestureTrigger.ModifyTap, GestureTrigger.ModifyTouch, GestureTrigger.ModifyStylus, GestureTrigger.TouchHold,
+            GestureTrigger.StylusPrimary, GestureTrigger.StylusSecondary,
+        ),
+        defaultDelayMs = 500,
+    ),
+    QuickShape(listOf(GestureTrigger.DrawHold), defaultDelayMs = 400),
+    QuickMenu(
+        listOf(
+            GestureTrigger.ModifyTap, GestureTrigger.ModifyTouch, GestureTrigger.ModifyStylus, GestureTrigger.TouchHold,
+            GestureTrigger.StylusPrimary, GestureTrigger.StylusSecondary,
+        ),
+        defaultDelayMs = 500,
+    ),
+    Fullscreen(listOf(GestureTrigger.FourFingerTap, GestureTrigger.ModifyTap)),
+    ClearLayer(listOf(GestureTrigger.ThreeFingerScrub)),
+    CopyPaste(listOf(GestureTrigger.ThreeFingerSwipe, GestureTrigger.ModifyTap)),
+}
+
+/**
+ * Auslöser (Spec 02 §3.1). „□" ist der Modify-Knopf der Seitenleiste. Die Stifttasten gelten, solange sie beim Aufsetzen
+ * gedrückt sind; einen Doppeltipp des Stifts meldet Android nicht allgemein.
+ */
+@Serializable
+enum class GestureTrigger {
+    /** Finger malt (Wischen, Radieren). */
+    Touch,
+    ModifyTap,
+    ModifyStylus,
+    ModifyTouch,
+
+    /** Finger ruhig halten. */
+    TouchHold,
+
+    /** Strich zeichnen und am Ende halten. */
+    DrawHold,
+    StylusPrimary,
+    StylusSecondary,
+    FourFingerTap,
+    ThreeFingerScrub,
+    ThreeFingerSwipe,
+    ;
+
+    val holds: Boolean get() = this == TouchHold || this == DrawHold
+
+    companion object {
+        val strokeTriggers = listOf(Touch, ModifyStylus, ModifyTouch, StylusPrimary, StylusSecondary)
+    }
+}
+
+/** Handflächenerkennung: Kontaktfläche, ab der ein Kontakt als Handballen gilt (Aus = nie, Fein = schon kleinere). */
+@Serializable
+enum class PalmRejection(val majorMm: Float) {
+    Off(Float.POSITIVE_INFINITY),
+    Standard(25f),
+    Fine(15f),
+}
+
+/** Belegung einer Funktion: welche Auslöser aktiv sind und die Haltezeit (nur Halte-Auslöser). */
+@Serializable
+data class GestureBinding(
+    val triggers: Set<GestureTrigger> = emptySet(),
+    val delayMs: Int = 0,
+)
+
+/**
+ * Gestensteuerung (Spec 02 §3.1) samt QuickMenu-Sets (§5), app-weit gespeichert. Eine Funktion darf mehrere Auslöser
+ * haben; ein Auslöser bei mehreren Funktionen ist ein Konflikt ([conflicts]) – dann gilt die erste in der Reihenfolge
+ * von [GestureFunction].
+ */
+@Serializable
+data class GestureSettings(
+    val format: String = FORMAT,
+    val version: Int = FORMAT_VERSION,
+    val bindings: Map<GestureFunction, GestureBinding> = DEFAULT_BINDINGS,
+    /** Ein Finger malt; aus: Finger nur für Gesten (und Wischen/Radieren, wenn so belegt). */
+    val fingerPainting: Boolean = true,
+    /** Sobald ein Stift die Leinwand berührt hat, malt der Finger nicht mehr (Gesten bleiben). */
+    val fingerOffWithStylus: Boolean = false,
+    /** Zwei-/Drei-Finger-Tipp für Rückgängig und Wiederholen. */
+    val fingerUndo: Boolean = true,
+    val palmRejection: PalmRejection = PalmRejection.Standard,
+    val quickMenus: List<QuickMenuSet> = listOf(QuickMenuSet.default()),
+    val activeQuickMenu: Int = 0,
+) {
+    fun binding(function: GestureFunction): GestureBinding =
+        bindings[function] ?: GestureBinding(delayMs = function.defaultDelayMs)
+
+    fun delayMs(function: GestureFunction): Int = binding(function).delayMs.takeIf { it > 0 } ?: function.defaultDelayMs
+
+    /** Die Funktion, die [trigger] auslöst (bei Konflikt die erste), oder null. */
+    fun functionFor(trigger: GestureTrigger): GestureFunction? =
+        GestureFunction.entries.firstOrNull { trigger in it.triggers && trigger in binding(it).triggers }
+
+    fun isBound(function: GestureFunction, trigger: GestureTrigger): Boolean = functionFor(trigger) == function
+
+    /** Auslöser, die bei mehr als einer Funktion eingeschaltet sind. */
+    val conflicts: Set<GestureTrigger>
+        get() = GestureTrigger.entries.filterTo(HashSet()) { t ->
+            GestureFunction.entries.count { t in it.triggers && t in binding(it).triggers } > 1
+        }
+
+    /** Schaltet [trigger] für [function] ein oder aus (nur Auslöser, die die Funktion kennt). */
+    fun toggled(function: GestureFunction, trigger: GestureTrigger, on: Boolean): GestureSettings {
+        if (trigger !in function.triggers) return this
+        val b = binding(function)
+        val next = if (on) b.triggers + trigger else b.triggers - trigger
+        return copy(bindings = bindings + (function to b.copy(triggers = next)))
+    }
+
+    fun withDelay(function: GestureFunction, delayMs: Int): GestureSettings {
+        val b = binding(function)
+        return copy(bindings = bindings + (function to b.copy(delayMs = delayMs.coerceIn(MIN_DELAY_MS, MAX_DELAY_MS))))
+    }
+
+    val quickMenu: QuickMenuSet get() = quickMenus[activeQuickMenu.coerceIn(0, quickMenus.lastIndex)]
+
+    fun withQuickMenu(index: Int, set: QuickMenuSet): GestureSettings =
+        copy(quickMenus = quickMenus.mapIndexed { i, s -> if (i == index) set else s })
+
+    fun addQuickMenu(name: String): GestureSettings =
+        copy(quickMenus = quickMenus + QuickMenuSet(name, QuickMenuSet.default().slots), activeQuickMenu = quickMenus.size)
+
+    fun deleteQuickMenu(index: Int): GestureSettings {
+        if (quickMenus.size <= 1 || index !in quickMenus.indices) return this
+        val rest = quickMenus.filterIndexed { i, _ -> i != index }
+        val active = when {
+            activeQuickMenu > index -> activeQuickMenu - 1
+            activeQuickMenu == index -> 0
+            else -> activeQuickMenu
+        }
+        return copy(quickMenus = rest, activeQuickMenu = active)
+    }
+
+    companion object {
+        const val FORMAT = "atelier.gestures"
+        const val FORMAT_VERSION = 1
+        const val MIN_DELAY_MS = 100
+        const val MAX_DELAY_MS = 1500
+
+        val DEFAULT_BINDINGS: Map<GestureFunction, GestureBinding> = mapOf(
+            GestureFunction.Smudge to GestureBinding(),
+            GestureFunction.Erase to GestureBinding(setOf(GestureTrigger.StylusPrimary)),
+            GestureFunction.AssistedDrawing to GestureBinding(),
+            GestureFunction.Eyedropper to GestureBinding(
+                setOf(GestureTrigger.ModifyTap, GestureTrigger.ModifyTouch, GestureTrigger.ModifyStylus, GestureTrigger.TouchHold),
+                delayMs = 500,
+            ),
+            GestureFunction.QuickShape to GestureBinding(setOf(GestureTrigger.DrawHold), delayMs = 400),
+            // QuickMenu ist standardmäßig aus (Handbuch).
+            GestureFunction.QuickMenu to GestureBinding(delayMs = 500),
+            GestureFunction.Fullscreen to GestureBinding(setOf(GestureTrigger.FourFingerTap)),
+            GestureFunction.ClearLayer to GestureBinding(setOf(GestureTrigger.ThreeFingerScrub)),
+            GestureFunction.CopyPaste to GestureBinding(setOf(GestureTrigger.ThreeFingerSwipe)),
+        )
+    }
+}
+
+/** Aktionen für die Felder des QuickMenus (Spec 02 §5). */
+@Serializable
+enum class QuickAction {
+    None,
+    NewLayer,
+    DuplicateLayer,
+    MergeDown,
+    ClearLayer,
+    FillLayer,
+    FlipHorizontal,
+    FlipVertical,
+    Copy,
+    Cut,
+    Paste,
+    CopyAll,
+    CopyPaste,
+    AlphaLock,
+    ClippingMask,
+    HideLayer,
+    Select,
+    InvertSelection,
+    Deselect,
+    Transform,
+    Eyedropper,
+    Undo,
+    Redo,
+    Fullscreen,
+    CopyPasteMenu,
+}
+
+/** Ein QuickMenu-Set: Name in der Mitte und sechs Felder im Uhrzeigersinn ab oben. */
+@Serializable
+data class QuickMenuSet(val name: String, val slots: List<QuickAction>) {
+    init {
+        require(slots.size == SLOTS) { "Ein QuickMenu hat $SLOTS Felder" }
+    }
+
+    fun withSlot(index: Int, action: QuickAction): QuickMenuSet =
+        copy(slots = slots.mapIndexed { i, a -> if (i == index) action else a })
+
+    companion object {
+        const val SLOTS = 6
+
+        /** Standardbelegung (Handbuch): Neue Ebene, Horizontal spiegeln, Kopieren, Nach unten zusammenführen, Ebene leeren,
+         * Vertikal spiegeln. */
+        fun default(name: String = "QuickMenu") = QuickMenuSet(
+            name,
+            listOf(
+                QuickAction.NewLayer, QuickAction.FlipHorizontal, QuickAction.Copy,
+                QuickAction.MergeDown, QuickAction.ClearLayer, QuickAction.FlipVertical,
+            ),
+        )
+    }
+}

@@ -67,6 +67,21 @@ import app.atelier.guide.GuideEditorPanel
 import app.atelier.guide.GuideOverlay
 import app.atelier.core.document.TextContent
 import app.atelier.text.FontLibrary
+import app.atelier.core.input.InputFlags
+import app.atelier.core.input.ToolType
+import app.atelier.core.io.settings.GestureFunction
+import app.atelier.core.io.settings.GestureSettings
+import app.atelier.core.io.settings.GestureStore
+import app.atelier.core.io.settings.GestureTrigger
+import app.atelier.core.io.settings.QuickAction
+import app.atelier.quickmenu.CanvasClipboard
+import app.atelier.quickmenu.CopyPasteAction
+import app.atelier.quickmenu.CopyPasteMenu
+import app.atelier.quickmenu.GestureSettingsPanel
+import app.atelier.quickmenu.QUICK_MENU_RADIUS
+import app.atelier.quickmenu.QUICK_MENU_SLOT
+import app.atelier.quickmenu.QuickMenu
+import app.atelier.quickmenu.QuickMenuMath
 import app.atelier.reference.FaceCamera
 import app.atelier.reference.ReferenceMode
 import app.atelier.reference.ReferenceView
@@ -552,6 +567,24 @@ class MainActivity : ComponentActivity() {
 
         override fun setReference(on: Boolean) = showReference(on)
 
+        override fun cut() = copyPaste(CopyPasteAction.Cut)
+
+        override fun copy() = copyPaste(CopyPasteAction.Copy)
+
+        override fun copyCanvas() = copyPaste(CopyPasteAction.CopyAll)
+
+        override fun paste() = copyPaste(CopyPasteAction.Paste)
+
+        override fun fullscreen() {
+            actionsOpen = false
+            fullscreen = true
+        }
+
+        override fun gestureControls() {
+            actionsOpen = false
+            gestureSettingsOpen = true
+        }
+
         override fun playTimelapse() = this@MainActivity.playTimelapse()
 
         override fun exportTimelapse(short: Boolean) = this@MainActivity.exportTimelapse(short)
@@ -853,6 +886,273 @@ class MainActivity : ComponentActivity() {
     // Zeichenhilfe (Spec 08 §1): gehört zur Leinwand, nicht zum Rückgängig-Verlauf.
     private var guide by mutableStateOf(DrawingGuide())
 
+    // Gestensteuerung (Spec 02 §3.1), QuickMenu (§5), Kopieren & Einfügen (§6); die Einstellungen gelten app-weit.
+    private lateinit var gestureStore: GestureStore
+    private var gestureSettings by mutableStateOf(GestureSettings())
+    private var gestureSave: Job? = null
+    private var gestureSettingsOpen by mutableStateOf(false)
+    private var inputListener: EngineInputListener? = null
+    private var quickMenuAt by mutableStateOf<Offset?>(null)
+    private var quickMenuGlide = false
+    private var quickMenuHighlight by mutableStateOf<Int?>(null)
+    private var copyMenuOpen by mutableStateOf(false)
+    private var clipboardPixels: ByteArray? = null
+    private var clipboardSize = 0 to 0
+    private var clipboardUri: Uri? = null
+    private var copying = false
+    private var bannerMessage by mutableStateOf<String?>(null)
+
+    private fun updateGestures(next: GestureSettings) {
+        if (next == gestureSettings) return
+        gestureSettings = next
+        applyGestureSettings()
+        gestureSave?.cancel()
+        gestureSave = lifecycleScope.launch {
+            delay(LIBRARY_SAVE_DELAY_MS)
+            withContext(Dispatchers.IO) { runCatching { gestureStore.save(next) } }
+        }
+    }
+
+    /** Belegung an die Eingabe geben: Malen mit Finger, Handflächen, QuickShape-Haltezeit, Flags je Strich. */
+    private fun applyGestureSettings() {
+        val input = inputListener ?: return
+        val s = gestureSettings
+        input.fingerPainting = s.fingerPainting
+        input.fingerOffWithStylus = s.fingerOffWithStylus
+        input.palmMajorMm = s.palmRejection.majorMm
+        input.strokeFlags = ::strokeFlags
+        input.quickShapeDelayMs =
+            if (s.isBound(GestureFunction.QuickShape, GestureTrigger.DrawHold)) s.delayMs(GestureFunction.QuickShape).toLong() else 0L
+        input.configure()
+    }
+
+    private fun isStylus(tool: Int) = tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER
+
+    /** Auslöser beim Aufsetzen: Stifttaste, sonst □ gehalten (mit Stift bzw. Finger), sonst null. */
+    private fun downTrigger(stylus: Boolean, buttonState: Int): GestureTrigger? = when {
+        stylus && buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY != 0 -> GestureTrigger.StylusPrimary
+        stylus && buttonState and MotionEvent.BUTTON_STYLUS_SECONDARY != 0 -> GestureTrigger.StylusSecondary
+        modifyHeld -> if (stylus) GestureTrigger.ModifyStylus else GestureTrigger.ModifyTouch
+        else -> null
+    }
+
+    /** Flags zu Beginn eines Strichs: Wischen, Radieren oder Assistiert, wenn ein Auslöser dafür belegt ist. */
+    private fun strokeFlags(tool: ToolType, buttonState: Int): Int {
+        val stylus = tool == ToolType.Stylus || tool == ToolType.Eraser
+        val trigger = downTrigger(stylus, buttonState) ?: if (tool == ToolType.Finger) GestureTrigger.Touch else return 0
+        return when (gestureSettings.functionFor(trigger)) {
+            GestureFunction.Smudge -> InputFlags.TOOL_SMUDGE
+            GestureFunction.Erase -> InputFlags.TOOL_ERASE
+            GestureFunction.AssistedDrawing -> InputFlags.ASSISTED
+            else -> 0
+        }
+    }
+
+    private fun closePanels() {
+        layersOpen = false
+        libraryOpen = false
+        colorOpen = false
+        actionsOpen = false
+        copyMenuOpen = false
+    }
+
+    /** QuickMenu an einem Oberflächenpunkt öffnen; [glide]: der Finger liegt noch und wählt beim Loslassen. */
+    private fun openQuickMenu(x: Float, y: Float, glide: Boolean) {
+        closePanels()
+        endContinueFill()
+        val outer = with(androidx.compose.ui.unit.Density(this)) { (QUICK_MENU_RADIUS + QUICK_MENU_SLOT / 2).toPx() }
+        quickMenuAt = QuickMenuMath.clampCenter(Offset(x, y), outer, surfaceWidth.toFloat(), surfaceHeight.toFloat())
+        quickMenuGlide = glide
+        quickMenuHighlight = null
+    }
+
+    private fun closeQuickMenu() {
+        quickMenuAt = null
+        quickMenuGlide = false
+        quickMenuHighlight = null
+    }
+
+    /** Kurzer Hinweis oben mittig (Spec 02 §7), z. B. „Ebene 3 geleert". */
+    private fun showNotice(text: String) {
+        bannerStep = null
+        bannerMessage = text
+        bannerToken++
+    }
+
+    private fun notPossible() = showNotice(getString(R.string.notice_not_possible))
+
+    /** Ebene leeren (Drei-Finger-Reiben, QuickMenu); mit Auswahl nur darin. */
+    private fun clearActiveLayer() {
+        val doc = controller.document
+        if (controller.clear(doc.paintTargetId)) {
+            showNotice(getString(R.string.notice_layer_cleared, doc.activeLayer.name))
+        } else {
+            notPossible()
+        }
+    }
+
+    /** Ebene (bzw. Auswahl) an der Leinwandmitte spiegeln: eine Transformation ohne Rahmen, ein Rückgängig-Schritt. */
+    private fun flipLayer(horizontal: Boolean) {
+        finishAdjust(apply = true)
+        finishTransform()
+        val doc = controller.document
+        if (engine.isClosed || !controller.beginTransform()) {
+            notPossible()
+            return
+        }
+        val model = TransformModel.initial(CanvasRect(0f, 0f, doc.width.toFloat(), doc.height.toFloat()))
+        val flipped = if (horizontal) model.flippedHorizontally() else model.flippedVertically()
+        // Ganzzahlige Spiegelung: nächster Nachbar trifft jedes Pixel genau.
+        controller.updateTransform(flipped.mesh(app.atelier.core.document.Interpolation.Nearest))
+        controller.endTransform(changed = true)
+        showNotice(getString(R.string.notice_layer_flipped, doc.activeLayer.name))
+    }
+
+    private fun runQuickAction(action: QuickAction) {
+        closeQuickMenu()
+        val doc = controller.document
+        val layer = doc.activeLayer
+        when (action) {
+            QuickAction.None -> Unit
+            QuickAction.NewLayer -> controller.addLayer()
+            QuickAction.DuplicateLayer -> controller.duplicate(layer.id)
+            QuickAction.MergeDown -> if (!controller.mergeDown(layer.id)) notPossible()
+            QuickAction.ClearLayer -> clearActiveLayer()
+            QuickAction.FillLayer -> if (!controller.fill(doc.paintTargetId, colors.primary.argb)) notPossible()
+            QuickAction.FlipHorizontal -> flipLayer(horizontal = true)
+            QuickAction.FlipVertical -> flipLayer(horizontal = false)
+            QuickAction.Copy -> copyPaste(CopyPasteAction.Copy)
+            QuickAction.Cut -> copyPaste(CopyPasteAction.Cut)
+            QuickAction.Paste -> copyPaste(CopyPasteAction.Paste)
+            QuickAction.CopyAll -> copyPaste(CopyPasteAction.CopyAll)
+            QuickAction.CopyPaste -> copyPaste(CopyPasteAction.Duplicate)
+            QuickAction.AlphaLock -> controller.setAlphaLock(layer.id, !layer.alphaLock)
+            QuickAction.ClippingMask -> controller.setClipping(layer.id, !layer.clipping)
+            QuickAction.HideLayer -> controller.setVisible(layer.id, !layer.visible)
+            QuickAction.Select -> if (!selecting) toggleSelecting()
+            QuickAction.InvertSelection -> selectionBarActions.invert()
+            QuickAction.Deselect -> selectionBarActions.clear()
+            QuickAction.Transform -> startTransform()
+            QuickAction.Eyedropper -> eyedropperArmed = true
+            QuickAction.Undo -> undo()
+            QuickAction.Redo -> redo()
+            QuickAction.Fullscreen -> fullscreen = !fullscreen
+            QuickAction.CopyPasteMenu -> openCopyMenu()
+        }
+    }
+
+    private fun toggleSelecting() {
+        finishTransform()
+        endContinueFill()
+        selecting = !selecting
+        selectionTool.reset()
+        if (selecting) {
+            layersOpen = false
+            libraryOpen = false
+            colorOpen = false
+            actionsOpen = false
+        }
+    }
+
+    private fun openCopyMenu() {
+        closeQuickMenu()
+        layersOpen = false
+        libraryOpen = false
+        colorOpen = false
+        actionsOpen = false
+        copyMenuOpen = true
+    }
+
+    private val clipboard: android.content.ClipboardManager
+        get() = getSystemService(android.content.ClipboardManager::class.java)
+
+    /** Kopieren-&-Einfügen-Menü (Spec 02 §6); Ausschneiden, Kopieren und Leeren gelten innerhalb der Auswahl. */
+    private fun copyPaste(action: CopyPasteAction) {
+        copyMenuOpen = false
+        actionsOpen = false
+        val doc = controller.document
+        val pasted = getString(R.string.copy_pasted_layer)
+        when (action) {
+            CopyPasteAction.Duplicate -> if (!controller.copyPasteSelection(pasted)) notPossible()
+            CopyPasteAction.CutPaste -> {
+                val source = doc.activeLayer
+                if (!controller.copyPasteSelection(pasted)) notPossible() else controller.clear(source.id)
+            }
+            CopyPasteAction.Paste -> paste()
+            CopyPasteAction.Copy -> copy(all = false, cut = false)
+            CopyPasteAction.Cut -> copy(all = false, cut = true)
+            CopyPasteAction.CopyAll -> copy(all = true, cut = false)
+        }
+    }
+
+    /**
+     * Pixel der aktiven Ebene (bzw. mit [all] das fertige Bild) innerhalb der Auswahl kopieren: in voller Leinwandgröße
+     * für Einfügen an derselben Stelle, zugeschnitten als PNG in die System-Zwischenablage. [cut] leert danach.
+     */
+    private fun copy(all: Boolean, cut: Boolean) {
+        val doc = controller.document
+        val layer = doc.activeLayer
+        if (copying || engine.isClosed || (!all && layer.isGroup)) {
+            if (!copying) notPossible()
+            return
+        }
+        copying = true
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.Default) {
+                runCatching<Pair<ByteArray, File?>?> {
+                    val image = (if (all) engine.readImage() else engine.readLayer(layer.id)) ?: return@runCatching null
+                    val mask = if (doc.selectionActive) engine.readSelection() else null
+                    val pixels = CanvasClipboard.masked(image.rgba, mask)
+                    val rect = CanvasClipboard.bounds(pixels, image.width, image.height) ?: return@runCatching ByteArray(0) to null
+                    val png = ImageCodec.encode(
+                        app.atelier.engine.CanvasImage(rect[2], rect[3], CanvasClipboard.crop(pixels, image.width, rect)),
+                        ExportFormat.Png, 100,
+                    )
+                    val dir = File(cacheDir, CLIPBOARD_DIR).apply { mkdirs() }
+                    // Neuer Name je Kopie: andere Apps sollen nicht ein altes Bild unter derselben Adresse sehen.
+                    dir.listFiles()?.forEach { it.delete() }
+                    val file = File(dir, "atelier-${System.currentTimeMillis()}.png").apply { writeBytes(png) }
+                    pixels to file
+                }.getOrNull()
+            }
+            copying = false
+            val (pixels, file) = result ?: run {
+                Toast.makeText(this@MainActivity, R.string.copy_error, Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            if (file == null) {
+                showNotice(getString(R.string.copy_nothing))
+                return@launch
+            }
+            clipboardPixels = pixels
+            clipboardSize = doc.width to doc.height
+            val uri = androidx.core.content.FileProvider.getUriForFile(this@MainActivity, ImageShare.authority(this@MainActivity), file)
+            clipboardUri = uri
+            runCatching {
+                clipboard.setPrimaryClip(android.content.ClipData.newUri(contentResolver, getString(R.string.copy_label), uri))
+            }
+            if (cut && !engine.isClosed) controller.clear(layer.id)
+            showNotice(getString(R.string.copy_copied))
+        }
+    }
+
+    /**
+     * Einfügen als neue Ebene: eigene Kopie an derselben Stelle, solange die System-Zwischenablage noch sie hält;
+     * sonst ein Bild aus der System-Zwischenablage (eingepasst wie „Datei einfügen").
+     */
+    private fun paste() {
+        val clip = runCatching { clipboard.primaryClip }.getOrNull()
+        val uri = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+        val doc = controller.document
+        val own = clipboardPixels
+        if (own != null && (uri == null || uri == clipboardUri) && clipboardSize == (doc.width to doc.height)) {
+            controller.insertImage(getString(R.string.copy_pasted_layer), own)
+            return
+        }
+        val image = uri != null && clip!!.description.let { d -> (0 until d.mimeTypeCount).any { d.getMimeType(it).startsWith("image/") } }
+        if (image) insertImage(uri!!) else showNotice(getString(R.string.copy_paste_empty))
+    }
+
     // Referenzfenster (Spec 08 §5): Fenster, Live-Gesamtansicht, Referenzbild (bei der Leinwand gespeichert).
     private var referenceOpen by mutableStateOf(false)
     private var referenceWindow by mutableStateOf(ReferenceWindowState())
@@ -1141,14 +1441,24 @@ class MainActivity : ComponentActivity() {
         }
 
         override fun onTap(fingers: Int) {
+            val s = gestureSettings
             when (fingers) {
-                2 -> undo()
-                3 -> redo()
-                4 -> fullscreen = !fullscreen
+                2 -> if (s.fingerUndo) undo()
+                3 -> if (s.fingerUndo) redo()
+                4 -> if (s.isBound(GestureFunction.Fullscreen, GestureTrigger.FourFingerTap)) fullscreen = !fullscreen
             }
         }
 
+        override fun onSwipeDown(fingers: Int) {
+            if (fingers >= 3 && gestureSettings.isBound(GestureFunction.CopyPaste, GestureTrigger.ThreeFingerSwipe)) openCopyMenu()
+        }
+
+        override fun onScrub(fingers: Int) {
+            if (fingers >= 3 && gestureSettings.isBound(GestureFunction.ClearLayer, GestureTrigger.ThreeFingerScrub)) clearActiveLayer()
+        }
+
         override fun onHoldStart(fingers: Int) {
+            if (!gestureSettings.fingerUndo) return
             val action: () -> Unit = when (fingers) {
                 2 -> ::undo
                 3 -> ::redo
@@ -1406,6 +1716,11 @@ class MainActivity : ComponentActivity() {
             }
             override fun cancel() = controller.cancelFill()
         })
+        gestureStore = GestureStore(File(filesDir, GESTURE_FILE))
+        lifecycleScope.launch {
+            gestureSettings = withContext(Dispatchers.IO) { gestureStore.load() }
+            applyGestureSettings()
+        }
         paletteStore = PaletteStore(File(filesDir, PALETTE_FILE), getString(R.string.palette_starter))
         lifecycleScope.launch { palettes = withContext(Dispatchers.IO) { paletteStore.load() } }
         libraryStore = BrushLibraryStore(File(filesDir, LIBRARY_FILE))
@@ -1439,6 +1754,8 @@ class MainActivity : ComponentActivity() {
                                         surfaceHeight = v.height
                                     }
                                     val input = EngineInputListener(engine, gestures)
+                                    inputListener = input
+                                    applyGestureSettings()
                                     setOnTouchListener(CanvasTouchListener(input))
                                     setOnHoverListener(input)
                                 }
@@ -1502,9 +1819,10 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         LaunchedEffect(bannerToken) {
-                            if (bannerStep != null) {
+                            if (bannerStep != null || bannerMessage != null) {
                                 delay(BANNER_MS)
                                 bannerStep = null
+                                bannerMessage = null
                             }
                         }
                         // Werkzeug, Pinsel, Größe, Deckkraft und Farbe gelten ab dem nächsten Strich. Beim Wischen ist die
@@ -1554,7 +1872,13 @@ class MainActivity : ComponentActivity() {
                                 eyedropperArmed = eyedropperArmed,
                                 onModifyTap = {
                                     endContinueFill()
-                                    eyedropperArmed = !eyedropperArmed
+                                    when (gestureSettings.functionFor(GestureTrigger.ModifyTap)) {
+                                        GestureFunction.Eyedropper -> eyedropperArmed = !eyedropperArmed
+                                        GestureFunction.QuickMenu -> openQuickMenu(surfaceWidth / 2f, surfaceHeight / 2f, glide = false)
+                                        GestureFunction.Fullscreen -> fullscreen = true
+                                        GestureFunction.CopyPaste -> openCopyMenu()
+                                        else -> Unit
+                                    }
                                 },
                                 onModifyHold = { modifyHeld = it },
                                 modifier = Modifier.align(Alignment.CenterStart),
@@ -1577,18 +1901,7 @@ class MainActivity : ComponentActivity() {
                                 transformActive = transformTool != null,
                                 onTransform = { if (transformTool != null) finishTransform() else startTransform() },
                                 selectionActive = selecting,
-                                onSelection = {
-                                    finishTransform()
-                                    endContinueFill()
-                                    selecting = !selecting
-                                    selectionTool.reset()
-                                    if (selecting) {
-                                        layersOpen = false
-                                        libraryOpen = false
-                                        colorOpen = false
-                                        actionsOpen = false
-                                    }
-                                },
+                                onSelection = ::toggleSelecting,
                                 onToggleLayers = {
                                     endContinueFill()
                                     layersOpen = !layersOpen
@@ -1889,6 +2202,9 @@ class MainActivity : ComponentActivity() {
                                 modifier = Modifier.align(Alignment.TopCenter).padding(top = BAR_HEIGHT + 16.dp),
                             )
                         }
+                        bannerMessage?.let {
+                            HistoryBanner(text = it, modifier = Modifier.align(Alignment.TopCenter).padding(top = BAR_HEIGHT + 16.dp))
+                        }
                         if (showLatency) {
                             LatencyOverlay(
                                 engineVersion = engineVersion,
@@ -1911,6 +2227,39 @@ class MainActivity : ComponentActivity() {
                                 onPickColor = { argb -> updateColors(colors.pick(Hsb.of(argb, colors.primary.h))) },
                                 onClose = { referenceOpen = false },
                                 face = { FaceCamera(cameraAllowed) { requestCamera.launch(android.Manifest.permission.CAMERA) } },
+                            )
+                        }
+                        if (copyMenuOpen) {
+                            CopyPasteMenu(
+                                canPaste = true,
+                                onAction = ::copyPaste,
+                                modifier = Modifier.align(Alignment.TopCenter).padding(top = BAR_HEIGHT + 8.dp),
+                            )
+                        }
+                        quickMenuAt?.let { at ->
+                            val s = gestureSettings
+                            QuickMenu(
+                                set = s.quickMenu,
+                                setNames = s.quickMenus.map { it.name },
+                                center = at,
+                                width = surfaceWidth.toFloat(),
+                                height = surfaceHeight.toFloat(),
+                                highlighted = quickMenuHighlight,
+                                onAction = ::runQuickAction,
+                                onAssign = { slot, action ->
+                                    updateGestures(s.withQuickMenu(s.activeQuickMenu.coerceIn(0, s.quickMenus.lastIndex), s.quickMenu.withSlot(slot, action)))
+                                },
+                                onSwitchSet = { updateGestures(s.copy(activeQuickMenu = it)) },
+                                onNewSet = { updateGestures(s.addQuickMenu(getString(R.string.quickmenu_set_name, s.quickMenus.size + 1))) },
+                                onDismiss = ::closeQuickMenu,
+                            )
+                        }
+                        if (gestureSettingsOpen) {
+                            GestureSettingsPanel(
+                                settings = gestureSettings,
+                                onChange = ::updateGestures,
+                                onClose = { gestureSettingsOpen = false },
+                                modifier = Modifier.align(Alignment.Center),
                             )
                         }
                         // Zeitraffer-Wiedergabe im Vollbild (Spec 08 §7); Zurück schließt sie.
@@ -2068,6 +2417,10 @@ class MainActivity : ComponentActivity() {
             val cancel = MotionEvent.obtain(downTime, now, MotionEvent.ACTION_CANCEL, lastX, lastY, 0)
             input.onTouch(view, cancel)
             cancel.recycle()
+            if (holdFunction == GestureFunction.QuickMenu) {
+                openQuickMenu(lastX, lastY, glide = true)
+                return@Runnable
+            }
             picking = true
             eyedropper.start(lastX, lastY)
         }
@@ -2330,8 +2683,32 @@ class MainActivity : ComponentActivity() {
             return true
         }
 
+        /** Halten löst diese Funktion aus (Pipette oder QuickMenu), gemerkt beim Aufsetzen. */
+        private var holdFunction: GestureFunction? = null
+
+        /** QuickMenu per Halten geöffnet: der Finger wählt ein Feld, Loslassen führt es aus (Spec 02 §5). */
+        private fun glide(event: MotionEvent): Boolean {
+            val center = quickMenuAt ?: return true
+            val dead = QUICK_MENU_RADIUS.value * resources.displayMetrics.density * 0.45f
+            when (event.actionMasked) {
+                MotionEvent.ACTION_MOVE -> quickMenuHighlight = QuickMenuMath.slotAt(center, Offset(event.x, event.y), dead)
+                MotionEvent.ACTION_UP -> {
+                    quickMenuGlide = false
+                    val slot = QuickMenuMath.slotAt(center, Offset(event.x, event.y), dead)
+                    // Ohne Feld bleibt das Menü zum Antippen offen.
+                    if (slot != null) runQuickAction(gestureSettings.quickMenu.slots[slot]) else quickMenuHighlight = null
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    quickMenuGlide = false
+                    quickMenuHighlight = null
+                }
+            }
+            return true
+        }
+
         @SuppressLint("ClickableViewAccessibility")
         override fun onTouch(view: View, event: MotionEvent): Boolean {
+            if (quickMenuAt != null && quickMenuGlide) return glide(event)
             if (adjustSettings != null) return adjustTouch(event)
             if (cropTool != null) return cropTouch(event)
             if (transformTool != null) return transformTouch(event)
@@ -2349,11 +2726,19 @@ class MainActivity : ComponentActivity() {
             // Weitermalen verwirft das Angebot „Form bearbeiten".
             if (event.actionMasked == MotionEvent.ACTION_DOWN && shapeOffer != null) dismissShape()
             if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-                closingPanel = layersOpen || libraryOpen || colorOpen || actionsOpen
+                closingPanel = layersOpen || libraryOpen || colorOpen || actionsOpen || copyMenuOpen || gestureSettingsOpen
                 actionsOpen = false
                 layersOpen = false
                 libraryOpen = false
                 colorOpen = false
+                copyMenuOpen = false
+                gestureSettingsOpen = false
+                val stylus = isStylus(event.getToolType(0))
+                val pressed = downTrigger(stylus, event.buttonState)?.let(gestureSettings::functionFor)
+                if (!closingPanel && pressed == GestureFunction.QuickMenu) {
+                    openQuickMenu(event.x, event.y, glide = true)
+                    return true
+                }
                 if (!closingPanel && continueFill) {
                     filling = true
                     downX = event.x
@@ -2361,20 +2746,23 @@ class MainActivity : ComponentActivity() {
                     return true
                 }
                 filling = false
-                if (!closingPanel && (eyedropperArmed || modifyHeld)) {
+                if (!closingPanel && (eyedropperArmed || pressed == GestureFunction.Eyedropper)) {
                     picking = true
                     eyedropper.start(event.x, event.y)
                     return true
                 }
                 picking = false
-                if (!closingPanel && event.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER) {
+                holdFunction = gestureSettings.functionFor(GestureTrigger.TouchHold)
+                    ?.takeIf { it == GestureFunction.Eyedropper || it == GestureFunction.QuickMenu }
+                val holdFn = holdFunction
+                if (!closingPanel && holdFn != null && event.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER) {
                     holdView = view
                     downX = event.x
                     downY = event.y
                     lastX = event.x
                     lastY = event.y
                     downTime = event.downTime
-                    view.postDelayed(hold, EYEDROPPER_HOLD_MS)
+                    view.postDelayed(hold, gestureSettings.delayMs(holdFn).toLong())
                 }
             }
             if (closingPanel) return true
@@ -2446,8 +2834,6 @@ class MainActivity : ComponentActivity() {
         /** Undo-Snapshots im Native-Kern (Spec 10 §3: Speicherbudget; Auslagerung auf Disk folgt). */
         const val HISTORY_BUDGET_BYTES = 256L * 1024 * 1024
 
-        /** Finger so lange ruhig halten, bis die Pipette erscheint (Spec 02 §3, Standard des Referenzprodukts). */
-        const val EYEDROPPER_HOLD_MS = 500L
 
         /** Pipette mittelt über 1 × 1 Pixel (Spec 05 §2: Standard). */
         const val EYEDROPPER_SAMPLE_SIZE = 1
@@ -2480,6 +2866,12 @@ class MainActivity : ComponentActivity() {
         /** Pinselbibliothek im App-Speicher. */
         const val LIBRARY_FILE = "pinsel/bibliothek.json"
         const val PALETTE_FILE = "paletten.json"
+
+        /** Gestensteuerung und QuickMenu-Sets (Spec 02 §3.1, §5), app-weit. */
+        const val GESTURE_FILE = "gesten.json"
+
+        /** PNG der letzten Kopie für die System-Zwischenablage (im Cache). */
+        const val CLIPBOARD_DIR = "clipboard"
         const val FONT_DIR = "fonts"
         const val REFERENCE_FILE = "reference.png"
         const val REFERENCE_IMAGE_SIDE = 2048
@@ -2532,6 +2924,15 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         super.onPause()
         if (persistence.dirty) saveCanvas()
+    }
+
+    /** Kopieren-&-Einfügen-Menü: Zifferntasten 1–6 wählen den Eintrag (Spec 02 Ergänzungen). */
+    override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent): Boolean {
+        if (copyMenuOpen && keyCode in android.view.KeyEvent.KEYCODE_1..android.view.KeyEvent.KEYCODE_6) {
+            copyPaste(CopyPasteAction.entries[keyCode - android.view.KeyEvent.KEYCODE_1])
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
     }
 
     override fun onStop() {

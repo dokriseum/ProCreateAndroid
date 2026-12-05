@@ -12,6 +12,9 @@ import android.view.MotionEvent
  *   Vom System verworfene Kontakte (`FLAG_CANCELED`, `ACTION_CANCEL`) beenden Strich und Geste ohne Wirkung.
  * - QuickShape (Spec 08 §2): liegt der malende Zeiger nach einer Bewegung ruhig ([ShapeHoldDetector]), wird sein
  *   Strich zur Form. Ein Finger, der danach dazukommt, macht die Form perfekt statt eine Geste zu beginnen.
+ * - Gestensteuerung (Spec 02 §3.1): [fingerPainting] aus bzw. [fingerOffWithStylus] nach dem ersten Stiftkontakt –
+ *   dann malt ein Finger nicht, außer [strokeFlags] macht seinen Strich zum Wischen oder Radieren. [strokeFlags]
+ *   liefert die Flags für den Beginn jedes Strichs (Werkzeug und gedrückte Stifttasten).
  *
  * Nur auf dem Main-Thread benutzen.
  */
@@ -19,8 +22,22 @@ class CanvasTouchRouter(
     private val sampler: MotionEventSampler,
     gestures: GestureListener,
     touchSlopPx: Float,
-    private val palmMajorPx: Float,
+    /** Kontaktfläche (px), ab der ein Kontakt als Handballen gilt; unendlich = Handflächenerkennung nach Größe aus. */
+    var palmMajorPx: Float,
 ) {
+    /** Ein Finger malt (sonst nur Gesten). */
+    var fingerPainting = true
+
+    /** Nach dem ersten Stiftkontakt malt der Finger nicht mehr. */
+    var fingerOffWithStylus = false
+
+    /** Flags für den Beginn eines Strichs ([InputFlags.TOOL_SMUDGE] usw.) zu Werkzeug und `buttonState`. */
+    var strokeFlags: (tool: ToolType, buttonState: Int) -> Int = { _, _ -> 0 }
+
+    /** Ein Stift hat in dieser Sitzung die Leinwand berührt. */
+    var stylusSeen = false
+        private set
+
     private val recognizer = GestureRecognizer(touchSlopPx, gestures, onStrokeAbandoned = ::abandon)
     private val shapeHold = ShapeHoldDetector(stillRadiusPx = touchSlopPx * 0.4f, minTravelPx = touchSlopPx * 2f)
 
@@ -45,6 +62,7 @@ class CanvasTouchRouter(
 
     init {
         sampler.pointerFilter = ::forwards
+        sampler.downFlags = { event, index -> strokeFlags(toolTypeOf(event, index), event.buttonState) }
     }
 
     /** Halten einer Geste ([GestureRecognizer.awaitingHold]) oder eines Strichs (QuickShape) möglich: dann zur
@@ -125,6 +143,7 @@ class CanvasTouchRouter(
         when {
             isStylus(event, index) -> {
                 stylusNear = true
+                stylusSeen = true
                 // Der Stift hat Vorrang: Fingerstriche und Gesten verwerfen (die Hand lag zuerst auf).
                 recognizer.cancel()
                 for (finger in painting) sampler.cancelPointer(finger, ToolType.Finger, eventNanos)
@@ -146,7 +165,7 @@ class CanvasTouchRouter(
                     return
                 }
                 recognizer.pointerDown(id, event.getX(index), event.getY(index), event.eventTime)
-                if (!recognizer.isGesturePointer(id)) {
+                if (!recognizer.isGesturePointer(id) && fingerPaints(event)) {
                     painting += id
                     if (painting.size == 1) {
                         shapeHold.down(id, ToolType.Finger, event.getX(index), event.getY(index), event.eventTime)
@@ -154,6 +173,13 @@ class CanvasTouchRouter(
                 }
             }
         }
+    }
+
+    /** Darf ein Finger hier einen Strich beginnen (Malen, oder Wischen/Radieren per Gestensteuerung)? */
+    private fun fingerPaints(event: MotionEvent): Boolean {
+        if (fingerPainting && !(fingerOffWithStylus && stylusSeen)) return true
+        val flags = strokeFlags(ToolType.Finger, event.buttonState)
+        return flags and (InputFlags.TOOL_SMUDGE or InputFlags.TOOL_ERASE) != 0
     }
 
     private fun rejectPalm(id: Int) {

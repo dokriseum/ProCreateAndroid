@@ -263,6 +263,18 @@ std::optional<Engine::Image> Engine::readSelection(int timeoutMillis) {
     return result;
 }
 
+std::optional<Engine::Image> Engine::readLayer(int64_t layerId, int timeoutMillis) {
+    if (layerId == 0) return std::nullopt;
+    {
+        std::lock_guard lock(mutex_);
+        imageLayer_ = layerId;
+    }
+    auto result = readImage(timeoutMillis);
+    std::lock_guard lock(mutex_);
+    imageLayer_ = 0;
+    return result;
+}
+
 std::optional<Engine::Image> Engine::readImage(int timeoutMillis) {
     std::unique_lock lock(mutex_);
     if (!renderThread_.joinable()) return std::nullopt;
@@ -443,6 +455,7 @@ void Engine::renderLoop() {
             imageRequest_ = false;
             const bool selection = imageSelection_;
             const bool transform = imageTransform_;
+            const int64_t layer = imageLayer_;
             lock.unlock();
             Image result;
             if (transform) {
@@ -454,6 +467,12 @@ void Engine::renderLoop() {
                 result.rgba = renderer.selectionMask();
                 result.width = renderer.canvasSize().width;
                 result.height = renderer.canvasSize().height;
+            } else if (layer != 0) {
+                if (device) result.rgba = renderer.readLayer(*device, layer);
+                if (!result.rgba.empty()) {
+                    result.width = renderer.canvasSize().width;
+                    result.height = renderer.canvasSize().height;
+                }
             } else if (device) {
                 result.rgba = renderer.readCanvas(*device);
                 result.width = renderer.canvasSize().width;

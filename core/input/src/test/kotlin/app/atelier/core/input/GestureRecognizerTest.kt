@@ -26,6 +26,8 @@ class GestureRecognizerTest {
         override fun onTap(fingers: Int) { events += "tap$fingers" }
         override fun onHoldStart(fingers: Int) { events += "hold$fingers" }
         override fun onHoldEnd() { events += "holdEnd" }
+        override fun onSwipeDown(fingers: Int) { events += "swipe$fingers" }
+        override fun onScrub(fingers: Int) { events += "scrub$fingers" }
     }
 
     private val abandoned = mutableListOf<Int>()
@@ -149,5 +151,59 @@ class GestureRecognizerTest {
         assertEquals(listOf("transform", "end"), events)
         g.pointerDown(3, 0f, 0f, 1000)  // danach wieder normal
         assertFalse(g.isGesturePointer(3))
+    }
+
+    private fun threeDown() {
+        g.pointerDown(0, 100f, 100f, 0)
+        g.pointerDown(1, 200f, 100f, 20)
+        g.pointerDown(2, 300f, 100f, 40)
+    }
+
+    private fun moveAll(dx: Float, dy: Float, t: Long) {
+        g.pointerMove(0, 100f + dx, 100f + dy, t)
+        g.pointerMove(1, 200f + dx, 100f + dy, t)
+        g.pointerMove(2, 300f + dx, 100f + dy, t)
+    }
+
+    @Test
+    fun `Drei Finger nach unten oeffnen das Kopieren-Menue einmal`() {
+        threeDown()
+        for (step in 1..10) moveAll(step * 2f, step * 10f, 50L + step * 10)  // 100 px nach unten, 20 px seitlich
+        g.pointerUp(0, 200)
+        g.pointerUp(1, 200)
+        g.pointerUp(2, 200)
+        assertEquals(listOf("swipe3"), events)
+    }
+
+    @Test
+    fun `Drei Finger schraeg oder kurz loesen nichts aus`() {
+        threeDown()
+        moveAll(60f, 70f, 100)  // zu schräg
+        moveAll(30f, 40f, 120)  // zu kurz
+        g.pointerUp(0, 200)
+        g.pointerUp(1, 200)
+        g.pointerUp(2, 200)
+        assertTrue(events.isEmpty(), events.toString())
+    }
+
+    @Test
+    fun `Hin und her reiben leert die Ebene`() {
+        threeDown()
+        moveAll(40f, 0f, 100)
+        moveAll(-10f, 0f, 150)  // erste Umkehr
+        assertTrue(events.isEmpty())
+        moveAll(40f, 2f, 200)   // zweite Umkehr
+        assertEquals(listOf("scrub3"), events)
+        moveAll(-20f, 0f, 250)
+        assertEquals(listOf("scrub3"), events, "nur einmal je Berührung")
+    }
+
+    @Test
+    fun `Kleines Zittern ist kein Scrub`() {
+        threeDown()
+        moveAll(25f, 0f, 100)
+        moveAll(15f, 0f, 150)  // nur 10 px zurück
+        moveAll(30f, 0f, 200)
+        assertTrue(events.isEmpty())
     }
 }

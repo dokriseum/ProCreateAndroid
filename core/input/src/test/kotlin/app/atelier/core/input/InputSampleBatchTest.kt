@@ -50,8 +50,11 @@ class InputSampleBatchTest {
         assertEquals(listOf("Unknown", "Finger", "Stylus", "Eraser", "Mouse"), ToolType.entries.map { it.name })
         assertEquals(listOf(0, 1, 2, 3, 4, 5, 6), InputPhase.entries.map { it.code })
         assertEquals(
-            listOf(1, 2, 4, 8, 16),
-            listOf(InputFlags.HISTORICAL, InputFlags.STYLUS_PRIMARY, InputFlags.STYLUS_SECONDARY, InputFlags.PREDICTED, InputFlags.SHAPE_PERFECT),
+            listOf(1, 2, 4, 8, 16, 32, 64, 128),
+            listOf(
+                InputFlags.HISTORICAL, InputFlags.STYLUS_PRIMARY, InputFlags.STYLUS_SECONDARY, InputFlags.PREDICTED,
+                InputFlags.SHAPE_PERFECT, InputFlags.TOOL_SMUDGE, InputFlags.TOOL_ERASE, InputFlags.ASSISTED,
+            ),
         )
     }
 
