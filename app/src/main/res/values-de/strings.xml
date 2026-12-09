@@ -712,6 +712,13 @@
     <!-- Gestensteuerung, QuickMenu, Kopieren & Einfügen (Spec 02 §3–6) -->
     <string name="actions_tab_prefs">Einstellungen</string>
     <string name="actions_gestures">Gestensteuerung</string>
+    <string name="actions_pressure">Druck und Glättung</string>
+    <string name="prefs_light">Helle Oberfläche</string>
+    <string name="prefs_right_handed">Rechtshändige Oberfläche</string>
+    <string name="prefs_brush_cursor">Pinselcursor</string>
+    <string name="prefs_dynamic_scaling">Dynamisches Pinselskalieren</string>
+    <string name="prefs_rapid_undo">Schnelles Rückgängig: Verzögerung %1$.2f s</string>
+    <string name="prefs_selection_mask">Sichtbarkeit der Auswahlmaske: %1$d %%</string>
     <string name="actions_fullscreen">Vollbild</string>
     <string name="actions_cut">Ausschneiden</string>
     <string name="actions_copy">Kopieren</string>
@@ -785,4 +792,30 @@
     <string name="notice_layer_cleared">%1$s geleert</string>
     <string name="notice_layer_flipped">%1$s gespiegelt</string>
     <string name="notice_not_possible">Auf dieser Ebene nicht möglich</string>
+    <string name="pressure_title">Druck und Glättung</string>
+    <string name="pressure_done">Fertig</string>
+    <string name="pressure_stabilization">Stabilisierung: %1$d %%</string>
+    <string name="pressure_motion_filter">Bewegungsfilterung: %1$d %%</string>
+    <string name="pressure_expression">Ausdruck der Bewegungsfilterung: %1$d %%</string>
+    <string name="pressure_tip_binding">Spitzen-Anbindung</string>
+    <string name="pressure_tip_binding_hint">An: Striche beginnen mit dem gemessenen Druck. Aus: Der Druck baut sich in den ersten Augenblicken eines Strichs weich auf.</string>
+    <string name="pressure_calibrate">Kalibrieren …</string>
+    <string name="pressure_reset_all">Alles zurücksetzen</string>
+    <string name="pressure_curve">Druckkurve</string>
+    <string name="pressure_handle_delete">Punkt löschen</string>
+    <string name="pressure_curve_reset">Kurve zurücksetzen</string>
+    <string name="pressure_test_hint">Hier zeichnen, um die Kurve auszuprobieren</string>
+    <string name="pressure_rates">Druck: %1$d Hz · Neigung: %2$d Hz</string>
+    <string name="calibration_title">Stift kalibrieren</string>
+    <string name="calibration_light">Zeichne einige Linien mit leichtem Druck, so wie beim Skizzieren.</string>
+    <string name="calibration_firm">Zeichne jetzt einige Linien mit kräftigem Druck.</string>
+    <string name="calibration_tilt">Zeichne und neige den Stift dabei von senkrecht bis flach.</string>
+    <string name="calibration_done">Diese Kurve wird verwendet:</string>
+    <string name="calibration_result">Leichter Druck %1$d %% wird zu 20 %%, kräftiger Druck %2$d %% zu 90 %%.</string>
+    <string name="calibration_result_unchanged">Leichter und kräftiger Druck lagen zu dicht beieinander; die Kurve bleibt linear.</string>
+    <string name="calibration_tilt_range">Gemeldete Neigung: %1$d° bis %2$d°</string>
+    <string name="calibration_tilt_none">Dieser Stift meldet keine Neigung.</string>
+    <string name="calibration_skip">Überspringen</string>
+    <string name="calibration_next">Weiter</string>
+    <string name="calibration_apply">Übernehmen</string>
 </resources>

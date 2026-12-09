@@ -59,6 +59,9 @@ internal interface EngineNative {
 
     /** Kopieren (Spec 02 §6): wie [readImage], aber die Pixel einer Ebene. */
     fun readLayer(handle: Long, layer: Long): Array<Any>? = null
+
+    /** Sichtbarkeit der Auswahlmaske 0..1 (Spec 02 §4). */
+    fun setSelectionVisibility(handle: Long, visibility: Float) {}
     /** Object[3] = { long[], int[], byte[][] } oder null bei Zeitüberschreitung. */
     fun exportTiles(handle: Long, fullLayers: LongArray, thumbnailSide: Int): Array<Any>?
     fun importTiles(handle: Long, layers: LongArray, tiles: IntArray, data: Array<ByteArray>)
@@ -186,6 +189,8 @@ internal object JniEngineNative : EngineNative {
     override fun readSelection(handle: Long): Array<Any>? = nativeReadSelection(handle)
 
     override fun readLayer(handle: Long, layer: Long): Array<Any>? = nativeReadLayer(handle, layer)
+    override fun setSelectionVisibility(handle: Long, visibility: Float) = nativeSetSelectionVisibility(handle, visibility)
+    private external fun nativeSetSelectionVisibility(handle: Long, visibility: Float)
     override fun exportTiles(handle: Long, fullLayers: LongArray, thumbnailSide: Int): Array<Any>? =
         nativeExportTiles(handle, fullLayers, thumbnailSide)
     override fun importTiles(handle: Long, layers: LongArray, tiles: IntArray, data: Array<ByteArray>) =

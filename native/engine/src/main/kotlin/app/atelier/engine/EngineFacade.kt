@@ -300,6 +300,12 @@ class EngineFacade internal constructor(
      * vorher Übergebene angewendet ist. Blockiert – nicht auf dem Main-Thread aufrufen. null ohne Antwort, ohne GPU
      * oder ohne diese Ebene.
      */
+    /** Sichtbarkeit der Auswahlmaske 0..1 (Spec 02 §4), gilt ab dem nächsten Frame. */
+    fun setSelectionVisibility(visibility: Float) {
+        checkUsable()
+        native.setSelectionVisibility(handle, visibility.coerceIn(0f, 1f))
+    }
+
     fun readLayer(id: LayerId): CanvasImage? {
         if (isClosed) return null
         val result = native.readLayer(handle, id.value) ?: return null

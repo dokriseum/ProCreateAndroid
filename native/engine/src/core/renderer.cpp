@@ -63,6 +63,12 @@ rhi::Texture* pageOf(std::vector<std::unique_ptr<rhi::Texture>>& pages, TileSlot
 
 }  // namespace
 
+float selectionShade(int32_t x, int32_t y, uint8_t selected, float visibility) {
+    const bool dark = ((x + y) / kSelectionStripe) % 2 == 0;
+    return (dark ? kSelectionShadeDark : kSelectionShadeLight) * (1.0f - static_cast<float>(selected) / 255.0f) *
+           std::clamp(visibility, 0.0f, 1.0f);
+}
+
 Renderer::Renderer(SurfaceSize canvasSize)
     : grid_(canvasSize),
       below_(grid_.tileCount()),
@@ -2682,6 +2688,13 @@ rhi::CompositeInput Renderer::selectionInput(size_t tile) const {
     return {selectionTexture_.get(), grid_.tileRect(tile)};
 }
 
+void Renderer::setSelectionVisibility(float visibility) {
+    const float v = std::clamp(visibility, 0.0f, 1.0f);
+    if (v == selectionVisibility_) return;
+    selectionVisibility_ = v;
+    if (!selection_.empty()) selectionDirty_ = true;
+}
+
 void Renderer::uploadSelection(rhi::Device& device) {
     if (!selectionDirty_) return;
     selectionDirty_ = false;
@@ -2702,9 +2715,8 @@ void Renderer::uploadSelection(rhi::Device& device) {
     for (size_t i = 0; i < selection_.size(); ++i) {
         const uint8_t v = selection_[i];
         rgba[i * 4] = rgba[i * 4 + 1] = rgba[i * 4 + 2] = rgba[i * 4 + 3] = v;
-        const size_t x = i % width, y = i / width;
-        const bool dark = ((x + y) / kSelectionStripe) % 2 == 0;
-        const float a = (dark ? kSelectionShadeDark : kSelectionShadeLight) * (1.0f - static_cast<float>(v) / 255.0f);
+        const auto x = static_cast<int32_t>(i % width), y = static_cast<int32_t>(i / width);
+        const float a = selectionShade(x, y, v, selectionVisibility_);
         shade[i * 4] = shade[i * 4 + 1] = shade[i * 4 + 2] = static_cast<uint8_t>(std::lround(a * 20.0f));
         shade[i * 4 + 3] = static_cast<uint8_t>(std::lround(a * 255.0f));
     }

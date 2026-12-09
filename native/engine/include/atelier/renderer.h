@@ -24,6 +24,10 @@
 
 namespace atelier {
 
+/// Deckkraft der Streifen über dem nicht Ausgewählten (Spec 06 §1) an Leinwandpixel (x, y) bei Auswahlwert
+/// [selected] (255 = ausgewählt); [visibility] 0..1 aus Aktionen › Einstellungen (Spec 02 §4) skaliert sie.
+float selectionShade(int32_t x, int32_t y, uint8_t selected, float visibility);
+
 /// Hintergrundfarbe der Arbeitsfläche um die Leinwand (dunkle Oberfläche, Spec 02).
 inline constexpr rhi::Color kWorkspaceColor{0.110f, 0.110f, 0.118f, 1.0f};
 
@@ -228,6 +232,9 @@ public:
     /// Auswahl (Spec 06 §1): Maske in Leinwandgröße, 1 Byte je Pixel (255 = ausgewählt); leer = keine Auswahl.
     const std::vector<uint8_t>& selectionMask() const { return selection_; }
     bool hasSelection() const { return !selection_.empty(); }
+    /// Sichtbarkeit der Auswahlmaske 0..1 (Spec 02 §4); baut die Streifen-Anzeige beim nächsten Frame neu.
+    void setSelectionVisibility(float visibility);
+    float selectionVisibility() const { return selectionVisibility_; }
     /// Läuft eine ColorDrop-Vorschau?
     bool fillPreviewActive() const { return fill_.has_value(); }
     /// Seitenlänge der Wisch-Textur (0 = noch nicht angelegt).
@@ -552,6 +559,7 @@ private:
     std::unique_ptr<rhi::Texture> selectionTexture_;
     std::unique_ptr<rhi::Texture> selectionOverlay_;
     bool selectionDirty_ = false;
+    float selectionVisibility_ = 1.0f;
     // Transformieren: Originale der Ebenen (RGBA8 der ganzen Leinwand) und die Auswahl davor.
     struct TransformSession {
         struct Target {

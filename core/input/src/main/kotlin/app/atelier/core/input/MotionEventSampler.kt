@@ -31,6 +31,9 @@ class MotionEventSampler(
     /** Zusätzliche Flags für den Beginn eines Strichs (Gestensteuerung: [InputFlags.TOOL_SMUDGE] usw.). */
     var downFlags: (event: MotionEvent, index: Int) -> Int = { _, _ -> 0 }
 
+    /** Globale Druckkurve und Spitzen-Anbindung (Spec 02 §4.2); wirkt nur auf Stift-Samples. */
+    val pressure = PressureShaping()
+
     /** Verwirft den Strich eines Zeigers, etwa wenn seine Berührung zur Geste wird oder ein Handballen ist. */
     fun cancelPointer(pointerId: Int, tool: ToolType, timestampNanos: Long) {
         batch.add(timestampNanos, 0f, 0f, 0f, 0f, 0f, pointerId, tool, InputPhase.Cancel, 0)
@@ -135,10 +138,11 @@ class MotionEventSampler(
     ) {
         if (!pointerFilter(event, index)) return
         if (batch.isFull) flush()
-        batch.add(
-            timestampNanos, x, y, pressure, tilt, orientation,
-            event.getPointerId(index), toolTypeOf(event.getToolType(index)), phase, flags,
-        )
+        val id = event.getPointerId(index)
+        val tool = toolTypeOf(event.getToolType(index))
+        val shaped = if (flags and InputFlags.PREDICTED != 0) this.pressure.curve.map(pressure)
+            else this.pressure.shape(id, tool, phase, pressure, timestampNanos)
+        batch.add(timestampNanos, x, y, shaped, tilt, orientation, id, tool, phase, flags)
     }
 
     private fun flush() {

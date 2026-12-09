@@ -37,7 +37,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /** Verzögerung bis zum schnellen Wiederholen beim Halten. */
-private const val REPEAT_DELAY_MS = 400L
+/** Standard für „Schnelles Rückgängig-Verzögerung" (Spec 02 §4). */
+const val REPEAT_DELAY_MS = 650L
 private const val REPEAT_START_MS = 150L
 private const val REPEAT_MIN_MS = 40L
 
@@ -45,8 +46,8 @@ private const val REPEAT_MIN_MS = 40L
  * Nach kurzer Verzögerung wiederholt auslösen, in immer kürzeren Abständen, bis die Coroutine abgebrochen wird
  * (Halten von Pfeil oder Mehrfinger-Tipp, Spec 02 §1.3 und §3). Die erste Auslösung macht der Aufrufer.
  */
-suspend fun repeatAccelerating(action: () -> Unit) {
-    delay(REPEAT_DELAY_MS)
+suspend fun repeatAccelerating(delayMs: Long = REPEAT_DELAY_MS, action: () -> Unit) {
+    delay(delayMs)
     var interval = REPEAT_START_MS
     while (currentCoroutineContext().isActive) {
         action()
@@ -66,8 +67,10 @@ fun RepeatingButton(
     enabled: Boolean,
     onAction: () -> Unit,
     modifier: Modifier = Modifier,
+    repeatDelayMs: Long = REPEAT_DELAY_MS,
 ) {
     val scope = rememberCoroutineScope()
+    val delayMs by rememberUpdatedState(repeatDelayMs)
     val action by rememberUpdatedState(onAction)
     val alpha = if (enabled) 1f else 0.38f
     Box(
@@ -85,7 +88,7 @@ fun RepeatingButton(
                 awaitEachGesture {
                     awaitFirstDown()
                     action()
-                    val repeat = scope.launch { repeatAccelerating { action() } }
+                    val repeat = scope.launch { repeatAccelerating(delayMs) { action() } }
                     waitForUpOrCancellation()
                     repeat.cancel()
                 }

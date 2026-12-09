@@ -714,6 +714,13 @@
     <!-- Gestensteuerung, QuickMenu, Kopieren & Einfügen (Spec 02 §3–6) -->
     <string name="actions_tab_prefs">Prefs</string>
     <string name="actions_gestures">Gesture controls</string>
+    <string name="actions_pressure">Pressure and smoothing</string>
+    <string name="prefs_light">Light interface</string>
+    <string name="prefs_right_handed">Right-hand interface</string>
+    <string name="prefs_brush_cursor">Brush cursor</string>
+    <string name="prefs_dynamic_scaling">Dynamic brush scaling</string>
+    <string name="prefs_rapid_undo">Rapid undo delay: %1$.2f s</string>
+    <string name="prefs_selection_mask">Selection mask visibility: %1$d %%</string>
     <string name="actions_fullscreen">Full screen</string>
     <string name="actions_cut">Cut</string>
     <string name="actions_copy">Copy</string>
@@ -787,4 +794,30 @@
     <string name="notice_layer_cleared">%1$s cleared</string>
     <string name="notice_layer_flipped">%1$s flipped</string>
     <string name="notice_not_possible">Not possible on this layer</string>
+    <string name="pressure_title">Pressure and smoothing</string>
+    <string name="pressure_done">Done</string>
+    <string name="pressure_stabilization">Stabilization: %1$d %%</string>
+    <string name="pressure_motion_filter">Motion filtering: %1$d %%</string>
+    <string name="pressure_expression">Motion filtering expression: %1$d %%</string>
+    <string name="pressure_tip_binding">Tip binding</string>
+    <string name="pressure_tip_binding_hint">On: strokes start with the measured pressure. Off: pressure builds up softly over the first moments of a stroke.</string>
+    <string name="pressure_calibrate">Calibrate…</string>
+    <string name="pressure_reset_all">Reset all</string>
+    <string name="pressure_curve">Pressure curve</string>
+    <string name="pressure_handle_delete">Delete point</string>
+    <string name="pressure_curve_reset">Reset curve</string>
+    <string name="pressure_test_hint">Draw here to try the curve</string>
+    <string name="pressure_rates">Pressure: %1$d Hz · Tilt: %2$d Hz</string>
+    <string name="calibration_title">Calibrate stylus</string>
+    <string name="calibration_light">Draw a few lines with light pressure, the way you would sketch.</string>
+    <string name="calibration_firm">Now draw a few lines with firm pressure.</string>
+    <string name="calibration_tilt">Draw while tilting the stylus from upright to flat.</string>
+    <string name="calibration_done">This curve will be used:</string>
+    <string name="calibration_result">Light pressure %1$d %% becomes 20 %%, firm pressure %2$d %% becomes 90 %%.</string>
+    <string name="calibration_result_unchanged">Light and firm pressure were too close together; the curve stays linear.</string>
+    <string name="calibration_tilt_range">Tilt reported: %1$d° to %2$d°</string>
+    <string name="calibration_tilt_none">This stylus reports no tilt.</string>
+    <string name="calibration_skip">Skip</string>
+    <string name="calibration_next">Next</string>
+    <string name="calibration_apply">Apply</string>
 </resources>

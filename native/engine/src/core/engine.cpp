@@ -190,6 +190,15 @@ void Engine::setGuide(GuideParams guide) {
     wake_.notify_all();
 }
 
+void Engine::setSelectionVisibility(float visibility) {
+    {
+        std::lock_guard lock(mutex_);
+        selectionVisibility_ = visibility;
+        selectionVisibilityPending_ = true;
+    }
+    wake_.notify_all();
+}
+
 void Engine::defineBrushImage(int32_t id, BrushImage image) {
     {
         std::lock_guard lock(mutex_);
@@ -507,6 +516,11 @@ void Engine::renderLoop() {
                 renderer.defineBrushImage(id, std::move(image));
             }
             brushImages_.clear();
+        }
+
+        if (selectionVisibilityPending_) {
+            renderer.setSelectionVisibility(selectionVisibility_);
+            selectionVisibilityPending_ = false;
         }
 
         if (guidePending_) {

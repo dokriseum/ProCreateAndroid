@@ -1,0 +1,67 @@
+package app.atelier.core.io.settings
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
+
+/** Einstellungen (Spec 02 §4) und Druck & Glättung (§4.2). */
+class InterfaceSettingsTest {
+
+    @TempDir
+    lateinit var dir: File
+
+    @Test
+    fun `Standards dunkel, Seitenleiste links, Cursor an, Diagonale`() {
+        val s = InterfaceSettings()
+        assertFalse(s.lightInterface)
+        assertFalse(s.rightHandedInterface)
+        assertTrue(s.brushCursor)
+        assertEquals(InterfaceSettings.IDENTITY_CURVE, s.pressureCurve)
+        assertTrue(s.tipBinding)
+        assertEquals(650, s.rapidUndoDelayMs)
+    }
+
+    @Test
+    fun `Speichern und Laden, fehlende Datei gibt Standards`() {
+        val file = File(dir, "einstellungen.json")
+        val store = InterfaceStore(file)
+        assertEquals(InterfaceSettings(), store.load())
+        val s = InterfaceSettings(
+            lightInterface = true,
+            rightHandedInterface = true,
+            stabilization = 0.4f,
+            pressureCurve = listOf(0f, 0f, 0.3f, 0.6f, 1f, 1f),
+            calibrated = true,
+        )
+        store.save(s)
+        assertEquals(s, store.load())
+    }
+
+    @Test
+    fun `Unlesbare Datei wird beiseitegelegt, Werte ausserhalb begrenzt`() {
+        val file = File(dir, "einstellungen.json")
+        file.writeText("{ kaputt")
+        assertEquals(InterfaceSettings(), InterfaceStore(file).load())
+        assertTrue(File(dir, "einstellungen.json.unlesbar").exists())
+
+        file.writeText("""{"format":"atelier.settings","version":1,"rapidUndoDelayMs":99999,"stabilization":4}""")
+        val s = InterfaceStore(file).load()
+        assertEquals(InterfaceSettings.MAX_RAPID_UNDO_MS, s.rapidUndoDelayMs)
+        assertEquals(1f, s.stabilization)
+    }
+
+    @Test
+    fun `Alles zuruecksetzen betrifft nur Druck und Glaettung`() {
+        val s = InterfaceSettings(lightInterface = true, stabilization = 0.5f, motionFilter = 0.2f, tipBinding = false,
+            pressureCurve = listOf(0f, 0.2f, 1f, 0.8f), calibrated = true).pressureReset()
+        assertTrue(s.lightInterface)
+        assertTrue(s.calibrated)
+        assertEquals(0f, s.stabilization)
+        assertEquals(0f, s.motionFilter)
+        assertTrue(s.tipBinding)
+        assertEquals(InterfaceSettings.IDENTITY_CURVE, s.pressureCurve)
+    }
+}

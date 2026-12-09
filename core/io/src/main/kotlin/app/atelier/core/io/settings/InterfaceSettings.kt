@@ -1,0 +1,125 @@
+package app.atelier.core.io.settings
+
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import java.io.File
+import java.io.IOException
+
+/**
+ * Einstellungen aus Aktionen › Einstellungen (Spec 02 §4) samt Druck und Glättung (§4.2). Gilt für die ganze App,
+ * nicht pro Leinwand. Prozentwerte liegen in 0..1.
+ */
+@Serializable
+data class InterfaceSettings(
+    val format: String = FORMAT,
+    val version: Int = FORMAT_VERSION,
+    /** Helle statt dunkler Oberfläche. */
+    val lightInterface: Boolean = false,
+    /** Seitenleiste rechts statt links („Rechtshändige Oberfläche", für Linkshänder:innen). */
+    val rightHandedInterface: Boolean = false,
+    /** Umriss des Pinsels unter Stift bzw. Finger. */
+    val brushCursor: Boolean = true,
+    /** Pinselgröße bezieht sich auf den Bildschirm: beim Hineinzoomen malt derselbe Wert feiner. */
+    val dynamicBrushScaling: Boolean = false,
+    /** Verzögerung, bis Halten von Rückgängig/Wiederholen bzw. Zwei-Finger-Halten schnell wiederholt. */
+    val rapidUndoDelayMs: Int = DEFAULT_RAPID_UNDO_MS,
+    /** Deckkraft der Streifen über dem nicht Ausgewählten. */
+    val selectionMaskVisibility: Float = 1f,
+    /** Druck und Glättung (§4.2). */
+    val stabilization: Float = 0f,
+    val motionFilter: Float = 0f,
+    val motionExpression: Float = 0f,
+    /** Griffe der Druckkurve als x0, y0, x1, y1, …; Standard ist die Diagonale. */
+    val pressureCurve: List<Float> = IDENTITY_CURVE,
+    val tipBinding: Boolean = true,
+    /** Kalibrierungsassistent abgeschlossen oder übersprungen. */
+    val calibrated: Boolean = false,
+) {
+    fun withRapidUndoDelay(ms: Int): InterfaceSettings = copy(rapidUndoDelayMs = ms.coerceIn(MIN_RAPID_UNDO_MS, MAX_RAPID_UNDO_MS))
+
+    /** „Alles zurücksetzen" in Druck & Glättung. */
+    fun pressureReset(): InterfaceSettings = copy(
+        stabilization = 0f,
+        motionFilter = 0f,
+        motionExpression = 0f,
+        pressureCurve = IDENTITY_CURVE,
+        tipBinding = true,
+    )
+
+    /** Werte außerhalb ihrer Bereiche (Handarbeit an der Datei) werden begrenzt. */
+    fun sanitized(): InterfaceSettings = copy(
+        rapidUndoDelayMs = rapidUndoDelayMs.coerceIn(MIN_RAPID_UNDO_MS, MAX_RAPID_UNDO_MS),
+        selectionMaskVisibility = selectionMaskVisibility.unit(),
+        stabilization = stabilization.unit(),
+        motionFilter = motionFilter.unit(),
+        motionExpression = motionExpression.unit(),
+    )
+
+    companion object {
+        const val FORMAT = "atelier.settings"
+        const val FORMAT_VERSION = 1
+        const val DEFAULT_RAPID_UNDO_MS = 650
+        const val MIN_RAPID_UNDO_MS = 150
+        const val MAX_RAPID_UNDO_MS = 1500
+        val IDENTITY_CURVE = listOf(0f, 0f, 1f, 1f)
+
+        private fun Float.unit(): Float = if (isNaN()) 0f else coerceIn(0f, 1f)
+    }
+}
+
+/**
+ * Speichert [InterfaceSettings] als JSON-Datei. Fehlt die Datei, gelten die Standards; ist sie unlesbar oder aus
+ * einer neueren Version, bleibt sie als `<name>.unlesbar` liegen.
+ */
+class InterfaceStore(private val file: File) {
+
+    fun load(): InterfaceSettings {
+        if (!file.exists()) return InterfaceSettings()
+        return try {
+            val settings = decode(file.readText())
+            if (settings.format != InterfaceSettings.FORMAT || settings.version > InterfaceSettings.FORMAT_VERSION) {
+                throw SerializationException("Format ${settings.format} ${settings.version}")
+            }
+            settings.sanitized()
+        } catch (e: SerializationException) {
+            setAside()
+            InterfaceSettings()
+        } catch (e: IllegalArgumentException) {
+            setAside()
+            InterfaceSettings()
+        } catch (e: IOException) {
+            InterfaceSettings()
+        }
+    }
+
+    /** Schreibt erst in eine Nachbardatei und ersetzt dann: ein Abbruch hinterlässt nie eine halbe Datei. */
+    fun save(settings: InterfaceSettings) {
+        file.parentFile?.mkdirs()
+        val temp = File(file.parentFile, file.name + ".neu")
+        temp.writeText(encode(settings))
+        if (!temp.renameTo(file)) {
+            file.delete()
+            if (!temp.renameTo(file)) throw IOException("Einstellungen konnten nicht gespeichert werden: $file")
+        }
+    }
+
+    private fun setAside() {
+        val aside = File(file.parentFile, file.name + ".unlesbar")
+        aside.delete()
+        file.renameTo(aside)
+    }
+
+    companion object {
+        private val json = Json {
+            encodeDefaults = true
+            ignoreUnknownKeys = true
+            prettyPrint = true
+            coerceInputValues = true
+        }
+
+        fun encode(settings: InterfaceSettings): String = json.encodeToString(InterfaceSettings.serializer(), settings)
+
+        fun decode(text: String): InterfaceSettings = json.decodeFromString(InterfaceSettings.serializer(), text)
+    }
+}

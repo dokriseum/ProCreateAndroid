@@ -1832,3 +1832,19 @@ TEST(Renderer, MaskeUndClippingNutzenEigeneZwischenziele) {
     EXPECT_TRUE(masked);
     EXPECT_TRUE(clipped);
 }
+
+TEST(Renderer, AuswahlmaskenSichtbarkeitSkaliertDieStreifen) {
+    const float full = atelier::selectionShade(0, 0, 0, 1.0f);
+    EXPECT_GT(full, 0.0f);
+    EXPECT_FLOAT_EQ(atelier::selectionShade(0, 0, 0, 0.5f), full * 0.5f);
+    EXPECT_FLOAT_EQ(atelier::selectionShade(0, 0, 0, 0.0f), 0.0f);
+    EXPECT_FLOAT_EQ(atelier::selectionShade(0, 0, 255, 1.0f), 0.0f);  // Ausgewähltes bleibt frei
+    EXPECT_FLOAT_EQ(atelier::selectionShade(0, 0, 0, 3.0f), full);    // begrenzt
+
+    Renderer renderer(SurfaceSize{64, 64});
+    EXPECT_FLOAT_EQ(renderer.selectionVisibility(), 1.0f);
+    renderer.setSelectionVisibility(0.25f);
+    EXPECT_FLOAT_EQ(renderer.selectionVisibility(), 0.25f);
+    renderer.setSelectionVisibility(-1.0f);
+    EXPECT_FLOAT_EQ(renderer.selectionVisibility(), 0.0f);
+}

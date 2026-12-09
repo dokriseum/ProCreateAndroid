@@ -1,6 +1,8 @@
 package app.atelier.canvas
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -31,6 +33,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import app.atelier.R
+import app.atelier.core.io.settings.InterfaceSettings
 import app.atelier.core.io.timelapse.TimelapseQuality
 import app.atelier.share.ExportFormat
 import kotlin.math.roundToInt
@@ -72,6 +75,12 @@ interface CanvasActions {
     /** Einstellungen › Gestensteuerung (Spec 02 §3.1). */
     fun gestureControls() {}
 
+    /** Einstellungen › Druck und Glättung (Spec 02 §4.2). */
+    fun pressureSettings() {}
+
+    /** Einstellungen ändern (Spec 02 §4): helle Oberfläche, Seitenleiste rechts, Pinselcursor usw. */
+    fun updatePrefs(prefs: InterfaceSettings) {}
+
     /** Video › Zeitraffer-Wiedergabe (Spec 08 §7). */
     fun playTimelapse() {}
 
@@ -101,6 +110,7 @@ fun ActionsPanel(
     guideEnabled: Boolean = false,
     timelapse: TimelapseState? = null,
     referenceOpen: Boolean = false,
+    prefs: InterfaceSettings = InterfaceSettings(),
 ) {
     var tab by rememberSaveable { mutableStateOf(ActionsTab.Add) }
     var format by rememberSaveable { mutableStateOf(ExportFormat.Png) }
@@ -111,7 +121,10 @@ fun ActionsPanel(
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
         tonalElevation = 4.dp,
     ) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(
+            modifier = Modifier.verticalScroll(rememberScrollState()).padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
             ScrollableTabRow(selectedTabIndex = tab.ordinal, edgePadding = 0.dp) {
                 ActionsTab.entries.forEach { t ->
                     Tab(
@@ -170,7 +183,39 @@ fun ActionsPanel(
                     ActionRow(stringResource(R.string.actions_fullscreen), "actions-fullscreen", actions::fullscreen)
                 }
                 ActionsTab.Prefs -> {
+                    PrefSwitch(stringResource(R.string.prefs_light), "prefs-light", prefs.lightInterface) {
+                        actions.updatePrefs(prefs.copy(lightInterface = it))
+                    }
+                    PrefSwitch(stringResource(R.string.prefs_right_handed), "prefs-right-handed", prefs.rightHandedInterface) {
+                        actions.updatePrefs(prefs.copy(rightHandedInterface = it))
+                    }
+                    PrefSwitch(stringResource(R.string.prefs_brush_cursor), "prefs-brush-cursor", prefs.brushCursor) {
+                        actions.updatePrefs(prefs.copy(brushCursor = it))
+                    }
+                    PrefSwitch(stringResource(R.string.prefs_dynamic_scaling), "prefs-dynamic-scaling", prefs.dynamicBrushScaling) {
+                        actions.updatePrefs(prefs.copy(dynamicBrushScaling = it))
+                    }
+                    ActionRow(stringResource(R.string.actions_pressure), "actions-pressure", actions::pressureSettings)
                     ActionRow(stringResource(R.string.actions_gestures), "actions-gestures", actions::gestureControls)
+                    Text(
+                        stringResource(R.string.prefs_rapid_undo, prefs.rapidUndoDelayMs / 1000f),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Slider(
+                        value = prefs.rapidUndoDelayMs.toFloat(),
+                        onValueChange = { actions.updatePrefs(prefs.withRapidUndoDelay((it / 50f).roundToInt() * 50)) },
+                        valueRange = InterfaceSettings.MIN_RAPID_UNDO_MS.toFloat()..InterfaceSettings.MAX_RAPID_UNDO_MS.toFloat(),
+                        modifier = Modifier.testTag("prefs-rapid-undo"),
+                    )
+                    Text(
+                        stringResource(R.string.prefs_selection_mask, (prefs.selectionMaskVisibility * 100).roundToInt()),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Slider(
+                        value = prefs.selectionMaskVisibility,
+                        onValueChange = { actions.updatePrefs(prefs.copy(selectionMaskVisibility = it)) },
+                        modifier = Modifier.testTag("prefs-selection-mask"),
+                    )
                 }
                 ActionsTab.Video -> {
                     val frames = timelapse?.frames ?: 0
@@ -246,6 +291,14 @@ fun ActionsPanel(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PrefSwitch(text: String, tag: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f).padding(horizontal = 4.dp))
+        Switch(checked = checked, onCheckedChange = onChange, modifier = Modifier.testTag(tag))
     }
 }
 

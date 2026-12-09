@@ -32,6 +32,7 @@ import app.atelier.core.document.Document
 import app.atelier.core.document.DocumentId
 import app.atelier.core.io.CanvasInfo
 import app.atelier.core.io.CanvasStore
+import app.atelier.core.io.settings.InterfaceStore
 import app.atelier.core.ui.theme.AtelierTheme
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Dispatchers
@@ -62,8 +63,20 @@ class GalleryActivity : ComponentActivity() {
     }
 
     private var canvases by mutableStateOf<List<CanvasInfo>>(emptyList())
+
+    /** Helle Oberfläche (Spec 02 §4) gilt auch für die Galerie; beim Zurückkehren neu lesen. */
+    private var lightInterface by mutableStateOf(false)
     private val thumbnails = mutableStateMapOf<String, ImageBitmap>()
     private val loading = mutableSetOf<String>()
+
+    override fun onStart() {
+        super.onStart()
+        lifecycleScope.launch {
+            lightInterface = withContext(Dispatchers.IO) {
+                InterfaceStore(File(filesDir, MainActivity.SETTINGS_FILE)).load().lightInterface
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -76,7 +89,7 @@ class GalleryActivity : ComponentActivity() {
             minOf(metrics.widthPixels, metrics.heightPixels),
         )
         setContent {
-            AtelierTheme {
+            AtelierTheme(lightInterface = lightInterface) {
                 Scaffold { padding ->
                     GalleryScreen(
                         canvases = canvases,

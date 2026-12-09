@@ -130,6 +130,14 @@ import app.atelier.canvas.CanvasViewport
 import app.atelier.canvas.FullscreenExitButton
 import app.atelier.canvas.ViewportHud
 import app.atelier.canvas.repeatAccelerating
+import app.atelier.core.input.PressureCurve
+import app.atelier.core.io.settings.InterfaceSettings
+import app.atelier.core.io.settings.InterfaceStore
+import app.atelier.prefs.BrushCursorOverlay
+import app.atelier.prefs.CalibrationDialog
+import app.atelier.prefs.PressurePanel
+import app.atelier.prefs.strokeDiameter
+import app.atelier.prefs.withGlobalSmoothing
 import app.atelier.core.input.GestureListener
 import app.atelier.canvas.CanvasSidebar
 import app.atelier.canvas.CanvasTopBar
@@ -585,6 +593,13 @@ class MainActivity : ComponentActivity() {
             gestureSettingsOpen = true
         }
 
+        override fun pressureSettings() {
+            actionsOpen = false
+            pressureOpen = true
+        }
+
+        override fun updatePrefs(prefs: InterfaceSettings) = this@MainActivity.updatePrefs(prefs)
+
         override fun playTimelapse() = this@MainActivity.playTimelapse()
 
         override fun exportTimelapse(short: Boolean) = this@MainActivity.exportTimelapse(short)
@@ -902,6 +917,47 @@ class MainActivity : ComponentActivity() {
     private var copying = false
     private var bannerMessage by mutableStateOf<String?>(null)
 
+    // Einstellungen (Spec 02 §4) samt Druck und Glättung (§4.2); gelten app-weit.
+    private lateinit var interfaceStore: InterfaceStore
+    private var prefs by mutableStateOf(InterfaceSettings())
+    private var prefsSave: Job? = null
+    private var pressureOpen by mutableStateOf(false)
+    private var calibrationOpen by mutableStateOf(false)
+    private var calibrationOffered = false
+
+    // Pinselcursor: Lage unter Stift bzw. Finger (null = keiner) und Pinseldurchmesser in Leinwandpixeln.
+    private var brushCursorAt by mutableStateOf<Offset?>(null)
+    private var brushCanvasDiameter by mutableStateOf(0f)
+
+    private fun updatePrefs(next: InterfaceSettings) {
+        if (next == prefs) return
+        prefs = next
+        applyPrefs()
+        prefsSave?.cancel()
+        prefsSave = lifecycleScope.launch {
+            delay(LIBRARY_SAVE_DELAY_MS)
+            withContext(Dispatchers.IO) { runCatching { interfaceStore.save(next) } }
+        }
+    }
+
+    /** Druckkurve und Spitzen-Anbindung an die Eingabe, Sichtbarkeit der Auswahlmaske an die Engine. */
+    private fun applyPrefs() {
+        inputListener?.pressure?.let {
+            it.curve = PressureCurve.of(prefs.pressureCurve)
+            it.tipBinding = prefs.tipBinding
+        }
+        if (!engine.isClosed) engine.setSelectionVisibility(prefs.selectionMaskVisibility)
+    }
+
+    /** Pinselcursor nachführen (Spec 02 §4): ein Zeiger, der malt oder schwebt. */
+    private fun trackCursor(event: MotionEvent) {
+        brushCursorAt = when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE ->
+                if (event.pointerCount == 1) Offset(event.x, event.y) else null
+            else -> null
+        }
+    }
+
     private fun updateGestures(next: GestureSettings) {
         if (next == gestureSettings) return
         gestureSettings = next
@@ -954,6 +1010,7 @@ class MainActivity : ComponentActivity() {
         colorOpen = false
         actionsOpen = false
         copyMenuOpen = false
+        pressureOpen = false
     }
 
     /** QuickMenu an einem Oberflächenpunkt öffnen; [glide]: der Finger liegt noch und wählt beim Loslassen. */
@@ -1466,7 +1523,7 @@ class MainActivity : ComponentActivity() {
             }
             action()
             holdJob?.cancel()
-            holdJob = lifecycleScope.launch { repeatAccelerating(action) }
+            holdJob = lifecycleScope.launch { repeatAccelerating(prefs.rapidUndoDelayMs.toLong(), action) }
         }
 
         override fun onHoldEnd() {
@@ -1716,6 +1773,11 @@ class MainActivity : ComponentActivity() {
             }
             override fun cancel() = controller.cancelFill()
         })
+        interfaceStore = InterfaceStore(File(filesDir, SETTINGS_FILE))
+        lifecycleScope.launch {
+            prefs = withContext(Dispatchers.IO) { interfaceStore.load() }
+            applyPrefs()
+        }
         gestureStore = GestureStore(File(filesDir, GESTURE_FILE))
         lifecycleScope.launch {
             gestureSettings = withContext(Dispatchers.IO) { gestureStore.load() }
@@ -1733,7 +1795,7 @@ class MainActivity : ComponentActivity() {
         // Diagnose-Overlay nur in debugfähigen Builds (Spec 10 §2, M0-QA-01).
         val showLatency = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
         setContent {
-            AtelierTheme {
+            AtelierTheme(lightInterface = prefs.lightInterface) {
                 Scaffold { padding ->
                     BoxWithConstraints(
                         modifier = Modifier
@@ -1756,8 +1818,12 @@ class MainActivity : ComponentActivity() {
                                     val input = EngineInputListener(engine, gestures)
                                     inputListener = input
                                     applyGestureSettings()
+                                    applyPrefs()
                                     setOnTouchListener(CanvasTouchListener(input))
-                                    setOnHoverListener(input)
+                                    setOnHoverListener { v, event ->
+                                        trackCursor(event)
+                                        input.onHover(v, event)
+                                    }
                                 }
                             },
                         )
@@ -1830,17 +1896,26 @@ class MainActivity : ComponentActivity() {
                         // merkt sich die Bibliothek beim Pinsel.
                         // Auf einer Maske wird in Graustufen gemalt (Spec 04 §4).
                         val maskPainting = document?.maskSelected == true
-                        LaunchedEffect(tools, library, colors.secondary, maskPainting) {
+                        // Dynamisches Pinselskalieren (Spec 02 §4): die Größe folgt dem Zoom, in Schritten von 2 %.
+                        val viewScale = (viewport ?: fittedViewport())?.scale ?: 1f
+                        val scaleKey = if (prefs.dynamicBrushScaling) (viewScale * 50f).roundToInt() else 0
+                        LaunchedEffect(tools, library, colors.secondary, maskPainting, prefs, scaleKey) {
                             val lib = library ?: return@LaunchedEffect
                             updateLibrary(lib.rememberAll(tools))
                             if (!engine.isClosed) {
                                 val brush = lib.selectedBrush(tools.tool.brushTool)
                                 // Die Slider bilden nur den Bereich des Pinsels ab (Spec 03 §3.11).
-                                engine.setBrush(
+                                val diameter = strokeDiameter(
                                     ToolState.brushDiameter(brush.limits.size(tools.current.size)),
+                                    (viewport ?: fittedViewport())?.scale ?: 1f,
+                                    prefs.dynamicBrushScaling,
+                                )
+                                brushCanvasDiameter = diameter
+                                engine.setBrush(
+                                    diameter,
                                     brush.limits.opacity(tools.current.opacity),
                                     if (maskPainting) CanvasController.maskGray(tools.colorArgb) else tools.colorArgb,
-                                    style = brush.engineStyle(),
+                                    style = brush.engineStyle().withGlobalSmoothing(prefs),
                                     tool = tools.tool.brushTool,
                                     secondaryArgb = colors.secondary.argb,
                                     dual = brush.engineDual(),
@@ -1852,6 +1927,9 @@ class MainActivity : ComponentActivity() {
                         val overlayDoc = document
                         if (overlayDoc != null && (guide.enabled || guideEditing)) {
                             canvasMapping()?.let { m -> GuideOverlay(guide, overlayDoc.width, overlayDoc.height, m, guideEditing) }
+                        }
+                        if (prefs.brushCursor) {
+                            BrushCursorOverlay(at = { brushCursorAt }, diameterPx = brushCanvasDiameter * viewScale)
                         }
                         historyVersion  // liest den Zähler: Pfeile nach jeder Änderung neu bewerten
                         if (!fullscreen) {
@@ -1881,7 +1959,9 @@ class MainActivity : ComponentActivity() {
                                     }
                                 },
                                 onModifyHold = { modifyHeld = it },
-                                modifier = Modifier.align(Alignment.CenterStart),
+                                modifier = Modifier.align(if (prefs.rightHandedInterface) Alignment.CenterEnd else Alignment.CenterStart),
+                                onRight = prefs.rightHandedInterface,
+                                repeatDelayMs = prefs.rapidUndoDelayMs.toLong(),
                             )
                             CanvasTopBar(
                                 tools = tools,
@@ -2010,6 +2090,7 @@ class MainActivity : ComponentActivity() {
                                     guideEnabled = guide.enabled,
                                     timelapse = timelapseState,
                                     referenceOpen = referenceOpen,
+                                    prefs = prefs,
                                     modifier = Modifier.align(Alignment.TopStart).padding(top = BAR_HEIGHT + 8.dp, start = 72.dp),
                                 )
                             }
@@ -2260,6 +2341,27 @@ class MainActivity : ComponentActivity() {
                                 onChange = ::updateGestures,
                                 onClose = { gestureSettingsOpen = false },
                                 modifier = Modifier.align(Alignment.Center),
+                            )
+                        }
+                        if (pressureOpen) {
+                            PressurePanel(
+                                settings = prefs,
+                                onChange = ::updatePrefs,
+                                onCalibrate = { calibrationOpen = true },
+                                onClose = { pressureOpen = false },
+                                modifier = Modifier.align(Alignment.Center),
+                            )
+                        }
+                        if (calibrationOpen) {
+                            CalibrationDialog(
+                                onFinish = { curve ->
+                                    updatePrefs(prefs.copy(pressureCurve = curve.points(), calibrated = true))
+                                    calibrationOpen = false
+                                },
+                                onSkip = {
+                                    updatePrefs(prefs.copy(calibrated = true))
+                                    calibrationOpen = false
+                                },
                             )
                         }
                         // Zeitraffer-Wiedergabe im Vollbild (Spec 08 §7); Zurück schließt sie.
@@ -2726,7 +2828,9 @@ class MainActivity : ComponentActivity() {
             // Weitermalen verwirft das Angebot „Form bearbeiten".
             if (event.actionMasked == MotionEvent.ACTION_DOWN && shapeOffer != null) dismissShape()
             if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-                closingPanel = layersOpen || libraryOpen || colorOpen || actionsOpen || copyMenuOpen || gestureSettingsOpen
+                closingPanel = layersOpen || libraryOpen || colorOpen || actionsOpen || copyMenuOpen || gestureSettingsOpen ||
+                    pressureOpen
+                pressureOpen = false
                 actionsOpen = false
                 layersOpen = false
                 libraryOpen = false
@@ -2795,6 +2899,14 @@ class MainActivity : ComponentActivity() {
                     holdView = null
                 }
             }
+            trackCursor(event)
+            // Kalibrierungsassistent nach dem ersten Stiftstrich, solange er weder abgeschlossen noch übersprungen ist.
+            if (event.actionMasked == MotionEvent.ACTION_UP && isStylus(event.getToolType(0)) && !prefs.calibrated &&
+                !calibrationOffered
+            ) {
+                calibrationOffered = true
+                calibrationOpen = true
+            }
             return input.onTouch(view, event)
         }
 
@@ -2848,6 +2960,9 @@ class MainActivity : ComponentActivity() {
 
         /** Leinwände im App-Speicher (Spec 09 §1); Autosave-Abstand; Warten auf ein laufendes Speichern beim Beenden. */
         const val CANVAS_DIR = "canvases"
+
+        /** App-Einstellungen (Spec 02 §4). */
+        const val SETTINGS_FILE = "einstellungen.json"
         /** Kennung der zu öffnenden Leinwand (aus der Galerie). */
         const val EXTRA_CANVAS_ID = "app.atelier.CANVAS_ID"
         /** Vorschaubild der Galerie: lange Kante in Pixeln (Spec 01 §7). */

@@ -343,7 +343,8 @@ internal fun DrawScope.drawChromeIcon(icon: ChromeIcon, tint: Color) {
 
 /**
  * Seitenleiste mit Größen- und Deckkraft-Slider, Modify-Button und Rückgängig/Wiederholen. Am Griff vertikal
- * verschiebbar; [onRight] spiegelt sie für Linkshänder (Einstellung folgt mit den App-Einstellungen).
+ * verschiebbar; [onRight] spiegelt sie für Linkshänder („Rechtshändige Oberfläche", Spec 02 §4). [repeatDelayMs] ist die
+ * Verzögerung, bis Halten der Pfeile schnell wiederholt.
  */
 @Composable
 fun CanvasSidebar(
@@ -363,6 +364,7 @@ fun CanvasSidebar(
     eyedropperArmed: Boolean = false,
     onModifyTap: () -> Unit = {},
     onModifyHold: (Boolean) -> Unit = {},
+    repeatDelayMs: Long = REPEAT_DELAY_MS,
 ) {
     val values = tools.current
     Box(
@@ -404,9 +406,9 @@ fun CanvasSidebar(
                     modifier = Modifier.testTag("sidebar-opacity"),
                 )
                 RepeatingButton("↶", stringResource(R.string.history_undo), canUndo, onUndo,
-                    Modifier.testTag("history-undo"))
+                    Modifier.testTag("history-undo"), repeatDelayMs)
                 RepeatingButton("↷", stringResource(R.string.history_redo), canRedo, onRedo,
-                    Modifier.testTag("history-redo"))
+                    Modifier.testTag("history-redo"), repeatDelayMs)
             }
         }
     }

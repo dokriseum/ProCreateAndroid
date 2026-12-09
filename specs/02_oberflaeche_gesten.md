@@ -118,6 +118,8 @@ Tabs:
 5. **Einstellungen** (im Referenzprodukt „Prefs"): Helle Oberfläche, Rechtshändige Oberfläche, Pinselcursor, Dynamisches Pinselskalieren, Projekt-Leinwand (externes Display), Druck- und Glättungseinstellungen, Gestensteuerung, Schnelles Rückgängig-Verzögerung, Auswahlmasken-Sichtbarkeit
 6. **Hilfe:** Erweiterte Einstellungen (App-Systemeinstellungen), Neuigkeiten, Handbuch (eigenes!), Support
 
+> **Stand M2-UI-04:** Tab `Einstellungen` mit Helle Oberfläche (gilt auch für die Galerie), Rechtshändige Oberfläche (Seitenleiste rechts, Blasen gespiegelt), Pinselcursor (doppelter Umriss in Pinselgröße unter Stift bzw. Finger, auch beim Schweben), Dynamisches Pinselskalieren (Größe bezieht sich auf den Bildschirm: Durchmesser ÷ Zoom, in 2-%-Schritten nachgeführt), Druck und Glättung, Gestensteuerung, Schnelles Rückgängig-Verzögerung (0,15–1,5 s, Standard 0,65 s; gilt für die Pfeile und das Halten mit zwei bzw. drei Fingern) und Sichtbarkeit der Auswahlmaske (0–100 %, skaliert die Streifen). Die Einstellungen liegen app-weit in `einstellungen.json`. Projekt-Leinwand (externes Display) und der Tab Hilfe folgen.
+
 > **Stand M1-IO-03:** Der Schraubenschlüssel öffnet ein Panel unter der oberen Leiste mit den Tabs `Hinzufügen` (Datei einfügen, Foto einfügen) und `Teilen` (Bildformat PNG/JPEG, Qualität bei JPEG, `Teilen`, `Speichern unter …`); Tippen auf die Leinwand schließt es wie die anderen Panels. Übrige Tabs und Einträge folgen mit ihren Paketen.
 
 ### 4.1 Leinwandinformationen
@@ -127,6 +129,8 @@ Abmessungen, Ebenenanzahl/Max., Farbprofil, Video-Einstellungen, Statistik (Anza
 - **Stabilisierung** (global, 0–100 %), **Bewegungsfilterung** (0–100 %) + „Ausdruck" (0–100 %)
 - **Druckkurve:** editierbare Kurve (Catmull-Rom), Standard Diagonale, **bis 6 Griffe**, Griff antippen → Löschen/Zurücksetzen, Live-Test-Feld; **Spitzen-Anbindung** an/aus (Standard an); „Alles zurücksetzen"
 - **Druck- und Neigungs-Rate** (Hz) Anzeige zur Diagnose
+
+> **Stand M2-UI-04:** Panel aus Aktionen › Einstellungen. Stabilisierung und Bewegungsfilterung wirken zusätzlich zum Pinsel (Anteile a, b → 1 − (1 − a)(1 − b)), der Ausdruck kommt von der stärkeren Filterung. Die Druckkurve (Hermite mit Catmull-Rom-Tangenten, Enden auf x = 0 und 1, bis 6 Griffe) wirkt auf Stift und Stift-Rückseite, nicht auf Finger, und schon in der Eingabe (Aufzeichnungen enthalten den aufbereiteten Druck); Tippen auf freie Fläche setzt einen Griff, Ziehen verschiebt, Tippen auf einen Griff bietet Löschen (nur innere) und Kurve zurücksetzen. Spitzen-Anbindung an: der Aufsetzpunkt zählt mit seinem gemessenen Druck; aus: der Druck baut sich in den ersten 40 ms weich auf. Das Test-Feld malt mit der Kurve, markiert den aktuellen Druck auf der Kurve und zählt Änderungen von Druck und Neigung pro Sekunde. Kalibrierungsassistent (Architektur §11): nach dem ersten Stiftstrich auf der Leinwand, solange weder abgeschlossen noch übersprungen, und über „Kalibrieren …"; leichter und kräftiger Druck (je Median aus mindestens 40 Samples) werden auf 20 % bzw. 90 % gelegt, liegen sie weniger als 10 Punkte auseinander, bleibt die Diagonale; der Neigungsschritt zeigt den gemeldeten Bereich.
 
 ## 5. QuickMenu
 - Radiales Menü mit 6 Slots um Finger/Stift-Position

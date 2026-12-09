@@ -830,6 +830,13 @@ Java_app_atelier_engine_JniEngineNative_nativeTakePreview(JNIEnv* env, jobject /
     return 1;
 }
 
+// Sichtbarkeit der Auswahlmaske 0..1 (Spec 02 §4).
+JNIEXPORT void JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeSetSelectionVisibility(JNIEnv* /* env */, jobject /* this */,
+                                                                     jlong handle, jfloat visibility) {
+    fromHandle(handle)->setSelectionVisibility(visibility);
+}
+
 // Zeichenhilfe (Spec 08 §1): Typ und Symmetrie als Codes, vanishing = x/y-Paare der Fluchtpunkte (Leinwandpixel).
 JNIEXPORT void JNICALL
 Java_app_atelier_engine_JniEngineNative_nativeSetGuide(JNIEnv* env, jobject /* this */, jlong handle, jint type,

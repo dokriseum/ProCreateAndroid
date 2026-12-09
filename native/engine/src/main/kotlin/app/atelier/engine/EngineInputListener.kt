@@ -10,6 +10,7 @@ import androidx.input.motionprediction.MotionEventPredictor
 import app.atelier.core.input.CanvasTouchRouter
 import app.atelier.core.input.GestureListener
 import app.atelier.core.input.MotionEventSampler
+import app.atelier.core.input.PressureShaping
 import app.atelier.core.input.ShapeHoldDetector
 
 /**
@@ -55,6 +56,12 @@ class EngineInputListener(
     var palmMajorMm = PALM_MAJOR_MM
     var strokeFlags: (tool: app.atelier.core.input.ToolType, buttonState: Int) -> Int = { _, _ -> 0 }
     private var metricsView: View? = null
+
+    /** Globale Druckkurve und Spitzen-Anbindung (Spec 02 §4.2), gilt ab dem nächsten Sample. */
+    val pressure: PressureShaping get() = sampler.pressure
+
+    /** Ein Stift hat die Leinwand berührt (für den Kalibrierungsassistenten beim ersten Stiftkontakt). */
+    val stylusSeen: Boolean get() = router?.stylusSeen == true
 
     /** Übernimmt die Einstellungen in einen schon bestehenden Router. */
     fun configure() {
