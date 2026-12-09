@@ -818,4 +818,17 @@
     <string name="calibration_skip">Überspringen</string>
     <string name="calibration_next">Weiter</string>
     <string name="calibration_apply">Übernehmen</string>
+    <string name="actions_quality_lossless">Qualität: 100 (verlustfrei)</string>
+    <string name="actions_tiff_8">8 Bit</string>
+    <string name="actions_tiff_16">16 Bit</string>
+    <string name="actions_pdf_good">Gut</string>
+    <string name="actions_pdf_better">Besser</string>
+    <string name="actions_pdf_best">Beste</string>
+    <string name="actions_psd_hint">Behält Ebenen, Gruppen, Masken, Füllmethoden und Deckkraft.</string>
+    <string name="actions_share_layers">Ebenen teilen</string>
+    <string name="actions_layers_png">PNG-Dateien</string>
+    <string name="actions_layers_pdf">PDF, eine Seite je Ebene</string>
+    <string name="actions_save_short">Speichern</string>
+    <string name="import_page_name">Seite %1$d</string>
+    <string name="import_too_many_layers">Die Datei hat mehr Ebenen, als diese Leinwandgröße erlaubt; nur das fertige Bild wurde importiert.</string>
 </resources>

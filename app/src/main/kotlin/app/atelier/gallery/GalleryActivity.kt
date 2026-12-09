@@ -32,7 +32,13 @@ import app.atelier.core.document.Document
 import app.atelier.core.document.DocumentId
 import app.atelier.core.io.CanvasInfo
 import app.atelier.core.io.CanvasStore
+import app.atelier.core.io.formats.ImageFileKind
+import app.atelier.core.io.formats.ImageLayer
+import app.atelier.core.io.formats.LayeredDocument
+import app.atelier.core.io.formats.LayeredImage
 import app.atelier.core.io.settings.InterfaceStore
+import app.atelier.share.DocumentFiles
+import app.atelier.share.PendingImports
 import app.atelier.core.ui.theme.AtelierTheme
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Dispatchers
@@ -130,6 +136,11 @@ class GalleryActivity : ComponentActivity() {
      */
     private fun importImage(uri: Uri) {
         lifecycleScope.launch {
+            val kind = withContext(storeDispatcher) { runCatching { DocumentFiles.kind(contentResolver, uri) }.getOrNull() }
+            if (kind != null && kind != ImageFileKind.Other) {
+                importLayered(uri)
+                return@launch
+            }
             val id = DocumentId.random()
             val ok = withContext(storeDispatcher) {
                 try {
@@ -156,6 +167,59 @@ class GalleryActivity : ComponentActivity() {
             }
             reload()
         }
+    }
+
+    /**
+     * PSD, TIFF oder PDF als neue Leinwand (Spec 09 §2): Ebenen, Gruppen, Masken und Füllmethoden bzw. Seiten als
+     * Ebenen. Passt die Zahl der Ebenen nicht zur Leinwandgröße (Spec 01 §6), wird nur das fertige Bild übernommen.
+     */
+    private suspend fun importLayered(uri: Uri) {
+        val id = DocumentId.random()
+        var flattened = false
+        val ok = withContext(storeDispatcher) {
+            try {
+                var image = DocumentFiles.readLayered(contentResolver, uri, CanvasTemplates.MAX_SIDE, MainActivity.MAX_IMPORT_PAGES) {
+                    getString(R.string.import_page_name, it)
+                }
+                val needed = image.rasterCount + image.layers.count { it.mask != null }
+                if (needed > layerLimit(image.width, image.height)) {
+                    val flat = image.composite ?: image.layers.first { !it.group }.pixels!!
+                    image = LayeredImage(image.width, image.height, listOf(ImageLayer(getString(R.string.layer_default_name, 1), flat)))
+                    flattened = true
+                }
+                val document = LayeredDocument.toDocument(image, id) { getString(R.string.layer_default_name, it) }
+                store.create(document, ImageCodec.displayName(contentResolver, uri).orEmpty(), DEFAULT_IMPORT_DPI, System.currentTimeMillis())
+                PendingImports.put(id, image)
+                true
+            } catch (e: IOException) {
+                false
+            } catch (e: IllegalArgumentException) {
+                false
+            } catch (e: SecurityException) {
+                false
+            } catch (e: OutOfMemoryError) {
+                false
+            }
+        }
+        if (ok) {
+            if (flattened) Toast.makeText(this, R.string.import_too_many_layers, Toast.LENGTH_LONG).show()
+            startActivity(
+                Intent(this, MainActivity::class.java)
+                    .putExtra(MainActivity.EXTRA_CANVAS_ID, id.value)
+                    .putExtra(MainActivity.EXTRA_LAYERED, true)
+                    .setData(uri)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+            )
+        } else {
+            Toast.makeText(this, R.string.actions_import_error, Toast.LENGTH_SHORT).show()
+        }
+        reload()
+    }
+
+    private fun layerLimit(width: Int, height: Int): Int {
+        val am = getSystemService(android.app.ActivityManager::class.java)
+        val info = android.app.ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
+        return app.atelier.crop.maxLayers(width, height, info.totalMem, am.largeMemoryClass)
     }
 
     private suspend fun reload() {
@@ -210,7 +274,7 @@ class GalleryActivity : ComponentActivity() {
 
         override fun delete(id: DocumentId) = mutate { store.delete(id) }
 
-        override fun importFile() = pickFile.launch(arrayOf("image/*"))
+        override fun importFile() = pickFile.launch(IMPORT_TYPES)
 
         override fun importPhoto() =
             pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
@@ -240,3 +304,9 @@ class GalleryActivity : ComponentActivity() {
         const val DEFAULT_IMPORT_DPI = 132
     }
 }
+
+/** Dateiauswahl beim Importieren: Bilder, PSD, PDF; PSD hat keinen einheitlichen MIME-Typ. */
+private val IMPORT_TYPES = arrayOf(
+    "image/*", "application/pdf", "application/x-photoshop", "application/photoshop", "application/psd",
+    "application/octet-stream",
+)

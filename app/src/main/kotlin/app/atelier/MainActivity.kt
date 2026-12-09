@@ -131,6 +131,16 @@ import app.atelier.canvas.FullscreenExitButton
 import app.atelier.canvas.ViewportHud
 import app.atelier.canvas.repeatAccelerating
 import app.atelier.core.input.PressureCurve
+import app.atelier.core.io.formats.ImageLayer
+import app.atelier.core.io.formats.LayeredDocument
+import app.atelier.core.io.formats.LayeredImage
+import app.atelier.core.io.formats.PsdCodec
+import app.atelier.core.io.formats.layerFileNames
+import app.atelier.share.DocumentFiles
+import app.atelier.share.ExportOptions
+import app.atelier.share.LayerExport
+import app.atelier.share.PdfQuality
+import app.atelier.share.PendingImports
 import app.atelier.core.io.settings.InterfaceSettings
 import app.atelier.core.io.settings.InterfaceStore
 import app.atelier.prefs.BrushCursorOverlay
@@ -548,12 +558,11 @@ class MainActivity : ComponentActivity() {
     private val pickPhoto = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         uri?.let(::insertImage)
     }
-    private val createPng = registerForActivityResult(ActivityResultContracts.CreateDocument(ExportFormat.Png.mimeType)) {
-        writePendingSave(it)
-    }
-    private val createJpeg = registerForActivityResult(ActivityResultContracts.CreateDocument(ExportFormat.Jpeg.mimeType)) {
-        writePendingSave(it)
-    }
+    /** „Speichern unter" (SAF) je MIME-Typ: der Typ gehört zum Vertrag und muss vor dem Start feststehen. */
+    private val createFile: Map<String, androidx.activity.result.ActivityResultLauncher<String>> =
+        (ExportFormat.entries.map { it.mimeType } + ZIP_MIME).distinct().associateWith { mime ->
+            registerForActivityResult(ActivityResultContracts.CreateDocument(mime)) { writePendingSave(it) }
+        }
 
     /** Ebenen-Panel: wie der Controller, „Text bearbeiten" öffnet den Editor. */
     private val layerActions by lazy {
@@ -623,31 +632,154 @@ class MainActivity : ComponentActivity() {
         override fun insertPhoto() =
             pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
 
-        override fun share(format: ExportFormat, quality: Int) = exportImage(format, quality) { name, bytes ->
-            val file = withContext(Dispatchers.IO) { ImageShare.writeFile(this@MainActivity, name, bytes) }
-            startActivity(ImageShare.chooser(this@MainActivity, file, format, getString(R.string.actions_share_title)))
+        override fun share(options: ExportOptions) = exportFile(options.format.extension, options.format.mimeType, save = false) {
+            buildExport(it, options)
         }
 
-        override fun saveAs(format: ExportFormat, quality: Int) = exportImage(format, quality) { name, bytes ->
-            pendingSave = bytes
-            (if (format == ExportFormat.Png) createPng else createJpeg).launch(name)
+        override fun saveAs(options: ExportOptions) = exportFile(options.format.extension, options.format.mimeType, save = true) {
+            buildExport(it, options)
         }
+
+        override fun shareLayers(kind: LayerExport, save: Boolean) = exportLayers(kind, save)
     }
 
-    /** Fertiges Bild erstellen (Spec 09 §3) und an [deliver] geben; das Lesen blockiert, daher im Hintergrund. */
-    private fun exportImage(format: ExportFormat, quality: Int, deliver: suspend (String, ByteArray) -> Unit) {
+    /**
+     * Datei erstellen (Spec 09 §3) und teilen bzw. speichern. [build] bekommt das Dokument zum Zeitpunkt des Tippens und
+     * läuft im Hintergrund, weil das Lesen aus dem Kern blockiert; null = gescheitert.
+     */
+    private fun exportFile(extension: String, mime: String, save: Boolean, build: (Document) -> ByteArray?) {
         if (exporting || engine.isClosed) return
         exporting = true
+        val doc = controller.document
         lifecycleScope.launch {
-            val bytes = withContext(Dispatchers.IO) {
-                runCatching { engine.readImage()?.let { ImageCodec.encode(it, format, quality) } }.getOrNull()
-            }
+            val bytes = withContext(Dispatchers.IO) { runCatching { build(doc) }.getOrNull() }
             exporting = false
             if (bytes == null) {
                 Toast.makeText(this@MainActivity, R.string.actions_export_error, Toast.LENGTH_SHORT).show()
                 return@launch
             }
-            deliver(ImageFit.fileName(canvasName, getString(R.string.gallery_untitled), format.extension), bytes)
+            val name = ImageFit.fileName(canvasName, getString(R.string.gallery_untitled), extension)
+            if (save) {
+                pendingSave = bytes
+                createFile.getValue(mime).launch(name)
+            } else {
+                val file = withContext(Dispatchers.IO) { ImageShare.writeFile(this@MainActivity, name, bytes) }
+                startActivity(ImageShare.chooser(this@MainActivity, file, mime, getString(R.string.actions_share_title)))
+            }
+        }
+    }
+
+    /** Blockiert: Bild, PDF oder PSD der Leinwand. */
+    private fun buildExport(doc: Document, options: ExportOptions): ByteArray? = when (options.format) {
+        ExportFormat.Psd -> buildPsd(doc)?.let(PsdCodec::write)
+        ExportFormat.Pdf -> engine.readImage()?.let { DocumentFiles.writePdf(listOf(it), canvasDpi, options.pdfQuality) }
+        else -> engine.readImage()?.let { ImageCodec.encode(it, options, canvasDpi) }
+    }
+
+    /**
+     * PSD aus dem Dokument (Spec 09 §3): jede Ebene mit ihren Pixeln aus dem Kern, Masken als Graustufe, Gruppen mit
+     * Füllmethode; ein sichtbarer Hintergrund wird zur untersten Ebene in seiner Farbe. Blockiert.
+     */
+    private fun buildPsd(doc: Document): LayeredImage? {
+        val composite = engine.readImage() ?: return null
+        val offset = if (doc.background.visible) 1 else 0
+        val index = doc.layers.withIndex().associate { (i, l) -> l.id to i + offset }
+        val layers = ArrayList<ImageLayer>()
+        if (offset == 1) {
+            val c = doc.background.color
+            val px = ByteArray(doc.width * doc.height * 4)
+            for (i in px.indices step 4) {
+                px[i] = (c shr 16).toByte(); px[i + 1] = (c shr 8).toByte(); px[i + 2] = c.toByte(); px[i + 3] = 0xFF.toByte()
+            }
+            layers += ImageLayer(getString(R.string.layers_background), px)
+        }
+        for (l in doc.layers) {
+            val parent = l.parentId?.let { index[it] } ?: -1
+            layers += if (l.isGroup) {
+                ImageLayer(l.name, null, group = true, parent = parent, visible = l.visible, opacity = l.opacity,
+                    blendMode = l.blendMode, passThrough = l.passThrough)
+            } else {
+                val pixels = engine.readLayer(l.id)?.rgba ?: return null
+                val mask = l.mask?.let { m -> engine.readLayer(m.id)?.rgba?.let(LayeredDocument::maskValues) }
+                ImageLayer(l.name, pixels, parent = parent, visible = l.visible, opacity = l.opacity,
+                    blendMode = l.blendMode, clipping = l.clipping, mask = mask, maskVisible = l.mask?.visible ?: true)
+            }
+        }
+        return LayeredImage(doc.width, doc.height, layers, composite.rgba)
+    }
+
+    /** Ebenen teilen (Spec 09 §3): jede Rasterebene, unterste zuerst; als PNG-Dateien oder PDF-Seiten. */
+    private fun exportLayers(kind: LayerExport, save: Boolean) {
+        if (exporting || engine.isClosed) return
+        val doc = controller.document
+        val raster = doc.layers.filterNot { it.isGroup }
+        val base = canvasName.ifBlank { getString(R.string.gallery_untitled) }
+        val names = layerFileNames(base, raster.size, "png")
+        if (kind == LayerExport.PdfPages) {
+            exportFile(ExportFormat.Pdf.extension, ExportFormat.Pdf.mimeType, save) {
+                val images = raster.map { l -> engine.readLayer(l.id) ?: return@exportFile null }
+                DocumentFiles.writePdf(images, canvasDpi, PdfQuality.Best)
+            }
+            return
+        }
+        if (save) {
+            exportFile("zip", ZIP_MIME, save = true) {
+                val images = raster.map { l -> engine.readLayer(l.id) ?: return@exportFile null }
+                DocumentFiles.zipPngs(names, images)
+            }
+            return
+        }
+        // Teilen: mehrere PNG-Dateien auf einmal.
+        exporting = true
+        lifecycleScope.launch {
+            val files = withContext(Dispatchers.IO) {
+                runCatching {
+                    val images = raster.map { l -> engine.readLayer(l.id) ?: return@runCatching null }
+                    ImageShare.writeFiles(this@MainActivity, names.zip(images.map { ImageCodec.encode(it, ExportFormat.Png, 100) }))
+                }.getOrNull()
+            }
+            exporting = false
+            if (files == null) {
+                Toast.makeText(this@MainActivity, R.string.actions_export_error, Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            startActivity(ImageShare.chooserMultiple(this@MainActivity, files, ExportFormat.Png.mimeType, getString(R.string.actions_share_title)))
+        }
+    }
+
+    /**
+     * Mehrlagig importiert (PSD, TIFF, PDF aus der Galerie): die Galerie hat das Dokument mit festen Ids angelegt
+     * ([LayeredDocument]); hier landen die Pixel in Ebenen und Masken, ohne Rückgängig-Schritt.
+     */
+    private fun placeLayered(uri: Uri, id: DocumentId) {
+        val doc = controller.document
+        lifecycleScope.launch {
+            val image = withContext(Dispatchers.IO) {
+                PendingImports.take(id) ?: runCatching {
+                    DocumentFiles.readLayered(contentResolver, uri, maxOf(doc.width, doc.height), MAX_IMPORT_PAGES) {
+                        getString(R.string.import_page_name, it)
+                    }
+                }.getOrNull()
+            }
+            if (image == null || engine.isClosed || image.width != doc.width || image.height != doc.height) {
+                Toast.makeText(this@MainActivity, R.string.actions_import_error, Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            if (image.layers.size != doc.layers.size) {
+                // Beim Import auf das fertige Bild reduziert (zu viele Ebenen), Datei aber neu gelesen.
+                (image.composite ?: image.layers.firstOrNull { !it.group }?.pixels)?.let { engine.placeImage(doc.activeLayerId, it) }
+                persistence.markChanged()
+                return@launch
+            }
+            for (t in LayeredDocument.targets(image)) {
+                val layer = image.layers[t.index]
+                if (doc.layer(t.layer) == null) continue
+                layer.pixels?.let { engine.placeImage(t.layer, it) }
+                val maskId = t.mask
+                val maskData = layer.mask
+                if (maskId != null && maskData != null) engine.placeImage(maskId, LayeredDocument.maskPixels(maskData))
+            }
+            persistence.markChanged()
         }
     }
 
@@ -1737,7 +1869,10 @@ class MainActivity : ComponentActivity() {
         }
         // Aus der Galerie importiert (Spec 01 §5): das Bild füllt die frisch angelegte Leinwand.
         val importUri = intent.data
-        if (savedInstanceState == null && importUri != null && !openFailed) insertImage(importUri, asFirstLayer = true)
+        if (savedInstanceState == null && importUri != null && !openFailed) {
+            if (intent.getBooleanExtra(EXTRA_LAYERED, false)) placeLayered(importUri, controller.document.id)
+            else insertImage(importUri, asFirstLayer = true)
+        }
 
         // Pinselbilder einmal errechnen; Engine und Vorschau bekommen dieselben Ids.
         brushImageStore = BrushImageStore(File(filesDir, BRUSH_IMAGE_DIR))
@@ -2965,6 +3100,14 @@ class MainActivity : ComponentActivity() {
         const val SETTINGS_FILE = "einstellungen.json"
         /** Kennung der zu öffnenden Leinwand (aus der Galerie). */
         const val EXTRA_CANVAS_ID = "app.atelier.CANVAS_ID"
+
+        /** Die Uri ist eine Datei mit Ebenen (PSD, TIFF, PDF), das Dokument steht schon (Spec 09 §2). */
+        const val EXTRA_LAYERED = "app.atelier.LAYERED"
+
+        /** Höchstens so viele Seiten eines TIFF oder PDF werden Ebenen. */
+        const val MAX_IMPORT_PAGES = 50
+
+        const val ZIP_MIME = "application/zip"
         /** Vorschaubild der Galerie: lange Kante in Pixeln (Spec 01 §7). */
         const val THUMBNAIL_SIDE = 512
 

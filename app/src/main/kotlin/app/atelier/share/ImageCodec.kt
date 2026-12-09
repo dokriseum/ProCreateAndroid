@@ -14,11 +14,40 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.nio.ByteBuffer
 
-/** Formate zum Teilen (Spec 09 §3); weitere folgen mit ihren Paketen. */
+/** Formate zum Teilen (Spec 09 §3). PSD und PDF entstehen aus den Ebenen bzw. Seiten, siehe [DocumentFiles]. */
 enum class ExportFormat(val extension: String, val mimeType: String) {
     Png("png", "image/png"),
     Jpeg("jpg", "image/jpeg"),
+    WebP("webp", "image/webp"),
+    Tiff("tif", "image/tiff"),
+    Psd("psd", "image/vnd.adobe.photoshop"),
+    Pdf("pdf", "application/pdf"),
 }
+
+/** PDF-Qualität (Spec 09 §3: Gut / Besser / Beste) als Anteil der Leinwandauflösung. */
+enum class PdfQuality(val scale: Float) {
+    Good(0.5f),
+    Better(0.75f),
+    Best(1f),
+}
+
+/**
+ * Einstellungen eines Exports: [quality] 0–100 für JPEG und WebP (WebP 100 = verlustfrei), [sixteenBit] für TIFF,
+ * [pdfQuality] für PDF.
+ */
+data class ExportOptions(
+    val format: ExportFormat,
+    val quality: Int = DEFAULT_QUALITY,
+    val sixteenBit: Boolean = false,
+    val pdfQuality: PdfQuality = PdfQuality.Best,
+) {
+    companion object {
+        const val DEFAULT_QUALITY = 90
+    }
+}
+
+/** „Ebenen teilen" (Spec 04, 09 §3): jede Ebene als PNG-Datei oder als Seite eines PDF. */
+enum class LayerExport { PngFiles, PdfPages }
 
 /**
  * Bilder lesen und schreiben (Spec 09 §2–3). Pixel tauschen mit dem Kern RGBA8 premultiplied aus, Zeile 0 oben –
@@ -96,11 +125,21 @@ object ImageCodec {
      * Das fertige Bild als Datei. PNG behält die Transparenz (bei ausgeblendetem Hintergrund); JPEG kennt keine und
      * bekommt Weiß darunter. [quality] 0–100 gilt nur für JPEG.
      */
-    fun encode(image: CanvasImage, format: ExportFormat, quality: Int): ByteArray {
+    fun encode(image: CanvasImage, format: ExportFormat, quality: Int): ByteArray =
+        encode(image, ExportOptions(format, quality), dpi = 132)
+
+    /** Wie oben für alle Bildformate; PSD und PDF übernimmt [DocumentFiles]. */
+    fun encode(image: CanvasImage, options: ExportOptions, dpi: Int): ByteArray {
+        if (options.format == ExportFormat.Tiff) {
+            return app.atelier.core.io.formats.TiffCodec.write(image.width, image.height, image.rgba, options.sixteenBit, dpi)
+        }
+        val quality = options.quality
         val bitmap = createBitmap(image.width, image.height)
         bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(image.rgba))
         val out = ByteArrayOutputStream()
-        when (format) {
+        when (options.format) {
+            ExportFormat.Psd, ExportFormat.Pdf, ExportFormat.Tiff -> throw IllegalArgumentException("Kein Einzelbild")
+            ExportFormat.WebP -> bitmap.compress(webpFormat(quality >= 100), quality.coerceIn(0, 100), out)
             ExportFormat.Png -> bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
             ExportFormat.Jpeg -> {
                 val flat = createBitmap(image.width, image.height)
@@ -115,4 +154,12 @@ object ImageCodec {
         bitmap.recycle()
         return out.toByteArray()
     }
+}
+
+/** WebP verlustfrei bzw. verlustbehaftet; vor Android 11 ist das alte WEBP bei Qualität 100 verlustfrei. */
+@Suppress("DEPRECATION")
+private fun webpFormat(lossless: Boolean): Bitmap.CompressFormat = when {
+    android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R -> Bitmap.CompressFormat.WEBP
+    lossless -> Bitmap.CompressFormat.WEBP_LOSSLESS
+    else -> Bitmap.CompressFormat.WEBP_LOSSY
 }

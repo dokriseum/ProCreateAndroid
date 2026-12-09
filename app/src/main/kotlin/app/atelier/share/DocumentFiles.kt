@@ -1,0 +1,229 @@
+package app.atelier.share
+
+import android.content.ContentResolver
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.pdf.PdfDocument
+import android.graphics.pdf.PdfRenderer
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import androidx.core.graphics.createBitmap
+import app.atelier.core.io.formats.ImageFileKind
+import app.atelier.core.io.formats.ImageLayer
+import app.atelier.core.io.formats.LayeredImage
+import app.atelier.core.io.formats.PsdCodec
+import app.atelier.core.io.formats.TiffCodec
+import app.atelier.core.io.formats.UnsupportedImageException
+import app.atelier.engine.CanvasImage
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+/**
+ * Dateien mit mehreren Bildern (Spec 09 §2–3): PDF schreiben und lesen, PSD/TIFF/PDF als Ebenen lesen, Ebenen als
+ * PNG-Dateien im ZIP. Alles blockiert – nur im Hintergrund aufrufen.
+ */
+object DocumentFiles {
+
+    /** Höchstens so viele Bytes werden für PSD/TIFF gelesen (größere Dateien gelten als zu groß). */
+    private const val MAX_FILE_BYTES = 512L * 1024 * 1024
+
+    /** Dateiart einer Uri aus den ersten Bytes. */
+    fun kind(resolver: ContentResolver, uri: Uri): ImageFileKind {
+        val head = ByteArray(8)
+        val n = resolver.openInputStream(uri)?.use { it.read(head) } ?: return ImageFileKind.Other
+        return if (n < 4) ImageFileKind.Other else ImageFileKind.of(head)
+    }
+
+    // ---------------------------------------------------------------- PDF schreiben
+
+    /**
+     * Eine Seite je Bild (Weiß unter transparenten Stellen). Die Seitengröße folgt der Leinwand bei [dpi]; [quality]
+     * verkleinert die eingebetteten Bilder.
+     */
+    fun writePdf(pages: List<CanvasImage>, dpi: Int, quality: PdfQuality): ByteArray {
+        val document = PdfDocument()
+        try {
+            pages.forEachIndexed { index, image ->
+                val pointsW = (image.width * 72f / dpi.coerceAtLeast(1)).coerceAtLeast(1f)
+                val pointsH = (image.height * 72f / dpi.coerceAtLeast(1)).coerceAtLeast(1f)
+                val info = PdfDocument.PageInfo.Builder(Math.round(pointsW), Math.round(pointsH), index + 1).create()
+                val page = document.startPage(info)
+                val bitmap = bitmapOf(image)
+                val scaled = if (quality.scale < 1f) {
+                    Bitmap.createScaledBitmap(
+                        bitmap, (image.width * quality.scale).toInt().coerceAtLeast(1),
+                        (image.height * quality.scale).toInt().coerceAtLeast(1), true,
+                    )
+                } else {
+                    bitmap
+                }
+                page.canvas.drawColor(Color.WHITE)
+                page.canvas.drawBitmap(scaled, null, Rect(0, 0, info.pageWidth, info.pageHeight), Paint(Paint.FILTER_BITMAP_FLAG))
+                document.finishPage(page)
+                if (scaled !== bitmap) scaled.recycle()
+                bitmap.recycle()
+            }
+            val out = ByteArrayOutputStream()
+            document.writeTo(out)
+            return out.toByteArray()
+        } finally {
+            document.close()
+        }
+    }
+
+    // ---------------------------------------------------------------- Ebenen als PNG
+
+    /** PNG-Dateien „Name-1.png" … in einem ZIP, unterste Ebene zuerst. */
+    fun zipPngs(names: List<String>, images: List<CanvasImage>): ByteArray {
+        val out = ByteArrayOutputStream()
+        ZipOutputStream(out).use { zip ->
+            for ((name, image) in names.zip(images)) {
+                zip.putNextEntry(ZipEntry(name))
+                zip.write(ImageCodec.encode(image, ExportFormat.Png, 100))
+                zip.closeEntry()
+            }
+        }
+        return out.toByteArray()
+    }
+
+    // ---------------------------------------------------------------- Lesen
+
+    /** Größe der ersten Seite bzw. des Dokuments, ohne alles zu lesen. */
+    fun size(resolver: ContentResolver, uri: Uri): Pair<Int, Int> = when (kind(resolver, uri)) {
+        ImageFileKind.Psd -> PsdCodec.size(readHead(resolver, uri, 64))
+        ImageFileKind.Tiff -> TiffCodec.size(readAll(resolver, uri))
+        ImageFileKind.Pdf -> withPdf(resolver, uri) { renderer ->
+            renderer.openPage(0).use { pdfPixelSize(it.width, it.height) }
+        }
+        ImageFileKind.Other -> throw UnsupportedImageException("Kein Ebenenformat")
+    }
+
+    /**
+     * PSD, TIFF oder PDF als Ebenen, auf höchstens [maxSide] verkleinert. TIFF- und PDF-Seiten werden Ebenen „Seite 1"
+     * … (unterste = erste Seite); bei mehreren Seiten ist nur die erste sichtbar. [maxPages] begrenzt die Seiten.
+     */
+    fun readLayered(resolver: ContentResolver, uri: Uri, maxSide: Int, maxPages: Int, pageName: (Int) -> String): LayeredImage {
+        val image = when (kind(resolver, uri)) {
+            ImageFileKind.Psd -> PsdCodec.read(readAll(resolver, uri))
+            ImageFileKind.Tiff -> {
+                val pages = TiffCodec.read(readAll(resolver, uri), maxPages)
+                val first = pages.first()
+                val sameSize = pages.filter { it.width == first.width && it.height == first.height }
+                LayeredImage(
+                    first.width, first.height,
+                    sameSize.mapIndexed { i, p -> ImageLayer(pageName(i + 1), p.pixels, visible = i == 0) },
+                )
+            }
+            ImageFileKind.Pdf -> readPdf(resolver, uri, maxSide, maxPages, pageName)
+            ImageFileKind.Other -> throw UnsupportedImageException("Kein Ebenenformat")
+        }
+        return fit(image, maxSide)
+    }
+
+    private fun readPdf(resolver: ContentResolver, uri: Uri, maxSide: Int, maxPages: Int, pageName: (Int) -> String): LayeredImage =
+        withPdf(resolver, uri) { renderer ->
+            val (width, height) = renderer.openPage(0).use { pdfPixelSize(it.width, it.height) }
+                .let { ImageFit.canvasSize(it.first, it.second, maxSide) }
+            val count = minOf(renderer.pageCount, maxPages)
+            val layers = (0 until count).map { i ->
+                renderer.openPage(i).use { page ->
+                    val (pw, ph) = pdfPixelSize(page.width, page.height)
+                    val at = ImageFit.place(pw, ph, width, height)
+                    val bitmap = createBitmap(width, height)
+                    bitmap.eraseColor(Color.WHITE)
+                    page.render(bitmap, Rect(at.left, at.top, at.left + at.width, at.top + at.height), null,
+                        PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    val pixels = pixelsOf(bitmap)
+                    bitmap.recycle()
+                    ImageLayer(pageName(i + 1), pixels, visible = i == 0)
+                }
+            }
+            LayeredImage(width, height, layers)
+        }
+
+    /** PDF-Punkte → Pixel bei 144 DPI (doppelte Bildschirmdichte), damit Text scharf bleibt. */
+    private fun pdfPixelSize(pointsW: Int, pointsH: Int): Pair<Int, Int> = (pointsW * 2).coerceAtLeast(1) to (pointsH * 2).coerceAtLeast(1)
+
+    private fun <T> withPdf(resolver: ContentResolver, uri: Uri, block: (PdfRenderer) -> T): T {
+        val fd: ParcelFileDescriptor = resolver.openFileDescriptor(uri, "r") ?: throw IOException("PDF unlesbar")
+        try {
+            return PdfRenderer(fd).use { renderer ->
+                if (renderer.pageCount == 0) throw UnsupportedImageException("PDF ohne Seiten")
+                block(renderer)
+            }
+        } catch (e: SecurityException) {
+            throw UnsupportedImageException("PDF geschützt")
+        } finally {
+            runCatching { fd.close() }
+        }
+    }
+
+    /** Verkleinert alle Ebenen und Masken, wenn die lange Kante größer als [maxSide] ist. */
+    fun fit(image: LayeredImage, maxSide: Int): LayeredImage {
+        val (w, h) = ImageFit.canvasSize(image.width, image.height, maxSide)
+        if (w == image.width && h == image.height) return image
+        fun scale(rgba: ByteArray): ByteArray {
+            val src = createBitmap(image.width, image.height)
+            src.copyPixelsFromBuffer(ByteBuffer.wrap(rgba))
+            val dst = Bitmap.createScaledBitmap(src, w, h, true)
+            val out = pixelsOf(dst)
+            src.recycle()
+            if (dst !== src) dst.recycle()
+            return out
+        }
+        fun scaleMask(mask: ByteArray): ByteArray {
+            val gray = ByteArray(mask.size * 4) { i -> if (i % 4 == 3) 0xFF.toByte() else mask[i / 4] }
+            val scaled = scale(gray)
+            return ByteArray(w * h) { scaled[it * 4] }
+        }
+        return LayeredImage(
+            w, h,
+            image.layers.map { l ->
+                ImageLayer(l.name, l.pixels?.let(::scale), l.group, l.parent, l.visible, l.opacity, l.blendMode,
+                    l.passThrough, l.clipping, l.mask?.let(::scaleMask), l.maskVisible)
+            },
+            image.composite?.let(::scale),
+        )
+    }
+
+    private fun readAll(resolver: ContentResolver, uri: Uri): ByteArray =
+        resolver.openInputStream(uri)?.use { input ->
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(1 shl 16)
+            var total = 0L
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                total += n
+                if (total > MAX_FILE_BYTES) throw IOException("Datei zu groß")
+                out.write(buf, 0, n)
+            }
+            out.toByteArray()
+        } ?: throw IOException("Datei unlesbar")
+
+    private fun readHead(resolver: ContentResolver, uri: Uri, n: Int): ByteArray =
+        resolver.openInputStream(uri)?.use { input ->
+            val out = ByteArray(n)
+            var read = 0
+            while (read < n) {
+                val k = input.read(out, read, n - read)
+                if (k < 0) break
+                read += k
+            }
+            out.copyOf(read)
+        } ?: throw IOException("Datei unlesbar")
+
+    private fun bitmapOf(image: CanvasImage): Bitmap =
+        createBitmap(image.width, image.height).apply { copyPixelsFromBuffer(ByteBuffer.wrap(image.rgba)) }
+
+    private fun pixelsOf(bitmap: Bitmap): ByteArray {
+        val out = ByteArray(bitmap.width * bitmap.height * 4)
+        bitmap.copyPixelsToBuffer(ByteBuffer.wrap(out))
+        return out
+    }
+}

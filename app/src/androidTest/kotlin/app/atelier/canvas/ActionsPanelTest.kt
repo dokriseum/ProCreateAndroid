@@ -7,7 +7,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import app.atelier.share.ExportFormat
+import app.atelier.share.ExportOptions
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -24,8 +24,8 @@ class ActionsPanelTest {
     private val actions = object : CanvasActions {
         override fun insertFile() { calls += "file" }
         override fun insertPhoto() { calls += "photo" }
-        override fun share(format: ExportFormat, quality: Int) { calls += "share:$format:$quality" }
-        override fun saveAs(format: ExportFormat, quality: Int) { calls += "save:$format:$quality" }
+        override fun share(options: ExportOptions) { calls += "share:${options.format}:${options.quality}" }
+        override fun saveAs(options: ExportOptions) { calls += "save:${options.format}:${options.quality}" }
     }
 
     @Test

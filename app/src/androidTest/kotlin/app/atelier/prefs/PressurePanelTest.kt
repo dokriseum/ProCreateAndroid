@@ -21,7 +21,7 @@ import app.atelier.canvas.ActionsPanel
 import app.atelier.canvas.CanvasActions
 import app.atelier.core.input.PressureCurve
 import app.atelier.core.io.settings.InterfaceSettings
-import app.atelier.share.ExportFormat
+import app.atelier.share.ExportOptions
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -74,8 +74,8 @@ class PressurePanelTest {
         val actions = object : CanvasActions {
             override fun insertFile() {}
             override fun insertPhoto() {}
-            override fun share(format: ExportFormat, quality: Int) {}
-            override fun saveAs(format: ExportFormat, quality: Int) {}
+            override fun share(options: ExportOptions) {}
+            override fun saveAs(options: ExportOptions) {}
             override fun pressureSettings() {
                 pressureOpened = true
             }

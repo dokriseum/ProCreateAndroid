@@ -820,4 +820,17 @@
     <string name="calibration_skip">Skip</string>
     <string name="calibration_next">Next</string>
     <string name="calibration_apply">Apply</string>
+    <string name="actions_quality_lossless">Quality: 100 (lossless)</string>
+    <string name="actions_tiff_8">8 bit</string>
+    <string name="actions_tiff_16">16 bit</string>
+    <string name="actions_pdf_good">Good</string>
+    <string name="actions_pdf_better">Better</string>
+    <string name="actions_pdf_best">Best</string>
+    <string name="actions_psd_hint">Keeps layers, groups, masks, blend modes and opacity.</string>
+    <string name="actions_share_layers">Share layers</string>
+    <string name="actions_layers_png">PNG files</string>
+    <string name="actions_layers_pdf">PDF, one page per layer</string>
+    <string name="actions_save_short">Save</string>
+    <string name="import_page_name">Page %1$d</string>
+    <string name="import_too_many_layers">The file has more layers than this canvas size allows; only the flattened image was imported.</string>
 </resources>

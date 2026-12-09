@@ -10,7 +10,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material3.Button
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -36,6 +39,9 @@ import app.atelier.R
 import app.atelier.core.io.settings.InterfaceSettings
 import app.atelier.core.io.timelapse.TimelapseQuality
 import app.atelier.share.ExportFormat
+import app.atelier.share.ExportOptions
+import app.atelier.share.LayerExport
+import app.atelier.share.PdfQuality
 import kotlin.math.roundToInt
 
 /** Was das Aktionen-Menü auslöst (Spec 02 §4); das Lesen und Schreiben der Dateien übernimmt der Aufrufer. */
@@ -45,8 +51,11 @@ interface CanvasActions {
 
     /** Hinzufügen › Text hinzufügen (Spec 08 §4). */
     fun addText() {}
-    fun share(format: ExportFormat, quality: Int)
-    fun saveAs(format: ExportFormat, quality: Int)
+    fun share(options: ExportOptions)
+    fun saveAs(options: ExportOptions)
+
+    /** Teilen › Ebenen teilen (Spec 09 §3): PNG-Dateien bzw. PDF mit einer Seite je Ebene; [save] = Speichern unter. */
+    fun shareLayers(kind: LayerExport, save: Boolean) {}
 
     /** Leinwand › Zuschneiden & Größe ändern (Spec 06 §4). */
     fun cropCanvas() {}
@@ -102,6 +111,7 @@ private enum class ActionsTab { Add, Canvas, Share, Video, Prefs }
  * (PNG, JPEG mit Qualität; Teilen oder Speichern unter). Weitere Tabs folgen mit ihren Paketen. [busy] sperrt das
  * Teilen, solange ein Bild erstellt wird.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ActionsPanel(
     actions: CanvasActions,
@@ -115,6 +125,9 @@ fun ActionsPanel(
     var tab by rememberSaveable { mutableStateOf(ActionsTab.Add) }
     var format by rememberSaveable { mutableStateOf(ExportFormat.Png) }
     var quality by rememberSaveable { mutableIntStateOf(DEFAULT_JPEG_QUALITY) }
+    var sixteenBit by rememberSaveable { mutableStateOf(false) }
+    var pdfQuality by rememberSaveable { mutableStateOf(PdfQuality.Best) }
+    val options = ExportOptions(format, quality, sixteenBit, pdfQuality)
     Surface(
         modifier = modifier.width(480.dp).testTag("actions-panel"),
         shape = RoundedCornerShape(12.dp),
@@ -254,7 +267,7 @@ fun ActionsPanel(
                 }
                 ActionsTab.Share -> {
                     Text(stringResource(R.string.actions_format), style = MaterialTheme.typography.labelLarge)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         ExportFormat.entries.forEach { f ->
                             FilterChip(
                                 selected = format == f,
@@ -264,29 +277,85 @@ fun ActionsPanel(
                             )
                         }
                     }
-                    if (format == ExportFormat.Jpeg) {
-                        Text(stringResource(R.string.actions_quality, quality), style = MaterialTheme.typography.bodyMedium)
-                        Slider(
-                            value = quality.toFloat(),
-                            onValueChange = { quality = it.roundToInt() },
-                            valueRange = 0f..100f,
-                            modifier = Modifier.testTag("actions-quality"),
+                    when (format) {
+                        ExportFormat.Jpeg, ExportFormat.WebP -> {
+                            Text(
+                                if (format == ExportFormat.WebP && quality >= 100) stringResource(R.string.actions_quality_lossless)
+                                else stringResource(R.string.actions_quality, quality),
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            Slider(
+                                value = quality.toFloat(),
+                                onValueChange = { quality = it.roundToInt() },
+                                valueRange = 0f..100f,
+                                modifier = Modifier.testTag("actions-quality"),
+                            )
+                        }
+                        ExportFormat.Tiff -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(false, true).forEach { bits ->
+                                FilterChip(
+                                    selected = sixteenBit == bits,
+                                    onClick = { sixteenBit = bits },
+                                    label = { Text(stringResource(if (bits) R.string.actions_tiff_16 else R.string.actions_tiff_8)) },
+                                    modifier = Modifier.testTag("actions-tiff-${if (bits) 16 else 8}"),
+                                )
+                            }
+                        }
+                        ExportFormat.Pdf -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            PdfQuality.entries.forEach { q ->
+                                FilterChip(
+                                    selected = pdfQuality == q,
+                                    onClick = { pdfQuality = q },
+                                    label = { Text(stringResource(pdfQualityLabel(q))) },
+                                    modifier = Modifier.testTag("actions-pdf-${q.name}"),
+                                )
+                            }
+                        }
+                        ExportFormat.Psd -> Text(
+                            stringResource(R.string.actions_psd_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        ExportFormat.Png -> Unit
                     }
                     if (busy) {
                         Text(stringResource(R.string.actions_busy), style = MaterialTheme.typography.bodyMedium)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Button(
-                            onClick = { actions.share(format, quality) },
+                            onClick = { actions.share(options) },
                             enabled = !busy,
                             modifier = Modifier.testTag("actions-share"),
                         ) { Text(stringResource(R.string.actions_share)) }
                         OutlinedButton(
-                            onClick = { actions.saveAs(format, quality) },
+                            onClick = { actions.saveAs(options) },
                             enabled = !busy,
                             modifier = Modifier.testTag("actions-save"),
                         ) { Text(stringResource(R.string.actions_save_as)) }
+                    }
+                    Text(
+                        stringResource(R.string.actions_share_layers),
+                        style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                    LayerExport.entries.forEach { kind ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                stringResource(if (kind == LayerExport.PngFiles) R.string.actions_layers_png else R.string.actions_layers_pdf),
+                                style = MaterialTheme.typography.bodyLarge,
+                                modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
+                            )
+                            TextButton(
+                                onClick = { actions.shareLayers(kind, save = false) },
+                                enabled = !busy,
+                                modifier = Modifier.testTag("actions-layers-${kind.name}-share"),
+                            ) { Text(stringResource(R.string.actions_share)) }
+                            TextButton(
+                                onClick = { actions.shareLayers(kind, save = true) },
+                                enabled = !busy,
+                                modifier = Modifier.testTag("actions-layers-${kind.name}-save"),
+                            ) { Text(stringResource(R.string.actions_save_short)) }
+                        }
                     }
                 }
             }
@@ -313,6 +382,12 @@ private fun ActionRow(text: String, tag: String, onClick: () -> Unit) {
             .padding(vertical = 10.dp, horizontal = 4.dp)
             .testTag(tag),
     )
+}
+
+private fun pdfQualityLabel(q: PdfQuality): Int = when (q) {
+    PdfQuality.Good -> R.string.actions_pdf_good
+    PdfQuality.Better -> R.string.actions_pdf_better
+    PdfQuality.Best -> R.string.actions_pdf_best
 }
 
 private fun qualityLabel(q: TimelapseQuality): Int = when (q) {
