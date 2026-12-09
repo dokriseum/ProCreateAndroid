@@ -37,7 +37,18 @@ import app.atelier.core.io.formats.ImageLayer
 import app.atelier.core.io.formats.LayeredDocument
 import app.atelier.core.io.formats.LayeredImage
 import app.atelier.core.io.settings.InterfaceStore
+import app.atelier.core.io.gallery.GalleryLayout
+import app.atelier.core.io.gallery.GalleryLayoutStore
+import app.atelier.core.io.gallery.GallerySort
 import app.atelier.share.DocumentFiles
+import app.atelier.share.ExportOptions
+import app.atelier.share.ImageShare
+import app.atelier.share.OffscreenCanvas
+import androidx.compose.foundation.draganddrop.dragAndDropTarget
+import androidx.compose.ui.draganddrop.DragAndDropEvent
+import androidx.compose.ui.draganddrop.DragAndDropTarget
+import androidx.compose.ui.draganddrop.mimeTypes
+import androidx.compose.ui.draganddrop.toAndroidDragEvent
 import app.atelier.share.PendingImports
 import app.atelier.core.ui.theme.AtelierTheme
 import dagger.hilt.android.AndroidEntryPoint
@@ -70,6 +81,13 @@ class GalleryActivity : ComponentActivity() {
 
     private var canvases by mutableStateOf<List<CanvasInfo>>(emptyList())
 
+    /** Reihenfolge, Stacks und Sortierung (Spec 01 §1, §4). */
+    private lateinit var layoutStore: GalleryLayoutStore
+    private var layout by mutableStateOf(GalleryLayout())
+
+    /** Teilen bzw. Import im Hintergrund läuft; weitere Aufträge warten nicht, sondern entfallen. */
+    private var busy = false
+
     /** Helle Oberfläche (Spec 02 §4) gilt auch für die Galerie; beim Zurückkehren neu lesen. */
     private var lightInterface by mutableStateOf(false)
     private val thumbnails = mutableStateMapOf<String, ImageBitmap>()
@@ -88,6 +106,7 @@ class GalleryActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         store = CanvasStore(File(filesDir, MainActivity.CANVAS_DIR), BuildConfigInfo.versionName(this))
+        layoutStore = GalleryLayoutStore(File(filesDir, LAYOUT_FILE))
         lifecycleScope.launch(storeDispatcher) { store.cleanUp() }
         val metrics = resources.displayMetrics
         val templates = CanvasTemplates.all(
@@ -102,13 +121,17 @@ class GalleryActivity : ComponentActivity() {
                         thumbnail = ::thumbnail,
                         templates = templates,
                         actions = actions,
-                        modifier = Modifier.fillMaxSize().padding(padding),
+                        layout = layout,
+                        modifier = Modifier.fillMaxSize().padding(padding).dragAndDropTarget(
+                            shouldStartDragAndDrop = { event -> event.mimeTypes().any(::acceptsMime) },
+                            target = dropTarget,
+                        ),
                     )
                 }
             }
         }
-        // Teilen-Ziel (Spec 01 §5): ein geteiltes Bild wird eine neue Leinwand.
-        if (savedInstanceState == null) sharedImage(intent)?.let(::importImage)
+        // Teilen-Ziel (Spec 01 §5): geteilte Bilder und Dateien werden neue Leinwände.
+        if (savedInstanceState == null) importShared(intent)
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 while (true) {
@@ -121,13 +144,127 @@ class GalleryActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        sharedImage(intent)?.let(::importImage)
+        importShared(intent)
     }
 
-    private fun sharedImage(intent: Intent): Uri? {
-        if (intent.action != Intent.ACTION_SEND) return null
+    /** Eine Datei öffnet als Leinwand, mehrere werden still nacheinander angelegt. */
+    private fun importShared(intent: Intent) {
+        val uris = sharedUris(intent)
+        when {
+            uris.size == 1 -> importImage(uris[0])
+            uris.size > 1 -> importMany(uris)
+        }
+    }
+
+    private fun sharedUris(intent: Intent): List<Uri> {
         @Suppress("DEPRECATION")
-        return intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+        return when (intent.action) {
+            Intent.ACTION_SEND -> listOfNotNull(
+                intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri,
+            )
+            Intent.ACTION_SEND_MULTIPLE -> intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
+                ?: intent.clipData?.let { c -> (0 until c.itemCount).mapNotNull { c.getItemAt(it).uri } }.orEmpty()
+            else -> emptyList()
+        }
+    }
+
+    /** Drag & Drop aus anderen Apps (Spec 01 §5): jede abgelegte Datei wird eine Leinwand. */
+    private val dropTarget = object : DragAndDropTarget {
+        override fun onDrop(event: DragAndDropEvent): Boolean {
+            val drag = event.toAndroidDragEvent()
+            requestDragAndDropPermissions(drag)
+            val clip = drag.clipData ?: return false
+            val uris = (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri }
+            if (uris.isEmpty()) return false
+            importMany(uris, openSingle = true)
+            return true
+        }
+    }
+
+    private fun acceptsMime(mime: String): Boolean =
+        mime.startsWith("image/") || mime == "application/pdf" || mime in PSD_TYPES || mime == "application/octet-stream"
+
+    /**
+     * Mehrere Dateien als Leinwände, ohne sie zu öffnen ([OffscreenCanvas]); bei einer einzigen und [openSingle]
+     * öffnet sie danach. Abgelegte Dateien sind nur hier lesbar, deshalb wird alles in der Galerie gelesen.
+     */
+    private fun importMany(uris: List<Uri>, openSingle: Boolean = false) {
+        if (busy) return
+        busy = true
+        if (uris.size > 1) Toast.makeText(this, getString(R.string.gallery_importing, uris.size), Toast.LENGTH_SHORT).show()
+        lifecycleScope.launch {
+            val created = ArrayList<DocumentId>()
+            for (uri in uris) importQuietly(uri)?.let { created += it }
+            busy = false
+            reload()
+            val failed = uris.size - created.size
+            when {
+                failed > 0 && uris.size > 1 ->
+                    Toast.makeText(this@GalleryActivity, resources.getQuantityString(R.plurals.gallery_import_some_failed, failed, failed), Toast.LENGTH_LONG).show()
+                failed > 0 -> Toast.makeText(this@GalleryActivity, R.string.actions_import_error, Toast.LENGTH_SHORT).show()
+            }
+            if (openSingle && created.size == 1) actions.open(created[0])
+        }
+    }
+
+    /** Eine Datei lesen, in einer Leinwand ohne Bildschirm zusammensetzen und speichern; null bei Fehlern. */
+    private suspend fun importQuietly(uri: Uri): DocumentId? {
+        val id = DocumentId.random()
+        val prepared = withContext(storeDispatcher) {
+            try {
+                val kind = DocumentFiles.kind(contentResolver, uri)
+                if (kind != ImageFileKind.Other) {
+                    val image = layeredFor(uri)
+                    val document = LayeredDocument.toDocument(image, id) { getString(R.string.layer_default_name, it) }
+                    val pixels = LayeredDocument.targets(image).flatMap { t ->
+                        val layer = image.layers[t.index]
+                        listOfNotNull(
+                            layer.pixels?.let { t.layer to it },
+                            t.mask?.let { m -> layer.mask?.let { m to LayeredDocument.maskPixels(it) } },
+                        )
+                    }
+                    document to pixels
+                } else {
+                    val (imageWidth, imageHeight) = ImageCodec.imageSize(contentResolver, uri)
+                    val (width, height) = ImageFit.canvasSize(imageWidth, imageHeight, CanvasTemplates.MAX_SIDE)
+                    val document = Document.create(id, width, height, getString(R.string.layer_default_name, 1))
+                    val bitmap = ImageCodec.decode(contentResolver, uri, maxOf(width, height))
+                    val pixels = ImageCodec.canvasPixels(bitmap, width, height).also { bitmap.recycle() }
+                    document to listOf(document.activeLayerId to pixels)
+                }
+            } catch (e: IOException) {
+                null
+            } catch (e: IllegalArgumentException) {
+                null
+            } catch (e: SecurityException) {
+                null
+            } catch (e: OutOfMemoryError) {
+                null
+            }
+        } ?: return null
+        val (document, pixels) = prepared
+        val saved = OffscreenCanvas.compose(document, pixels, MainActivity.THUMBNAIL_SIDE) ?: return null
+        val thumbnail = saved.thumbnail?.let { OffscreenCanvas.encodeThumbnail(it, MainActivity.THUMBNAIL_QUALITY) }
+        return withContext(storeDispatcher) {
+            runCatching {
+                store.save(
+                    document, ImageCodec.displayName(contentResolver, uri).orEmpty(), colors = null, tiles = saved.tiles,
+                    now = System.currentTimeMillis(), thumbnail = thumbnail, dpi = DEFAULT_IMPORT_DPI,
+                )
+                id
+            }.getOrNull()
+        }
+    }
+
+    /** PSD/TIFF/PDF als Ebenen; passen sie nicht ins Ebenen-Limit, nur das fertige Bild. Blockiert. */
+    private fun layeredFor(uri: Uri): LayeredImage {
+        val image = DocumentFiles.readLayered(contentResolver, uri, CanvasTemplates.MAX_SIDE, MainActivity.MAX_IMPORT_PAGES) {
+            getString(R.string.import_page_name, it)
+        }
+        val needed = image.rasterCount + image.layers.count { it.mask != null }
+        if (needed <= layerLimit(image.width, image.height)) return image
+        val flat = image.composite ?: image.layers.first { !it.group }.pixels!!
+        return LayeredImage(image.width, image.height, listOf(ImageLayer(getString(R.string.layer_default_name, 1), flat)))
     }
 
     /**
@@ -223,7 +360,54 @@ class GalleryActivity : ComponentActivity() {
     }
 
     private suspend fun reload() {
-        canvases = withContext(storeDispatcher) { store.list() }
+        val (list, stored) = withContext(storeDispatcher) { store.list() to layoutStore.load() }
+        canvases = list
+        layout = stored
+    }
+
+    /** Anordnung ändern und speichern; gerechnet wird auf dem aktuellen Stand der Datei. */
+    private fun changeLayout(change: (GalleryLayout, List<CanvasInfo>) -> GalleryLayout) {
+        lifecycleScope.launch {
+            val next = withContext(storeDispatcher) {
+                runCatching {
+                    val list = store.list()
+                    change(layoutStore.load(), list).also(layoutStore::save)
+                }.getOrNull()
+            }
+            if (next == null) showError() else layout = next
+        }
+    }
+
+    /** Teilen aus der Galerie (Spec 01 §3): jede Leinwand in [options] als Datei, ohne sie zu öffnen. */
+    private fun shareCanvases(ids: List<String>, options: ExportOptions) {
+        if (busy || ids.isEmpty()) return
+        busy = true
+        Toast.makeText(this, R.string.gallery_share_preparing, Toast.LENGTH_SHORT).show()
+        lifecycleScope.launch {
+            val files = ArrayList<Pair<String, ByteArray>>()
+            val used = HashSet<String>()
+            for (key in ids) {
+                val loaded = withContext(storeDispatcher) { runCatching { store.load(DocumentId(key)) }.getOrNull() } ?: continue
+                val bytes = OffscreenCanvas.export(
+                    loaded.document, loaded.tiles, options, loaded.dpi, getString(R.string.layers_background),
+                ) ?: continue
+                var name = ImageFit.fileName(loaded.name, getString(R.string.gallery_untitled), options.format.extension)
+                var n = 2
+                while (!used.add(name)) name = ImageFit.fileName(
+                    loaded.name.ifBlank { getString(R.string.gallery_untitled) } + " ($n)", "", options.format.extension,
+                ).also { n++ }
+                files += name to bytes
+            }
+            busy = false
+            if (files.isEmpty()) {
+                Toast.makeText(this@GalleryActivity, R.string.gallery_share_error, Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            val written = withContext(Dispatchers.IO) { ImageShare.writeFiles(this@GalleryActivity, files) }
+            startActivity(
+                ImageShare.chooserMultiple(this@GalleryActivity, written, options.format.mimeType, getString(R.string.actions_share_title)),
+            )
+        }
     }
 
     /** Vorschaubild aus dem Speicher; neu dekodiert, wenn die Leinwand sich geändert hat. */
@@ -266,13 +450,43 @@ class GalleryActivity : ComponentActivity() {
 
         override fun rename(id: DocumentId, name: String) = mutate { store.rename(id, name) }
 
-        override fun duplicate(id: DocumentId) {
-            val source = canvases.firstOrNull { it.id == id } ?: return
-            val name = getString(R.string.gallery_copy_name, source.name.ifBlank { getString(R.string.gallery_untitled) })
-            mutate { store.duplicate(id, DocumentId.random(), name, System.currentTimeMillis()) }
+        override fun duplicate(id: DocumentId) = duplicateAll(listOf(id.value))
+
+        override fun duplicateAll(keys: List<String>) {
+            val ids = layout.canvasIds(keys)
+            mutate {
+                for (key in ids) {
+                    val source = store.list().firstOrNull { it.id.value == key } ?: continue
+                    val name = getString(R.string.gallery_copy_name, source.name.ifBlank { getString(R.string.gallery_untitled) })
+                    val copy = DocumentId.random()
+                    store.duplicate(source.id, copy, name, System.currentTimeMillis())
+                    layoutStore.save(layoutStore.load().placeCopy(store.list(), key, copy.value))
+                }
+            }
         }
 
-        override fun delete(id: DocumentId) = mutate { store.delete(id) }
+        override fun delete(id: DocumentId) = deleteAll(listOf(id.value))
+
+        override fun deleteAll(keys: List<String>) {
+            val ids = layout.canvasIds(keys)
+            mutate { ids.forEach { store.delete(DocumentId(it)) } }
+        }
+
+        override fun move(key: String, beforeKey: String) = changeLayout { l, list -> l.move(list, key, beforeKey) }
+
+        override fun stack(keys: List<String>, target: String?) =
+            changeLayout { l, list -> l.stack(list, keys, target, name = getString(R.string.gallery_stack)) }
+
+        override fun unstack(ids: List<String>) = changeLayout { l, list -> l.unstack(list, ids) }
+
+        override fun renameStack(id: String, name: String) = changeLayout { l, _ -> l.renameStack(id, name) }
+
+        override fun sort(sort: GallerySort) = changeLayout { l, list ->
+            // Beim Wechsel zu „Manuell" die bisher angezeigte Reihenfolge übernehmen.
+            if (sort == GallerySort.Manual) l.settled(list).copy(sort = sort) else l.copy(sort = sort)
+        }
+
+        override fun share(keys: List<String>, options: ExportOptions) = shareCanvases(layout.canvasIds(keys), options)
 
         override fun importFile() = pickFile.launch(IMPORT_TYPES)
 
@@ -300,13 +514,15 @@ class GalleryActivity : ComponentActivity() {
     private companion object {
         const val REFRESH_MS = 2000L
 
+        /** Anordnung der Galerie neben den Leinwänden, nicht in ihrem Verzeichnis. */
+        const val LAYOUT_FILE = "galerie.json"
+
         /** Bildschirm-Auflösung wie bei den Vorlagen (Spec 01 §2); Bilddateien tragen meist keine verlässliche. */
         const val DEFAULT_IMPORT_DPI = 132
     }
 }
 
 /** Dateiauswahl beim Importieren: Bilder, PSD, PDF; PSD hat keinen einheitlichen MIME-Typ. */
-private val IMPORT_TYPES = arrayOf(
-    "image/*", "application/pdf", "application/x-photoshop", "application/photoshop", "application/psd",
-    "application/octet-stream",
-)
+private val PSD_TYPES = setOf("image/vnd.adobe.photoshop", "application/x-photoshop", "application/photoshop", "application/psd")
+
+private val IMPORT_TYPES = arrayOf("image/*", "application/pdf") + PSD_TYPES + "application/octet-stream"

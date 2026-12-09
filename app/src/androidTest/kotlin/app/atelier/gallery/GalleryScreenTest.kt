@@ -16,6 +16,10 @@ import androidx.compose.ui.test.swipeLeft
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.atelier.core.document.DocumentId
 import app.atelier.core.io.CanvasInfo
+import app.atelier.core.io.gallery.GalleryLayout
+import app.atelier.core.io.gallery.GallerySort
+import app.atelier.core.io.gallery.GalleryStack
+import app.atelier.share.ExportOptions
 import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Rule
@@ -34,6 +38,7 @@ class GalleryScreenTest {
     private var canvases by mutableStateOf(
         listOf(CanvasInfo(a, "Skizze", 2, 2048, 2048), CanvasInfo(b, "", 1, 2480, 3508, dpi = 300)),
     )
+    private var layout by mutableStateOf(GalleryLayout())
     private val calls = mutableListOf<String>()
 
     @Before
@@ -49,12 +54,20 @@ class GalleryScreenTest {
                     override fun rename(id: DocumentId, name: String) { calls += "rename:${name(id)}=$name" }
                     override fun duplicate(id: DocumentId) { calls += "duplicate:${name(id)}" }
                     override fun delete(id: DocumentId) { calls += "delete:${name(id)}" }
+                    override fun stack(keys: List<String>, target: String?) { calls += "stack:${keys.joinToString(",") { key(it) }}" }
+                    override fun unstack(ids: List<String>) { calls += "unstack:${ids.joinToString(",") { key(it) }}" }
+                    override fun sort(sort: GallerySort) { calls += "sort:${sort.name}" }
+                    override fun share(keys: List<String>, options: ExportOptions) {
+                        calls += "share:${keys.joinToString(",") { key(it) }}:${options.format.name}"
+                    }
                 },
+                layout = layout,
             )
         }
     }
 
     private fun name(id: DocumentId) = if (id == a) "a" else "b"
+    private fun key(k: String) = when (k) { a.value -> "a"; b.value -> "b"; else -> k }
 
     @Test
     fun zeigtNameUndMasseUndOeffnet() {
@@ -98,6 +111,48 @@ class GalleryScreenTest {
         compose.onNodeWithTag("gallery-custom-pixels").assertTextContains("300 × 50 px")
         compose.onNodeWithTag("gallery-custom-create").assertIsEnabled().performClick()
         assertEquals(listOf("create:2480x3508@300", "create:300x50@300"), calls)
+    }
+
+    @Test
+    fun auswahlTeilenUndStapeln() {
+        compose.onNodeWithTag("gallery-select").performClick()
+        compose.onNodeWithTag("gallery-sel-share").assertIsNotEnabled()
+        compose.onNodeWithTag("gallery-open-${a.value}").performClick()
+        compose.onNodeWithTag("gallery-open-${b.value}").performClick()
+        compose.onNodeWithTag("gallery-selected-count").assertTextContains("2", substring = true)
+        compose.onNodeWithTag("gallery-sel-share").performClick()
+        compose.onNodeWithText("Share 2 canvases as").assertExists()
+        compose.onNodeWithTag("gallery-share-format-Psd").performClick()
+        compose.onNodeWithTag("gallery-share-confirm").performClick()
+        // Nach dem Teilen endet die Auswahl.
+        compose.onNodeWithTag("gallery-select").performClick()
+        compose.onNodeWithTag("gallery-open-${a.value}").performClick()
+        compose.onNodeWithTag("gallery-open-${b.value}").performClick()
+        compose.onNodeWithTag("gallery-sel-stack").performClick()
+        assertEquals(listOf("share:a,b:Psd", "stack:a,b"), calls)
+    }
+
+    @Test
+    fun stapelOeffnenHerausnehmenUndZurueck() {
+        layout = GalleryLayout(order = listOf(a.value, "stack-1"), stacks = listOf(GalleryStack("stack-1", "Mappe", listOf(b.value))))
+        compose.onNodeWithText("Mappe").assertExists()
+        compose.onNodeWithText("1 canvas").assertExists()
+        compose.onNodeWithTag("gallery-open-stack-1").performClick()
+        compose.onNodeWithTag("gallery-back").assertExists()
+        compose.onNodeWithText("Skizze").assertDoesNotExist()
+        compose.onNodeWithTag("gallery-select").performClick()
+        compose.onNodeWithTag("gallery-open-${b.value}").performClick()
+        compose.onNodeWithTag("gallery-sel-unstack").performClick()
+        compose.onNodeWithTag("gallery-back").performClick()
+        compose.onNodeWithText("Skizze").assertExists()
+        assertEquals(listOf("unstack:b"), calls)
+    }
+
+    @Test
+    fun sortierungWaehlen() {
+        compose.onNodeWithTag("gallery-sort").performClick()
+        compose.onNodeWithTag("gallery-sort-Name").performClick()
+        assertEquals(listOf("sort:Name"), calls)
     }
 
     @Test

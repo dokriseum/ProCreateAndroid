@@ -831,4 +831,35 @@
     <string name="actions_save_short">Speichern</string>
     <string name="import_page_name">Seite %1$d</string>
     <string name="import_too_many_layers">Die Datei hat mehr Ebenen, als diese Leinwandgröße erlaubt; nur das fertige Bild wurde importiert.</string>
+    <string name="gallery_select">Auswählen</string>
+    <string name="gallery_selected">%1$d ausgewählt</string>
+    <string name="gallery_done">Fertig</string>
+    <string name="gallery_share">Teilen</string>
+    <plurals name="gallery_share_title">
+        <item quantity="one">%1$d Leinwand teilen als</item>
+        <item quantity="other">%1$d Leinwände teilen als</item>
+    </plurals>
+    <string name="gallery_share_preparing">Dateien werden vorbereitet …</string>
+    <string name="gallery_share_error">Die Leinwände konnten nicht exportiert werden.</string>
+    <string name="gallery_stack">Stack</string>
+    <string name="gallery_stack_action">Stapeln</string>
+    <string name="gallery_unstack">Aus Stack nehmen</string>
+    <plurals name="gallery_stack_count">
+        <item quantity="one">%1$d Leinwand</item>
+        <item quantity="other">%1$d Leinwände</item>
+    </plurals>
+    <plurals name="gallery_delete_many">
+        <item quantity="one">%1$d Leinwand wird endgültig gelöscht.</item>
+        <item quantity="other">%1$d Leinwände werden endgültig gelöscht.</item>
+    </plurals>
+    <string name="gallery_sort">Sortieren</string>
+    <string name="gallery_sort_manual">Manuell</string>
+    <string name="gallery_sort_name">Name</string>
+    <string name="gallery_sort_modified">Zuletzt geändert</string>
+    <string name="gallery_sort_created">Erstellt</string>
+    <string name="gallery_importing">%1$d Dateien werden importiert …</string>
+    <plurals name="gallery_import_some_failed">
+        <item quantity="one">%1$d Datei konnte nicht importiert werden.</item>
+        <item quantity="other">%1$d Dateien konnten nicht importiert werden.</item>
+    </plurals>
 </resources>

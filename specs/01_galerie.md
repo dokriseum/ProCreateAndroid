@@ -4,6 +4,8 @@ Startbildschirm der App. Zeigt alle Leinwände als Raster aus Vorschaubildern.
 
 > **Stand M1-IO-02:** Die Galerie ist der Startbildschirm. Raster mit adaptiver Spaltenzahl (Zielbreite 220 dp), Vorschaubild im Seitenverhältnis auf Schachbrett, darunter Titel („Unbenanntes Kunstwerk", solange leer) und Pixelmaße; Reihenfolge nach Änderungsdatum. `+` öffnet die Vorlagen aus §2 (ohne Gesichtsmalerei) und „Eigene Größe" mit Breite, Höhe, Einheit (px, mm, cm, in) und DPI; Umrechnung live, jede Seite 1–4096 px. Tippen auf das Vorschaubild öffnet die Leinwand, Tippen auf den Titel benennt um, Wischen nach links zeigt `Duplizieren` und `Löschen` (mit Bestätigung, ohne Papierkorb). Das Duplikat heißt „<Name> Kopie" und ist eine unabhängige Kopie des Arbeitsverzeichnisses. `Galerie` in der Leinwand speichert und kehrt zurück. Das Vorschaubild (512 px lange Kante, WebP) entsteht beim Speichern aus dem fertigen Bild. Seit M1-IO-03: `Importieren` (Datei) und `Foto` (Fotoauswahl) in der Kopfzeile sowie Teilen-Ziel für Bilder legen je eine neue Leinwand in Bildgröße an (Spec 09 §2). Noch offen: Teilen, Auswahlmodus, manuelle Sortierung, Stacks, Import weiterer Formate und per Drag & Drop, Vorschau-Vollbild, Drehen, Farbprofil, Zeitraffer-Einstellungen, eigene Vorlagen, Ebenen-Limit.
 
+> **Stand M2-IO-05:** Die Anordnung liegt in `galerie.json` (Reihenfolge der obersten Ebene, Stacks mit eigener Reihenfolge, Sortierung). Neue und importierte Leinwände erscheinen vorne. Kopfzeile: `Auswählen` · `Sortieren` (manuell, Name, Datum geändert, Datum erstellt) · `Importieren` · `Foto` · `+`. Langes Drücken hebt eine Kachel an. Loslassen über einer anderen Kachel verschiebt sie (setzt die Sortierung auf manuell). Antippen weiterer Kacheln während des Ziehens nimmt sie mit. Halten über einer Kachel, bis sie zweimal blau blinkt (0,7 s), legt alles in einen Stack bzw. erzeugt einen neuen („Stack"). Stacks zeigen bis zu drei versetzte Vorschaubilder, öffnen sich per Tippen und benennen sich über den Titel um. Ziehen auf „‹ Galerie" nimmt Leinwände heraus, leere Stacks verschwinden. Auswahlmodus mit Darüberwischen: Stapeln bzw. Herausnehmen, Teilen, Duplizieren, Löschen (eine Rückfrage für alle). Teilen aus Galerie und Wisch-Menü in allen Formaten aus Spec 09, ohne die Leinwand zu öffnen (Offscreen-Engine), mehrere Dateien in einem Teilen-Vorgang. Teilen-Ziel nimmt ein oder mehrere Bilder, PDFs und PSDs an. Mehrere Dateien landen ohne Öffnen in der Galerie. Gleiches gilt für Drag & Drop aus anderen Apps (Split-Screen), bei genau einer Datei öffnet sie sich. Noch offen: Drag-&-Drop-Export aus der Galerie, Teilen-Ziel für Pinsel und eigenes Format, Vorschau-Vollbild, Drehen, automatisches Scrollen beim Ziehen.
+
 ## 1. Layout
 
 - **Kopfzeile (rechts):** `Auswählen` · `Importieren` · `Foto` · `+` (Neue Leinwand)
@@ -74,7 +76,7 @@ Anzeige nach Leinwand-Erstellung im Ebenen-Panel („Verfügbare Ebenen").
 
 - [ ] Galerie mit 500 Leinwänden scrollt mit 60 fps (Vorschauen gecacht, 512 px lange Kante, WebP)
 - [ ] Neue Leinwand aus allen Vorlagen erstellbar, eigene Vorlage persistent
-- [ ] Stacks erstellen/auflösen per Drag & Drop
+- [x] Stacks erstellen/auflösen per Drag & Drop
 - [ ] Duplizieren erzeugt unabhängige Kopie inkl. Zeitraffer
 - [ ] Löschen mit Bestätigungsdialog; Papierkorb (30 Tage) optional (Einstellungen)
 - [ ] Import aller in Spec 09 als „MVP" markierten Formate
@@ -82,9 +84,9 @@ Anzeige nach Leinwand-Erstellung im Ebenen-Panel („Verfügbare Ebenen").
 ## Ergänzungen aus dem Handbuch (siehe referenz/R01 §9)
 - [ ] Leinwandgröße 1 × 1 px bis 16384 px pro Seite (gerätespezifisch begrenzt)
 - [ ] Vorschau: Pinch auf Kachel, Pfeile per Tippen, Rand-Tippen blättert, Doppeltipp öffnet; **Hover-Vorschau** spielt Zeitraffer / Animation / 3D-Drehteller ab
-- [ ] Mehrfachauswahl durch leichtes Darüberwischen; beim Ziehen weitere Kacheln antippen = mitnehmen
-- [ ] In Stack ablegen: halten bis Stack zweimal blau blinkt; Herausnehmen über Zurück-Button „‹ Stack"
-- [ ] Standardnamen „Unbenanntes Kunstwerk" / „Stack"
+- [x] Mehrfachauswahl durch leichtes Darüberwischen; beim Ziehen weitere Kacheln antippen = mitnehmen
+- [x] In Stack ablegen: halten bis Stack zweimal blau blinkt; Herausnehmen über Zurück-Button „‹ Stack"
+- [x] Standardnamen „Unbenanntes Kunstwerk" / „Stack"
 - [ ] PDF-Import: Seite = Ebene, öffnet im Seitenassistenten (Spec 08 §11), weiße Seiten werden transparent
 - [ ] Drag-&-Drop-Export mit einstellbarem Standardformat
 - [ ] Zeitraffer-Einstellungen bei Leinwanderstellung: Auflösung, Qualität, HEVC-Schalter (transparenter Zeitraffer nur mit sRGB + HEVC)

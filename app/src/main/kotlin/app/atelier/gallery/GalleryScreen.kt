@@ -1,13 +1,19 @@
 package app.atelier.gallery
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,16 +21,20 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -32,33 +42,55 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import app.atelier.R
 import app.atelier.core.document.DocumentId
 import app.atelier.core.io.CanvasInfo
+import app.atelier.core.io.gallery.GalleryItem
+import app.atelier.core.io.gallery.GalleryLayout
+import app.atelier.core.io.gallery.GallerySort
+import app.atelier.share.ExportFormat
+import app.atelier.share.ExportOptions
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
-/** Was die Galerie mit den Leinwänden tun kann. */
+/** Was die Galerie mit den Leinwänden tun kann. Schlüssel sind Leinwand-Ids oder Stack-Ids ([GalleryLayout]). */
 interface GalleryActions {
     fun open(id: DocumentId)
     fun create(width: Int, height: Int, dpi: Int)
@@ -68,19 +100,42 @@ interface GalleryActions {
     /** Bild aus einer Datei (SAF) bzw. aus der Fotoauswahl als neue Leinwand (Spec 01 §5). */
     fun importFile() {}
     fun importPhoto() {}
+    /** Umsortieren (Spec 01 §3): [key] vor [beforeKey]. */
+    fun move(key: String, beforeKey: String) {}
+    /** Stapeln (Spec 01 §4): [keys] in den Stack bzw. mit der Leinwand [target]; ohne Ziel ein neuer Stack. */
+    fun stack(keys: List<String>, target: String?) {}
+    /** Leinwände aus ihrem Stack nehmen. */
+    fun unstack(ids: List<String>) {}
+    fun renameStack(id: String, name: String) {}
+    fun sort(sort: GallerySort) {}
+    /** Mehrere Kacheln (Stacks stehen für ihren Inhalt) duplizieren, löschen bzw. teilen. */
+    fun duplicateAll(keys: List<String>) = keys.forEach { duplicate(DocumentId(it)) }
+    fun deleteAll(keys: List<String>) = keys.forEach { delete(DocumentId(it)) }
+    fun share(keys: List<String>, options: ExportOptions) {}
 }
 
 private val SwipeThreshold = 48.dp
 
+/** So lange über einer Kachel halten, bis daraus ein Stack wird (Spec 01 §3). */
+private const val STACK_HOLD_MS = 700L
+
+/** Ziel „‹ Galerie" im Stack: dort halten nimmt die Leinwände heraus. */
+private const val BACK_KEY = "__back__"
+
+/** Ziehen einer Kachel: Zeiger in Wurzelkoordinaten, Griffpunkt in der Kachel und mitgenommene Kacheln. */
+private data class TileDrag(val key: String, val pointer: Offset, val grab: Offset, val carried: Set<String> = emptySet())
+
 /**
- * Galerie (Spec 01): Raster der Leinwände mit Vorschaubild, Name und Pixelmaßen, zuletzt geänderte zuerst.
+ * Galerie (Spec 01): Raster aus Leinwänden und Stacks mit Vorschaubild, Name und Pixelmaßen.
  *
- * - Vorschaubild antippen öffnet, Name antippen benennt um.
- * - Wischen nach links zeigt Duplizieren · Löschen (mit Rückfrage).
+ * - Vorschaubild antippen öffnet (Stack: zeigt seinen Inhalt), Name antippen benennt um.
+ * - Wischen nach links zeigt Teilen · Duplizieren · Löschen.
+ * - Lange drücken und ziehen sortiert um; über einer Kachel halten stapelt, im Stack über „‹ Galerie" halten nimmt
+ *   heraus. Während des Ziehens weitere Kacheln antippen nimmt sie mit.
+ * - „Auswählen": Kacheln antippen oder seitlich darüberwischen; dann Stapeln, Teilen, Duplizieren, Löschen.
  * - „+" zeigt die Vorlagen und „Eigene Leinwand".
- *
- * Stacks, Auswahlmodus, Umsortieren, Import, Teilen und die Vollbild-Vorschau folgen mit späteren Paketen.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun GalleryScreen(
     canvases: List<CanvasInfo>,
@@ -88,68 +143,214 @@ fun GalleryScreen(
     templates: List<CanvasTemplate>,
     actions: GalleryActions,
     modifier: Modifier = Modifier,
+    layout: GalleryLayout = GalleryLayout(),
 ) {
     var menuOpen by remember { mutableStateOf(false) }
+    var sortOpen by remember { mutableStateOf(false) }
     var customOpen by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf<CanvasInfo?>(null) }
-    var deleting by remember { mutableStateOf<CanvasInfo?>(null) }
-    var revealed by remember { mutableStateOf<DocumentId?>(null) }
+    var renamingStack by remember { mutableStateOf<GalleryItem.Stack?>(null) }
+    var deleting by remember { mutableStateOf<List<String>?>(null) }
+    var sharing by remember { mutableStateOf<List<String>?>(null) }
+    var revealed by remember { mutableStateOf<String?>(null) }
+    var openStack by rememberSaveable { mutableStateOf<String?>(null) }
+    var selecting by rememberSaveable { mutableStateOf(false) }
+    var selected by remember { mutableStateOf(emptySet<String>()) }
+    var drag by remember { mutableStateOf<TileDrag?>(null) }
+    var hover by remember { mutableStateOf<String?>(null) }
+    var stackTarget by remember { mutableStateOf<String?>(null) }
+    val bounds = remember { HashMap<String, Rect>() }
     val untitled = stringResource(R.string.gallery_untitled)
+    val stackDefault = stringResource(R.string.gallery_stack)
 
-    Column(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).testTag("gallery")) {
+    val topItems = layout.arrange(canvases)
+    val stack = openStack?.let { key -> topItems.firstOrNull { it.key == key } as? GalleryItem.Stack }
+    if (openStack != null && stack == null) openStack = null
+    val items: List<GalleryItem> = stack?.canvases?.map { GalleryItem.Canvas(it) } ?: topItems
+    val keys = items.map { it.key }.toSet()
+    if (!selected.all { it in keys }) selected = selected.filter { it in keys }.toSet()
+
+    fun endSelection() {
+        selecting = false
+        selected = emptySet()
+    }
+
+    // Halten über einem Ziel macht nach kurzer Zeit daraus ein Stapel-Ziel.
+    LaunchedEffect(hover, drag?.key) {
+        stackTarget = null
+        val target = hover ?: return@LaunchedEffect
+        if (drag == null) return@LaunchedEffect
+        val allowed = if (stack != null) target == BACK_KEY else target != BACK_KEY
+        if (!allowed) return@LaunchedEffect
+        delay(STACK_HOLD_MS)
+        stackTarget = target
+    }
+
+    val dragCallbacks = object : TileGestures {
+        override fun start(key: String, pointer: Offset) {
+            revealed = null
+            drag = TileDrag(key, pointer, pointer - (bounds[key]?.topLeft ?: pointer))
+        }
+
+        override fun move(pointer: Offset) {
+            val d = drag ?: return
+            drag = d.copy(pointer = pointer)
+            hover = bounds.entries.firstOrNull { (k, r) -> k != d.key && k !in d.carried && r.contains(pointer) }?.key
+        }
+
+        override fun end() {
+            val d = drag ?: return
+            val target = stackTarget
+            val over = hover
+            val moving = listOf(d.key) + d.carried
+            when {
+                target == BACK_KEY -> {
+                    actions.unstack(moving)
+                    openStack = null
+                }
+                target != null -> actions.stack(moving, target)
+                over != null && over != BACK_KEY -> moving.forEach { actions.move(it, over) }
+            }
+            drag = null
+            hover = null
+            stackTarget = null
+        }
+
+        override fun cancel() {
+            drag = null
+            hover = null
+            stackTarget = null
+        }
+
+        override fun sweep(pointer: Offset, select: Boolean) {
+            val key = bounds.entries.firstOrNull { (k, r) -> k != BACK_KEY && r.contains(pointer) }?.key ?: return
+            selected = if (select) selected + key else selected - key
+        }
+    }
+
+    var screenOrigin by remember { mutableStateOf(Offset.Zero) }
+    Box(modifier = modifier.fillMaxSize().onGloballyPositioned { screenOrigin = it.positionInRoot() }) {
+    Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).testTag("gallery")) {
         Row(
             modifier = Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(stringResource(R.string.gallery_title), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-            TextButton(onClick = actions::importFile, modifier = Modifier.testTag("gallery-import")) {
-                Text(stringResource(R.string.gallery_import))
-            }
-            TextButton(onClick = actions::importPhoto, modifier = Modifier.testTag("gallery-photo")) {
-                Text(stringResource(R.string.gallery_photo))
-            }
-            Box {
-                TextButton(onClick = { menuOpen = true }, modifier = Modifier.testTag("gallery-new")) {
-                    Text("+", style = MaterialTheme.typography.headlineSmall)
+            if (selecting) {
+                Text(
+                    stringResource(R.string.gallery_selected, selected.size),
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.weight(1f).testTag("gallery-selected-count"),
+                )
+                val chosen = selected.toList()
+                val enabled = chosen.isNotEmpty()
+                if (stack != null) {
+                    TextButton(onClick = { actions.unstack(chosen); endSelection() }, enabled = enabled,
+                        modifier = Modifier.testTag("gallery-sel-unstack")) { Text(stringResource(R.string.gallery_unstack)) }
+                } else {
+                    TextButton(onClick = { actions.stack(chosen, null); endSelection() }, enabled = enabled,
+                        modifier = Modifier.testTag("gallery-sel-stack")) { Text(stringResource(R.string.gallery_stack_action)) }
                 }
-                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                TextButton(onClick = { sharing = chosen }, enabled = enabled, modifier = Modifier.testTag("gallery-sel-share")) {
+                    Text(stringResource(R.string.gallery_share))
+                }
+                TextButton(onClick = { actions.duplicateAll(chosen); endSelection() }, enabled = enabled,
+                    modifier = Modifier.testTag("gallery-sel-duplicate")) { Text(stringResource(R.string.gallery_duplicate)) }
+                TextButton(onClick = { deleting = chosen }, enabled = enabled, modifier = Modifier.testTag("gallery-sel-delete")) {
+                    Text(stringResource(R.string.gallery_delete), color = if (enabled) MaterialTheme.colorScheme.error else Color.Unspecified)
+                }
+                TextButton(onClick = ::endSelection, modifier = Modifier.testTag("gallery-sel-done")) {
+                    Text(stringResource(R.string.gallery_done))
+                }
+            } else {
+                if (stack != null) {
+                    val backActive = stackTarget == BACK_KEY
+                    TextButton(
+                        onClick = { openStack = null },
+                        modifier = Modifier
+                            .onGloballyPositioned { bounds[BACK_KEY] = it.boundsInRoot() }
+                            .then(if (backActive) Modifier.background(MaterialTheme.colorScheme.primary.copy(alpha = 0.3f), RoundedCornerShape(8.dp)) else Modifier)
+                            .testTag("gallery-back"),
+                    ) { Text("‹ " + stringResource(R.string.gallery_title)) }
                     Text(
-                        stringResource(R.string.gallery_new_canvas),
-                        style = MaterialTheme.typography.titleSmall,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        stack.name.ifBlank { stackDefault },
+                        style = MaterialTheme.typography.titleLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).clickable { renamingStack = stack }.testTag("gallery-stack-title"),
                     )
-                    for (template in templates) {
+                } else {
+                    bounds.remove(BACK_KEY)
+                    Text(stringResource(R.string.gallery_title), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                }
+                TextButton(onClick = { selecting = true; revealed = null }, modifier = Modifier.testTag("gallery-select")) {
+                    Text(stringResource(R.string.gallery_select))
+                }
+                Box {
+                    TextButton(onClick = { sortOpen = true }, modifier = Modifier.testTag("gallery-sort")) {
+                        Text(stringResource(R.string.gallery_sort))
+                    }
+                    DropdownMenu(expanded = sortOpen, onDismissRequest = { sortOpen = false }) {
+                        GallerySort.entries.forEach { s ->
+                            DropdownMenuItem(
+                                text = { Text((if (layout.sort == s) "✓ " else "    ") + stringResource(sortLabel(s))) },
+                                onClick = {
+                                    sortOpen = false
+                                    actions.sort(s)
+                                },
+                                modifier = Modifier.testTag("gallery-sort-${s.name}"),
+                            )
+                        }
+                    }
+                }
+                TextButton(onClick = actions::importFile, modifier = Modifier.testTag("gallery-import")) {
+                    Text(stringResource(R.string.gallery_import))
+                }
+                TextButton(onClick = actions::importPhoto, modifier = Modifier.testTag("gallery-photo")) {
+                    Text(stringResource(R.string.gallery_photo))
+                }
+                Box {
+                    TextButton(onClick = { menuOpen = true }, modifier = Modifier.testTag("gallery-new")) {
+                        Text("+", style = MaterialTheme.typography.headlineSmall)
+                    }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        Text(
+                            stringResource(R.string.gallery_new_canvas),
+                            style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        )
+                        for (template in templates) {
+                            DropdownMenuItem(
+                                text = {
+                                    Column {
+                                        Text(templateName(template.kind))
+                                        Text(
+                                            stringResource(R.string.gallery_size, template.width, template.height) +
+                                                " · " + stringResource(R.string.gallery_dpi, template.dpi),
+                                            style = MaterialTheme.typography.bodySmall,
+                                        )
+                                    }
+                                },
+                                onClick = {
+                                    menuOpen = false
+                                    actions.create(template.width, template.height, template.dpi)
+                                },
+                                modifier = Modifier.testTag("gallery-template-${template.kind.name}"),
+                            )
+                        }
+                        HorizontalDivider()
                         DropdownMenuItem(
-                            text = {
-                                Column {
-                                    Text(templateName(template.kind))
-                                    Text(
-                                        stringResource(R.string.gallery_size, template.width, template.height) +
-                                            " · " + stringResource(R.string.gallery_dpi, template.dpi),
-                                        style = MaterialTheme.typography.bodySmall,
-                                    )
-                                }
-                            },
+                            text = { Text(stringResource(R.string.gallery_custom)) },
                             onClick = {
                                 menuOpen = false
-                                actions.create(template.width, template.height, template.dpi)
+                                customOpen = true
                             },
-                            modifier = Modifier.testTag("gallery-template-${template.kind.name}"),
+                            modifier = Modifier.testTag("gallery-custom"),
                         )
                     }
-                    HorizontalDivider()
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.gallery_custom)) },
-                        onClick = {
-                            menuOpen = false
-                            customOpen = true
-                        },
-                        modifier = Modifier.testTag("gallery-custom"),
-                    )
                 }
             }
         }
-        if (canvases.isEmpty()) {
+        if (items.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(stringResource(R.string.gallery_empty), style = MaterialTheme.typography.bodyLarge)
             }
@@ -161,30 +362,91 @@ fun GalleryScreen(
                 verticalArrangement = Arrangement.spacedBy(20.dp),
                 modifier = Modifier.testTag("gallery-grid"),
             ) {
-                items(canvases, key = { it.id.value }) { info ->
-                    CanvasTile(
-                        info = info,
-                        name = info.name.ifBlank { untitled },
-                        thumbnail = thumbnail(info),
-                        revealed = revealed == info.id,
-                        onReveal = { revealed = if (it) info.id else null },
-                        onOpen = {
-                            revealed = null
-                            actions.open(info.id)
-                        },
-                        onRename = { renaming = info },
-                        onDuplicate = {
-                            revealed = null
-                            actions.duplicate(info.id)
-                        },
-                        onDelete = {
-                            revealed = null
-                            deleting = info
-                        },
+                items(items, key = { it.key }) { item ->
+                    val key = item.key
+                    val d = drag
+                    val state = TileState(
+                        selecting = selecting,
+                        selected = key in selected,
+                        revealed = revealed == key,
+                        dragging = d?.key == key,
+                        carried = d != null && key in d.carried,
+                        hovered = hover == key && d != null,
+                        stackTarget = stackTarget == key,
                     )
+                    val onTap = {
+                        when {
+                            d != null && key != d.key -> drag = d.copy(carried = d.carried + key)
+                            selecting -> selected = if (key in selected) selected - key else selected + key
+                            revealed != null -> revealed = null
+                            item is GalleryItem.Stack -> openStack = key
+                            item is GalleryItem.Canvas -> actions.open(item.info.id)
+                        }
+                    }
+                    Box(modifier = Modifier.onGloballyPositioned { bounds[key] = it.boundsInRoot() }) {
+                        when (item) {
+                            is GalleryItem.Canvas -> CanvasTile(
+                                info = item.info,
+                                name = item.info.name.ifBlank { untitled },
+                                thumbnail = thumbnail(item.info),
+                                state = state,
+                                gestures = dragCallbacks,
+                                onTap = onTap,
+                                onReveal = { revealed = if (it) key else null },
+                                onRename = { if (!selecting) renaming = item.info },
+                                onShare = { revealed = null; sharing = listOf(key) },
+                                onDuplicate = { revealed = null; actions.duplicate(item.info.id) },
+                                onDelete = { revealed = null; deleting = listOf(key) },
+                            )
+                            is GalleryItem.Stack -> StackTile(
+                                stack = item,
+                                name = item.name.ifBlank { stackDefault },
+                                thumbnail = thumbnail,
+                                state = state,
+                                gestures = dragCallbacks,
+                                onTap = onTap,
+                                onReveal = { revealed = if (it) key else null },
+                                onRename = { if (!selecting) renamingStack = item },
+                                onShare = { revealed = null; sharing = listOf(key) },
+                                onDuplicate = { revealed = null; actions.duplicateAll(listOf(key)) },
+                                onDelete = { revealed = null; deleting = listOf(key) },
+                            )
+                        }
+                    }
                 }
             }
         }
+    }
+
+    // Die gezogene Kachel schwebt unter dem Finger; ihr Platz im Raster bleibt blass stehen.
+    val d = drag
+    val ghost = d?.let { g -> items.firstOrNull { it.key == g.key } }
+    val ghostBounds = d?.let { bounds[it.key] }
+    if (d != null && ghost != null && ghostBounds != null) {
+        val density = LocalDensity.current
+        val topLeft = d.pointer - d.grab - screenOrigin
+        Box(
+            modifier = Modifier
+                .offset { IntOffset(topLeft.x.roundToInt(), topLeft.y.roundToInt()) }
+                .size(with(density) { ghostBounds.width.toDp() }, with(density) { ghostBounds.height.toDp() })
+                .graphicsLayer { scaleX = 1.05f; scaleY = 1.05f; alpha = 0.9f; shadowElevation = 12f }
+                .padding(4.dp)
+                .testTag("gallery-drag-ghost"),
+        ) {
+            Box(modifier = Modifier.fillMaxWidth().aspectRatio(1.2f)) {
+                when (ghost) {
+                    is GalleryItem.Canvas -> Preview(ghost.info, thumbnail(ghost.info))
+                    is GalleryItem.Stack -> ghost.canvases.firstOrNull()?.let { Preview(it, thumbnail(it)) }
+                }
+            }
+            if (d.carried.isNotEmpty()) {
+                Box(
+                    modifier = Modifier.align(Alignment.TopEnd).size(28.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary),
+                    contentAlignment = Alignment.Center,
+                ) { Text("${d.carried.size + 1}", color = MaterialTheme.colorScheme.onPrimary) }
+            }
+        }
+    }
     }
 
     renaming?.let { info ->
@@ -197,21 +459,50 @@ fun GalleryScreen(
             onDismiss = { renaming = null },
         )
     }
-    deleting?.let { info ->
+    renamingStack?.let { s ->
+        NameDialog(
+            initial = s.name.ifBlank { stackDefault },
+            onConfirm = {
+                actions.renameStack(s.key, it)
+                renamingStack = null
+            },
+            onDismiss = { renamingStack = null },
+        )
+    }
+    deleting?.let { chosen ->
+        val count = layout.canvasIds(chosen).size
+        val single = items.firstOrNull { it.key == chosen.singleOrNull() } as? GalleryItem.Canvas
         AlertDialog(
             onDismissRequest = { deleting = null },
             title = { Text(stringResource(R.string.gallery_delete_title)) },
-            text = { Text(stringResource(R.string.gallery_delete_text, info.name.ifBlank { untitled })) },
+            text = {
+                Text(
+                    if (single != null) stringResource(R.string.gallery_delete_text, single.info.name.ifBlank { untitled })
+                    else pluralStringResource(R.plurals.gallery_delete_many, count, count),
+                )
+            },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        actions.delete(info.id)
+                        if (single != null) actions.delete(single.info.id) else actions.deleteAll(chosen)
                         deleting = null
+                        endSelection()
                     },
                     modifier = Modifier.testTag("gallery-delete-confirm"),
                 ) { Text(stringResource(R.string.gallery_delete)) }
             },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text(stringResource(R.string.gallery_cancel)) } },
+        )
+    }
+    sharing?.let { chosen ->
+        ShareDialog(
+            count = layout.canvasIds(chosen).size,
+            onShare = { options ->
+                actions.share(chosen, options)
+                sharing = null
+                endSelection()
+            },
+            onDismiss = { sharing = null },
         )
     }
     if (customOpen) {
@@ -222,6 +513,356 @@ fun GalleryScreen(
             },
             onDismiss = { customOpen = false },
         )
+    }
+}
+
+private fun sortLabel(s: GallerySort): Int = when (s) {
+    GallerySort.Manual -> R.string.gallery_sort_manual
+    GallerySort.Name -> R.string.gallery_sort_name
+    GallerySort.Modified -> R.string.gallery_sort_modified
+    GallerySort.Created -> R.string.gallery_sort_created
+}
+
+/** Teilen aus der Galerie (Spec 01 §3): Format wählen, jede Leinwand wird eine Datei. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ShareDialog(count: Int, onShare: (ExportOptions) -> Unit, onDismiss: () -> Unit) {
+    var format by remember { mutableStateOf(ExportFormat.Png) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(pluralStringResource(R.plurals.gallery_share_title, count, count)) },
+        text = {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ExportFormat.entries.forEach { f ->
+                    FilterChip(
+                        selected = format == f,
+                        onClick = { format = f },
+                        label = { Text(f.name.uppercase()) },
+                        modifier = Modifier.testTag("gallery-share-format-${f.name}"),
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onShare(ExportOptions(format)) }, modifier = Modifier.testTag("gallery-share-confirm")) {
+                Text(stringResource(R.string.gallery_share))
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.gallery_cancel)) } },
+    )
+}
+
+/** Wie eine Kachel gerade aussieht. */
+private data class TileState(
+    val selecting: Boolean,
+    val selected: Boolean,
+    val revealed: Boolean,
+    /** Wird gerade gezogen (schwebt als Kopie unter dem Finger). */
+    val dragging: Boolean,
+    val carried: Boolean,
+    val hovered: Boolean,
+    val stackTarget: Boolean,
+)
+
+/** Rückmeldungen der Kachel-Gesten an die Galerie, Zeiger in Wurzelkoordinaten. */
+private interface TileGestures {
+    fun start(key: String, pointer: Offset)
+    fun move(pointer: Offset)
+    fun end()
+    fun cancel()
+    /** Auswahlmodus: Kachel unter dem Zeiger aus- bzw. abwählen. */
+    fun sweep(pointer: Offset, select: Boolean)
+}
+
+/**
+ * Gesten einer Kachel: Tippen, seitlich Wischen (Aktionen bzw. im Auswahlmodus Darüberwischen), lange Drücken und
+ * Ziehen. Senkrechtes Ziehen bleibt dem Raster zum Blättern.
+ */
+private fun Modifier.tileGestures(
+    key: String,
+    selecting: Boolean,
+    selected: Boolean,
+    gestures: TileGestures,
+    onTap: () -> Unit,
+    onSwipe: (Float) -> Unit,
+    onSwipeEnd: () -> Unit,
+): Modifier = composed {
+    var origin by remember { mutableStateOf(Offset.Zero) }
+    val currentTap by rememberUpdatedState(onTap)
+    val currentSelected by rememberUpdatedState(selected)
+    this
+        .onGloballyPositioned { origin = it.positionInRoot() }
+        .pointerInput(key, selecting) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val slop = viewConfiguration.touchSlop
+                var result = 0  // 0 = lange gedrückt, 1 = getippt, 2 = seitlich, 3 = senkrecht/abgebrochen
+                var last = down.position
+                withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                    while (true) {
+                        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
+                        if (change == null || !change.pressed) {
+                            result = if (change != null && !change.isConsumed) 1 else 3
+                            return@withTimeoutOrNull
+                        }
+                        val delta = change.position - down.position
+                        if (delta.getDistance() > slop) {
+                            last = change.position
+                            result = if (abs(delta.x) > abs(delta.y) && !change.isConsumed) 2 else 3
+                            return@withTimeoutOrNull
+                        }
+                    }
+                }
+                when (result) {
+                    1 -> currentTap()
+                    2 -> if (selecting) {
+                        val select = !currentSelected
+                        gestures.sweep(origin + down.position, select)
+                        gestures.sweep(origin + last, select)
+                        while (true) {
+                            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) break
+                            change.consume()
+                            gestures.sweep(origin + change.position, select)
+                        }
+                    } else {
+                        onSwipe(last.x - down.position.x)
+                        var previous = last
+                        while (true) {
+                            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) break
+                            change.consume()
+                            onSwipe(change.position.x - previous.x)
+                            previous = change.position
+                        }
+                        onSwipeEnd()
+                    }
+                    0 -> if (!selecting) {
+                        val start = origin
+                        gestures.start(key, start + down.position)
+                        var ended = false
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                            if (change == null) break
+                            if (!change.pressed) {
+                                ended = true
+                                break
+                            }
+                            change.consume()
+                            gestures.move(start + change.position)
+                        }
+                        if (ended) gestures.end() else gestures.cancel()
+                    }
+                    else -> Unit
+                }
+            }
+        }
+}
+
+/** Rahmen, Verschiebung und Blinken (Stapel-Ziel, Spec 01 R01: zweimal blau) einer Kachel. */
+@Composable
+private fun Modifier.tileLook(state: TileState): Modifier {
+    val blink = remember { Animatable(0f) }
+    LaunchedEffect(state.stackTarget) {
+        if (state.stackTarget) {
+            repeat(2) {
+                blink.animateTo(1f, tween(120))
+                blink.animateTo(0.3f, tween(120))
+            }
+            blink.animateTo(1f, tween(120))
+        } else {
+            blink.snapTo(0f)
+        }
+    }
+    val primary = MaterialTheme.colorScheme.primary
+    val ring = when {
+        state.stackTarget -> primary.copy(alpha = blink.value)
+        state.selected || state.carried -> primary
+        state.hovered -> primary.copy(alpha = 0.4f)
+        else -> Color.Transparent
+    }
+    return this
+        .graphicsLayer { if (state.dragging || state.carried) alpha = 0.35f }
+        .border(3.dp, ring, RoundedCornerShape(8.dp))
+}
+
+@Composable
+private fun CanvasTile(
+    info: CanvasInfo,
+    name: String,
+    thumbnail: ImageBitmap?,
+    state: TileState,
+    gestures: TileGestures,
+    onTap: () -> Unit,
+    onReveal: (Boolean) -> Unit,
+    onRename: () -> Unit,
+    onShare: () -> Unit,
+    onDuplicate: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    TileFrame(
+        key = info.id.value,
+        name = name,
+        subtitle = stringResource(R.string.gallery_size, info.width, info.height),
+        state = state,
+        gestures = gestures,
+        onTap = onTap,
+        onReveal = onReveal,
+        onRename = onRename,
+        onShare = onShare,
+        onDuplicate = onDuplicate,
+        onDelete = onDelete,
+    ) {
+        Preview(info, thumbnail)
+    }
+}
+
+@Composable
+private fun StackTile(
+    stack: GalleryItem.Stack,
+    name: String,
+    thumbnail: (CanvasInfo) -> ImageBitmap?,
+    state: TileState,
+    gestures: TileGestures,
+    onTap: () -> Unit,
+    onReveal: (Boolean) -> Unit,
+    onRename: () -> Unit,
+    onShare: () -> Unit,
+    onDuplicate: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    TileFrame(
+        key = stack.key,
+        name = name,
+        subtitle = pluralStringResource(R.plurals.gallery_stack_count, stack.canvases.size, stack.canvases.size),
+        state = state,
+        gestures = gestures,
+        onTap = onTap,
+        onReveal = onReveal,
+        onRename = onRename,
+        onShare = onShare,
+        onDuplicate = onDuplicate,
+        onDelete = onDelete,
+    ) {
+        // Bis zu drei Vorschaubilder versetzt übereinander (Spec 01 §4), das erste vorne.
+        val shown = stack.canvases.take(3)
+        Box(modifier = Modifier.fillMaxSize().padding(10.dp).testTag("gallery-stack-${stack.key}"), contentAlignment = Alignment.Center) {
+            shown.indices.reversed().forEach { i ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize(0.82f)
+                        .graphicsLayer {
+                            translationX = (i * 8).dp.toPx()
+                            translationY = (-i * 8).dp.toPx()
+                            rotationZ = i * 3f
+                        },
+                    contentAlignment = Alignment.Center,
+                ) { Preview(shown[i], thumbnail(shown[i])) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Preview(info: CanvasInfo, thumbnail: ImageBitmap?) {
+    val ratio = if (info.width > 0 && info.height > 0) info.width.toFloat() / info.height else 1f
+    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+        Surface(
+            modifier = Modifier.aspectRatio(ratio, matchHeightConstraintsFirst = ratio < 1.2f),
+            shape = RoundedCornerShape(4.dp),
+            shadowElevation = 4.dp,
+        ) {
+            Checkerboard()
+            if (thumbnail != null) {
+                Image(thumbnail, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+            }
+        }
+    }
+}
+
+@Composable
+private fun TileFrame(
+    key: String,
+    name: String,
+    subtitle: String,
+    state: TileState,
+    gestures: TileGestures,
+    onTap: () -> Unit,
+    onReveal: (Boolean) -> Unit,
+    onRename: () -> Unit,
+    onShare: () -> Unit,
+    onDuplicate: () -> Unit,
+    onDelete: () -> Unit,
+    preview: @Composable () -> Unit,
+) {
+    val swipePx = with(LocalDensity.current) { SwipeThreshold.toPx() }
+    var swipe by remember { mutableFloatStateOf(0f) }
+    Column(modifier = Modifier.tileLook(state).padding(4.dp).testTag("gallery-tile-$key")) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1.2f)
+                .tileGestures(
+                    key = key,
+                    selecting = state.selecting,
+                    selected = state.selected,
+                    gestures = gestures,
+                    onTap = onTap,
+                    onSwipe = { swipe = (swipe + it).coerceIn(-swipePx * 2, swipePx * 2) },
+                    onSwipeEnd = {
+                        if (swipe < -swipePx) onReveal(true) else if (swipe > swipePx) onReveal(false)
+                        swipe = 0f
+                    },
+                )
+                .semantics { role = Role.Button; onClick { onTap(); true } }
+                .testTag("gallery-open-$key"),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(modifier = Modifier.fillMaxSize().graphicsLayer { translationX = swipe }) { preview() }
+            if (state.selecting) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(8.dp)
+                        .size(24.dp)
+                        .clip(CircleShape)
+                        .background(if (state.selected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.8f))
+                        .border(2.dp, MaterialTheme.colorScheme.primary, CircleShape)
+                        .testTag("gallery-check-$key"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (state.selected) Text("✓", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelMedium)
+                }
+            }
+            if (state.revealed) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.95f)),
+                ) {
+                    TextButton(onClick = onShare, modifier = Modifier.testTag("gallery-share-$key")) {
+                        Text(stringResource(R.string.gallery_share))
+                    }
+                    TextButton(onClick = onDuplicate, modifier = Modifier.testTag("gallery-duplicate-$key")) {
+                        Text(stringResource(R.string.gallery_duplicate))
+                    }
+                    TextButton(onClick = onDelete, modifier = Modifier.testTag("gallery-delete-$key")) {
+                        Text(stringResource(R.string.gallery_delete), color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            name,
+            style = MaterialTheme.typography.titleSmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth().clickable(onClick = onRename).testTag("gallery-name-$key"),
+        )
+        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -236,86 +877,6 @@ private fun templateName(kind: TemplateKind) = stringResource(
         TemplateKind.UsLetter -> R.string.template_letter
     },
 )
-
-@Composable
-private fun CanvasTile(
-    info: CanvasInfo,
-    name: String,
-    thumbnail: ImageBitmap?,
-    revealed: Boolean,
-    onReveal: (Boolean) -> Unit,
-    onOpen: () -> Unit,
-    onRename: () -> Unit,
-    onDuplicate: () -> Unit,
-    onDelete: () -> Unit,
-) {
-    val swipePx = with(LocalDensity.current) { SwipeThreshold.toPx() }
-    var swipe by remember { mutableFloatStateOf(0f) }
-    Column(modifier = Modifier.testTag("gallery-tile-${info.id.value}")) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(1.2f)
-                .graphicsLayer { translationX = swipe }
-                .pointerInput(info.id) {
-                    detectHorizontalDragGestures(
-                        onDragEnd = {
-                            if (swipe < -swipePx) onReveal(true) else if (swipe > swipePx) onReveal(false)
-                            swipe = 0f
-                        },
-                        onDragCancel = { swipe = 0f },
-                        onHorizontalDrag = { change, amount ->
-                            change.consume()
-                            swipe = (swipe + amount).coerceIn(-swipePx * 2, swipePx * 2)
-                        },
-                    )
-                }
-                .clickable(role = Role.Button, onClick = onOpen)
-                .testTag("gallery-open-${info.id.value}"),
-            contentAlignment = Alignment.Center,
-        ) {
-            val ratio = if (info.width > 0 && info.height > 0) info.width.toFloat() / info.height else 1f
-            Surface(
-                modifier = Modifier.aspectRatio(ratio, matchHeightConstraintsFirst = ratio < 1.2f),
-                shape = RoundedCornerShape(4.dp),
-                shadowElevation = 4.dp,
-            ) {
-                Checkerboard()
-                if (thumbnail != null) {
-                    Image(thumbnail, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
-                }
-            }
-            if (revealed) {
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.95f)),
-                ) {
-                    TextButton(onClick = onDuplicate, modifier = Modifier.testTag("gallery-duplicate-${info.id.value}")) {
-                        Text(stringResource(R.string.gallery_duplicate))
-                    }
-                    TextButton(onClick = onDelete, modifier = Modifier.testTag("gallery-delete-${info.id.value}")) {
-                        Text(stringResource(R.string.gallery_delete), color = MaterialTheme.colorScheme.error)
-                    }
-                }
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-        Text(
-            name,
-            style = MaterialTheme.typography.titleSmall,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.fillMaxWidth().clickable(onClick = onRename).testTag("gallery-name-${info.id.value}"),
-        )
-        Text(
-            stringResource(R.string.gallery_size, info.width, info.height),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
 
 /** Schachbrett unter dem Vorschaubild: ausgeblendeter Hintergrund bleibt erkennbar. */
 @Composable

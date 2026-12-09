@@ -23,11 +23,17 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- Teilen-Ziel (Spec 01 §5): ein Bild aus einer anderen App wird eine neue Leinwand. -->
+            <!-- Teilen-Ziel (Spec 01 §5): Bilder, PSD und PDF aus anderen Apps werden neue Leinwände, auch mehrere auf einmal. -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="image/*" />
+                <data android:mimeType="application/pdf" />
+                <data android:mimeType="image/vnd.adobe.photoshop" />
+                <data android:mimeType="application/x-photoshop" />
+                <data android:mimeType="application/photoshop" />
+                <data android:mimeType="application/psd" />
             </intent-filter>
         </activity>
         <activity

@@ -136,6 +136,8 @@ import app.atelier.core.io.formats.LayeredDocument
 import app.atelier.core.io.formats.LayeredImage
 import app.atelier.core.io.formats.PsdCodec
 import app.atelier.core.io.formats.layerFileNames
+import app.atelier.share.CanvasExporter
+import app.atelier.share.OffscreenCanvas
 import app.atelier.share.DocumentFiles
 import app.atelier.share.ExportOptions
 import app.atelier.share.LayerExport
@@ -670,43 +672,8 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Blockiert: Bild, PDF oder PSD der Leinwand. */
-    private fun buildExport(doc: Document, options: ExportOptions): ByteArray? = when (options.format) {
-        ExportFormat.Psd -> buildPsd(doc)?.let(PsdCodec::write)
-        ExportFormat.Pdf -> engine.readImage()?.let { DocumentFiles.writePdf(listOf(it), canvasDpi, options.pdfQuality) }
-        else -> engine.readImage()?.let { ImageCodec.encode(it, options, canvasDpi) }
-    }
-
-    /**
-     * PSD aus dem Dokument (Spec 09 §3): jede Ebene mit ihren Pixeln aus dem Kern, Masken als Graustufe, Gruppen mit
-     * Füllmethode; ein sichtbarer Hintergrund wird zur untersten Ebene in seiner Farbe. Blockiert.
-     */
-    private fun buildPsd(doc: Document): LayeredImage? {
-        val composite = engine.readImage() ?: return null
-        val offset = if (doc.background.visible) 1 else 0
-        val index = doc.layers.withIndex().associate { (i, l) -> l.id to i + offset }
-        val layers = ArrayList<ImageLayer>()
-        if (offset == 1) {
-            val c = doc.background.color
-            val px = ByteArray(doc.width * doc.height * 4)
-            for (i in px.indices step 4) {
-                px[i] = (c shr 16).toByte(); px[i + 1] = (c shr 8).toByte(); px[i + 2] = c.toByte(); px[i + 3] = 0xFF.toByte()
-            }
-            layers += ImageLayer(getString(R.string.layers_background), px)
-        }
-        for (l in doc.layers) {
-            val parent = l.parentId?.let { index[it] } ?: -1
-            layers += if (l.isGroup) {
-                ImageLayer(l.name, null, group = true, parent = parent, visible = l.visible, opacity = l.opacity,
-                    blendMode = l.blendMode, passThrough = l.passThrough)
-            } else {
-                val pixels = engine.readLayer(l.id)?.rgba ?: return null
-                val mask = l.mask?.let { m -> engine.readLayer(m.id)?.rgba?.let(LayeredDocument::maskValues) }
-                ImageLayer(l.name, pixels, parent = parent, visible = l.visible, opacity = l.opacity,
-                    blendMode = l.blendMode, clipping = l.clipping, mask = mask, maskVisible = l.mask?.visible ?: true)
-            }
-        }
-        return LayeredImage(doc.width, doc.height, layers, composite.rgba)
-    }
+    private fun buildExport(doc: Document, options: ExportOptions): ByteArray? =
+        CanvasExporter.build(engine, doc, options, canvasDpi, getString(R.string.layers_background))
 
     /** Ebenen teilen (Spec 09 §3): jede Rasterebene, unterste zuerst; als PNG-Dateien oder PDF-Seiten. */
     private fun exportLayers(kind: LayerExport, save: Boolean) {
@@ -3164,20 +3131,8 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Vorschaubild (RGBA8 premultiplied wie Bitmap intern) als WebP für die Galerie. */
-    private fun encodeThumbnail(thumbnail: app.atelier.engine.Thumbnail): ByteArray? = runCatching {
-        val bitmap = createBitmap(thumbnail.width, thumbnail.height)
-        bitmap.copyPixelsFromBuffer(java.nio.ByteBuffer.wrap(thumbnail.rgba))
-        val out = java.io.ByteArrayOutputStream()
-        @Suppress("DEPRECATION")
-        val format = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-            android.graphics.Bitmap.CompressFormat.WEBP_LOSSY
-        } else {
-            android.graphics.Bitmap.CompressFormat.WEBP
-        }
-        bitmap.compress(format, THUMBNAIL_QUALITY, out)
-        bitmap.recycle()
-        out.toByteArray()
-    }.getOrNull()
+    private fun encodeThumbnail(thumbnail: app.atelier.engine.Thumbnail): ByteArray? =
+        OffscreenCanvas.encodeThumbnail(thumbnail, THUMBNAIL_QUALITY)
 
     override fun onPause() {
         super.onPause()
