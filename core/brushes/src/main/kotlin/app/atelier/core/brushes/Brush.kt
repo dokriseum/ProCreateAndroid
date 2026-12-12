@@ -92,13 +92,76 @@ data class BrushLimits(
     }
 }
 
-/** Ein Pinselset: geordnete Pinsel-Ids. */
+/**
+ * Ein Pinselset: geordnete Pinsel-Ids, die Bibliothek ([BrushShelf]), zu der es gehört, und ein wählbares Symbol
+ * (R02 §2.2). Ohne Symbol gilt das erste Emoji im Namen ([displayIcon]).
+ */
 @Serializable
 data class BrushSet(
     val id: String,
     val name: String,
     val brushIds: List<String> = emptyList(),
-)
+    val library: String = BrushShelf.MAIN,
+    val icon: String? = null,
+) {
+    /** Angezeigtes Symbol: das gewählte, sonst das erste Emoji im Namen, sonst keins. */
+    val displayIcon: String? get() = icon ?: BrushIcons.firstEmoji(name)
+}
+
+/**
+ * Eine Bibliothek im Sinne von R02 §2.1 (Bibliothek → Set → Pinsel). Die Sets verweisen über [BrushSet.library] auf
+ * sie; [BrushLibrary] hält alle Bibliotheken zusammen mit Pinseln, Auswahl und Marken.
+ */
+@Serializable
+data class BrushShelf(val id: String, val name: String) {
+    companion object {
+        /** Die Bibliothek mit den Startpinseln; Sets ohne Angabe gehören zu ihr. */
+        const val MAIN = "main"
+        const val MAIN_NAME = "Atelier"
+    }
+}
+
+/** Symbole für Sets (R02 §2.2). */
+object BrushIcons {
+    /** Höchstlänge eines Symbols in UTF-16-Zeichen (ein Emoji mit Verbindern). */
+    const val MAX_LENGTH = 16
+
+    /** Bereinigtes Symbol oder null (leer, zu lang, Steuerzeichen). */
+    fun clean(icon: String): String? {
+        val t = icon.trim()
+        return t.takeIf { it.isNotEmpty() && it.length <= MAX_LENGTH && it.none(Char::isISOControl) && it.none(Char::isWhitespace) }
+    }
+
+    /** Erstes Emoji im Text samt Varianten-Wähler, Hautton und ZWJ-Folgen; null, wenn keins vorkommt. */
+    fun firstEmoji(text: String): String? {
+        var i = 0
+        while (i < text.length) {
+            val cp = text.codePointAt(i)
+            if (isEmoji(cp)) {
+                var end = i + Character.charCount(cp)
+                while (end < text.length) {
+                    val next = text.codePointAt(end)
+                    end += when {
+                        next == VARIATION || next in SKIN_TONES -> Character.charCount(next)
+                        next == ZWJ && end + 1 < text.length && isEmoji(text.codePointAt(end + 1)) ->
+                            1 + Character.charCount(text.codePointAt(end + 1))
+                        else -> break
+                    }
+                }
+                return text.substring(i, end)
+            }
+            i += Character.charCount(cp)
+        }
+        return null
+    }
+
+    private fun isEmoji(cp: Int): Boolean =
+        cp in 0x1F300..0x1FAFF || cp in 0x2600..0x27BF || cp in 0x1F000..0x1F2FF || cp in 0x2B00..0x2BFF
+
+    private const val VARIATION = 0xFE0F
+    private const val ZWJ = 0x200D
+    private val SKIN_TONES = 0x1F3FB..0x1F3FF
+}
 
 /**
  * Größe und Deckkraft eines Werkzeugs als Slider-Werte 0..1 samt Marken (Spec 02 §1.3, R02 §1: bis 4 + 4 Marken,

@@ -159,6 +159,28 @@
     <string name="brushes_invalid_name">Namen dürfen nicht leer sein, nicht mit einem Punkt beginnen und keines der Zeichen / \\ : * ? \" &lt; &gt; | enthalten.</string>
     <string name="brushes_confirm">OK</string>
     <string name="brushes_cancel">Abbrechen</string>
+    <string name="brushes_libraries">Bibliotheken</string>
+    <string name="brushes_new_library">+ Neue Bibliothek</string>
+    <string name="brushes_new_library_title">Neue Bibliothek</string>
+    <string name="brushes_library_default_name">Meine Bibliothek</string>
+    <string name="brushes_delete_library_title">Bibliothek löschen?</string>
+    <string name="brushes_delete_library_text">Die Bibliothek „%1$s“ wird mit allen Sets und Pinseln endgültig gelöscht.</string>
+    <string name="brushes_back_to_brushes">Fertig</string>
+    <string name="brushes_search">Suchen</string>
+    <string name="brushes_search_hint">Pinsel suchen</string>
+    <string name="brushes_search_here">In dieser Bibliothek</string>
+    <string name="brushes_search_sets">Sets</string>
+    <string name="brushes_search_none">Keine Pinsel oder Sets gefunden.</string>
+    <string name="brushes_copy_here">In diese Bibliothek kopieren</string>
+    <string name="brushes_copy_to">Kopieren nach …</string>
+    <string name="brushes_go_to_set">Zum Set</string>
+    <string name="brushes_icon">Symbol</string>
+    <string name="brushes_icon_title">Set-Symbol</string>
+    <string name="brushes_icon_hint">Ein Emoji oder kurzes Zeichen. Ohne Symbol gilt das erste Emoji im Set-Namen.</string>
+    <plurals name="brushes_library_sets">
+        <item quantity="one">%1$d Set</item>
+        <item quantity="other">%1$d Sets</item>
+    </plurals>
     <!-- Farbpanel und Pipette (M1-CL-01) -->
     <string name="color_title">Farbe</string>
     <string name="color_primary">Primärfarbe</string>

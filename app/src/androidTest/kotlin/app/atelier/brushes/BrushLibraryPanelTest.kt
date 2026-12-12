@@ -3,8 +3,10 @@ package app.atelier.brushes
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -14,9 +16,11 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.atelier.core.brushes.BrushLibrary
+import app.atelier.core.brushes.BrushShelf
 import app.atelier.core.brushes.StarterBrushes
 import app.atelier.engine.BrushTool
 import org.junit.Assert.assertEquals
@@ -205,6 +209,91 @@ class BrushLibraryPanelTest {
         assertEquals(listOf("brush:${set.brushIds[0]}", "set:${set.id}"), shared)
         compose.onNodeWithTag("brush-import").performClick()
         assertEquals(1, imports)
+    }
+
+    @Test
+    fun bibliothekAnlegenWechselnUndLoeschen() {
+        compose.onNodeWithTag("brush-shelf-title").assertTextContains("Atelier", substring = true)
+        compose.onNodeWithTag("brush-shelf-title").performClick()
+        compose.onNodeWithTag("brush-shelf-${BrushShelf.MAIN}").assertIsSelected()
+        compose.onNodeWithTag("brush-shelf-add").performClick()
+        compose.onNodeWithTag("brush-name-field").performTextReplacement("Studio")
+        compose.onNodeWithTag("brush-name-confirm").performClick()
+
+        // Neue Bibliothek ist geöffnet und hat ein leeres Set.
+        val studioId = library.currentShelf
+        assertEquals("Studio", library.shelf(studioId)!!.name)
+        compose.onNodeWithTag("brush-shelf-title").assertTextContains("Studio", substring = true)
+        compose.onNodeWithTag("brush-set-${library.setsOf().single().id}").assertIsSelected()
+        compose.onNodeWithTag("brush-set-start-set-airbrush").assertDoesNotExist()
+
+        // Zurück zur Hauptbibliothek, dann die neue löschen.
+        compose.onNodeWithTag("brush-shelf-title").performClick()
+        compose.onNodeWithTag("brush-shelf-${BrushShelf.MAIN}").performClick()
+        compose.onNodeWithTag("brush-set-start-set-airbrush").assertExists()
+        compose.onNodeWithTag("brush-shelf-title").performClick()
+        compose.onNodeWithTag("brush-shelf-$studioId").performTouchInput { longClick() }
+        compose.onNodeWithTag("brush-shelf-menu-delete").performClick()
+        compose.onNodeWithTag("brush-delete-confirm").performClick()
+        assertEquals(listOf(BrushShelf.MAIN), library.shelves.map { it.id })
+    }
+
+    @Test
+    fun kopierenInAndereBibliothekUndSetSymbol() {
+        library = library.addShelf("Studio", "Mappe")!!.first.openShelf(BrushShelf.MAIN)
+        val mappe = library.sets.first { it.name == "Mappe" }.id
+        val brush = library.selectedBrush(BrushTool.Paint).id
+        row(brush).performTouchInput { longClick() }
+        compose.onNodeWithTag("brush-menu-copy").performClick()
+        compose.onNodeWithTag("brush-copy-target-$mappe").assertTextContains("Studio · Mappe").performScrollTo().performClick()
+        assertEquals(1, library.set(mappe)!!.brushIds.size)
+        assertTrue(library.findSet(brush)!!.library == BrushShelf.MAIN)
+
+        val set = library.findSet(brush)!!.id
+        compose.onNodeWithTag("brush-set-$set").performTouchInput { longClick() }
+        compose.onNodeWithTag("brush-set-menu-icon").performClick()
+        compose.onNodeWithTag("brush-icon-field").performTextReplacement("✏️")
+        compose.onNodeWithTag("brush-icon-confirm").performClick()
+        assertEquals("✏️", library.set(set)!!.icon)
+        compose.onNodeWithTag("brush-set-$set").assertTextContains("✏️", substring = true)
+    }
+
+    @Test
+    fun sucheGruppiertUndSpringtZumSet() {
+        library = library.addShelf("Studio", "Mappe")!!.first
+        val mappe = library.setsOf().single().id
+        library = library.copyTo("start-hb-bleistift", mappe)!!.first.openShelf(BrushShelf.MAIN)
+
+        compose.onNodeWithTag("brush-search").performClick()
+        compose.onNodeWithTag("brush-search-field").performTextReplacement("bleistift")
+        compose.onNodeWithText("In this library").assertExists()
+        compose.onNodeWithText("Studio").assertExists()
+        compose.onAllNodesWithTag("brush-row-start-hb-bleistift").assertCountEquals(1)
+
+        // Treffer aus der anderen Bibliothek per Halten in diese kopieren.
+        val copyInStudio = library.set(mappe)!!.brushIds.single()
+        val before = library.brushes.size
+        row(copyInStudio).performTouchInput { longClick() }
+        compose.onNodeWithTag("brush-search-copy").performClick()
+        assertEquals(before + 1, library.brushes.size)
+
+        // Set-Treffer öffnet das Set, auch in einer anderen Bibliothek.
+        compose.onNodeWithTag("brush-search-field").performTextReplacement("mappe")
+        compose.onNodeWithTag("brush-search-set-$mappe").performClick()
+        assertEquals(library.set(mappe)!!.library, library.currentShelf)
+        compose.onNodeWithTag("brush-set-$mappe").assertIsSelected()
+
+        compose.onNodeWithTag("brush-search").performClick()
+        compose.onNodeWithTag("brush-search-field").performTextReplacement("gibt es nicht")
+        compose.onNodeWithText("No brushes or sets found.").assertExists()
+        compose.onNodeWithTag("brush-search-cancel").performClick()
+        compose.onNodeWithTag("brush-rows").assertExists()
+    }
+
+    @Test
+    fun herunterziehenOeffnetDieSuche() {
+        compose.onNodeWithTag("brush-sets").performTouchInput { swipeDown(startY = top + 10f, endY = bottom - 10f) }
+        compose.onNodeWithTag("brush-search-field").assertExists()
     }
 
 }
