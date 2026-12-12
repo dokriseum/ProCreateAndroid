@@ -644,13 +644,14 @@ internal data class NativeLayerEntry(
     val kind: Int,
     /** Gruppe bzw. Eigentümerin der Maske; 0 = keins */
     val parent: Long,
-    /** 1 Alpha-Sperre, 2 Clipping, 4 Referenz, 8 Durchreichen */
+    /** 1 Alpha-Sperre, 2 Clipping, 4 Referenz, 8 Durchreichen, 16 durch Solo ausgeblendet, 32 privat */
     val flags: Int,
 )
 
 internal fun nativeEntries(document: Document): List<NativeLayerEntry> = document.layers.flatMap { layer ->
     val flags = (if (layer.alphaLock) 1 else 0) or (if (layer.clipping) 2 else 0) or (if (layer.reference) 4 else 0) or
-        (if (layer.isGroup && layer.passThrough) 8 else 0)
+        (if (layer.isGroup && layer.passThrough) 8 else 0) or (if (document.isSoloHidden(layer.id)) 16 else 0) or
+        (if (layer.isPrivate) 32 else 0)
     val own = NativeLayerEntry(
         // Textebenen nimmt der Kern wie gesperrte: Striche malen nicht hinein, ihre Pixel entstehen aus dem Text.
         layer.id.value, layer.visible, layer.opacity, layer.blendMode.code, layer.locked || layer.isText,

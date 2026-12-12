@@ -26,6 +26,15 @@ enum class GestureFunction(val triggers: List<GestureTrigger>, val defaultDelayM
     Fullscreen(listOf(GestureTrigger.FourFingerTap, GestureTrigger.ModifyTap)),
     ClearLayer(listOf(GestureTrigger.ThreeFingerScrub)),
     CopyPaste(listOf(GestureTrigger.ThreeFingerSwipe, GestureTrigger.ModifyTap)),
+
+    /** Ebenenauswahl per Berührung (Spec 04 Ergänzungen): Ebene unter dem Finger hervorheben, Loslassen wählt. */
+    LayerSelect(
+        listOf(
+            GestureTrigger.ModifyTouch, GestureTrigger.ModifyStylus, GestureTrigger.TouchHold,
+            GestureTrigger.StylusPrimary, GestureTrigger.StylusSecondary,
+        ),
+        defaultDelayMs = 500,
+    ),
 }
 
 /**
@@ -163,6 +172,8 @@ data class GestureSettings(
             GestureFunction.Fullscreen to GestureBinding(setOf(GestureTrigger.FourFingerTap)),
             GestureFunction.ClearLayer to GestureBinding(setOf(GestureTrigger.ThreeFingerScrub)),
             GestureFunction.CopyPaste to GestureBinding(setOf(GestureTrigger.ThreeFingerSwipe)),
+            // Ebenenauswahl ist standardmäßig aus (die Auslöser gehören sonst der Pipette).
+            GestureFunction.LayerSelect to GestureBinding(delayMs = 500),
         )
     }
 }

@@ -49,6 +49,12 @@ data class Document(
      * Rückgängig und Oberfläche sie kennen. Wird nicht gespeichert.
      */
     val selectionActive: Boolean = false,
+    /**
+     * Solo-Sichtbarkeit (Spec 04 Ergänzungen): nur diese Ebene (bzw. Gruppe) wird angezeigt; vorher ausgeblendete
+     * bleiben ausgeblendet. Gilt nur für die Anzeige – Export, Vorschaubild und Zeitraffer sehen die Sichtbarkeit davor.
+     * Kein Rückgängig-Schritt, wird nicht gespeichert. Eine Id, die es nicht mehr gibt, zählt als aus.
+     */
+    val soloLayerId: LayerId? = null,
 ) {
     init {
         require(width > 0 && height > 0) { "Leinwandgröße muss positiv sein: ${width}x$height" }
@@ -73,6 +79,26 @@ data class Document(
         get() = if (maskSelected) activeLayer.mask!!.id else activeLayerId
 
     fun layer(id: LayerId): Layer? = layers.firstOrNull { it.id == id }
+
+    /** Die Solo-Ebene, falls Solo-Sichtbarkeit an ist. */
+    val soloLayer: Layer? get() = soloLayerId?.let(::layer)
+
+    /** Solo an [id] oder aus (null). */
+    fun setSolo(id: LayerId?): Document {
+        if (id != null) requireLayer(id)
+        return if (id == soloLayerId) this else copy(soloLayerId = id)
+    }
+
+    /**
+     * Blendet Solo die Ebene aus? Sichtbar bleiben die Solo-Ebene, die Gruppen über ihr und (bei einer Gruppe) ihr Inhalt.
+     */
+    fun isSoloHidden(id: LayerId): Boolean {
+        val solo = soloLayer?.id ?: return false
+        return id != solo && !isInside(solo, id) && !isInside(id, solo)
+    }
+
+    /** Ebene privat machen oder wieder normal (nur Rasterebenen). */
+    fun setPrivate(id: LayerId, on: Boolean): Document = updateRaster(id) { it.copy(isPrivate = on) }
 
     /** Ebene, zu der die Maske [maskId] gehört; null, wenn es keine solche Maske gibt. */
     fun maskOwner(maskId: LayerId): Layer? = layers.firstOrNull { it.mask?.id == maskId }
@@ -273,6 +299,25 @@ data class Document(
             ),
             copies,
         )
+    }
+
+    /**
+     * Mehrere Ebenen duplizieren (Spec 04 Ergänzungen, Sammelmenü): jede Kopie direkt über ihrem Original. Ebenen, deren
+     * Gruppe mitgewählt ist, kopiert die Gruppe mit. Die oberste Kopie wird aktiv.
+     */
+    fun duplicateLayers(ids: Collection<LayerId>): DuplicateResult {
+        ids.forEach(::requireLayer)
+        val roots = ids.filter { id -> ids.none { it != id && isInside(id, it) } }.sortedBy { indexOf(it) }
+        var doc = this
+        val copies = mutableListOf<Pair<LayerId, LayerId>>()
+        var top: LayerId? = null
+        for (id in roots) {
+            val result = doc.duplicateLayer(id)
+            doc = result.document
+            copies += result.copies
+            top = doc.activeLayerId
+        }
+        return DuplicateResult(doc.copy(activeLayerId = top ?: activeLayerId), copies)
     }
 
     /**

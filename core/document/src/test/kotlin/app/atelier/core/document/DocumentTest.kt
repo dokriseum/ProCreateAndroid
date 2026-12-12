@@ -334,4 +334,43 @@ class DocumentTest {
         assertTrue(doc.layer(LayerId(3))!!.isGroup)
         assertEquals(listOf(LayerId(1), LayerId(2)), doc.children(LayerId(3)).map { it.id })
     }
+
+    @Test
+    fun `Solo zeigt nur die Ebene, ihre Gruppen und bei Gruppen ihren Inhalt`() {
+        val doc = grouped()
+        assertFalse(doc.isSoloHidden(LayerId(1)), "ohne Solo ist nichts verborgen")
+        val soloLayer = doc.setSolo(LayerId(2))
+        assertEquals(LayerId(2), soloLayer.soloLayer!!.id)
+        assertFalse(soloLayer.isSoloHidden(LayerId(2)))
+        assertFalse(soloLayer.isSoloHidden(LayerId(4)), "die Gruppe darüber bleibt")
+        assertTrue(soloLayer.isSoloHidden(LayerId(3)))
+        assertTrue(soloLayer.isSoloHidden(LayerId(1)))
+        assertTrue(soloLayer.isSoloHidden(LayerId(5)))
+        val soloGroup = doc.setSolo(LayerId(4))
+        assertFalse(soloGroup.isSoloHidden(LayerId(2)))
+        assertFalse(soloGroup.isSoloHidden(LayerId(3)))
+        assertTrue(soloGroup.isSoloHidden(LayerId(5)))
+        // Die Sichtbarkeit selbst bleibt unberührt; gelöschte Solo-Ebene zählt als aus.
+        assertTrue(soloLayer.layers.all { it.visible })
+        val gone = soloLayer.deleteLayer(LayerId(2))
+        assertNull(gone.soloLayer)
+        assertFalse(gone.isSoloHidden(LayerId(1)))
+        assertNull(soloLayer.setSolo(null).soloLayerId)
+    }
+
+    @Test
+    fun `Private Ebenen und Duplizieren mehrerer Ebenen`() {
+        val doc = newDocument().addLayer("b").addLayer("c").setPrivate(LayerId(2), true)
+        assertTrue(doc.layer(LayerId(2))!!.isPrivate)
+        assertThrows<IllegalArgumentException> { grouped().setPrivate(LayerId(4), true) }
+        val result = doc.duplicateLayers(listOf(LayerId(3), LayerId(1)))
+        // Jede Kopie direkt über ihrem Original, in der Reihenfolge des Stapels.
+        assertEquals(listOf(1L, 4L, 2L, 3L, 5L), result.document.layers.map { it.id.value })
+        assertEquals(listOf(LayerId(1) to LayerId(4), LayerId(3) to LayerId(5)), result.copies)
+        assertEquals(LayerId(5), result.document.activeLayerId)
+        assertTrue(doc.duplicateLayer(LayerId(2)).document.layer(LayerId(4))!!.isPrivate, "Kopie bleibt privat")
+        // Gruppe mitgewählt: ihr Inhalt wird mit ihr kopiert, nicht zusätzlich.
+        val g = grouped().duplicateLayers(listOf(LayerId(4), LayerId(2)))
+        assertEquals(8, g.document.layers.size)
+    }
 }

@@ -452,7 +452,8 @@ void Engine::renderLoop() {
             Export result;
             result.tiles = renderer.exportTiles(device.get(), full);
             if (side > 0 && device) {
-                result.thumbnail = renderer.readThumbnail(*device, side, result.thumbnailWidth, result.thumbnailHeight);
+                result.thumbnail = renderer.readThumbnail(*device, side, result.thumbnailWidth, result.thumbnailHeight,
+                                                          Renderer::CanvasView::Preview);
             }
             lock.lock();
             exportResult_ = std::move(result);
@@ -483,7 +484,7 @@ void Engine::renderLoop() {
                     result.height = renderer.canvasSize().height;
                 }
             } else if (device) {
-                result.rgba = renderer.readCanvas(*device);
+                result.rgba = renderer.readCanvas(*device, Renderer::CanvasView::Document);
                 result.width = renderer.canvasSize().width;
                 result.height = renderer.canvasSize().height;
             }
@@ -602,7 +603,7 @@ void Engine::renderLoop() {
             if (capture > 0) {
                 // Zeitraffer: aus dem Dokument, nicht vom Bildschirm – keine Oberfläche erscheint im Video.
                 Image image;
-                image.rgba = renderer.readThumbnail(*device, capture, image.width, image.height);
+                image.rgba = renderer.readThumbnail(*device, capture, image.width, image.height, Renderer::CanvasView::Preview);
                 if (!image.rgba.empty()) {
                     std::lock_guard captureLock(sampleMutex_);
                     if (captures_.size() >= kMaxFrameCaptures) captures_.pop_front();

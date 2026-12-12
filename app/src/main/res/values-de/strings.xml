@@ -884,4 +884,32 @@
         <item quantity="one">%1$d Datei konnte nicht importiert werden.</item>
         <item quantity="other">%1$d Dateien konnten nicht importiert werden.</item>
     </plurals>
+    <!-- Ebenen-Ergänzungen (Spec 04, M2-LY-05) -->
+    <string name="layers_solo">Solo</string>
+    <string name="layers_solo_hold">Solo-Sichtbarkeit</string>
+    <string name="layers_solo_on">Solo-Sichtbarkeit an · %1$s</string>
+    <string name="layers_private">Privat</string>
+    <string name="layers_select_all">Alle auswählen</string>
+    <string name="layers_deselect_all">Alle abwählen</string>
+    <string name="layers_share">Teilen</string>
+    <string name="layers_carry">In andere Leinwand mitnehmen</string>
+    <string name="history_private">Private Ebene</string>
+    <string name="actions_insert_private_photo">Privates Foto einfügen</string>
+    <string name="layer_private_photo">Privates Foto</string>
+    <string name="gestures_fn_layer_select">Ebenenauswahl</string>
+    <string name="layer_select_none">Hier liegt keine Ebene</string>
+    <string name="layer_select_choose">Ebene wählen</string>
+    <plurals name="carry_title">
+        <item quantity="one">%1$d Ebene zum Ablegen</item>
+        <item quantity="other">%1$d Ebenen zum Ablegen</item>
+    </plurals>
+    <string name="carry_hint_canvas">In der Galerie entsteht je Ebene eine neue Leinwand; in einer anderen Leinwand landen sie als flaches Bild.</string>
+    <string name="carry_drop_gallery">Hier ablegen</string>
+    <string name="carry_drop_canvas">In diese Leinwand ablegen</string>
+    <string name="carry_cancel">Verwerfen</string>
+    <string name="carry_failed">Die Ebenen ließen sich nicht ablegen.</string>
+    <plurals name="carry_created">
+        <item quantity="one">%1$d neue Leinwand</item>
+        <item quantity="other">%1$d neue Leinwände</item>
+    </plurals>
 </resources>

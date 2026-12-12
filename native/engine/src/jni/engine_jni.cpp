@@ -259,6 +259,8 @@ Java_app_atelier_engine_JniEngineNative_nativeSetLayers(JNIEnv* env, jobject /* 
         desc.clipping = (flags & 2) != 0;
         desc.reference = (flags & 4) != 0;
         desc.passThrough = (flags & 8) != 0;
+        desc.soloHidden = (flags & 16) != 0;
+        desc.privateLayer = (flags & 32) != 0;
         stack.layers.push_back(desc);
     }
     stack.activeId = activeId;

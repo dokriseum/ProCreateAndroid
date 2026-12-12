@@ -95,13 +95,22 @@ data class TextLayer(…, val text: RichText, val transform: Matrix)
 - [ ] (2026-10-31) Exakte Formel für „Schattieren (Shade)" ist nicht dokumentiert. Mit Testbildern aus dem Referenzprodukt ermitteln (eine Ebene mit Graustufen-Verlauf über einem Farbverlauf) und dann festlegen.
 
 ## Ergänzungen aus dem Handbuch (siehe referenz/R02 §6)
-- [ ] **Solo-Sichtbarkeit** (Häkchen halten), Export ignoriert Solo
-- [ ] **Sammelmenü** über Titel „Ebenen": Alle auswählen/abwählen, Gruppieren, Zusammenführen, Teilen, Duplizieren, Löschen
-- [ ] **Private Ebenen** (nicht in Galerie-Vorschau, nicht im Zeitraffer), Label „Privat"
+- [x] **Solo-Sichtbarkeit** (Häkchen halten), Export ignoriert Solo
+- [x] **Sammelmenü** über Titel „Ebenen": Alle auswählen/abwählen, Gruppieren, Zusammenführen, Teilen, Duplizieren, Löschen
+- [x] **Private Ebenen** (nicht in Galerie-Vorschau, nicht im Zeitraffer), Label „Privat"
 - [ ] Anpassungen nicht bei Mehrfachauswahl; Ausschneiden/Kopieren nur primäre Ebene
 - [ ] Malen mit ausgewählter Gruppe öffnet Ebenenauswahl
-- [ ] Ebenen in die Galerie ziehen = neue Leinwand je Ebene; in andere Leinwand = flaches Bild
+- [x] Ebenen in die Galerie ziehen = neue Leinwand je Ebene; in andere Leinwand = flaches Bild
 - [ ] Zusammenführen: Name der unteren Ebene, Alpha-Lock wird ignoriert
 - [ ] Ist die Maske primär, zeigt das Farbpanel nur Graustufen; Maske und Eltern transformieren gemeinsam
 - [ ] Clipping-Ebene ganz unten = inaktiv, wird wieder aktiv, wenn eine Ebene darunter liegt
 - [ ] Ebenennamen-Standard „Ebene N"; Textebene benennt sich nach Inhalt
+- [x] Ebenenauswahl per Berührung (Gestensteuerung): beim Bewegen hervorheben, Loslassen wählt, bei Überlappung Liste
+
+> **Stand M2-LY-05:** Private Ebenen, Solo-Sichtbarkeit, Sammelmenü, Ebenenauswahl per Berührung und Ebenen zwischen Leinwänden sind umgesetzt.
+> - **Solo:** Häkchen halten schaltet Solo an der Ebene ein, erneut halten (oder Antippen des Banners „Solo-Sichtbarkeit an") aus. Sichtbar bleiben die Solo-Ebene, die Gruppen über ihr und bei einer Gruppe ihr Inhalt; ausgeblendete bleiben ausgeblendet, verborgene Zeilen sind blass. Solo gehört zur Ansicht (`Document.soloLayerId`): kein Rückgängig-Schritt, wird nicht gespeichert, Rückgängig lässt es stehen. Zusammenführen beendet Solo, damit keine Ebene verloren geht. Der Kern bekommt je Ebene „durch Solo ausgeblendet" und setzt Export (`CanvasView.Document`), Galerie-Vorschaubild und Zeitraffer (`CanvasView.Preview`) mit der Sichtbarkeit davor zusammen (einmal anders zusammensetzen, danach wieder wie angezeigt).
+> - **Private Ebenen:** Ebenenoption „Privat" und Aktionen › Hinzufügen › „Privates Foto einfügen"; Label „Privat", Kopien bleiben privat, Speicherformat `privateLayer`. Sie fehlen im Galerie-Vorschaubild und im Zeitraffer, Export und Ebenen-Teilen enthalten sie.
+> - **Sammelmenü:** Titel „Ebenen ▾" wirkt auf aktive und sekundäre Ebenen: Alle auswählen/abwählen, Gruppieren, Zusammenführen (alles zwischen unterster und oberster), Teilen (PNG je Rasterebene, Gruppen samt Inhalt), Duplizieren (Kopie direkt über jedem Original, ein Schritt), Löschen (gesperrte bleiben, ein Schritt), In andere Leinwand mitnehmen.
+> - **Ebenenauswahl per Berührung:** eigene Funktion der Gestensteuerung (□ + Berühren, □ + Stift, Halten, Stifttasten; standardmäßig aus). Getroffen sind sichtbare Rasterebenen mit Deckung unter dem Finger, gelesen aus den Ebenen-Vorschaubildern (128 px, ein Pixel Spielraum); beim Bewegen steht neben dem Finger die Liste mit der obersten hervorgehoben, Loslassen wählt sie, bei mehreren bleibt die Liste zum Antippen.
+> - **Ebenen zwischen Leinwänden:** Statt Ziehen über den Leinwandwechsel werden Ebenen „mitgenommen" (Sammelmenü) und bleiben in einer Leiste, bis sie abgelegt oder verworfen werden: in der Galerie je Ebene eine neue Leinwand in Größe und Auflösung der Herkunft, benannt nach der Ebene; in einer anderen Leinwand je Ebene eine neue Ebene als flaches Bild (ohne Füllmethode und Maske, bei anderer Größe eingepasst). Gilt für den laufenden Prozess.
+> - **Noch offen:** Anpassungen bei Mehrfachauswahl sperren, Ebenenauswahl beim Malen mit ausgewählter Gruppe, Graustufen-Farbpanel bei primärer Maske, gemeinsames Transformieren von Maske und Eltern.

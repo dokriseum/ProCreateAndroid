@@ -214,6 +214,7 @@ fun functionLabel(f: GestureFunction): Int = when (f) {
     GestureFunction.Fullscreen -> R.string.gestures_fn_fullscreen
     GestureFunction.ClearLayer -> R.string.gestures_fn_clear_layer
     GestureFunction.CopyPaste -> R.string.gestures_fn_copy_paste
+    GestureFunction.LayerSelect -> R.string.gestures_fn_layer_select
 }
 
 fun triggerLabel(t: GestureTrigger): Int = when (t) {

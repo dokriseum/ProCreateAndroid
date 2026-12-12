@@ -290,3 +290,43 @@ TEST(GpuLayers, UmkehrenUndFuellen) {
     g.submit(DocumentCommand::swap(Renderer::kFirstDocumentRecord + 6));
     EXPECT_EQ(layerPixel(g, 1, 400, 400)[3], 0) << "Rückgängig gibt die Tiles wieder frei";
 }
+
+TEST(GpuLayers, SoloUndPrivateEbenenJeNachAnsicht) {
+    using View = Renderer::CanvasView;
+    GpuRenderer g;
+    ASSERT_TRUE(g.device);
+    brush(g, kRed, 40.0f);
+    g.stroke(40, 100, 300, 100);  // Ebene 1
+    LayerStack s = stackOf({raster(1), raster(2)}, 2);
+    g.submit(DocumentCommand::sync(s));
+    brush(g, kBlue, 40.0f);
+    g.stroke(200, 100, 480, 100);  // Ebene 2 überdeckt rechts
+    const auto at = [&](View view, int x, int y) {
+        const std::vector<uint8_t> c = g.renderer.readCanvas(*g.device, view);
+        const size_t i = (static_cast<size_t>(y) * 512 + static_cast<size_t>(x)) * 4;
+        return std::array<int, 4>{c[i], c[i + 1], c[i + 2], c[i + 3]};
+    };
+    // Solo auf Ebene 2: angezeigt fehlt Ebene 1, der Export sieht sie.
+    s.layers[0].soloHidden = true;
+    g.submit(DocumentCommand::sync(s));
+    EXPECT_GT(pixel(g, 100, 100)[0], 240) << "Ebene 1 ausgeblendet: weißer Hintergrund";
+    EXPECT_GT(pixel(g, 100, 100)[2], 240);
+    EXPECT_NEAR(at(View::Document, 100, 100)[0], 230, 2);
+    EXPECT_NEAR(at(View::Document, 100, 100)[2], 25, 3);
+    // Danach ist die Anzeige wieder die mit Solo.
+    EXPECT_GT(pixel(g, 100, 100)[2], 240);
+    // Private Ebene 2: in der Vorschau fehlt sie, im Export und in der Anzeige nicht.
+    s.layers[0].soloHidden = false;
+    s.layers[1].privateLayer = true;
+    g.submit(DocumentCommand::sync(s));
+    EXPECT_NEAR(pixel(g, 400, 100)[2], 230, 3);
+    EXPECT_NEAR(at(View::Document, 400, 100)[2], 230, 3);
+    EXPECT_GT(at(View::Preview, 400, 100)[0], 240) << "private Ebene fehlt im Vorschaubild";
+    EXPECT_NEAR(at(View::Preview, 250, 100)[0], 230, 2) << "darunter erscheint Ebene 1";
+    int w = 0;
+    int h = 0;
+    const std::vector<uint8_t> thumb = g.renderer.readThumbnail(*g.device, 64, w, h, View::Preview);
+    const size_t i = (static_cast<size_t>(100 * 64 / 512) * static_cast<size_t>(w) + static_cast<size_t>(400 * 64 / 512)) * 4;
+    EXPECT_GT(thumb[i], 240);
+    EXPECT_NEAR(pixel(g, 400, 100)[2], 230, 3) << "Anzeige unverändert";
+}

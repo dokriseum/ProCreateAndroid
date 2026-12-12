@@ -99,6 +99,32 @@ class CanvasController(
         for ((from, to) in result.copies) renderer.copyLayerPixels(from, to)
     }
 
+    /** Sammelmenü: jede Ebene direkt über ihrem Original kopieren, ein Schritt. */
+    override fun duplicateAll(ids: Collection<LayerId>) {
+        if (ids.isEmpty()) return
+        val result = document.duplicateLayers(ids)
+        change(HistoryLabel.DuplicateLayer, result.document)
+        for ((from, to) in result.copies) renderer.copyLayerPixels(from, to)
+    }
+
+    /** Sammelmenü: alle löschbaren Ebenen in einem Schritt; false, wenn keine gelöscht werden konnte. */
+    override fun deleteAll(ids: Collection<LayerId>): Boolean {
+        var next = document
+        for (id in ids) {
+            if (next.layer(id) != null && next.canDelete(id) && !next.isLockedEffectively(id)) next = next.deleteLayer(id)
+        }
+        if (next == document) return false
+        change(HistoryLabel.DeleteLayer, next)
+        return true
+    }
+
+    /** Solo-Sichtbarkeit (Spec 04 Ergänzungen): an für [id], erneut für dieselbe Ebene aus. Kein Rückgängig-Schritt. */
+    override fun toggleSolo(id: LayerId) {
+        show(document.setSolo(if (document.soloLayer?.id == id) null else id))
+    }
+
+    override fun setPrivate(id: LayerId, on: Boolean) = change(HistoryLabel.Private, document.setPrivate(id, on))
+
     /** Leeren einer Ebene oder Maske ([id] darf die Id einer Maske sein). */
     override fun clear(id: LayerId): Boolean {
         if (isLocked(id) || document.layer(id)?.isGroup == true) return false
@@ -112,8 +138,9 @@ class CanvasController(
      * Bild einfügen (Spec 09 §2): neue Ebene [name] über der aktiven mit [canvasPixels] (Leinwandgröße, RGBA8
      * premultiplied). Rückgängig entfernt die Ebene; Wiederholen belebt sie samt Pixeln wieder.
      */
-    fun insertImage(name: String, canvasPixels: ByteArray) {
-        change(HistoryLabel.InsertImage, document.addLayer(name))
+    fun insertImage(name: String, canvasPixels: ByteArray, asPrivate: Boolean = false) {
+        val added = document.addLayer(name)
+        change(HistoryLabel.InsertImage, if (asPrivate) added.setPrivate(added.activeLayerId, true) else added)
         renderer.placeImage(document.activeLayerId, canvasPixels)
     }
 
@@ -435,9 +462,11 @@ class CanvasController(
         if (ids.count { document.layer(it)?.parentId == parent } < 2) return false
         val result = document.mergeLayers(ids)
         if (result.sources.any { isLocked(it) }) return false
+        // Zusammengesetzt wird, wie angezeigt: Solo darf dabei keine Ebene verschlucken.
+        if (document.soloLayer != null) show(document.setSolo(null))
         val record = nextRecord++
         renderer.mergeLayerPixels(result.sources, result.target, record)
-        change(HistoryLabel.MergeLayers, result.document, record = record)
+        change(HistoryLabel.MergeLayers, result.document.setSolo(null), record = record)
         return true
     }
 
@@ -499,8 +528,11 @@ class CanvasController(
      * eine Id, deren Pixel der Kern womöglich noch für die Historie aufbewahrt – sie erschiene mit fremdem Inhalt.
      * Daher bleibt der Zähler beim höchsten Stand.
      */
-    private fun keepIdsUnique(target: Document): Document =
-        if (target.nextLayerId >= document.nextLayerId) target else target.copy(nextLayerId = document.nextLayerId)
+    private fun keepIdsUnique(target: Document): Document {
+        // Solo gehört zur Ansicht, nicht zum Verlauf.
+        val viewed = target.copy(soloLayerId = document.soloLayerId)
+        return if (viewed.nextLayerId >= document.nextLayerId) viewed else viewed.copy(nextLayerId = document.nextLayerId)
+    }
 
     private fun change(label: HistoryLabel, next: Document, record: Long? = null, coalesceKey: Any? = null) {
         if (next == document && record == null) return

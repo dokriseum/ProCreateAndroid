@@ -89,4 +89,17 @@ class GestureSettingsTest {
         assertTrue(File(dir, "gestures.json.unlesbar").exists())
         assertFalse(file.exists())
     }
+
+    @Test
+    fun `Ebenenauswahl ist standardmaessig aus und laesst sich belegen`() {
+        val s = GestureSettings()
+        assertTrue(s.binding(GestureFunction.LayerSelect).triggers.isEmpty())
+        assertEquals(500, s.delayMs(GestureFunction.LayerSelect))
+        val on = s.toggled(GestureFunction.Eyedropper, GestureTrigger.ModifyTouch, false)
+            .toggled(GestureFunction.LayerSelect, GestureTrigger.ModifyTouch, true)
+        assertEquals(GestureFunction.LayerSelect, on.functionFor(GestureTrigger.ModifyTouch))
+        assertTrue(on.conflicts.isEmpty())
+        // Gespeicherte Einstellungen ohne die neue Funktion: Standard (aus).
+        assertEquals(GestureBinding(delayMs = 500), GestureSettings(bindings = emptyMap()).binding(GestureFunction.LayerSelect))
+    }
 }

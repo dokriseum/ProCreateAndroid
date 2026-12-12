@@ -886,4 +886,32 @@
         <item quantity="one">%1$d file could not be imported.</item>
         <item quantity="other">%1$d files could not be imported.</item>
     </plurals>
+    <!-- Ebenen-Ergänzungen (Spec 04, M2-LY-05) -->
+    <string name="layers_solo">Solo</string>
+    <string name="layers_solo_hold">Solo visibility</string>
+    <string name="layers_solo_on">Solo visibility on · %1$s</string>
+    <string name="layers_private">Private</string>
+    <string name="layers_select_all">Select all</string>
+    <string name="layers_deselect_all">Deselect all</string>
+    <string name="layers_share">Share</string>
+    <string name="layers_carry">Move to another canvas</string>
+    <string name="history_private">Private layer</string>
+    <string name="actions_insert_private_photo">Insert a private photo</string>
+    <string name="layer_private_photo">Private photo</string>
+    <string name="gestures_fn_layer_select">Layer select</string>
+    <string name="layer_select_none">No layer here</string>
+    <string name="layer_select_choose">Select layer</string>
+    <plurals name="carry_title">
+        <item quantity="one">%1$d layer to drop</item>
+        <item quantity="other">%1$d layers to drop</item>
+    </plurals>
+    <string name="carry_hint_canvas">Open the gallery for new canvases, or another canvas to drop it there as a flat image.</string>
+    <string name="carry_drop_gallery">Drop here</string>
+    <string name="carry_drop_canvas">Drop into this canvas</string>
+    <string name="carry_cancel">Discard</string>
+    <string name="carry_failed">The layers could not be dropped.</string>
+    <plurals name="carry_created">
+        <item quantity="one">%1$d new canvas</item>
+        <item quantity="other">%1$d new canvases</item>
+    </plurals>
 </resources>

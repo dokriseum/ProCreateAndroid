@@ -104,6 +104,8 @@ data class ManifestLayer(
     val assisted: Boolean = false,
     /** Textebene (Spec 08 §4); die Tiles halten das zuletzt gezeichnete Bild. */
     val text: ManifestText? = null,
+    /** Private Ebene: fehlt im Vorschaubild und im Zeitraffer. */
+    val privateLayer: Boolean = false,
 ) {
     fun toLayer() = Layer(
         id = LayerId(id),
@@ -122,6 +124,7 @@ data class ManifestLayer(
         passThrough = passThrough,
         assisted = assisted && !group,
         text = text?.takeIf { !group }?.toContent(),
+        isPrivate = privateLayer && !group,
     )
 }
 

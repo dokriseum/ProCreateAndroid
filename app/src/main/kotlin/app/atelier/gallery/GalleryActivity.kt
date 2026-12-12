@@ -12,8 +12,13 @@ import androidx.activity.result.contract.ActivityResultContracts
 import android.net.Uri
 import app.atelier.share.ImageCodec
 import app.atelier.share.ImageFit
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.dp
+import app.atelier.layers.CarryBar
+import app.atelier.layers.LayerCarry
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -116,17 +121,29 @@ class GalleryActivity : ComponentActivity() {
         setContent {
             AtelierTheme(lightInterface = lightInterface) {
                 Scaffold { padding ->
-                    GalleryScreen(
-                        canvases = canvases,
-                        thumbnail = ::thumbnail,
-                        templates = templates,
-                        actions = actions,
-                        layout = layout,
-                        modifier = Modifier.fillMaxSize().padding(padding).dragAndDropTarget(
-                            shouldStartDragAndDrop = { event -> event.mimeTypes().any(::acceptsMime) },
-                            target = dropTarget,
-                        ),
-                    )
+                    Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+                        GalleryScreen(
+                            canvases = canvases,
+                            thumbnail = ::thumbnail,
+                            templates = templates,
+                            actions = actions,
+                            layout = layout,
+                            modifier = Modifier.fillMaxSize().dragAndDropTarget(
+                                shouldStartDragAndDrop = { event -> event.mimeTypes().any(::acceptsMime) },
+                                target = dropTarget,
+                            ),
+                        )
+                        // Mitgenommene Ebenen (Spec 04 Ergänzungen): hier je Ebene eine neue Leinwand.
+                        LayerCarry.current?.let { load ->
+                            CarryBar(
+                                load = load,
+                                dropLabel = R.string.carry_drop_gallery,
+                                onDrop = ::dropCarried,
+                                onDiscard = LayerCarry::clear,
+                                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp),
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -204,6 +221,43 @@ class GalleryActivity : ComponentActivity() {
                 failed > 0 -> Toast.makeText(this@GalleryActivity, R.string.actions_import_error, Toast.LENGTH_SHORT).show()
             }
             if (openSingle && created.size == 1) actions.open(created[0])
+        }
+    }
+
+    /**
+     * Mitgenommene Ebenen ablegen (Spec 04 Ergänzungen, R02 §6.2): je Ebene eine neue Leinwand in Größe und Auflösung
+     * der Herkunft, benannt nach der Ebene.
+     */
+    private fun dropCarried() {
+        val load = LayerCarry.current ?: return
+        if (busy) return
+        busy = true
+        lifecycleScope.launch {
+            var created = 0
+            for (item in load.items) {
+                val pixels = withContext(storeDispatcher) { LayerCarry.read(load, item) } ?: continue
+                val document = Document.create(DocumentId.random(), load.width, load.height, item.name)
+                val saved = OffscreenCanvas.compose(document, listOf(document.activeLayerId to pixels), MainActivity.THUMBNAIL_SIDE)
+                    ?: continue
+                val thumbnail = saved.thumbnail?.let { OffscreenCanvas.encodeThumbnail(it, MainActivity.THUMBNAIL_QUALITY) }
+                val ok = withContext(storeDispatcher) {
+                    runCatching {
+                        store.save(
+                            document, item.name, colors = null, tiles = saved.tiles, now = System.currentTimeMillis(),
+                            thumbnail = thumbnail, dpi = load.dpi,
+                        )
+                    }.isSuccess
+                }
+                if (ok) created++
+            }
+            busy = false
+            reload()
+            if (created == 0) {
+                Toast.makeText(this@GalleryActivity, R.string.carry_failed, Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            LayerCarry.clear()
+            Toast.makeText(this@GalleryActivity, resources.getQuantityString(R.plurals.carry_created, created, created), Toast.LENGTH_SHORT).show()
         }
     }
 

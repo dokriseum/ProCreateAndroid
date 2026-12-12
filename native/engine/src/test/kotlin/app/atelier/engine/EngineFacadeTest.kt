@@ -759,5 +759,9 @@ class EngineFacadeTest {
         assertEquals(listOf(0L, 3L, 2L, 0L), entries.map { it.parent })
         assertEquals(listOf(0, 2, 0, 8), entries.map { it.flags })
         assertEquals(app.atelier.core.document.LayerId(4), doc.paintTargetId)
+        // Solo auf Ebene 1 blendet die Gruppe samt Inhalt aus (16); private Ebenen tragen 32.
+        val solo = nativeEntries(doc.setPrivate(app.atelier.core.document.LayerId(1), true).setSolo(app.atelier.core.document.LayerId(1)))
+        assertEquals(listOf(32, 2 or 16, 0, 8 or 16), solo.map { it.flags }, "Masken folgen ihrer Ebene")
+        assertEquals(listOf(true, true, true, true), solo.map { it.visible }, "die Sichtbarkeit selbst bleibt")
     }
 }

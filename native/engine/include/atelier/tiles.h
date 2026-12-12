@@ -99,6 +99,8 @@ public:
     bool clipping = false;     ///< auf die Deckung der Rasterebene darunter beschnitten
     bool reference = false;    ///< Referenz für ColorDrop auf anderen Ebenen
     bool passThrough = false;  ///< Gruppe: Durchreichen statt isoliert zusammensetzen
+    bool docVisible = true;    ///< Sichtbarkeit laut Dokument (ohne Solo); visible ist die angezeigte
+    bool privateLayer = false; ///< fehlt im Vorschaubild und im Zeitraffer
 
 private:
     std::vector<TileSlot> slots_;

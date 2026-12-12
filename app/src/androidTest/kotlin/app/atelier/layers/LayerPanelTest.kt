@@ -10,6 +10,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
@@ -281,5 +282,56 @@ class LayerPanelTest {
         assertEquals(listOf(1L, 4L), ids())
         assertFalse(document.layer(LayerId(4))!!.isGroup)
         assertTrue(renderer.calls.contains("merge(2,3>4)"))
+    }
+
+    @Test
+    fun haekchenHaltenSchaltetSoloUndBannerSchaltetAus() {
+        compose.onNodeWithTag("layer-visible-2").performTouchInput { longClick() }
+        assertEquals(LayerId(2), document.soloLayerId)
+        assertTrue(document.layers.all { it.visible })
+        compose.onNodeWithTag("layer-solo-banner").assertIsDisplayed()
+        compose.onNodeWithTag("layer-labels-2", useUnmergedTree = true).assertIsDisplayed()
+        // Erneut halten schaltet aus; über den Banner ebenso.
+        compose.onNodeWithTag("layer-visible-2").performTouchInput { longClick() }
+        assertEquals(null, document.soloLayerId)
+        compose.onNodeWithTag("layer-visible-3").performTouchInput { longClick() }
+        compose.onNodeWithTag("layer-solo-banner").performClick()
+        assertEquals(null, document.soloLayerId)
+        compose.onNodeWithTag("layer-solo-banner").assertDoesNotExist()
+    }
+
+    @Test
+    fun sammelmenueWaehltAlleUndDupliziertJedeEbene() {
+        compose.onNodeWithTag("layer-title").performClick()
+        compose.onNodeWithTag("layer-bulk-select-all").performClick()
+        compose.onNodeWithTag("layer-title").performClick()
+        compose.onNodeWithTag("layer-bulk-duplicate").performClick()
+        // Kopie direkt über jedem Original.
+        assertEquals(listOf(1L, 4L, 2L, 5L, 3L, 6L), ids())
+        assertEquals(listOf("copy(1>4)", "copy(2>5)", "copy(3>6)"), renderer.calls)
+        // Auswahl ist danach leer: das Sammelmenü wirkt nur noch auf die aktive Ebene.
+        compose.onNodeWithTag("layer-title").performClick()
+        compose.onNodeWithTag("layer-bulk-delete").performClick()
+        assertEquals(listOf(1L, 4L, 2L, 5L, 3L), ids())
+    }
+
+    @Test
+    fun sammelmenueFuehrtZusammenUndGruppiert() {
+        row(1).performTouchInput { swipeRight() }
+        compose.onNodeWithTag("layer-title").performClick()
+        compose.onNodeWithTag("layer-bulk-group").performClick()
+        assertTrue(document.layer(LayerId(4))!!.isGroup)
+        assertEquals(LayerId(4), document.layer(LayerId(1))!!.parentId)
+        assertEquals(LayerId(4), document.layer(LayerId(3))!!.parentId)
+        compose.onNodeWithTag("layer-title").performClick()
+        compose.onNodeWithTag("layer-bulk-deselect-all").assertIsNotEnabled()
+    }
+
+    @Test
+    fun privateEbeneTraegtDasLabel() {
+        row(3).performClick()  // aktiv: Optionen
+        compose.onNodeWithTag("layer-option-private").performScrollTo().performClick()
+        assertTrue(document.layer(LayerId(3))!!.isPrivate)
+        compose.onNodeWithTag("layer-labels-3", useUnmergedTree = true).assertIsDisplayed()
     }
 }

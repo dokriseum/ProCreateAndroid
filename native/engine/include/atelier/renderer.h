@@ -184,13 +184,23 @@ public:
     /// alle belegten Tiles der Ebenen in fullLayers. Leere data = Tile ist jetzt leer. Ohne Gerät aus den beim
     /// Freigeben gesicherten Seiten; Tiles, die sich nicht lesen lassen, bleiben für den nächsten Aufruf vorgemerkt.
     std::vector<TileData> exportTiles(rhi::Device* device, const std::vector<int64_t>& fullLayers);
+    /// Welche Sichtbarkeit ein gelesenes Bild hat (Spec 04 Ergänzungen: Solo-Sichtbarkeit, private Ebenen).
+    enum class CanvasView {
+        Display,   ///< wie angezeigt (mit Solo)
+        Document,  ///< Export: Sichtbarkeit vor Solo
+        Preview,   ///< Galerie-Vorschaubild und Zeitraffer: wie Document, ohne private Ebenen
+    };
     /// Vorschaubild für die Galerie: das fertige Bild, flächengemittelt verkleinert auf höchstens maxSide (lange
     /// Kante), RGBA8 premultiplied, Zeile 0 oben.
-    std::vector<uint8_t> readThumbnail(rhi::Device& device, int32_t maxSide, int32_t& width, int32_t& height);
+    std::vector<uint8_t> readThumbnail(rhi::Device& device, int32_t maxSide, int32_t& width, int32_t& height,
+                                       CanvasView view = CanvasView::Display);
     /// Tiles mit Änderungen seit dem letzten exportTiles (Diagnose und Tests).
     size_t unsavedTileCount() const;
     /// Das fertig zusammengesetzte Bild der ganzen Leinwand als RGBA8 premultiplied, Zeile 0 oben (Golden-Tests).
     std::vector<uint8_t> readCanvas(rhi::Device& device);
+    /// Wie readCanvas, aber mit der Sichtbarkeit von view. Weicht sie von der Anzeige ab, wird einmal mit ihr und
+    /// danach wieder wie angezeigt zusammengesetzt.
+    std::vector<uint8_t> readCanvas(rhi::Device& device, CanvasView view);
     /// Kopieren (Spec 02 §6): Pixel einer Ebene in Leinwandgröße, RGBA8 premultiplied, Zeile 0 oben; leer, wenn es
     /// die Ebene nicht gibt.
     std::vector<uint8_t> readLayer(rhi::Device& device, int64_t layerId);

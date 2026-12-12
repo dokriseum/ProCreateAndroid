@@ -4,7 +4,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
@@ -88,6 +90,24 @@ interface LayerActions {
     fun canDelete(id: LayerId): Boolean
     fun delete(id: LayerId): Boolean
     fun duplicate(id: LayerId)
+
+    /** Sammelmenü (Spec 04 Ergänzungen): Kopie direkt über jedem Original. */
+    fun duplicateAll(ids: Collection<LayerId>) = ids.forEach(::duplicate)
+
+    /** Sammelmenü: alle löschbaren der Ebenen löschen. */
+    fun deleteAll(ids: Collection<LayerId>): Boolean = ids.filter(::canDelete).map(::delete).any { it }
+
+    /** Solo-Sichtbarkeit an der Ebene ein- bzw. ausschalten (Häkchen halten). */
+    fun toggleSolo(id: LayerId) {}
+
+    /** Private Ebene (fehlt im Vorschaubild und im Zeitraffer). */
+    fun setPrivate(id: LayerId, on: Boolean) {}
+
+    /** Sammelmenü „Teilen": die Ebenen als Bilder teilen (ohne Oberfläche wirkungslos). */
+    fun shareLayers(ids: List<LayerId>) {}
+
+    /** Ebenen zwischen Leinwänden (Spec 04 Ergänzungen): zum Ablegen anderswo mitnehmen (ohne Oberfläche wirkungslos). */
+    fun carryLayers(ids: List<LayerId>) {}
     fun clear(id: LayerId): Boolean
     fun canMergeDown(id: LayerId): Boolean
     fun mergeDown(id: LayerId): Boolean
@@ -167,6 +187,8 @@ private fun rowsOf(document: Document): List<PanelRow> {
  * - Lange drücken und ziehen sortiert um; über einer Ebene kurz halten und loslassen bildet eine Gruppe (über einer
  *   Gruppe: hinein). Pinch über mehrere Zeilen führt sie samt allem dazwischen zusammen.
  * - Tippen auf das Füllmethoden-Kürzel öffnet Deckkraft und Füllmethode.
+ * - Häkchen halten schaltet die Solo-Sichtbarkeit (Spec 04 Ergänzungen); der Titel „Ebenen" öffnet das Sammelmenü
+ *   für die ausgewählten Ebenen (aktive und sekundäre).
  *
  * [fillColor] ist die Farbe für „Ebene füllen" (ARGB).
  */
@@ -195,8 +217,11 @@ fun LayerPanel(
     var optionsFor by remember { mutableStateOf<String?>(null) }
     var blendFor by remember { mutableStateOf<LayerId?>(null) }
     var renaming by remember { mutableStateOf<LayerId?>(null) }
+    var bulkOpen by remember { mutableStateOf(false) }
 
     val rows = rowsOf(document)
+    // Ausgewählt (Sammelmenü): aktive und sekundäre Ebenen, von unten nach oben; Gelöschtes fällt heraus.
+    val chosen = document.layers.map { it.id }.filter { it in selection || it == document.activeLayerId }
 
     Surface(
         modifier = modifier.width(340.dp).testTag("layer-panel"),
@@ -210,14 +235,52 @@ fun LayerPanel(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text(
-                    stringResource(R.string.layers_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(start = 8.dp),
-                )
+                Box {
+                    TextButton(onClick = { bulkOpen = true }, modifier = Modifier.testTag("layer-title")) {
+                        Text(stringResource(R.string.layers_title) + " ▾", style = MaterialTheme.typography.titleMedium)
+                    }
+                    BulkMenu(
+                        expanded = bulkOpen,
+                        count = chosen.size,
+                        canDelete = chosen.any(actions::canDelete),
+                        onDismiss = { bulkOpen = false },
+                        onSelectAll = { selection = document.layers.map { it.id }.toSet() - document.activeLayerId },
+                        onDeselectAll = { selection = emptySet() },
+                        onGroup = { if (actions.group(chosen)) selection = emptySet() },
+                        onMerge = { if (actions.merge(chosen)) selection = emptySet() },
+                        onShare = { actions.shareLayers(chosen) },
+                        onDuplicate = {
+                            actions.duplicateAll(chosen)
+                            selection = emptySet()
+                        },
+                        onCarry = { actions.carryLayers(chosen) },
+                        onDelete = {
+                            actions.deleteAll(chosen)
+                            selection = emptySet()
+                        },
+                    )
+                }
                 TextButton(onClick = actions::addLayer, modifier = Modifier.testTag("layer-add")) {
                     Text(stringResource(R.string.layers_add))
                 }
+            }
+            document.soloLayer?.let { solo ->
+                // Banner „Solo-Sichtbarkeit an"; Antippen schaltet sie aus.
+                Text(
+                    stringResource(R.string.layers_solo_on, solo.name),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(MaterialTheme.colorScheme.primary)
+                        .clickable { actions.toggleSolo(solo.id) }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .testTag("layer-solo-banner"),
+                )
             }
             if (selection.isNotEmpty()) {
                 SelectionBar(
@@ -313,6 +376,8 @@ fun LayerPanel(
                         thumbnail = thumbnails[layer.id],
                         modeShort = if (layer.isGroup && layer.passThrough) passThroughShort else modeShort[layer.blendMode.code],
                         canDelete = actions.canDelete(layer.id),
+                        solo = document.soloLayer?.id == layer.id,
+                        soloHidden = document.isSoloHidden(layer.id),
                         modifier = Modifier
                             .zIndex(if (isDragged) 1f else 0f)
                             .graphicsLayer { translationY = if (isDragged) dragOffset else 0f }
@@ -394,6 +459,7 @@ fun LayerPanel(
                         onToggleCollapsed = { actions.setCollapsed(layer.id, !layer.collapsed) },
                         onModeTap = { blendFor = layer.id },
                         onVisibleChange = { actions.setVisible(layer.id, it) },
+                        onVisibleHold = { actions.toggleSolo(layer.id) },
                         onLock = {
                             actions.setLocked(layer.id, !layer.locked)
                             revealed = null
@@ -497,6 +563,8 @@ private fun LayerRow(
     thumbnail: ImageBitmap?,
     modeShort: String,
     canDelete: Boolean,
+    solo: Boolean,
+    soloHidden: Boolean,
     modifier: Modifier,
     swipePx: Float,
     onSwipeLeft: () -> Unit,
@@ -507,6 +575,7 @@ private fun LayerRow(
     onToggleCollapsed: () -> Unit,
     onModeTap: () -> Unit,
     onVisibleChange: (Boolean) -> Unit,
+    onVisibleHold: () -> Unit,
     onLock: () -> Unit,
     onDuplicate: () -> Unit,
     onDelete: () -> Unit,
@@ -522,7 +591,11 @@ private fun LayerRow(
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer { translationX = swipe }
+                .graphicsLayer {
+                    translationX = swipe
+                    // Von Solo ausgeblendet: blass, damit klar ist, dass das Häkchen gerade nicht wirkt.
+                    alpha = if (soloHidden) 0.5f else 1f
+                }
                 .clip(RoundedCornerShape(8.dp))
                 .background(background)
                 .then(
@@ -622,6 +695,8 @@ private fun LayerRow(
                     if (layer.alphaLock) add(stringResource(R.string.layers_alpha_lock))
                     if (layer.reference) add(stringResource(R.string.layers_reference))
                     if (layer.assisted) add(stringResource(R.string.layers_assisted))
+                    if (layer.isPrivate) add(stringResource(R.string.layers_private))
+                    if (solo) add(stringResource(R.string.layers_solo))
                 }
                 if (labels.isNotEmpty()) {
                     Text(
@@ -653,11 +728,7 @@ private fun LayerRow(
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
-                Checkbox(
-                    checked = layer.visible,
-                    onCheckedChange = onVisibleChange,
-                    modifier = Modifier.testTag("layer-visible-${layer.id}"),
-                )
+                VisibilityBox(layer.visible, solo, "layer-visible-${layer.id}", onVisibleChange, onVisibleHold)
             }
         }
         menus()
@@ -699,6 +770,63 @@ private fun MaskRow(
             )
         }
         menus()
+    }
+}
+
+/** Sichtbarkeits-Häkchen: Tippen schaltet die Sichtbarkeit, Halten die Solo-Sichtbarkeit. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun VisibilityBox(visible: Boolean, solo: Boolean, tag: String, onChange: (Boolean) -> Unit, onHold: () -> Unit) {
+    val soloLabel = stringResource(R.string.layers_solo_hold)
+    Box(
+        modifier = Modifier
+            .size(48.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .background(if (solo) MaterialTheme.colorScheme.primary.copy(alpha = 0.25f) else Color.Transparent)
+            .combinedClickable(
+                role = Role.Checkbox,
+                onLongClickLabel = soloLabel,
+                onLongClick = onHold,
+                onClick = { onChange(!visible) },
+            )
+            .testTag(tag),
+        contentAlignment = Alignment.Center,
+    ) {
+        Checkbox(checked = visible, onCheckedChange = null)
+    }
+}
+
+/** Sammelmenü über den Titel „Ebenen" (Spec 04 Ergänzungen), für die ausgewählten Ebenen. */
+@Composable
+private fun BulkMenu(
+    expanded: Boolean,
+    count: Int,
+    canDelete: Boolean,
+    onDismiss: () -> Unit,
+    onSelectAll: () -> Unit,
+    onDeselectAll: () -> Unit,
+    onGroup: () -> Unit,
+    onMerge: () -> Unit,
+    onShare: () -> Unit,
+    onDuplicate: () -> Unit,
+    onCarry: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss, modifier = Modifier.testTag("layer-bulk-menu")) {
+        Text(
+            pluralStringResource(R.plurals.layers_selection_count, count, count),
+            style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+        )
+        MenuEntry(R.string.layers_select_all, "layer-bulk-select-all", onDismiss = onDismiss, action = onSelectAll)
+        MenuEntry(R.string.layers_deselect_all, "layer-bulk-deselect-all", count > 1, onDismiss = onDismiss, action = onDeselectAll)
+        HorizontalDivider()
+        MenuEntry(R.string.layers_group, "layer-bulk-group", onDismiss = onDismiss, action = onGroup)
+        MenuEntry(R.string.layers_merge_selected, "layer-bulk-merge", count > 1, onDismiss = onDismiss, action = onMerge)
+        MenuEntry(R.string.layers_share, "layer-bulk-share", onDismiss = onDismiss, action = onShare)
+        MenuEntry(R.string.layers_duplicate, "layer-bulk-duplicate", onDismiss = onDismiss, action = onDuplicate)
+        MenuEntry(R.string.layers_carry, "layer-bulk-carry", onDismiss = onDismiss, action = onCarry)
+        MenuEntry(R.string.layers_delete, "layer-bulk-delete", canDelete, onDismiss = onDismiss, action = onDelete)
     }
 }
 
@@ -801,6 +929,9 @@ private fun LayerOptionsMenu(
             }
             MenuEntry(R.string.layers_reference, "layer-option-reference", checked = layer.reference, onDismiss = onDismiss) {
                 actions.setReference(id, !layer.reference)
+            }
+            MenuEntry(R.string.layers_private, "layer-option-private", checked = layer.isPrivate, onDismiss = onDismiss) {
+                actions.setPrivate(id, !layer.isPrivate)
             }
         }
         MenuEntry(R.string.layers_merge_down, "layer-option-merge-down", canMergeDown, onDismiss = onDismiss) {

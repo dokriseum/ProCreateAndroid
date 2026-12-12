@@ -362,7 +362,8 @@ void Renderer::syncLayers(const LayerStack& stack) {
             taken[old] = true;
             next.push_back(std::move(layers_[old]));
             const TileLayer& l = next.back();
-            if (l.visible != desc.visible || l.opacity != desc.opacity || l.blendMode != desc.blendMode) {
+            if (l.visible != (desc.visible && !desc.soloHidden) || l.opacity != desc.opacity ||
+                l.blendMode != desc.blendMode) {
                 changed.push_back(next.size() - 1);
             }
         } else if (auto revived = removed_.find(desc.id); revived != removed_.end()) {
@@ -376,7 +377,9 @@ void Renderer::syncLayers(const LayerStack& stack) {
             thumbnailsDirty_.insert(desc.id);  // leeres Vorschaubild
         }
         next.back().locked = desc.locked;
-        next.back().visible = desc.visible;
+        next.back().visible = desc.visible && !desc.soloHidden;
+        next.back().docVisible = desc.visible;
+        next.back().privateLayer = desc.privateLayer;
         next.back().opacity = std::clamp(desc.opacity, 0.0f, 1.0f);
         next.back().blendMode = desc.blendMode;
         next.back().kind = desc.kind;
@@ -2175,12 +2178,13 @@ std::vector<TileData> Renderer::exportTiles(rhi::Device* device, const std::vect
     return out;
 }
 
-std::vector<uint8_t> Renderer::readThumbnail(rhi::Device& device, int32_t maxSide, int32_t& width, int32_t& height) {
+std::vector<uint8_t> Renderer::readThumbnail(rhi::Device& device, int32_t maxSide, int32_t& width, int32_t& height,
+                                             CanvasView view) {
     const SurfaceSize canvas = canvasSize();
     const float scale = std::min(1.0f, static_cast<float>(maxSide) / static_cast<float>(std::max(canvas.width, canvas.height)));
     width = std::max(1, static_cast<int32_t>(std::lround(static_cast<float>(canvas.width) * scale)));
     height = std::max(1, static_cast<int32_t>(std::lround(static_cast<float>(canvas.height) * scale)));
-    const std::vector<uint8_t> full = readCanvas(device);
+    const std::vector<uint8_t> full = readCanvas(device, view);
     std::vector<uint8_t> out(static_cast<size_t>(width) * static_cast<size_t>(height) * 4);
     // Flächenmittel: jedes Zielpixel mittelt die Quellpixel, die es überdeckt.
     for (int32_t y = 0; y < height; ++y) {
@@ -2476,6 +2480,32 @@ std::vector<uint8_t> Renderer::readCanvas(rhi::Device& device) {
         }
     }
     device.setRenderTarget(nullptr);
+    return out;
+}
+
+std::vector<uint8_t> Renderer::readCanvas(rhi::Device& device, CanvasView view) {
+    if (view == CanvasView::Display) return readCanvas(device);
+    std::vector<bool> shown;
+    bool differs = false;
+    for (const TileLayer& layer : layers_) {
+        shown.push_back(layer.visible);
+        const bool want = layer.docVisible && !(view == CanvasView::Preview && layer.privateLayer);
+        differs = differs || want != layer.visible;
+    }
+    if (!differs) return readCanvas(device);
+    const auto recompose = [this] {
+        markAll(belowDirty_);
+        markAll(aboveDirty_);
+        markAll(finalDirty_);
+        fullRedraw_ = true;
+    };
+    for (TileLayer& layer : layers_) {
+        layer.visible = layer.docVisible && !(view == CanvasView::Preview && layer.privateLayer);
+    }
+    recompose();
+    std::vector<uint8_t> out = readCanvas(device);
+    for (size_t i = 0; i < layers_.size(); ++i) layers_[i].visible = shown[i];
+    recompose();
     return out;
 }
 

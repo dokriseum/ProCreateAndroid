@@ -191,6 +191,11 @@ import app.atelier.engine.EngineFacade
 import app.atelier.engine.EngineInputListener
 import app.atelier.engine.EngineSurfaceCallback
 import app.atelier.layers.LayerPanel
+import app.atelier.layers.CarryBar
+import app.atelier.layers.LayerCarry
+import app.atelier.layers.LayerHitTest
+import app.atelier.layers.LayerPickOverlay
+import app.atelier.layers.LayerPickState
 import app.atelier.brushes.BrushLibraryPanel
 import app.atelier.brushes.BrushPreviews
 import app.atelier.brushstudio.BrushStudio
@@ -560,6 +565,10 @@ class MainActivity : ComponentActivity() {
     private val pickPhoto = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         uri?.let(::insertImage)
     }
+    /** Privates Foto (Spec 04 Ergänzungen): als private Ebene, fehlt im Vorschaubild und im Zeitraffer. */
+    private val pickPrivatePhoto = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        uri?.let { insertImage(it, asFirstLayer = false, asPrivate = true) }
+    }
     /** „Speichern unter" (SAF) je MIME-Typ: der Typ gehört zum Vertrag und muss vor dem Start feststehen. */
     private val createFile: Map<String, androidx.activity.result.ActivityResultLauncher<String>> =
         (ExportFormat.entries.map { it.mimeType } + ZIP_MIME).distinct().associateWith { mime ->
@@ -570,6 +579,10 @@ class MainActivity : ComponentActivity() {
     private val layerActions by lazy {
         object : app.atelier.layers.LayerActions by controller {
             override fun editText(id: LayerId) = startTextEdit(id)
+
+            override fun shareLayers(ids: List<LayerId>) = exportLayers(LayerExport.PngFiles, save = false, only = ids)
+
+            override fun carryLayers(ids: List<LayerId>) = this@MainActivity.carryLayers(ids)
         }
     }
 
@@ -634,6 +647,9 @@ class MainActivity : ComponentActivity() {
         override fun insertPhoto() =
             pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
 
+        override fun insertPrivatePhoto() =
+            pickPrivatePhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+
         override fun share(options: ExportOptions) = exportFile(options.format.extension, options.format.mimeType, save = false) {
             buildExport(it, options)
         }
@@ -676,10 +692,11 @@ class MainActivity : ComponentActivity() {
         CanvasExporter.build(engine, doc, options, canvasDpi, getString(R.string.layers_background))
 
     /** Ebenen teilen (Spec 09 §3): jede Rasterebene, unterste zuerst; als PNG-Dateien oder PDF-Seiten. */
-    private fun exportLayers(kind: LayerExport, save: Boolean) {
+    private fun exportLayers(kind: LayerExport, save: Boolean, only: Collection<LayerId>? = null) {
         if (exporting || engine.isClosed) return
         val doc = controller.document
-        val raster = doc.layers.filterNot { it.isGroup }
+        val raster = if (only == null) doc.layers.filterNot { it.isGroup } else rasterOf(doc, only)
+        if (raster.isEmpty()) return
         val base = canvasName.ifBlank { getString(R.string.gallery_untitled) }
         val names = layerFileNames(base, raster.size, "png")
         if (kind == LayerExport.PdfPages) {
@@ -712,6 +729,65 @@ class MainActivity : ComponentActivity() {
             }
             startActivity(ImageShare.chooserMultiple(this@MainActivity, files, ExportFormat.Png.mimeType, getString(R.string.actions_share_title)))
         }
+    }
+
+    /** Rasterebenen unter [ids] (Gruppen samt Inhalt), von unten nach oben. */
+    private fun rasterOf(doc: Document, ids: Collection<LayerId>): List<app.atelier.core.document.Layer> =
+        doc.layers.filter { l -> !l.isGroup && (l.id in ids || ids.any { doc.isInside(l.id, it) }) }
+
+    /**
+     * Ebenen zwischen Leinwänden (Spec 04 Ergänzungen): die Pixel der Ebenen mitnehmen; abgelegt werden sie in der
+     * Galerie (neue Leinwände) oder in einer anderen Leinwand ([dropCarried]).
+     */
+    private fun carryLayers(ids: List<LayerId>) {
+        if (engine.isClosed) return
+        val doc = controller.document
+        val raster = rasterOf(doc, ids)
+        if (raster.isEmpty()) return
+        layersOpen = false
+        val dpi = canvasDpi
+        lifecycleScope.launch {
+            val load = withContext(Dispatchers.IO) {
+                runCatching {
+                    val pixels = raster.map { l -> l.name to (engine.readLayer(l.id)?.rgba ?: return@runCatching null) }
+                    LayerCarry.write(File(cacheDir, CARRY_DIR), doc.id, doc.width, doc.height, dpi, pixels)
+                }.getOrNull()
+            }
+            if (load == null) {
+                Toast.makeText(this@MainActivity, R.string.carry_failed, Toast.LENGTH_SHORT).show()
+            } else {
+                LayerCarry.publish(load)
+            }
+        }
+    }
+
+    /** Mitgenommene Ebenen hier ablegen: je eine neue Ebene als flaches Bild, bei anderer Größe eingepasst. */
+    private fun dropCarried() {
+        val load = LayerCarry.current ?: return
+        val doc = controller.document
+        lifecycleScope.launch {
+            val layers = withContext(Dispatchers.IO) {
+                runCatching {
+                    load.items.map { item ->
+                        val rgba = LayerCarry.read(load, item) ?: return@runCatching null
+                        item.name to fitCarried(load, rgba, doc.width, doc.height)
+                    }
+                }.getOrNull()
+            }
+            if (layers == null || engine.isClosed) {
+                Toast.makeText(this@MainActivity, R.string.carry_failed, Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            for ((name, pixels) in layers) controller.insertImage(name, pixels)
+            LayerCarry.clear()
+        }
+    }
+
+    private fun fitCarried(load: LayerCarry.Load, rgba: ByteArray, width: Int, height: Int): ByteArray {
+        if (load.width == width && load.height == height) return rgba
+        val bitmap = createBitmap(load.width, load.height)
+        bitmap.copyPixelsFromBuffer(java.nio.ByteBuffer.wrap(rgba))  // RGBA8 premultiplied wie Bitmap intern
+        return ImageCodec.canvasPixels(bitmap, width, height).also { bitmap.recycle() }
     }
 
     /**
@@ -770,7 +846,7 @@ class MainActivity : ComponentActivity() {
      */
     private fun insertImage(uri: Uri) = insertImage(uri, asFirstLayer = false)
 
-    private fun insertImage(uri: Uri, asFirstLayer: Boolean) {
+    private fun insertImage(uri: Uri, asFirstLayer: Boolean, asPrivate: Boolean = false) {
         actionsOpen = false
         val doc = controller.document
         lifecycleScope.launch {
@@ -792,7 +868,8 @@ class MainActivity : ComponentActivity() {
                 engine.placeImage(controller.document.activeLayerId, pixels)
                 persistence.markChanged()
             } else {
-                controller.insertImage(getString(R.string.layer_inserted_image), pixels)
+                val name = getString(if (asPrivate) R.string.layer_private_photo else R.string.layer_inserted_image)
+                controller.insertImage(name, pixels, asPrivate)
             }
         }
     }
@@ -1120,6 +1197,47 @@ class MainActivity : ComponentActivity() {
         quickMenuAt = QuickMenuMath.clampCenter(Offset(x, y), outer, surfaceWidth.toFloat(), surfaceHeight.toFloat())
         quickMenuGlide = glide
         quickMenuHighlight = null
+    }
+
+    // Ebenenauswahl per Berührung (Spec 04 Ergänzungen): Anzeige neben dem Finger, nach dem Loslassen ggf. Liste.
+    private var layerPick by mutableStateOf<LayerPickState?>(null)
+
+    /** Getroffene Ebenen am Oberflächenpunkt (aus den Ebenen-Vorschaubildern). */
+    private fun layerPickAt(x: Float, y: Float): LayerPickState {
+        val doc = controller.document
+        val c = canvasMapping()?.toCanvas(Offset(x, y)) ?: return LayerPickState(Offset(x, y), emptyList())
+        val ids = LayerHitTest.layersAt(doc, c.x / doc.width, c.y / doc.height, ::thumbnailAlpha)
+        return LayerPickState(Offset(x, y), ids)
+    }
+
+    /** Deckung 0..255 im Vorschaubild der Ebene an der relativen Stelle, mit einem Pixel Spielraum für den Finger. */
+    private fun thumbnailAlpha(id: LayerId, u: Float, v: Float): Int? {
+        val bitmap = thumbnails[id]?.asAndroidBitmap() ?: return null
+        val cx = (u * bitmap.width).toInt().coerceIn(0, bitmap.width - 1)
+        val cy = (v * bitmap.height).toInt().coerceIn(0, bitmap.height - 1)
+        var best = 0
+        for (y in (cy - 1).coerceAtLeast(0)..(cy + 1).coerceAtMost(bitmap.height - 1)) {
+            for (x in (cx - 1).coerceAtLeast(0)..(cx + 1).coerceAtMost(bitmap.width - 1)) {
+                best = maxOf(best, bitmap.getPixel(x, y) ushr 24)
+            }
+        }
+        return best
+    }
+
+    /** Loslassen: eine getroffene Ebene wird aktiv, bei mehreren bleibt die Liste zum Wählen. */
+    private fun finishLayerPick(x: Float, y: Float) {
+        val state = layerPickAt(x, y)
+        when (state.candidates.size) {
+            0 -> {
+                layerPick = null
+                showNotice(getString(R.string.layer_select_none))
+            }
+            1 -> {
+                layerPick = null
+                controller.select(state.candidates[0])
+            }
+            else -> layerPick = state.copy(choosing = true)
+        }
     }
 
     private fun closeQuickMenu() {
@@ -2437,6 +2555,22 @@ class MainActivity : ComponentActivity() {
                                 onDismiss = ::closeQuickMenu,
                             )
                         }
+                        layerPick?.let { state ->
+                            LayerPickOverlay(state, controller.document) { id ->
+                                layerPick = null
+                                controller.select(id)
+                            }
+                        }
+                        // Mitgenommene Ebenen (Spec 04 Ergänzungen): in einer anderen Leinwand als flaches Bild ablegen.
+                        LayerCarry.current?.let { load ->
+                            CarryBar(
+                                load = load,
+                                dropLabel = R.string.carry_drop_canvas,
+                                onDrop = if (load.source != document?.id) ::dropCarried else null,
+                                onDiscard = LayerCarry::clear,
+                                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp),
+                            )
+                        }
                         if (gestureSettingsOpen) {
                             GestureSettingsPanel(
                                 settings = gestureSettings,
@@ -2623,6 +2757,11 @@ class MainActivity : ComponentActivity() {
             cancel.recycle()
             if (holdFunction == GestureFunction.QuickMenu) {
                 openQuickMenu(lastX, lastY, glide = true)
+                return@Runnable
+            }
+            if (holdFunction == GestureFunction.LayerSelect) {
+                layerPicking = true
+                layerPick = layerPickAt(lastX, lastY)
                 return@Runnable
             }
             picking = true
@@ -2887,8 +3026,26 @@ class MainActivity : ComponentActivity() {
             return true
         }
 
-        /** Halten löst diese Funktion aus (Pipette oder QuickMenu), gemerkt beim Aufsetzen. */
+        /** Halten löst diese Funktion aus (Pipette, QuickMenu oder Ebenenauswahl), gemerkt beim Aufsetzen. */
         private var holdFunction: GestureFunction? = null
+
+        /** Ebenenauswahl läuft: Bewegen hebt die Ebenen unter dem Finger hervor, Loslassen wählt. */
+        private var layerPicking = false
+
+        private fun layerPickTouch(event: MotionEvent): Boolean {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_MOVE -> layerPick = layerPickAt(event.x, event.y)
+                MotionEvent.ACTION_UP -> {
+                    layerPicking = false
+                    finishLayerPick(event.x, event.y)
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    layerPicking = false
+                    layerPick = null
+                }
+            }
+            return true
+        }
 
         /** QuickMenu per Halten geöffnet: der Finger wählt ein Feld, Loslassen führt es aus (Spec 02 §5). */
         private fun glide(event: MotionEvent): Boolean {
@@ -2913,6 +3070,7 @@ class MainActivity : ComponentActivity() {
         @SuppressLint("ClickableViewAccessibility")
         override fun onTouch(view: View, event: MotionEvent): Boolean {
             if (quickMenuAt != null && quickMenuGlide) return glide(event)
+            if (layerPicking) return layerPickTouch(event)
             if (adjustSettings != null) return adjustTouch(event)
             if (cropTool != null) return cropTouch(event)
             if (transformTool != null) return transformTouch(event)
@@ -2931,7 +3089,8 @@ class MainActivity : ComponentActivity() {
             if (event.actionMasked == MotionEvent.ACTION_DOWN && shapeOffer != null) dismissShape()
             if (event.actionMasked == MotionEvent.ACTION_DOWN) {
                 closingPanel = layersOpen || libraryOpen || colorOpen || actionsOpen || copyMenuOpen || gestureSettingsOpen ||
-                    pressureOpen
+                    pressureOpen || layerPick != null
+                layerPick = null
                 pressureOpen = false
                 actionsOpen = false
                 layersOpen = false
@@ -2943,6 +3102,11 @@ class MainActivity : ComponentActivity() {
                 val pressed = downTrigger(stylus, event.buttonState)?.let(gestureSettings::functionFor)
                 if (!closingPanel && pressed == GestureFunction.QuickMenu) {
                     openQuickMenu(event.x, event.y, glide = true)
+                    return true
+                }
+                if (!closingPanel && pressed == GestureFunction.LayerSelect) {
+                    layerPicking = true
+                    layerPick = layerPickAt(event.x, event.y)
                     return true
                 }
                 if (!closingPanel && continueFill) {
@@ -2959,7 +3123,7 @@ class MainActivity : ComponentActivity() {
                 }
                 picking = false
                 holdFunction = gestureSettings.functionFor(GestureTrigger.TouchHold)
-                    ?.takeIf { it == GestureFunction.Eyedropper || it == GestureFunction.QuickMenu }
+                    ?.takeIf { it == GestureFunction.Eyedropper || it == GestureFunction.QuickMenu || it == GestureFunction.LayerSelect }
                 val holdFn = holdFunction
                 if (!closingPanel && holdFn != null && event.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER) {
                     holdView = view
@@ -3067,6 +3231,9 @@ class MainActivity : ComponentActivity() {
         const val SETTINGS_FILE = "einstellungen.json"
         /** Kennung der zu öffnenden Leinwand (aus der Galerie). */
         const val EXTRA_CANVAS_ID = "app.atelier.CANVAS_ID"
+
+        /** Mitgenommene Ebenen (LayerCarry) unter cacheDir. */
+        private const val CARRY_DIR = "carry"
 
         /** Die Uri ist eine Datei mit Ebenen (PSD, TIFF, PDF), das Dokument steht schon (Spec 09 §2). */
         const val EXTRA_LAYERED = "app.atelier.LAYERED"

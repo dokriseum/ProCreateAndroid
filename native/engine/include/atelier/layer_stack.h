@@ -29,6 +29,10 @@ struct LayerDesc {
     bool clipping = false;
     bool reference = false;
     bool passThrough = false;  ///< nur Gruppen: Füllmethode „Durchreichen"
+    /// Solo-Sichtbarkeit einer anderen Ebene blendet sie in der Anzeige aus; Export und Vorschaubild sehen sie.
+    bool soloHidden = false;
+    /// Private Ebene: fehlt im Vorschaubild der Galerie und im Zeitraffer, nicht im Export.
+    bool privateLayer = false;
 
     bool operator==(const LayerDesc&) const = default;
 };

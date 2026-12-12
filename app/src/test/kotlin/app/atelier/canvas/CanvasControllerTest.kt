@@ -473,4 +473,44 @@ class CanvasControllerTest {
         c.select(LayerId(3))
         assertFalse(c.beginAdjust(pen = false))
     }
+
+    @Test
+    fun `Solo ist kein Schritt, bleibt beim Rueckgaengig und endet vor dem Zusammenfuehren`() {
+        val c = controller()
+        c.addLayer()
+        c.toggleSolo(LayerId(2))
+        assertEquals(LayerId(2), c.document.soloLayerId)
+        assertTrue(c.document.isSoloHidden(LayerId(1)))
+        c.setVisible(LayerId(1), false)
+        c.undo()
+        assertEquals(LayerId(2), c.document.soloLayerId, "Rückgängig ändert die Ansicht nicht")
+        assertTrue(c.document.layer(LayerId(1))!!.visible)
+        c.undo()
+        assertEquals(HistoryLabel.AddLayer, c.redo()!!.label)
+        c.toggleSolo(LayerId(2))
+        assertNull(c.document.soloLayerId, "erneut halten schaltet aus")
+        c.toggleSolo(LayerId(2))
+        assertTrue(c.merge(listOf(LayerId(1), LayerId(2))))
+        assertNull(c.document.soloLayerId)
+    }
+
+    @Test
+    fun `Sammelmenue dupliziert und loescht in einem Schritt, privates Bild`() {
+        val c = controller()
+        c.addLayer()
+        c.addLayer()
+        c.duplicateAll(listOf(LayerId(1), LayerId(3)))
+        assertEquals(listOf(1L, 4L, 2L, 3L, 5L), c.document.layers.map { it.id.value })
+        assertEquals(HistoryLabel.DuplicateLayer, c.undo()!!.label)
+        assertEquals(listOf(1L, 2L, 3L), c.document.layers.map { it.id.value })
+        c.setLocked(LayerId(2), true)
+        assertTrue(c.deleteAll(listOf(LayerId(2), LayerId(3))))
+        assertEquals(listOf(1L, 2L), c.document.layers.map { it.id.value }, "gesperrte bleibt")
+        assertFalse(c.deleteAll(listOf(LayerId(2))))
+        c.insertImage("Privates Foto", ByteArray(4), asPrivate = true)
+        assertTrue(c.document.activeLayer.isPrivate)
+        c.setPrivate(c.document.activeLayerId, false)
+        assertFalse(c.document.activeLayer.isPrivate)
+        assertEquals(HistoryLabel.Private, c.undo()!!.label)
+    }
 }

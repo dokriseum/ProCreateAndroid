@@ -61,6 +61,8 @@ data class Layer(
     val assisted: Boolean = false,
     /** Textebene (Spec 08 §4): Inhalt, aus dem die Pixel entstehen; null = Rasterebene (auch nach Rasterisieren). */
     val text: TextContent? = null,
+    /** Private Ebene (Spec 04 Ergänzungen): fehlt im Vorschaubild der Galerie und im Zeitraffer; Label „Privat". */
+    val isPrivate: Boolean = false,
 ) {
     init {
         require(opacity in 0f..1f) { "Deckkraft muss in 0..1 liegen, war $opacity" }

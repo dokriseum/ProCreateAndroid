@@ -49,6 +49,9 @@ interface CanvasActions {
     fun insertFile()
     fun insertPhoto()
 
+    /** Hinzufügen › Privates Foto einfügen (Spec 04 Ergänzungen): als private Ebene. */
+    fun insertPrivatePhoto() {}
+
     /** Hinzufügen › Text hinzufügen (Spec 08 §4). */
     fun addText() {}
     fun share(options: ExportOptions)
@@ -164,6 +167,10 @@ fun ActionsPanel(
                 ActionsTab.Add -> {
                     ActionRow(stringResource(R.string.actions_insert_file), "actions-insert-file", actions::insertFile)
                     ActionRow(stringResource(R.string.actions_insert_photo), "actions-insert-photo", actions::insertPhoto)
+                    ActionRow(
+                        stringResource(R.string.actions_insert_private_photo), "actions-insert-private-photo",
+                        actions::insertPrivatePhoto,
+                    )
                     ActionRow(stringResource(R.string.actions_add_text), "actions-add-text", actions::addText)
                     ActionRow(stringResource(R.string.actions_cut), "actions-cut", actions::cut)
                     ActionRow(stringResource(R.string.actions_copy), "actions-copy", actions::copy)
