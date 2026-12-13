@@ -315,9 +315,9 @@ class EngineFacade internal constructor(
         return CanvasImage(size[0], size[1], rgba)
     }
 
-    override fun fillPreview(id: LayerId, x: Float, y: Float, argb: Int, threshold: Float) {
+    override fun fillPreview(id: LayerId, x: Float, y: Float, argb: Int, threshold: Float, recolor: Boolean) {
         checkUsable()
-        native.fillPreview(handle, id.value, x, y, argb, threshold.coerceIn(0f, 1f))
+        native.fillPreview(handle, id.value, x, y, argb, threshold.coerceIn(0f, 1f), recolor)
     }
 
     override fun fillCommit(record: Long) {

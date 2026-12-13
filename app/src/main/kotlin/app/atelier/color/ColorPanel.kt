@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,6 +41,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.material3.TextButton
+import app.atelier.canvas.ColorDrag
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -108,6 +116,9 @@ internal suspend fun PointerInputScope.colorGestures(
     }
 }
 
+/** So weit muss der Griff gezogen werden, damit das Panel zum Farb-Begleiter wird. */
+private val DETACH_DISTANCE = 64.dp
+
 /** Pixelgröße des Scheibenbilds (wird pro Farbton neu gerechnet). */
 private const val DISC_PIXELS = 192
 
@@ -116,6 +127,11 @@ private const val DISC_PIXELS = 192
  * der zuletzt benutzten Farben, darunter die Ansichten Scheibe, Klassisch, Harmonie, Werte und Paletten (nur mit
  * [palettes]); unter den ersten vier steht die Standardpalette kompakt. Jede Änderung geht als neuer [ColorState] an
  * [onChange]; ein Zug auf Scheibe oder Slider zählt als eine Änderung der vorigen Farbe.
+ *
+ * Farb-Begleiter (R03 §1.1): mit [onDetach] trägt das Panel oben einen grauen Griff; weit genug weggezogen meldet es
+ * die Root-Lage seiner oberen linken Ecke. [floating] ist die verkleinerte, frei schwebende Fassung: Titelleiste
+ * ziehen verschiebt ([onMoveBy]), „×" schließt ([onClose]). Mit [onSwatchDrag] lassen sich Palettenfelder auf die
+ * Leinwand ziehen (SwatchDrop).
  */
 @Composable
 fun ColorPanel(
@@ -125,6 +141,11 @@ fun ColorPanel(
     palettes: PaletteLibrary? = null,
     onPalettesChange: (PaletteLibrary) -> Unit = {},
     paletteActions: PaletteActions? = null,
+    onSwatchDrag: ((Int, ColorDrag) -> Unit)? = null,
+    floating: Boolean = false,
+    onDetach: ((Offset) -> Unit)? = null,
+    onMoveBy: (Offset) -> Unit = {},
+    onClose: () -> Unit = {},
 ) {
     var tab by rememberSaveable { mutableStateOf(ColorTab.Disc) }
     val current by rememberUpdatedState(colors)
@@ -137,19 +158,81 @@ fun ColorPanel(
     val endAdjust: () -> Unit = { dragStart = null }
     val pick: (Hsb) -> Unit = { onChange(current.pick(it)) }
 
+    // Griff gezogen: das Panel folgt, bis es losgelassen wird.
+    var pull by remember { mutableStateOf(Offset.Zero) }
+    var panelCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val detachPx = with(LocalDensity.current) { DETACH_DISTANCE.toPx() }
+    val latestDetach by rememberUpdatedState(onDetach)
+    val latestMove by rememberUpdatedState(onMoveBy)
     Surface(
-        modifier = modifier.width(380.dp).testTag("color-panel"),
+        modifier = modifier
+            .width(if (floating) 320.dp else 380.dp)
+            .graphicsLayer {
+                translationX = pull.x
+                translationY = pull.y
+            }
+            .onGloballyPositioned { panelCoordinates = it }
+            .testTag(if (floating) "color-companion" else "color-panel"),
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
-        tonalElevation = 4.dp,
+        tonalElevation = if (floating) 8.dp else 4.dp,
     ) {
         // Fällt das Panel höher aus als der Platz (kleine Bildschirme), lässt es sich rollen.
         Column(
-            modifier = Modifier.verticalScroll(rememberScrollState()).padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.verticalScroll(rememberScrollState()).padding(if (floating) 8.dp else 12.dp),
+            verticalArrangement = Arrangement.spacedBy(if (floating) 6.dp else 10.dp),
         ) {
+            if (onDetach != null && !floating) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(18.dp)
+                        .pointerInput(Unit) {
+                            detectDragGestures(
+                                onDragEnd = {
+                                    val origin = panelCoordinates?.positionInRoot()
+                                    if (origin != null && pull.getDistance() >= detachPx) latestDetach?.invoke(origin)
+                                    pull = Offset.Zero
+                                },
+                                onDragCancel = { pull = Offset.Zero },
+                                onDrag = { change, amount ->
+                                    change.consume()
+                                    pull += amount
+                                },
+                            )
+                        }
+                        .testTag("color-grip"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        Modifier
+                            .size(44.dp, 5.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)),
+                    )
+                }
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.color_title), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                Text(
+                    stringResource(R.string.color_title),
+                    style = if (floating) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
+                    modifier = Modifier
+                        .weight(1f)
+                        .then(
+                            if (floating) {
+                                Modifier
+                                    .pointerInput(Unit) {
+                                        detectDragGestures { change, amount ->
+                                            change.consume()
+                                            latestMove(amount)
+                                        }
+                                    }
+                                    .testTag("color-companion-title")
+                            } else {
+                                Modifier
+                            },
+                        ),
+                )
                 Swatch(colors.primary.argb, stringResource(R.string.color_primary), Modifier.size(48.dp, 30.dp).testTag("color-primary"))
                 Spacer(Modifier.width(6.dp))
                 Swatch(
@@ -157,6 +240,11 @@ fun ColorPanel(
                     Modifier.size(48.dp, 30.dp).testTag("color-secondary"),
                     onClick = { onChange(current.swapSecondary()) },
                 )
+                if (floating) {
+                    TextButton(onClick = onClose, modifier = Modifier.testTag("color-companion-close")) {
+                        Text("×", style = MaterialTheme.typography.titleMedium)
+                    }
+                }
             }
             History(colors.history, onPick = { pick(Hsb.of(it, current.primary.h)) })
             val tabs = ColorTab.entries.filter { it != ColorTab.Palettes || palettes != null }
@@ -192,7 +280,7 @@ fun ColorPanel(
                 ColorTab.Harmony -> HarmonyPicker(colors.primary, adjust, endAdjust, pick)
                 ColorTab.Values -> ValuePicker(colors.primary, adjust, endAdjust, pick)
                 ColorTab.Palettes -> if (palettes != null) {
-                    PalettesTab(palettes, onPalettesChange, colors.primary, pickArgb, paletteActions)
+                    PalettesTab(palettes, onPalettesChange, colors.primary, pickArgb, paletteActions, onSwatchDrag)
                 }
             }
             // Standardpalette kompakt unter den Farbansichten.
@@ -200,7 +288,7 @@ fun ColorPanel(
             if (shown != ColorTab.Palettes && palettes != null && default != null) {
                 // Drei Zeilen sichtbar, weitere durch Rollen.
                 Box(Modifier.heightIn(max = 112.dp).verticalScroll(rememberScrollState())) {
-                    PaletteGrid(default, cards = false, current = colors.primary, onPick = pickArgb, onChange = { onPalettesChange(palettes.update(it)) }, tag = "palette-default")
+                    PaletteGrid(default, cards = false, current = colors.primary, onPick = pickArgb, onChange = { onPalettesChange(palettes.update(it)) }, tag = "palette-default", onSwatchDrag = onSwatchDrag)
                 }
             }
         }

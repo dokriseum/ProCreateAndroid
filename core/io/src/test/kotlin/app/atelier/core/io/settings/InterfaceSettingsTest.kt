@@ -54,6 +54,19 @@ class InterfaceSettingsTest {
     }
 
     @Test
+    fun `Schwellwerte von ColorDrop und SwatchDrop und die Flut werden gemerkt`() {
+        assertEquals(0.25f, InterfaceSettings().colorDropThreshold)
+        val file = File(dir, "einstellungen.json")
+        val s = InterfaceSettings(colorDropThreshold = 0.1f, swatchDropThreshold = 0.7f, recolorFlood = 0.4f)
+        InterfaceStore(file).save(s)
+        assertEquals(s, InterfaceStore(file).load())
+        file.writeText("""{"format":"atelier.settings","version":1,"swatchDropThreshold":3,"recolorFlood":-1}""")
+        val loaded = InterfaceStore(file).load()
+        assertEquals(1f, loaded.swatchDropThreshold)
+        assertEquals(0f, loaded.recolorFlood)
+    }
+
+    @Test
     fun `Alles zuruecksetzen betrifft nur Druck und Glaettung`() {
         val s = InterfaceSettings(lightInterface = true, stabilization = 0.5f, motionFilter = 0.2f, tipBinding = false,
             pressureCurve = listOf(0f, 0.2f, 1f, 0.8f), calibrated = true).pressureReset()

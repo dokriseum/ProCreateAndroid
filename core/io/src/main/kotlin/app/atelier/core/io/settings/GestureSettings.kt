@@ -202,6 +202,8 @@ enum class QuickAction {
     Deselect,
     Transform,
     Eyedropper,
+    /** Umfärben (R03 §1.9): nur über das QuickMenu erreichbar. */
+    Recolor,
     Undo,
     Redo,
     Fullscreen,

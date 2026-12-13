@@ -3,7 +3,6 @@ package app.atelier.color
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,6 +43,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import app.atelier.canvas.ColorDrag
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -239,6 +241,7 @@ internal fun colorName(argb: Int): String {
 /**
  * Felder einer Palette: kompakt [Palette.ROW] je Zeile oder als Karten (3 je Zeile, mit Namen). Tippen auf ein Feld
  * wählt die Farbe, Tippen auf ein leeres Feld speichert die aktuelle Farbe dort, Halten öffnet Ersetzen/Löschen.
+ * Mit [onSwatchDrag] lässt sich ein Feld seitlich herausziehen (SwatchDrop, R03 §1.6): Farbe und Zug in Root-Punkten.
  */
 @Composable
 internal fun PaletteGrid(
@@ -248,7 +251,9 @@ internal fun PaletteGrid(
     onPick: (Int) -> Unit,
     onChange: (Palette) -> Unit,
     tag: String,
+    onSwatchDrag: ((Int, ColorDrag) -> Unit)? = null,
 ) {
+    val latestDrag by rememberUpdatedState(onSwatchDrag)
     val latestPalette by rememberUpdatedState(palette)
     val latestColor by rememberUpdatedState(current)
     var menuIndex by remember { mutableIntStateOf(-1) }
@@ -260,14 +265,17 @@ internal fun PaletteGrid(
                 for (i in row until row + columns) {
                     val slot = slots.getOrNull(i)
                     Box(modifier = Modifier.weight(1f)) {
+                        var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
                         val cell = Modifier
                             .fillMaxWidth()
                             .then(if (cards) Modifier.height(30.dp) else Modifier.aspectRatio(1f))
                             .clip(RoundedCornerShape(4.dp))
                             .background(if (slot != null) Color(slot.argb) else Color.Transparent)
                             .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = if (slot != null) 0.25f else 0.15f), RoundedCornerShape(4.dp))
-                            .pointerInput(i) {
-                                detectTapGestures(
+                            .onGloballyPositioned { coordinates = it }
+                            .pointerInput(i, onSwatchDrag != null) {
+                                swatchGestures(
+                                    draggable = { latestPalette.slots.getOrNull(i) != null },
                                     onTap = {
                                         val color = latestPalette.slots.getOrNull(i)
                                         if (color != null) {
@@ -276,7 +284,16 @@ internal fun PaletteGrid(
                                             onChange(latestPalette.withSlot(i, PaletteColor.of(latestColor.argb)))
                                         }
                                     },
-                                    onLongPress = { if (latestPalette.slots.getOrNull(i) != null) menuIndex = i },
+                                    onHold = { if (latestPalette.slots.getOrNull(i) != null) menuIndex = i },
+                                    onDrag = if (onSwatchDrag == null) {
+                                        null
+                                    } else {
+                                        { event ->
+                                            val argb = latestPalette.slots.getOrNull(i)?.argb
+                                            if (argb != null || event !is ColorDrag.Start) latestDrag?.invoke(argb ?: 0, event)
+                                        }
+                                    },
+                                    toRoot = { p -> coordinates?.localToRoot(p) ?: p },
                                 )
                             }
                             .testTag("$tag-cell-$i")
@@ -329,6 +346,7 @@ internal fun PalettesTab(
     current: Hsb,
     onPick: (Int) -> Unit,
     actions: PaletteActions?,
+    onSwatchDrag: ((Int, ColorDrag) -> Unit)? = null,
 ) {
     var cards by rememberSaveable { mutableStateOf(false) }
     var addMenu by remember { mutableStateOf(false) }
@@ -385,7 +403,7 @@ internal fun PalettesTab(
                     onDuplicate = { onChange(latest.duplicate(palette.id, palette.name + copySuffix)) },
                     onDelete = { onChange(latest.remove(palette.id)) },
                 )
-                PaletteGrid(palette, cards, current, onPick, { onChange(latest.update(it)) }, "palette-$index")
+                PaletteGrid(palette, cards, current, onPick, { onChange(latest.update(it)) }, "palette-$index", onSwatchDrag)
             }
         }
     }

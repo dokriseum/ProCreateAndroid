@@ -79,6 +79,82 @@ FillMask floodFill(const uint8_t* rgba, int32_t width, int32_t height, int32_t x
     return mask;
 }
 
+namespace {
+
+/// Farbabstand ohne Deckung: beide Pixel entmultipliziert, euklidisch in RGB, 0 … 1.
+float colorDistance(const uint8_t* a, const uint8_t* b) {
+    float sum = 0.0f;
+    for (int c = 0; c < 3; ++c) {
+        const float va = static_cast<float>(a[c]) * 255.0f / static_cast<float>(a[3]);
+        const float vb = static_cast<float>(b[c]) * 255.0f / static_cast<float>(b[3]);
+        const float d = va - vb;
+        sum += d * d;
+    }
+    return std::sqrt(sum) / (std::sqrt(3.0f) * 255.0f);
+}
+
+}  // namespace
+
+FillMask recolorMask(const uint8_t* rgba, int32_t width, int32_t height, int32_t x, int32_t y, float threshold) {
+    FillMask mask;
+    if (rgba == nullptr || x < 0 || y < 0 || x >= width || y >= height) return mask;
+    const size_t start = static_cast<size_t>(y) * width + x;
+    if (rgba[start * 4 + 3] == 0) return mask;
+    mask.width = width;
+    mask.height = height;
+    mask.cells.assign(static_cast<size_t>(width) * static_cast<size_t>(height), 0);
+    const float limit = std::clamp(threshold, 0.0f, kMaxFillThreshold);
+    uint8_t seed[4];
+    std::copy_n(rgba + start * 4, 4, seed);
+    const auto accepts = [&](int32_t px, int32_t py) {
+        const size_t i = static_cast<size_t>(py) * width + px;
+        return mask.cells[i] == 0 && rgba[i * 4 + 3] != 0 && colorDistance(rgba + i * 4, seed) <= limit;
+    };
+    mask.left = width;
+    mask.top = height;
+    mask.right = 0;
+    mask.bottom = 0;
+    std::vector<std::pair<int32_t, int32_t>> stack{{x, y}};
+    while (!stack.empty()) {
+        auto [sx, sy] = stack.back();
+        stack.pop_back();
+        if (!accepts(sx, sy)) continue;
+        int32_t l = sx;
+        int32_t r = sx;
+        while (l > 0 && accepts(l - 1, sy)) --l;
+        while (r < width - 1 && accepts(r + 1, sy)) ++r;
+        uint8_t* row = &mask.cells[static_cast<size_t>(sy) * width];
+        std::fill(row + l, row + r + 1, FillMask::kArea);
+        mask.left = std::min(mask.left, l);
+        mask.right = std::max(mask.right, r + 1);
+        mask.top = std::min(mask.top, sy);
+        mask.bottom = std::max(mask.bottom, sy + 1);
+        for (int32_t ny : {sy - 1, sy + 1}) {
+            if (ny < 0 || ny >= height) continue;
+            bool inSpan = false;
+            for (int32_t px = l; px <= r; ++px) {
+                const bool ok = accepts(px, ny);
+                if (ok && !inSpan) stack.emplace_back(px, ny);
+                inSpan = ok;
+            }
+        }
+    }
+    if (mask.right <= mask.left) mask.left = mask.top = mask.right = mask.bottom = 0;
+    return mask;
+}
+
+void applyRecolor(uint8_t* rgba, const FillMask& mask, const uint8_t rgb[3]) {
+    if (mask.empty()) return;
+    for (int32_t py = mask.top; py < mask.bottom; ++py) {
+        for (int32_t px = mask.left; px < mask.right; ++px) {
+            const size_t i = static_cast<size_t>(py) * mask.width + px;
+            if (mask.cells[i] != FillMask::kArea) continue;
+            uint8_t* p = rgba + i * 4;
+            for (int c = 0; c < 3; ++c) p[c] = static_cast<uint8_t>((rgb[c] * p[3] + 127) / 255);
+        }
+    }
+}
+
 void applyFill(uint8_t* rgba, const FillMask& mask, const uint8_t color[4]) {
     if (mask.empty()) return;
     for (int32_t py = mask.top; py < mask.bottom; ++py) {

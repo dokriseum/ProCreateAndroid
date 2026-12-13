@@ -10,6 +10,7 @@ enum class HistoryLabel {
     MergeLayers,
     ClearLayer,
     Fill,
+    Recolor,
     Visibility,
     Opacity,
     BlendMode,

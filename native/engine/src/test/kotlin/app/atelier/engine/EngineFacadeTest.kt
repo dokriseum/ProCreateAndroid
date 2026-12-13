@@ -127,8 +127,8 @@ class EngineFacadeTest {
         override fun clearLayer(handle: Long, layer: Long, record: Long) {
             calls += "clear($layer#$record)"
         }
-        override fun fillPreview(handle: Long, layer: Long, x: Float, y: Float, argb: Int, threshold: Float) {
-            calls += "fill($layer,$x,$y,${Integer.toHexString(argb)},$threshold)"
+        override fun fillPreview(handle: Long, layer: Long, x: Float, y: Float, argb: Int, threshold: Float, recolor: Boolean) {
+            calls += (if (recolor) "recolor" else "fill") + "($layer,$x,$y,${Integer.toHexString(argb)},$threshold)"
         }
         override fun fillCommit(handle: Long, record: Long) {
             calls += "fillCommit($record)"
@@ -570,6 +570,8 @@ class EngineFacadeTest {
         engine.fillCommit(42L)
         engine.fillCancel()
         assertEquals(listOf("fill(3,10.0,20.0,ff102030,1.0)", "fillCommit(42)", "fillCancel"), native.calls.takeLast(3))
+        engine.fillPreview(app.atelier.core.document.LayerId(3), 1f, 2f, 0xFF102030.toInt(), 0.3f, recolor = true)
+        assertEquals("recolor(3,1.0,2.0,ff102030,0.3)", native.calls.last())
     }
 
     @Test

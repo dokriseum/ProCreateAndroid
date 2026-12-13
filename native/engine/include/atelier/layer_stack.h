@@ -141,6 +141,7 @@ struct DocumentCommand {
     float x = 0.0f;          ///< nur FillPreview: Oberflächenpunkt
     float y = 0.0f;
     float threshold = 0.0f;  ///< nur FillPreview: 0..1
+    bool recolor = false;    ///< nur FillPreview: Umfärben (R03 §1.9) statt ColorDrop
     rhi::Color color;        ///< nur FillPreview und FillLayer: nicht premultiplied
     std::shared_ptr<const std::vector<TileData>> tiles;  ///< nur ImportTiles
     std::shared_ptr<const std::vector<uint8_t>> pixels;  ///< nur PlaceImage und Select (Load)
@@ -162,9 +163,11 @@ struct DocumentCommand {
         return {Type::ClearLayer, {}, {}, layer, record, {}};
     }
     static DocumentCommand swap(uint64_t record) { return {Type::SwapPixels, {}, {}, 0, record, {}}; }
-    static DocumentCommand fillPreview(int64_t layer, float x, float y, rhi::Color color, float threshold) {
+    static DocumentCommand fillPreview(int64_t layer, float x, float y, rhi::Color color, float threshold,
+                                       bool recolor = false) {
         DocumentCommand c;
         c.type = Type::FillPreview;
+        c.recolor = recolor;
         c.target = layer;
         c.x = x;
         c.y = y;

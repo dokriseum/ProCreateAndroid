@@ -23,9 +23,10 @@ interface DocumentRenderer {
 
     /**
      * ColorDrop (Spec 05 §3): Fläche um den Oberflächenpunkt ([x], [y]) auf [id] mit [argb] füllen, als Vorschau –
-     * eine weitere ersetzt sie (z. B. mit anderem Schwellwert 0..1).
+     * eine weitere ersetzt sie (z. B. mit anderem Schwellwert 0..1). Mit [recolor] (Umfärben, R03 §1.9) wird statt
+     * dessen die zusammenhängende ähnliche Farbe unter dem Punkt in [argb] umgefärbt, die Deckung bleibt.
      */
-    fun fillPreview(id: LayerId, x: Float, y: Float, argb: Int, threshold: Float) {}
+    fun fillPreview(id: LayerId, x: Float, y: Float, argb: Int, threshold: Float, recolor: Boolean = false) {}
 
     /** Vorschau übernehmen; den Inhalt davor unter [record] sichern. */
     fun fillCommit(record: Long) {}

@@ -33,6 +33,15 @@ float pixelDistance(const uint8_t* a, const uint8_t* b);
 /// leere Maske.
 FillMask floodFill(const uint8_t* rgba, int32_t width, int32_t height, int32_t x, int32_t y, float threshold);
 
+/// Umfärben (R03 §1.9): zusammenhängende Fläche (4er-Nachbarschaft) um (x, y) aus Pixeln mit Deckung, deren Farbe
+/// (ohne Deckung, nicht premultiplied) höchstens threshold (0..1, begrenzt auf kMaxFillThreshold) vom Startpixel
+/// abweicht. So gehören die weichen Kanten eines Strichs zur Fläche. Kein Saum; leere Maske, wenn das Startpixel leer
+/// oder außerhalb ist.
+FillMask recolorMask(const uint8_t* rgba, int32_t width, int32_t height, int32_t x, int32_t y, float threshold);
+
+/// Färbt die Fläche der Maske in color (RGB, nicht premultiplied) um und behält dabei die Deckung jedes Pixels.
+void applyRecolor(uint8_t* rgba, const FillMask& mask, const uint8_t rgb[3]);
+
 /// Füllt rgba nach der Maske mit color (RGBA8 premultiplied): Fläche ersetzen, Saum dahinter legen.
 void applyFill(uint8_t* rgba, const FillMask& mask, const uint8_t color[4]);
 

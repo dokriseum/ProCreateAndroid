@@ -147,25 +147,30 @@ class CanvasController(
     // --- ColorDrop (Spec 05 §3) ---
 
     private var fillActive = false
+    private var fillRecolor = false
+
+    /** Läuft gerade eine Vorschau (ColorDrop oder Umfärben)? */
+    val fillPreviewing: Boolean get() = fillActive
 
     /**
      * Vorschau einer Füllung der aktiven Ebene am Oberflächenpunkt; ersetzt eine laufende. false (und nichts
-     * geschieht), wenn die Ebene gesperrt oder ausgeblendet ist.
+     * geschieht), wenn die Ebene gesperrt oder ausgeblendet ist. Mit [recolor] wird umgefärbt (R03 §1.9).
      */
-    fun previewFill(x: Float, y: Float, argb: Int, threshold: Float): Boolean {
+    fun previewFill(x: Float, y: Float, argb: Int, threshold: Float, recolor: Boolean = false): Boolean {
         if (!canPaint()) return false
-        renderer.fillPreview(document.paintTargetId, x, y, paintColor(argb), threshold)
+        renderer.fillPreview(document.paintTargetId, x, y, paintColor(argb), threshold, recolor)
         fillActive = true
+        fillRecolor = recolor
         return true
     }
 
-    /** Laufende Vorschau als Schritt „Füllen" übernehmen. */
+    /** Laufende Vorschau als Schritt „Füllen" bzw. „Umfärben" übernehmen. */
     fun commitFill() {
         if (!fillActive) return
         fillActive = false
         val record = nextRecord++
         renderer.fillCommit(record)
-        push(DocumentStep(HistoryLabel.Fill, document, document, record))
+        push(DocumentStep(if (fillRecolor) HistoryLabel.Recolor else HistoryLabel.Fill, document, document, record))
     }
 
     fun cancelFill() {
@@ -475,6 +480,7 @@ class CanvasController(
 
     /** Nimmt den jüngsten Schritt zurück; liefert ihn für den Banner, null ohne Schritt. */
     fun undo(): HistoryStep? {
+        cancelFill()  // eine stehende Vorschau (Umfärben) verschwindet einfach
         endSelection()
         val step = history.undo() ?: return null
         when (step) {
@@ -491,6 +497,7 @@ class CanvasController(
     }
 
     fun redo(): HistoryStep? {
+        cancelFill()
         endSelection()
         val step = history.redo() ?: return null
         when (step) {

@@ -914,4 +914,8 @@
         <item quantity="one">%1$d new canvas</item>
         <item quantity="other">%1$d new canvases</item>
     </plurals>
+    <string name="history_recolor">Recolor</string>
+    <string name="quick_action_recolor">Recolor</string>
+    <string name="recolor_flood">Recolor · Flood %1$d %%</string>
+    <string name="recolor_done">Done</string>
 </resources>

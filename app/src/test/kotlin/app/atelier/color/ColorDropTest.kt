@@ -80,4 +80,12 @@ class ColorDropTest {
         drop.poll(1000, onCanvas = false)
         assertFalse(drop.adjusting, "über der Leiste keine Vorschau")
     }
+
+    @Test
+    fun `Gemerkter Schwellwert wird uebernommen`() {
+        drop.restore(0.6f)
+        assertEquals(0.6f, drop.threshold)
+        drop.restore(3f)
+        assertEquals(1f, drop.threshold)
+    }
 }

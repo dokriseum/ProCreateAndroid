@@ -212,6 +212,7 @@ fun quickActionLabel(action: QuickAction): String = stringResource(
         QuickAction.Deselect -> R.string.quick_action_deselect
         QuickAction.Transform -> R.string.quick_action_transform
         QuickAction.Eyedropper -> R.string.quick_action_eyedropper
+        QuickAction.Recolor -> R.string.quick_action_recolor
         QuickAction.Undo -> R.string.history_undo
         QuickAction.Redo -> R.string.history_redo
         QuickAction.Fullscreen -> R.string.quick_action_fullscreen

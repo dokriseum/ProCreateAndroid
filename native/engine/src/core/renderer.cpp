@@ -2010,14 +2010,22 @@ void Renderer::fillPreview(rhi::Device& device, const DocumentCommand& command) 
     const auto cx = static_cast<int32_t>(std::floor(toCanvas.mapX(command.x, command.y)));
     const auto cy = static_cast<int32_t>(std::floor(toCanvas.mapY(command.x, command.y)));
     std::vector<uint8_t> result = fill_->base;
-    const std::vector<uint8_t>& regionSource = fill_->reference.empty() ? fill_->base : fill_->reference;
-    const FillMask mask = floodFill(regionSource.data(), canvas.width, canvas.height, cx, cy, command.threshold);
     const rhi::Color c = command.color;
     const auto to8 = [](float v) { return static_cast<uint8_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
-    const float a = std::clamp(c.a, 0.0f, 1.0f);
-    const uint8_t color[4] = {to8(c.r * a), to8(c.g * a), to8(c.b * a), to8(a)};
-    applyFill(result.data(), mask, color);
-    if (layers_[index].alphaLock && !mask.empty()) {
+    FillMask mask;
+    if (command.recolor) {
+        // Umfärben: nur in der Ebene selbst, die Deckung jedes Pixels bleibt.
+        mask = recolorMask(fill_->base.data(), canvas.width, canvas.height, cx, cy, command.threshold);
+        const uint8_t rgb[3] = {to8(c.r), to8(c.g), to8(c.b)};
+        applyRecolor(result.data(), mask, rgb);
+    } else {
+        const std::vector<uint8_t>& regionSource = fill_->reference.empty() ? fill_->base : fill_->reference;
+        mask = floodFill(regionSource.data(), canvas.width, canvas.height, cx, cy, command.threshold);
+        const float a = std::clamp(c.a, 0.0f, 1.0f);
+        const uint8_t color[4] = {to8(c.r * a), to8(c.g * a), to8(c.b * a), to8(a)};
+        applyFill(result.data(), mask, color);
+    }
+    if (!command.recolor && layers_[index].alphaLock && !mask.empty()) {
         // Alpha-Sperre: neue Farbe, aber die Deckung von vorher.
         for (int32_t y = mask.top; y < mask.bottom; ++y) {
             for (int32_t x = mask.left; x < mask.right; ++x) {

@@ -93,3 +93,27 @@ TEST(GpuFill, LeereEbeneWirdGanzGefuelltNebenDerLeinwandNichts) {
     for (size_t t = 0; t < 4; ++t) EXPECT_EQ(alphaAt(g.tile(t), 255, 255), 255) << t;
     g.submit(DocumentCommand::fillCommit(0));
 }
+
+TEST(GpuFill, UmfaerbenAendertNurDenStrichUndIstRueckgaengig) {
+    GpuRenderer g;
+    ASSERT_TRUE(g.device);
+    wall(g);
+    const std::vector<uint8_t> before0 = g.tile(0);
+    const std::vector<uint8_t> before1 = g.tile(1);
+    // Auf die Linie: sie wird rot, die leere Fläche daneben bleibt leer.
+    g.submit(DocumentCommand::fillPreview(1, g.sx(300), g.sy(100), kRed, 0.2f, true));
+    EXPECT_TRUE(g.renderer.fillPreviewActive());
+    const std::vector<uint8_t> tile = g.tile(1);
+    EXPECT_NEAR(red(tile, 300 - 256, 100), 230, 2);
+    EXPECT_EQ(alphaAt(tile, 300 - 256, 100), 255);
+    EXPECT_EQ(alphaAt(tile, 400 - 256, 100), 0) << "leere Pixel bleiben leer";
+    EXPECT_EQ(alphaAt(tile, 280 - 256, 100), 0);
+    EXPECT_EQ(g.tile(0), before0) << "links nichts";
+    // Auf leere Fläche: nichts zu tun.
+    g.submit(DocumentCommand::fillPreview(1, g.sx(100), g.sy(100), kRed, 0.2f, true));
+    EXPECT_EQ(g.tile(1), before1);
+    g.submit(DocumentCommand::fillPreview(1, g.sx(300), g.sy(100), kRed, 0.2f, true));
+    g.submit(DocumentCommand::fillCommit(atelier::Renderer::kFirstDocumentRecord + 3));
+    g.submit(DocumentCommand::swap(atelier::Renderer::kFirstDocumentRecord + 3));
+    EXPECT_EQ(g.tile(1), before1) << "Rückgängig bitgleich";
+}

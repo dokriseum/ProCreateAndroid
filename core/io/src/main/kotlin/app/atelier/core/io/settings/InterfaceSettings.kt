@@ -35,6 +35,10 @@ data class InterfaceSettings(
     val tipBinding: Boolean = true,
     /** Kalibrierungsassistent abgeschlossen oder übersprungen. */
     val calibrated: Boolean = false,
+    /** Zuletzt benutzte Schwellwerte von ColorDrop und SwatchDrop und die Flut beim Umfärben (Spec 05 §3, R03 §1.6/1.9). */
+    val colorDropThreshold: Float = DEFAULT_FILL_THRESHOLD,
+    val swatchDropThreshold: Float = DEFAULT_FILL_THRESHOLD,
+    val recolorFlood: Float = DEFAULT_FILL_THRESHOLD,
 ) {
     fun withRapidUndoDelay(ms: Int): InterfaceSettings = copy(rapidUndoDelayMs = ms.coerceIn(MIN_RAPID_UNDO_MS, MAX_RAPID_UNDO_MS))
 
@@ -54,12 +58,16 @@ data class InterfaceSettings(
         stabilization = stabilization.unit(),
         motionFilter = motionFilter.unit(),
         motionExpression = motionExpression.unit(),
+        colorDropThreshold = colorDropThreshold.unit(),
+        swatchDropThreshold = swatchDropThreshold.unit(),
+        recolorFlood = recolorFlood.unit(),
     )
 
     companion object {
         const val FORMAT = "atelier.settings"
         const val FORMAT_VERSION = 1
         const val DEFAULT_RAPID_UNDO_MS = 650
+        const val DEFAULT_FILL_THRESHOLD = 0.25f
         const val MIN_RAPID_UNDO_MS = 150
         const val MAX_RAPID_UNDO_MS = 1500
         val IDENTITY_CURVE = listOf(0f, 0f, 1f, 1f)

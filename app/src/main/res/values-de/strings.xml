@@ -912,4 +912,8 @@
         <item quantity="one">%1$d neue Leinwand</item>
         <item quantity="other">%1$d neue Leinwände</item>
     </plurals>
+    <string name="history_recolor">Umfärben</string>
+    <string name="quick_action_recolor">Umfärben</string>
+    <string name="recolor_flood">Umfärben · Flut %1$d %%</string>
+    <string name="recolor_done">Fertig</string>
 </resources>

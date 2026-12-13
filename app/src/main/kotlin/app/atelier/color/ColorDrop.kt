@@ -53,6 +53,11 @@ class ColorDrop(
     private var fillX = 0f
     private var fillY = 0f
 
+    /** Gemerkten Schwellwert übernehmen (aus den Einstellungen). */
+    fun restore(threshold: Float) {
+        if (!adjusting) this.threshold = threshold.coerceIn(0f, 1f)
+    }
+
     fun start(x: Float, y: Float, nowMillis: Long) {
         dragging = true
         adjusting = false

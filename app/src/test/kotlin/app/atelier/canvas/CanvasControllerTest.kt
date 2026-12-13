@@ -35,8 +35,8 @@ class CanvasControllerTest {
             val local = if (record >= CanvasController.FIRST_DOCUMENT_RECORD) "#${record - CanvasController.FIRST_DOCUMENT_RECORD}" else "s$record"
             calls += "swap($local)"
         }
-        override fun fillPreview(id: LayerId, x: Float, y: Float, argb: Int, threshold: Float) {
-            calls += "fill($id,$x,$y,$threshold)"
+        override fun fillPreview(id: LayerId, x: Float, y: Float, argb: Int, threshold: Float, recolor: Boolean) {
+            calls += (if (recolor) "recolor" else "fill") + "($id,$x,$y,$threshold)"
         }
         override fun fillCommit(record: Long) {
             calls += "fillCommit(#${record - CanvasController.FIRST_DOCUMENT_RECORD})"
@@ -162,6 +162,25 @@ class CanvasControllerTest {
         c.setVisible(LayerId(1), false)
         assertFalse(c.previewFill(1f, 1f, 0, 0f), "ausgeblendete Ebene")
         assertTrue(renderer.calls.none { it.startsWith("fill") })
+    }
+
+    @Test
+    fun `Umfaerben ist ein eigener Schritt, Rueckgaengig verwirft eine stehende Vorschau`() {
+        val c = controller()
+        renderer.calls.clear()
+        assertTrue(c.previewFill(5f, 6f, 0xFF00FF00.toInt(), 0.3f, recolor = true))
+        assertTrue(c.fillPreviewing)
+        c.commitFill()
+        assertEquals(listOf("recolor(1,5.0,6.0,0.3)", "fillCommit(#0)"), renderer.calls)
+        assertTrue(c.canUndo)
+
+        // Neue Vorschau, dann Rückgängig: die Vorschau verschwindet, der vorige Schritt wird zurückgenommen.
+        c.previewFill(5f, 6f, 0xFF0000FF.toInt(), 0.3f, recolor = true)
+        renderer.calls.clear()
+        assertEquals(HistoryLabel.Recolor, c.undo()!!.label)
+        assertEquals("fillCancel", renderer.calls.first())
+        assertFalse(c.fillPreviewing)
+        assertTrue(c.canRedo)
     }
 
     @Test

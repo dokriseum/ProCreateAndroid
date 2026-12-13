@@ -643,12 +643,12 @@ Java_app_atelier_engine_JniEngineNative_nativeReadImage(JNIEnv* env, jobject /* 
 JNIEXPORT void JNICALL
 Java_app_atelier_engine_JniEngineNative_nativeFillPreview(JNIEnv* /* env */, jobject /* this */, jlong handle,
                                                           jlong layer, jfloat x, jfloat y, jint argb,
-                                                          jfloat threshold) {
+                                                          jfloat threshold, jboolean recolor) {
     const auto channel = [argb](int shift) {
         return static_cast<float>((static_cast<uint32_t>(argb) >> shift) & 0xFFu) / 255.0f;
     };
     fromHandle(handle)->submit(atelier::DocumentCommand::fillPreview(
-        layer, x, y, atelier::rhi::Color{channel(16), channel(8), channel(0), 1.0f}, threshold));
+        layer, x, y, atelier::rhi::Color{channel(16), channel(8), channel(0), 1.0f}, threshold, recolor == JNI_TRUE));
 }
 
 JNIEXPORT void JNICALL

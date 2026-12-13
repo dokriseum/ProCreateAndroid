@@ -156,6 +156,10 @@ import app.atelier.canvas.CanvasTopBar
 import app.atelier.canvas.HistoryBanner
 import app.atelier.canvas.Tool
 import app.atelier.color.ColorDrop
+import app.atelier.color.Recolor
+import app.atelier.color.RecolorBar
+import app.atelier.color.RecolorReticle
+import app.atelier.color.RETICLE_SIZE
 import app.atelier.color.ColorPanel
 import app.atelier.color.ContinueFillBanner
 import app.atelier.color.ThresholdBar
@@ -165,6 +169,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -1049,6 +1054,7 @@ class MainActivity : ComponentActivity() {
         if (cropTool != null) cancelCrop()
         finishAdjust(apply = true)
         finishTransform()
+        finishRecolor()
         if (closing) return
         closing = true
         saveCanvas(force = true)
@@ -1308,6 +1314,7 @@ class MainActivity : ComponentActivity() {
             QuickAction.Deselect -> selectionBarActions.clear()
             QuickAction.Transform -> startTransform()
             QuickAction.Eyedropper -> eyedropperArmed = true
+            QuickAction.Recolor -> startRecolor()
             QuickAction.Undo -> undo()
             QuickAction.Redo -> redo()
             QuickAction.Fullscreen -> fullscreen = !fullscreen
@@ -1674,6 +1681,21 @@ class MainActivity : ComponentActivity() {
     private var boxOrigin = Offset.Zero
     private var continueOffer by mutableStateOf(false)
 
+    /** SwatchDrop (R03 §1.6): Palettenfeld auf die Leinwand ziehen; eigener Schwellwert. */
+    private lateinit var swatchDrop: ColorDrop
+    private var swatchArgb by mutableIntStateOf(0)
+    /** Das Farbpanel ist während eines SwatchDrops aus ihm nur unsichtbar (sonst endet der Zug mit ihm). */
+    private var colorPanelHidden by mutableStateOf(false)
+    /** „Füllung fortsetzen": Farbe und Schwellwert der letzten Füllung (ColorDrop oder SwatchDrop). */
+    private var continueArgb = 0
+    private var continueThreshold = ColorDrop.DEFAULT_THRESHOLD
+
+    /** Farb-Begleiter (R03 §1.1): Lage des schwebenden Farbpanels in der Leinwand-Box; null = keiner. */
+    private var companionAt by mutableStateOf<Offset?>(null)
+
+    /** Umfärben (R03 §1.9) über das QuickMenu. */
+    private lateinit var recolor: Recolor
+
     // QuickShape (Spec 08 §2): Angebot „Form bearbeiten" nach dem Einrasten; gilt, bis sich die Historie ändert.
     private var shapeOffer by mutableStateOf<QuickShapeInfo?>(null)
     private var shapeOfferVersion = 0
@@ -1765,6 +1787,7 @@ class MainActivity : ComponentActivity() {
         if (next != colors && ::persistence.isInitialized) persistence.markChanged()
         colors = next
         tools = tools.copy(colorArgb = next.primary.argb)
+        if (::recolor.isInitialized) recolor.colorChanged()
     }
 
     /** Neue Bibliothek übernehmen: Seitenleiste angleichen und verzögert speichern. */
@@ -1800,16 +1823,76 @@ class MainActivity : ComponentActivity() {
             }
             is ColorDrag.Move -> colorDrop.move(event.position.x - boxOrigin.x, event.position.y - boxOrigin.y, now)
             ColorDrag.End -> if (colorDrop.end(onCanvas = colorDrop.y > barHeightPx)) {
-                continueOffer = true
-                continueOfferToken++
+                offerContinue(colors.primary.argb, colorDrop.threshold)
+                updatePrefs(prefs.copy(colorDropThreshold = colorDrop.threshold))
             }
             ColorDrag.Cancel -> colorDrop.cancel()
         }
     }
 
+    /** Palettenfeld gezogen (SwatchDrop): wie ColorDrop, mit der Farbe des Felds und eigenem Schwellwert. */
+    private fun onSwatchDrag(argb: Int, event: ColorDrag) {
+        val now = android.os.SystemClock.uptimeMillis()
+        when (event) {
+            is ColorDrag.Start -> {
+                endContinueFill()
+                swatchArgb = argb
+                if (colorOpen) colorPanelHidden = true
+                swatchDrop.start(event.position.x - boxOrigin.x, event.position.y - boxOrigin.y, now)
+            }
+            is ColorDrag.Move -> swatchDrop.move(event.position.x - boxOrigin.x, event.position.y - boxOrigin.y, now)
+            ColorDrag.End -> {
+                if (swatchDrop.end(onCanvas = swatchDrop.y > barHeightPx)) {
+                    offerContinue(swatchArgb, swatchDrop.threshold)
+                    updatePrefs(prefs.copy(swatchDropThreshold = swatchDrop.threshold))
+                }
+                endSwatchDrag()
+            }
+            ColorDrag.Cancel -> {
+                swatchDrop.cancel()
+                endSwatchDrag()
+            }
+        }
+    }
+
+    private fun endSwatchDrag() {
+        if (colorPanelHidden) {
+            colorPanelHidden = false
+            colorOpen = false
+        }
+    }
+
+    private fun offerContinue(argb: Int, threshold: Float) {
+        continueArgb = argb
+        continueThreshold = threshold
+        continueOffer = true
+        continueOfferToken++
+    }
+
+    /** Umfärben beginnen: Fadenkreuz in der Mitte der Leinwand-Box. */
+    private fun startRecolor() {
+        endContinueFill()
+        if (!controller.canPaint()) {
+            notPossible()
+            return
+        }
+        recolor.begin(surfaceWidth / 2f, surfaceHeight / 2f, prefs.recolorFlood)
+        layersOpen = false
+        libraryOpen = false
+        colorOpen = false
+        actionsOpen = false
+    }
+
+    private fun finishRecolor() {
+        if (!::recolor.isInitialized || !recolor.active) return
+        recolor.finish()
+        if (prefs.recolorFlood != recolor.flood) updatePrefs(prefs.copy(recolorFlood = recolor.flood))
+    }
+
     private fun endContinueFill() {
         continueFill = false
         continueOffer = false
+        finishRecolor()
     }
 
     /** Werkzeug antippen: wählt es; ist es schon aktiv, öffnet oder schließt es die Pinselbibliothek. */
@@ -1850,6 +1933,7 @@ class MainActivity : ComponentActivity() {
         finishAdjust(apply = true)
         finishTransform()
         controller.undo()?.let { showBanner(it, undone = true) }
+        if (::recolor.isInitialized) recolor.previewDropped()
     }
 
     private fun redo() {
@@ -1857,6 +1941,7 @@ class MainActivity : ComponentActivity() {
         finishAdjust(apply = true)
         finishTransform()
         controller.redo()?.let { showBanner(it, undone = false) }
+        if (::recolor.isInitialized) recolor.previewDropped()
     }
 
     private val thumbnails = mutableStateMapOf<LayerId, ImageBitmap>()
@@ -1993,9 +2078,29 @@ class MainActivity : ComponentActivity() {
             }
             override fun cancel() = controller.cancelFill()
         })
+        swatchDrop = ColorDrop(object : ColorDrop.Actions {
+            override fun preview(x: Float, y: Float, threshold: Float) =
+                !engine.isClosed && controller.previewFill(x, y, swatchArgb, threshold)
+            override fun commit() {
+                controller.commitFill()
+                updateColors(colors.used(swatchArgb))
+            }
+            override fun cancel() = controller.cancelFill()
+        })
+        recolor = Recolor(object : Recolor.Actions {
+            override fun preview(x: Float, y: Float, flood: Float) =
+                !engine.isClosed && controller.previewFill(x, y, colors.primary.argb, flood, recolor = true)
+            override fun commit() {
+                controller.commitFill()
+                updateColors(colors.used(colors.primary.argb))
+            }
+            override fun cancel() = controller.cancelFill()
+        })
         interfaceStore = InterfaceStore(File(filesDir, SETTINGS_FILE))
         lifecycleScope.launch {
             prefs = withContext(Dispatchers.IO) { interfaceStore.load() }
+            colorDrop.restore(prefs.colorDropThreshold)
+            swatchDrop.restore(prefs.swatchDropThreshold)
             applyPrefs()
         }
         gestureStore = GestureStore(File(filesDir, GESTURE_FILE))
@@ -2080,6 +2185,7 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
                                     colorDrop.poll(android.os.SystemClock.uptimeMillis(), colorDrop.y > barHeightPx)
+                                    swatchDrop.poll(android.os.SystemClock.uptimeMillis(), swatchDrop.y > barHeightPx)
                                     if (++tick % BUDGET_CHECK_TICKS == 0) {
                                         controller.enforceBudget(engine.historyBytes(), HISTORY_BUDGET_BYTES)
                                     }
@@ -2225,7 +2331,9 @@ class MainActivity : ComponentActivity() {
                                     }
                                 },
                                 onColorTap = {
-                                    endContinueFill()
+                                    // Beim Umfärben bleibt es aktiv: die Ersatzfarbe ist jederzeit änderbar (R03 §1.9).
+                                    continueFill = false
+                                    continueOffer = false
                                     colorOpen = !colorOpen
                                     if (colorOpen) {
                                         layersOpen = false
@@ -2321,7 +2429,15 @@ class MainActivity : ComponentActivity() {
                                     palettes = palettes,
                                     onPalettesChange = ::updatePalettes,
                                     paletteActions = paletteActions,
-                                    modifier = Modifier.align(Alignment.TopEnd).padding(top = BAR_HEIGHT + 8.dp, end = 12.dp),
+                                    onSwatchDrag = ::onSwatchDrag,
+                                    onDetach = { rootTopLeft ->
+                                        colorOpen = false
+                                        companionAt = rootTopLeft - boxOrigin
+                                    },
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(top = BAR_HEIGHT + 8.dp, end = 12.dp)
+                                        .alpha(if (colorPanelHidden) 0f else 1f),
                                 )
                             }
                             val lib = library
@@ -2384,6 +2500,57 @@ class MainActivity : ComponentActivity() {
                             ThresholdBar(
                                 colorDrop.threshold,
                                 Modifier.align(Alignment.TopCenter).padding(top = BAR_HEIGHT + 12.dp),
+                            )
+                        }
+                        val companion = companionAt
+                        if (companion != null && !fullscreen) {
+                            ColorPanel(
+                                colors = colors,
+                                onChange = ::updateColors,
+                                palettes = palettes,
+                                onPalettesChange = ::updatePalettes,
+                                paletteActions = paletteActions,
+                                onSwatchDrag = ::onSwatchDrag,
+                                floating = true,
+                                onMoveBy = { d ->
+                                    val at = (companionAt ?: Offset.Zero) + d
+                                    companionAt = Offset(at.x.coerceAtLeast(0f), at.y.coerceAtLeast(0f))
+                                },
+                                onClose = { companionAt = null },
+                                modifier = Modifier.offset { IntOffset(companion.x.roundToInt(), companion.y.roundToInt()) },
+                            )
+                        }
+                        if (swatchDrop.dragging) {
+                            val density = LocalDensity.current
+                            val half = with(density) { (DROP_SIZE / 2).toPx() }
+                            Box(
+                                modifier = Modifier
+                                    .offset { IntOffset((swatchDrop.x - half).roundToInt(), (swatchDrop.y - half).roundToInt()) }
+                                    .size(DROP_SIZE)
+                                    .clip(CircleShape)
+                                    .background(Color(swatchArgb))
+                                    .border(2.dp, Color.White, CircleShape)
+                                    .testTag("swatchdrop-dot"),
+                            )
+                        }
+                        if (swatchDrop.adjusting) {
+                            ThresholdBar(
+                                swatchDrop.threshold,
+                                Modifier.align(Alignment.TopCenter).padding(top = BAR_HEIGHT + 12.dp),
+                            )
+                        }
+                        if (recolor.active) {
+                            val density = LocalDensity.current
+                            val half = with(density) { (RETICLE_SIZE / 2).toPx() }
+                            RecolorReticle(
+                                colors.primary.argb,
+                                Modifier.offset { IntOffset((recolor.x - half).roundToInt(), (recolor.y - half).roundToInt()) },
+                            )
+                            RecolorBar(
+                                flood = recolor.flood,
+                                onFlood = recolor::changeFlood,
+                                onDone = ::finishRecolor,
+                                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp),
                             )
                         }
                         val guideDoc = document
@@ -2734,6 +2901,7 @@ class MainActivity : ComponentActivity() {
         private var closingPanel = false
         private var picking = false
         private var filling = false
+        private var recoloring = false
         private var holdView: View? = null
         private var downX = 0f
         private var downY = 0f
@@ -3109,6 +3277,12 @@ class MainActivity : ComponentActivity() {
                     layerPick = layerPickAt(event.x, event.y)
                     return true
                 }
+                if (!closingPanel && recolor.active && event.pointerCount == 1) {
+                    recoloring = true
+                    recolor.down(event.x, event.y)
+                    return true
+                }
+                recoloring = false
                 if (!closingPanel && continueFill) {
                     filling = true
                     downX = event.x
@@ -3136,15 +3310,26 @@ class MainActivity : ComponentActivity() {
                 }
             }
             if (closingPanel) return true
+            if (recoloring) {
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_MOVE -> recolor.move(event.x, event.y)
+                    MotionEvent.ACTION_UP -> {
+                        recolor.up()
+                        recoloring = false
+                    }
+                    MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> recoloring = false
+                }
+                return true
+            }
             if (filling) {
                 // Füllung fortsetzen: jeder Tipp füllt mit derselben Farbe und demselben Schwellwert.
                 if (event.actionMasked == MotionEvent.ACTION_UP &&
                     kotlin.math.hypot(event.x - downX, event.y - downY) <
                     android.view.ViewConfiguration.get(view.context).scaledTouchSlop &&
-                    controller.previewFill(event.x, event.y, colors.primary.argb, colorDrop.threshold)
+                    controller.previewFill(event.x, event.y, continueArgb, continueThreshold)
                 ) {
                     controller.commitFill()
-                    updateColors(colors.used(colors.primary.argb))
+                    updateColors(colors.used(continueArgb))
                 }
                 return true
             }
@@ -3303,6 +3488,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         super.onPause()
+        finishRecolor()  // eine stehende Umfärben-Vorschau übernehmen, bevor gespeichert wird
         if (persistence.dirty) saveCanvas()
     }
 
