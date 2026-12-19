@@ -139,7 +139,14 @@ data class GestureSettings(
         copy(quickMenus = quickMenus.mapIndexed { i, s -> if (i == index) set else s })
 
     fun addQuickMenu(name: String): GestureSettings =
-        copy(quickMenus = quickMenus + QuickMenuSet(name, QuickMenuSet.default().slots), activeQuickMenu = quickMenus.size)
+        copy(quickMenus = quickMenus + QuickMenuSet.empty(name), activeQuickMenu = quickMenus.size)
+
+    /** Profil umbenennen; leere Namen bleiben beim alten. */
+    fun renameQuickMenu(index: Int, name: String): GestureSettings {
+        val trimmed = name.trim().take(MAX_NAME)
+        if (trimmed.isEmpty() || index !in quickMenus.indices) return this
+        return withQuickMenu(index, quickMenus[index].copy(name = trimmed))
+    }
 
     fun deleteQuickMenu(index: Int): GestureSettings {
         if (quickMenus.size <= 1 || index !in quickMenus.indices) return this
@@ -157,6 +164,7 @@ data class GestureSettings(
         const val FORMAT_VERSION = 1
         const val MIN_DELAY_MS = 100
         const val MAX_DELAY_MS = 1500
+        const val MAX_NAME = 40
 
         val DEFAULT_BINDINGS: Map<GestureFunction, GestureBinding> = mapOf(
             GestureFunction.Smudge to GestureBinding(),
@@ -208,7 +216,66 @@ enum class QuickAction {
     Redo,
     Fullscreen,
     CopyPasteMenu,
+
+    // Ab M2-UI-06 (R01 §7). Neue Einträge immer hinten anhängen: gespeichert wird der Name.
+    /** Zeichenhilfe ein-/ausblenden. */
+    DrawingGuide,
+    /** Assistiertes Zeichnen der aktiven Ebene an/aus. */
+    AssistedDrawing,
+    /** QuickShape (Zeichnen und halten) an/aus. */
+    QuickShapeToggle,
+    ActualSize,
+    FitScreen,
+    Reference,
+    DynamicBrushScaling,
+    /** Einzelfinger-Verschieben bzw. -Zoomen (Barrierefreiheit): ein Finger ändert die Ansicht, bis erneut gewählt. */
+    SingleFingerPan,
+    SingleFingerZoom,
+    Paint,
+    Erase,
+    Smudge,
+    Liquify,
+    Clone,
+    /** Menü der Anpassungen (Zauberstab). */
+    Adjustments,
+    HueSaturationBrightness,
+    ColorBalance,
+    Curves,
+    GaussianBlur,
+    BrushLibrary,
+    PreviousBrush,
+    /** Aktuelle ↔ vorherige Farbe. */
+    PreviousColor,
+    ColorPanel,
+    DeleteLayer,
+    SelectLayerContent,
+    /** Oberste sichtbare Ebene unter der Menümitte wählen. */
+    LayerSelect,
+    Solo,
+    LayersPanel,
+    CutPaste,
+    AddText,
+    ;
+
+    /** Gruppe im Belegen-Menü (R01 §7). */
+    val category: QuickActionCategory
+        get() = when (this) {
+            None -> QuickActionCategory.None
+            DrawingGuide, AssistedDrawing, QuickShapeToggle -> QuickActionCategory.Guides
+            ActualSize, FitScreen, Fullscreen, Reference, DynamicBrushScaling, SingleFingerPan, SingleFingerZoom ->
+                QuickActionCategory.View
+            Paint, Erase, Smudge, Eyedropper, Recolor, Select, Transform, Liquify, Clone, Adjustments,
+            HueSaturationBrightness, ColorBalance, Curves, GaussianBlur, InvertSelection, Deselect -> QuickActionCategory.Tools
+            BrushLibrary, PreviousBrush, PreviousColor, ColorPanel -> QuickActionCategory.BrushColor
+            NewLayer, DuplicateLayer, DeleteLayer, ClearLayer, FillLayer, MergeDown, SelectLayerContent, LayerSelect,
+            HideLayer, Solo, AlphaLock, ClippingMask, LayersPanel, FlipHorizontal, FlipVertical -> QuickActionCategory.Layers
+            Copy, CopyAll, Cut, Paste, CopyPaste, CutPaste, CopyPasteMenu -> QuickActionCategory.Clipboard
+            Undo, Redo, AddText -> QuickActionCategory.History
+        }
 }
+
+/** Gruppen des Aktionskatalogs, in der Reihenfolge des Belegen-Menüs. */
+enum class QuickActionCategory { None, Guides, View, Tools, BrushColor, Layers, Clipboard, History }
 
 /** Ein QuickMenu-Set: Name in der Mitte und sechs Felder im Uhrzeigersinn ab oben. */
 @Serializable
@@ -222,6 +289,9 @@ data class QuickMenuSet(val name: String, val slots: List<QuickAction>) {
 
     companion object {
         const val SLOTS = 6
+
+        /** Neues Profil (R01 §7): alle Felder leer. */
+        fun empty(name: String) = QuickMenuSet(name, List(SLOTS) { QuickAction.None })
 
         /** Standardbelegung (Handbuch): Neue Ebene, Horizontal spiegeln, Kopieren, Nach unten zusammenführen, Ebene leeren,
          * Vertikal spiegeln. */

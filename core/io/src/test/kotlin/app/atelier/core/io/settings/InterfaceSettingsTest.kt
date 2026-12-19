@@ -67,6 +67,24 @@ class InterfaceSettingsTest {
     }
 
     @Test
+    fun `Barrierefreiheit und erweiterte Einstellungen werden gespeichert und begrenzt`() {
+        val d = InterfaceSettings()
+        assertTrue(d.simplifiedUndo, "Vereinfachtes Rückgängig ist standardmäßig an")
+        assertEquals(InterfaceSettings.DEFAULT_SPEED_DISTANCE, d.speedDistancePx)
+        val file = File(dir, "einstellungen.json")
+        val s = InterfaceSettings(
+            singleTouchCompanion = true, companionX = 10f, companionY = 20f, tapAssist = true, colorDescription = true,
+            feedbackTones = true, rememberCanvasView = true, fitWithinInterface = true, simplifiedUndo = false,
+            speedDistancePx = 4000, timelapseDisabled = true,
+        )
+        InterfaceStore(file).save(s)
+        assertEquals(s, InterfaceStore(file).load())
+        file.writeText("""{"format":"atelier.settings","version":1,"speedDistancePx":5}""")
+        val loaded = InterfaceStore(file).load()
+        assertEquals(InterfaceSettings.MIN_SPEED_DISTANCE, loaded.speedDistancePx)
+    }
+
+    @Test
     fun `Alles zuruecksetzen betrifft nur Druck und Glaettung`() {
         val s = InterfaceSettings(lightInterface = true, stabilization = 0.5f, motionFilter = 0.2f, tipBinding = false,
             pressureCurve = listOf(0f, 0.2f, 1f, 0.8f), calibrated = true).pressureReset()

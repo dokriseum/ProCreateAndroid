@@ -478,8 +478,42 @@ class CanvasController(
     /** Der Native-Kern hat einen Strich übernommen (Pixel-Eintrag [record]). */
     fun onStrokeCommitted(record: Long, layerId: LayerId) = push(StrokeStep(record, layerId))
 
-    /** Nimmt den jüngsten Schritt zurück; liefert ihn für den Banner, null ohne Schritt. */
+    /**
+     * Modus, dem neue Schritte angehören (0 = keiner). Mit [simplifiedUndo] nehmen Rückgängig und Wiederholen
+     * aufeinanderfolgende Schritte desselben Modus als einen Block (R01 §8.3 „Vereinfachtes Rückgängig").
+     */
+    var modeGroup: Long = 0
+    var simplifiedUndo: Boolean = true
+    private var nextGroup = 1L
+
+    /** Beginnt einen neuen Modus-Block (Auswahl, Umfärben …); [endModeGroup] beendet ihn. */
+    fun beginModeGroup() {
+        modeGroup = nextGroup++
+    }
+
+    fun endModeGroup() {
+        modeGroup = 0
+    }
+
+    /** Nimmt den jüngsten Schritt (bzw. Modus-Block) zurück; liefert ihn für den Banner, null ohne Schritt. */
     fun undo(): HistoryStep? {
+        val group = history.undoGroup
+        var step = undoOne() ?: return null
+        while (blocks(group) && history.undoGroup == group) step = undoOne() ?: break
+        return step
+    }
+
+    fun redo(): HistoryStep? {
+        val group = history.redoGroup
+        var step = redoOne() ?: return null
+        while (blocks(group) && history.redoGroup == group) step = redoOne() ?: break
+        return step
+    }
+
+    /** Ein Block gilt erst nach dem Modus: solange er läuft, geht Rückgängig Schritt für Schritt. */
+    private fun blocks(group: Long) = simplifiedUndo && group != 0L && group != modeGroup
+
+    private fun undoOne(): HistoryStep? {
         cancelFill()  // eine stehende Vorschau (Umfärben) verschwindet einfach
         endSelection()
         val step = history.undo() ?: return null
@@ -496,7 +530,7 @@ class CanvasController(
         return step
     }
 
-    fun redo(): HistoryStep? {
+    private fun redoOne(): HistoryStep? {
         cancelFill()
         endSelection()
         val step = history.redo() ?: return null
@@ -555,7 +589,7 @@ class CanvasController(
     }
 
     private fun push(step: HistoryStep) {
-        history.push(step)
+        history.push(step, modeGroup)
         retain()
         onHistoryChange()
     }

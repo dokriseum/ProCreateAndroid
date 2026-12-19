@@ -244,6 +244,8 @@ public:
     bool hasSelection() const { return !selection_.empty(); }
     /// Sichtbarkeit der Auswahlmaske 0..1 (Spec 02 §4); baut die Streifen-Anzeige beim nächsten Frame neu.
     void setSelectionVisibility(float visibility);
+    /// Geschwindigkeit in Leinwandpixeln pro Sekunde, die als 100 % gilt; gilt ab dem nächsten Strich.
+    void setSpeedDistance(float pxPerSecond) { filter_.setFastSpeed(pxPerSecond); }
     float selectionVisibility() const { return selectionVisibility_; }
     /// Läuft eine ColorDrop-Vorschau?
     bool fillPreviewActive() const { return fill_.has_value(); }

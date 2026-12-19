@@ -102,12 +102,18 @@ interface CanvasActions {
     fun setTimelapseRecording(on: Boolean) {}
 
     fun setTimelapseQuality(quality: TimelapseQuality) {}
+
+    /** Hilfe › Erweiterte Einstellungen (R01 §8.3). */
+    fun advancedSettings() {}
+
+    /** Hilfe › Tastaturkürzel (R01 §5). */
+    fun keyboardShortcuts() {}
 }
 
 /** Stand des Zeitraffers für den Tab „Video". */
 data class TimelapseState(val frames: Int, val recording: Boolean, val quality: TimelapseQuality)
 
-private enum class ActionsTab { Add, Canvas, Share, Video, Prefs }
+private enum class ActionsTab { Add, Canvas, Share, Video, Prefs, Help }
 
 /**
  * Aktionen-Menü (Schraubenschlüssel, Spec 02 §4): bisher die Tabs „Hinzufügen" (Datei/Foto einfügen) und „Teilen"
@@ -156,6 +162,7 @@ fun ActionsPanel(
                                         ActionsTab.Share -> R.string.actions_tab_share
                                         ActionsTab.Video -> R.string.actions_tab_video
                                         ActionsTab.Prefs -> R.string.actions_tab_prefs
+                                        ActionsTab.Help -> R.string.actions_tab_help
                                     },
                                 ),
                             )
@@ -236,6 +243,28 @@ fun ActionsPanel(
                         onValueChange = { actions.updatePrefs(prefs.copy(selectionMaskVisibility = it)) },
                         modifier = Modifier.testTag("prefs-selection-mask"),
                     )
+                    // Barrierefreiheit (R01 §3).
+                    Text(
+                        stringResource(R.string.prefs_accessibility),
+                        style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                    PrefSwitch(stringResource(R.string.prefs_companion), "prefs-companion", prefs.singleTouchCompanion) {
+                        actions.updatePrefs(prefs.copy(singleTouchCompanion = it))
+                    }
+                    PrefSwitch(stringResource(R.string.prefs_tap_assist), "prefs-tap-assist", prefs.tapAssist) {
+                        actions.updatePrefs(prefs.copy(tapAssist = it))
+                    }
+                    PrefSwitch(stringResource(R.string.prefs_color_description), "prefs-color-description", prefs.colorDescription) {
+                        actions.updatePrefs(prefs.copy(colorDescription = it))
+                    }
+                    PrefSwitch(stringResource(R.string.prefs_feedback_tones), "prefs-feedback-tones", prefs.feedbackTones) {
+                        actions.updatePrefs(prefs.copy(feedbackTones = it))
+                    }
+                }
+                ActionsTab.Help -> {
+                    ActionRow(stringResource(R.string.help_advanced), "help-advanced", actions::advancedSettings)
+                    ActionRow(stringResource(R.string.help_shortcuts), "help-shortcuts", actions::keyboardShortcuts)
                 }
                 ActionsTab.Video -> {
                     val frames = timelapse?.frames ?: 0
@@ -254,9 +283,17 @@ fun ActionsPanel(
                             modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
                         )
                         Switch(
-                            checked = timelapse?.recording ?: true,
+                            checked = (timelapse?.recording ?: true) && !prefs.timelapseDisabled,
                             onCheckedChange = actions::setTimelapseRecording,
+                            enabled = !prefs.timelapseDisabled,
                             modifier = Modifier.testTag("timelapse-recording"),
+                        )
+                    }
+                    if (prefs.timelapseDisabled) {
+                        Text(
+                            stringResource(R.string.timelapse_disabled),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     // Die Auflösung lässt sich nur vor dem ersten Bild wählen: die Stücke müssen zusammenpassen.

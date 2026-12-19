@@ -157,6 +157,16 @@ import app.atelier.canvas.HistoryBanner
 import app.atelier.canvas.Tool
 import app.atelier.color.ColorDrop
 import app.atelier.color.Recolor
+import app.atelier.color.ColorNaming
+import app.atelier.canvas.SingleTouchCompanion
+import app.atelier.canvas.SingleTouchMode
+import app.atelier.canvas.SingleTouchView
+import app.atelier.canvas.TapAssist
+import app.atelier.keys.KeyAction
+import app.atelier.keys.KeyCommand
+import app.atelier.keys.KeyboardShortcuts
+import app.atelier.prefs.AdvancedSettingsPanel
+import app.atelier.prefs.ShortcutOverview
 import app.atelier.color.RecolorBar
 import app.atelier.color.RecolorReticle
 import app.atelier.color.RETICLE_SIZE
@@ -377,8 +387,7 @@ class MainActivity : ComponentActivity() {
         if (previous != null) {
             showView(previous)
         } else {
-            viewport = null
-            if (!engine.isClosed) engine.fitView()
+            fitCanvas()
         }
     }
 
@@ -499,7 +508,16 @@ class MainActivity : ComponentActivity() {
     }
 
     // Auswahl (Spec 06 §1)
-    private var selecting by mutableStateOf(false)
+    private var selectingState by mutableStateOf(false)
+
+    /** Auswahlmodus; für „Vereinfachtes Rückgängig" bildet er einen Block (R01 §8.3). */
+    private var selecting: Boolean
+        get() = selectingState
+        set(value) {
+            if (value == selectingState) return
+            selectingState = value
+            if (value) controller.beginModeGroup() else controller.endModeGroup()
+        }
     private var selectionColorFill by mutableStateOf(false)
     private val savedSelections = mutableStateListOf<ByteArray>()
     private val selectionTool: SelectionTool = SelectionTool(object : SelectionActions {
@@ -628,6 +646,16 @@ class MainActivity : ComponentActivity() {
         }
 
         override fun updatePrefs(prefs: InterfaceSettings) = this@MainActivity.updatePrefs(prefs)
+
+        override fun advancedSettings() {
+            actionsOpen = false
+            advancedOpen = true
+        }
+
+        override fun keyboardShortcuts() {
+            actionsOpen = false
+            shortcutsOpen = true
+        }
 
         override fun playTimelapse() = this@MainActivity.playTimelapse()
 
@@ -1128,7 +1156,13 @@ class MainActivity : ComponentActivity() {
             it.curve = PressureCurve.of(prefs.pressureCurve)
             it.tipBinding = prefs.tipBinding
         }
-        if (!engine.isClosed) engine.setSelectionVisibility(prefs.selectionMaskVisibility)
+        if (!engine.isClosed) {
+            engine.setSelectionVisibility(prefs.selectionMaskVisibility)
+            engine.setSpeedDistance(prefs.speedDistancePx.toFloat())
+        }
+        controller.simplifiedUndo = prefs.simplifiedUndo
+        timelapse?.globallyDisabled = prefs.timelapseDisabled
+        restoreView()
     }
 
     /** Pinselcursor nachführen (Spec 02 §4): ein Zeiger, der malt oder schwebt. */
@@ -1193,6 +1227,8 @@ class MainActivity : ComponentActivity() {
         actionsOpen = false
         copyMenuOpen = false
         pressureOpen = false
+        advancedOpen = false
+        shortcutsOpen = false
     }
 
     /** QuickMenu an einem Oberflächenpunkt öffnen; [glide]: der Finger liegt noch und wählt beim Loslassen. */
@@ -1259,7 +1295,118 @@ class MainActivity : ComponentActivity() {
         bannerToken++
     }
 
-    private fun notPossible() = showNotice(getString(R.string.notice_not_possible))
+    private fun notPossible() {
+        actionFailed = true
+        tone(ok = false)
+        showNotice(getString(R.string.notice_not_possible))
+    }
+
+    // Barrierefreiheit (R01 §3): Feedback-Töne und Farbbeschreibung.
+    private var actionFailed = false
+    private var toneGenerator: android.media.ToneGenerator? = null
+    private var colorNameJob: Job? = null
+
+    /** Ton bei ausgeführter bzw. nicht möglicher Aktion (Einstellung „Feedback-Töne"). */
+    private fun tone(ok: Boolean) {
+        if (!prefs.feedbackTones) return
+        val gen = toneGenerator
+            ?: runCatching { android.media.ToneGenerator(android.media.AudioManager.STREAM_SYSTEM, TONE_VOLUME) }.getOrNull()
+                ?.also { toneGenerator = it }
+            ?: return
+        gen.startTone(if (ok) android.media.ToneGenerator.TONE_PROP_ACK else android.media.ToneGenerator.TONE_PROP_NACK, TONE_MS)
+    }
+
+    /** Führt [block] aus und quittiert mit einem Ton, sofern er nicht „nicht möglich" gemeldet hat. */
+    private inline fun withFeedback(block: () -> Unit) {
+        actionFailed = false
+        block()
+        if (!actionFailed) tone(ok = true)
+    }
+
+    /** Banner „Name an/aus" für umschaltbare Aktionen. */
+    private fun showToggle(@androidx.annotation.StringRes label: Int, on: Boolean) =
+        showNotice(getString(if (on) R.string.notice_mode_on else R.string.notice_mode_off, getString(label)))
+
+    // Einzelfinger-Begleiter (Spec 02 §3.1a): ein Finger verschiebt, zoomt oder dreht die Ansicht.
+    private var singleTouchMode by mutableStateOf(SingleTouchMode.None)
+    private var companionOffset by mutableStateOf<Offset?>(null)
+    private val tapAssist = TapAssist()
+    private var advancedOpen by mutableStateOf(false)
+    private var shortcutsOpen by mutableStateOf(false)
+
+    private fun toggleSingleTouch(mode: SingleTouchMode, @androidx.annotation.StringRes label: Int) {
+        singleTouchMode = if (singleTouchMode == mode) SingleTouchMode.None else mode
+        showToggle(label, singleTouchMode == mode)
+    }
+
+    /** Werkzeug wählen, ohne bei schon gewähltem die Bibliothek zu öffnen (QuickMenu). */
+    private fun chooseTool(tool: Tool) {
+        if (tools.tool != tool || selecting || transformTool != null || adjustSettings != null) onToolTap(tool)
+    }
+
+    /** Tatsächliche Größe: 100 % um die Bildschirmmitte, Drehung bleibt. */
+    private fun actualSize() {
+        val base = viewport ?: fittedViewport() ?: return
+        showView(base.transformed(surfaceWidth / 2f, surfaceHeight / 2f, 0f, 0f, 1f / base.scale, 0f))
+        viewportHudToken++
+    }
+
+    /** Vorheriger Pinsel des aktuellen Werkzeugs (aus den zuletzt benutzten). */
+    private fun previousBrush() {
+        val lib = library ?: return notPossible()
+        val tool = tools.tool.brushTool
+        val current = lib.selectedBrush(tool).id
+        val previous = lib.recent.firstOrNull { it != current && lib.brush(it) != null } ?: return notPossible()
+        updateLibrary(lib.select(tool, previous))
+    }
+
+    /** Modify-Knopf □ getippt (Seitenleiste, Taste M bzw. Alt kurz gedrückt). */
+    private fun modifyTap() {
+        endContinueFill()
+        when (gestureSettings.functionFor(GestureTrigger.ModifyTap)) {
+            GestureFunction.Eyedropper -> eyedropperArmed = !eyedropperArmed
+            GestureFunction.QuickMenu -> openQuickMenu(surfaceWidth / 2f, surfaceHeight / 2f, glide = false)
+            GestureFunction.Fullscreen -> fullscreen = true
+            GestureFunction.CopyPaste -> openCopyMenu()
+            else -> Unit
+        }
+    }
+
+    private fun openOnly(panel: () -> Unit) {
+        closePanels()
+        panel()
+    }
+
+    /** Tastaturkürzel ausführen (R01 §5). */
+    private fun runKey(cmd: KeyCommand) = withFeedback {
+        when (cmd.action) {
+            KeyAction.Settings, KeyAction.Actions -> if (actionsOpen) actionsOpen = false else openOnly { actionsOpen = true }
+            KeyAction.Undo -> undo()
+            KeyAction.Redo -> redo()
+            KeyAction.Cut -> copyPaste(CopyPasteAction.Cut)
+            KeyAction.Copy -> copyPaste(CopyPasteAction.Copy)
+            KeyAction.Paste -> copyPaste(CopyPasteAction.Paste)
+            KeyAction.CopyAll -> copyPaste(CopyPasteAction.CopyAll)
+            KeyAction.Duplicate -> copyPaste(CopyPasteAction.Duplicate)
+            KeyAction.Deselect -> selectionBarActions.clear()
+            KeyAction.Clear -> clearActiveLayer()
+            KeyAction.SwapColors -> updateColors(colors.swapPrevious())
+            KeyAction.Paint -> onToolTap(Tool.Paint)
+            KeyAction.Erase -> onToolTap(Tool.Erase)
+            KeyAction.BrushSize -> tools = tools.withSize(tools.current.size + cmd.step)
+            KeyAction.HueSaturationBrightness -> startAdjust(AdjustmentKind.HueSaturationBrightness, AdjustMode.Layer)
+            KeyAction.ColorBalance -> startAdjust(AdjustmentKind.ColorBalance, AdjustMode.Layer)
+            KeyAction.Select -> toggleSelecting()
+            KeyAction.Transform -> if (transformTool != null) finishTransform() else startTransform()
+            KeyAction.Layers -> if (layersOpen) layersOpen = false else openOnly { layersOpen = true }
+            KeyAction.Colors -> if (colorOpen) colorOpen = false else openOnly { colorOpen = true }
+            KeyAction.QuickMenu -> if (quickMenuAt != null) closeQuickMenu() else openQuickMenu(surfaceWidth / 2f, surfaceHeight / 2f, glide = false)
+            KeyAction.Fullscreen -> fullscreen = !fullscreen
+            KeyAction.DrawingGuide -> updateGuide(guide.copy(enabled = !guide.enabled))
+            KeyAction.Nudge -> transformTool?.apply { it.translated(cmd.dx.toFloat(), cmd.dy.toFloat()) }
+            KeyAction.Modify -> Unit  // über Drücken und Loslassen, siehe onKeyDown/onKeyUp
+        }
+    }
 
     /** Ebene leeren (Drei-Finger-Reiben, QuickMenu); mit Auswahl nur darin. */
     private fun clearActiveLayer() {
@@ -1288,7 +1435,8 @@ class MainActivity : ComponentActivity() {
         showNotice(getString(R.string.notice_layer_flipped, doc.activeLayer.name))
     }
 
-    private fun runQuickAction(action: QuickAction) {
+    private fun runQuickAction(action: QuickAction) = withFeedback {
+        val center = quickMenuAt
         closeQuickMenu()
         val doc = controller.document
         val layer = doc.activeLayer
@@ -1319,6 +1467,56 @@ class MainActivity : ComponentActivity() {
             QuickAction.Redo -> redo()
             QuickAction.Fullscreen -> fullscreen = !fullscreen
             QuickAction.CopyPasteMenu -> openCopyMenu()
+            QuickAction.DrawingGuide -> {
+                updateGuide(guide.copy(enabled = !guide.enabled))
+                showToggle(R.string.quick_action_drawing_guide, guide.enabled)
+            }
+            QuickAction.AssistedDrawing -> {
+                controller.setAssisted(layer.id, !layer.assisted)
+                showToggle(R.string.quick_action_assisted, !layer.assisted)
+            }
+            QuickAction.QuickShapeToggle -> {
+                val on = !gestureSettings.isBound(GestureFunction.QuickShape, GestureTrigger.DrawHold)
+                updateGestures(gestureSettings.toggled(GestureFunction.QuickShape, GestureTrigger.DrawHold, on))
+                showToggle(R.string.quick_action_quickshape, on)
+            }
+            QuickAction.ActualSize -> actualSize()
+            QuickAction.FitScreen -> {
+                fitCanvas()
+                viewportHudToken++
+            }
+            QuickAction.Reference -> showReference(!referenceOpen)
+            QuickAction.DynamicBrushScaling -> {
+                updatePrefs(prefs.copy(dynamicBrushScaling = !prefs.dynamicBrushScaling))
+                showToggle(R.string.quick_action_dynamic_scaling, prefs.dynamicBrushScaling)
+            }
+            QuickAction.SingleFingerPan -> toggleSingleTouch(SingleTouchMode.Pan, R.string.quick_action_single_pan)
+            QuickAction.SingleFingerZoom -> toggleSingleTouch(SingleTouchMode.Zoom, R.string.quick_action_single_zoom)
+            QuickAction.Paint -> chooseTool(Tool.Paint)
+            QuickAction.Erase -> chooseTool(Tool.Erase)
+            QuickAction.Smudge -> chooseTool(Tool.Smudge)
+            QuickAction.Liquify -> startAdjust(AdjustmentKind.Liquify, AdjustMode.Layer)
+            QuickAction.Clone -> startAdjust(AdjustmentKind.Clone, AdjustMode.Layer)
+            QuickAction.Adjustments -> adjustMenuOpen = true
+            QuickAction.HueSaturationBrightness -> startAdjust(AdjustmentKind.HueSaturationBrightness, AdjustMode.Layer)
+            QuickAction.ColorBalance -> startAdjust(AdjustmentKind.ColorBalance, AdjustMode.Layer)
+            QuickAction.Curves -> startAdjust(AdjustmentKind.Curves, AdjustMode.Layer)
+            QuickAction.GaussianBlur -> startAdjust(AdjustmentKind.GaussianBlur, AdjustMode.Layer)
+            QuickAction.BrushLibrary -> openOnly { libraryOpen = true }
+            QuickAction.PreviousBrush -> previousBrush()
+            QuickAction.PreviousColor -> if (colors.previous == null) notPossible() else updateColors(colors.swapPrevious())
+            QuickAction.ColorPanel -> openOnly { colorOpen = true }
+            QuickAction.DeleteLayer -> if (!controller.delete(layer.id)) notPossible()
+            QuickAction.SelectLayerContent -> controller.selectLayerContent(layer.id)
+            QuickAction.LayerSelect -> {
+                val at = center ?: Offset(surfaceWidth / 2f, surfaceHeight / 2f)
+                val top = layerPickAt(at.x, at.y).candidates.firstOrNull()
+                if (top == null) showNotice(getString(R.string.layer_select_none)) else controller.select(top)
+            }
+            QuickAction.Solo -> controller.toggleSolo(layer.id)
+            QuickAction.LayersPanel -> openOnly { layersOpen = true }
+            QuickAction.CutPaste -> copyPaste(CopyPasteAction.CutPaste)
+            QuickAction.AddText -> addText()
         }
     }
 
@@ -1660,8 +1858,7 @@ class MainActivity : ComponentActivity() {
         guideBeforeEdit = guide
         updateGuide(guide.copy(enabled = true))
         guideEditing = true
-        viewport = null
-        if (!engine.isClosed) engine.fitView()
+        fitCanvas()
     }
 
     private fun endGuideEdit(apply: Boolean) {
@@ -1728,8 +1925,7 @@ class MainActivity : ComponentActivity() {
 
         override fun onTransformEnd(fit: Boolean) {
             if (fit) {
-                viewport = null
-                if (!engine.isClosed) engine.fitView()
+                fitCanvas()
             } else {
                 viewport?.let { showView(it.snapped(surfaceWidth / 2f, surfaceHeight / 2f)) }
             }
@@ -1774,7 +1970,47 @@ class MainActivity : ComponentActivity() {
     private fun fittedViewport(): CanvasViewport? {
         val doc = document ?: return null
         if (surfaceWidth <= 0 || surfaceHeight <= 0) return null
-        return CanvasViewport.fit(surfaceWidth, surfaceHeight, doc.width, doc.height)
+        if (!prefs.fitWithinInterface || fullscreen) return CanvasViewport.fit(surfaceWidth, surfaceHeight, doc.width, doc.height)
+        // Erweiterte Einstellungen: zwischen oberer Leiste und Seitenleiste einpassen.
+        val side = SIDEBAR_INSET.value * resources.displayMetrics.density
+        return CanvasViewport.fit(
+            surfaceWidth, surfaceHeight, doc.width, doc.height,
+            left = if (prefs.rightHandedInterface) 0f else side,
+            top = barHeightPx,
+            right = if (prefs.rightHandedInterface) side else 0f,
+        )
+    }
+
+    /** Leinwand einpassen: ohne Ränder übernimmt das der Kern, mit Rändern bekommt er die errechnete Ansicht. */
+    private fun fitCanvas() {
+        viewport = null
+        if (engine.isClosed) return
+        val inside = if (prefs.fitWithinInterface && !fullscreen) fittedViewport() else null
+        if (inside != null) engine.setView(inside.scale, inside.rotation, inside.originX, inside.originY) else engine.fitView()
+    }
+
+    // Erweiterte Einstellungen: Ansicht pro Leinwand merken (Zoom, Drehung, Lage).
+    private val savedViews by lazy { getSharedPreferences(VIEWS_FILE, MODE_PRIVATE) }
+    private var viewRestored = false
+    private var prefsLoaded = false
+
+    private fun storeView() {
+        if (!::controller.isInitialized || openFailed) return
+        val key = controller.document.id.value
+        val v = viewport
+        savedViews.edit().apply {
+            if (prefs.rememberCanvasView && v != null) putString(key, "${v.scale},${v.rotation},${v.originX},${v.originY}") else remove(key)
+        }.apply()
+    }
+
+    /** Einmal nach dem Öffnen, sobald Einstellungen und Oberflächengröße bekannt sind. */
+    private fun restoreView() {
+        if (viewRestored || !prefsLoaded || surfaceWidth <= 0 || engine.isClosed) return
+        viewRestored = true
+        if (!prefs.rememberCanvasView) return
+        val parts = savedViews.getString(controller.document.id.value, null)?.split(',')?.mapNotNull { it.toFloatOrNull() } ?: return
+        if (parts.size != 4 || parts[0] <= 0f || parts.any { !it.isFinite() }) return
+        showView(CanvasViewport(parts[0].coerceIn(CanvasViewport.MIN_ZOOM, CanvasViewport.MAX_ZOOM), parts[1], parts[2], parts[3]))
     }
 
     private fun showView(next: CanvasViewport) {
@@ -1784,6 +2020,14 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun updateColors(next: ColorState) {
+        if (prefs.colorDescription && next.primary.argb != colors.primary.argb) {
+            // Erst wenn die Farbe einen Moment steht (Scheibe ziehen erzeugt viele Änderungen).
+            colorNameJob?.cancel()
+            colorNameJob = lifecycleScope.launch {
+                delay(COLOR_NAME_DELAY_MS)
+                showNotice(ColorNaming.describe(colors.primary.argb, ::getString) { a, b -> getString(R.string.color_name_format, a, b) })
+            }
+        }
         if (next != colors && ::persistence.isInitialized) persistence.markChanged()
         colors = next
         tools = tools.copy(colorArgb = next.primary.argb)
@@ -1877,6 +2121,7 @@ class MainActivity : ComponentActivity() {
             return
         }
         recolor.begin(surfaceWidth / 2f, surfaceHeight / 2f, prefs.recolorFlood)
+        controller.beginModeGroup()
         layersOpen = false
         libraryOpen = false
         colorOpen = false
@@ -1886,6 +2131,7 @@ class MainActivity : ComponentActivity() {
     private fun finishRecolor() {
         if (!::recolor.isInitialized || !recolor.active) return
         recolor.finish()
+        controller.endModeGroup()
         if (prefs.recolorFlood != recolor.flood) updatePrefs(prefs.copy(recolorFlood = recolor.flood))
     }
 
@@ -1932,7 +2178,7 @@ class MainActivity : ComponentActivity() {
         endTextEdit(apply = true)
         finishAdjust(apply = true)
         finishTransform()
-        controller.undo()?.let { showBanner(it, undone = true) }
+        controller.undo()?.let { showBanner(it, undone = true) } ?: tone(ok = false)
         if (::recolor.isInitialized) recolor.previewDropped()
     }
 
@@ -1940,7 +2186,7 @@ class MainActivity : ComponentActivity() {
         endTextEdit(apply = true)
         finishAdjust(apply = true)
         finishTransform()
-        controller.redo()?.let { showBanner(it, undone = false) }
+        controller.redo()?.let { showBanner(it, undone = false) } ?: tone(ok = false)
         if (::recolor.isInitialized) recolor.previewDropped()
     }
 
@@ -2101,6 +2347,7 @@ class MainActivity : ComponentActivity() {
             prefs = withContext(Dispatchers.IO) { interfaceStore.load() }
             colorDrop.restore(prefs.colorDropThreshold)
             swatchDrop.restore(prefs.swatchDropThreshold)
+            prefsLoaded = true
             applyPrefs()
         }
         gestureStore = GestureStore(File(filesDir, GESTURE_FILE))
@@ -2137,8 +2384,13 @@ class MainActivity : ComponentActivity() {
                                 SurfaceView(context).apply {
                                     holder.addCallback(EngineSurfaceCallback(engine))
                                     addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+                                        val changed = surfaceWidth != v.width || surfaceHeight != v.height
                                         surfaceWidth = v.width
                                         surfaceHeight = v.height
+                                        if (changed) v.post {
+                                            if (viewport == null && prefs.fitWithinInterface) fitCanvas()
+                                            restoreView()
+                                        }
                                     }
                                     val input = EngineInputListener(engine, gestures)
                                     inputListener = input
@@ -2274,16 +2526,7 @@ class MainActivity : ComponentActivity() {
                                 offsetY = sidebarOffset,
                                 onMove = { sidebarOffset = (sidebarOffset + it).coerceIn(-sidebarLimit, sidebarLimit) },
                                 eyedropperArmed = eyedropperArmed,
-                                onModifyTap = {
-                                    endContinueFill()
-                                    when (gestureSettings.functionFor(GestureTrigger.ModifyTap)) {
-                                        GestureFunction.Eyedropper -> eyedropperArmed = !eyedropperArmed
-                                        GestureFunction.QuickMenu -> openQuickMenu(surfaceWidth / 2f, surfaceHeight / 2f, glide = false)
-                                        GestureFunction.Fullscreen -> fullscreen = true
-                                        GestureFunction.CopyPaste -> openCopyMenu()
-                                        else -> Unit
-                                    }
-                                },
+                                onModifyTap = ::modifyTap,
                                 onModifyHold = { modifyHeld = it },
                                 modifier = Modifier.align(if (prefs.rightHandedInterface) Alignment.CenterEnd else Alignment.CenterStart),
                                 onRight = prefs.rightHandedInterface,
@@ -2720,6 +2963,9 @@ class MainActivity : ComponentActivity() {
                                 onSwitchSet = { updateGestures(s.copy(activeQuickMenu = it)) },
                                 onNewSet = { updateGestures(s.addQuickMenu(getString(R.string.quickmenu_set_name, s.quickMenus.size + 1))) },
                                 onDismiss = ::closeQuickMenu,
+                                activeSet = s.activeQuickMenu.coerceIn(0, s.quickMenus.lastIndex),
+                                onRenameSet = { i, name -> updateGestures(s.renameQuickMenu(i, name)) },
+                                onDeleteSet = { updateGestures(s.deleteQuickMenu(it)) },
                             )
                         }
                         layerPick?.let { state ->
@@ -2744,6 +2990,54 @@ class MainActivity : ComponentActivity() {
                                 onChange = ::updateGestures,
                                 onClose = { gestureSettingsOpen = false },
                                 modifier = Modifier.align(Alignment.Center),
+                            )
+                        }
+                        if (advancedOpen) {
+                            AdvancedSettingsPanel(
+                                settings = prefs,
+                                onChange = ::updatePrefs,
+                                onClose = { advancedOpen = false },
+                                modifier = Modifier.align(Alignment.Center),
+                            )
+                        }
+                        if (shortcutsOpen) {
+                            ShortcutOverview(onClose = { shortcutsOpen = false }, modifier = Modifier.align(Alignment.Center))
+                        }
+                        // Leinwand neu einpassen, wenn sich die Ränder ändern (Vollbild, Seitenleiste, Einstellung).
+                        LaunchedEffect(fullscreen, prefs.fitWithinInterface, prefs.rightHandedInterface) {
+                            if (viewport == null) fitCanvas()
+                        }
+                        // Bei offenen Panels und unteren Leisten (Anpassen, Auswahl, Transformieren …) ausgeblendet,
+                        // damit der Begleiter keine Bedienelemente verdeckt.
+                        val panelOpen = actionsOpen || layersOpen || libraryOpen || colorOpen ||
+                            pressureOpen || advancedOpen || shortcutsOpen ||
+                            adjustSettings != null || cropTool != null || transformTool != null || selecting ||
+                            recolor.active || guideEditing || continueOffer || continueFill || LayerCarry.current != null
+                        if (prefs.singleTouchCompanion && !panelOpen) {
+                            val density = LocalDensity.current
+                            val at = companionOffset
+                                ?: prefs.companionX?.let { x -> prefs.companionY?.let { y -> Offset(x, y) } }
+                                ?: with(density) { Offset(surfaceWidth / 2f - COMPANION_HALF_WIDTH.toPx(), surfaceHeight - COMPANION_BOTTOM.toPx()) }
+                            SingleTouchCompanion(
+                                mode = singleTouchMode,
+                                canUndo = controller.canUndo,
+                                canRedo = controller.canRedo,
+                                onUndo = ::undo,
+                                onRedo = ::redo,
+                                onMode = { singleTouchMode = it },
+                                onFit = {
+                                    fitCanvas()
+                                    viewportHudToken++
+                                },
+                                onMoveBy = { d ->
+                                    val p = (companionOffset ?: at) + d
+                                    companionOffset = Offset(
+                                        p.x.coerceIn(0f, maxOf(0f, surfaceWidth - with(density) { COMPANION_GRIP.toPx() })),
+                                        p.y.coerceIn(0f, maxOf(0f, surfaceHeight - with(density) { COMPANION_GRIP.toPx() })),
+                                    )
+                                },
+                                onMoved = { companionOffset?.let { updatePrefs(prefs.copy(companionX = it.x, companionY = it.y)) } },
+                                modifier = Modifier.offset { IntOffset(at.x.roundToInt(), at.y.roundToInt()) },
                             )
                         }
                         if (pressureOpen) {
@@ -3236,7 +3530,38 @@ class MainActivity : ComponentActivity() {
         }
 
         @SuppressLint("ClickableViewAccessibility")
+        private var viewDrag: Offset? = null
+
         override fun onTouch(view: View, event: MotionEvent): Boolean {
+            // Tipp-Assistenz (R01 §3): nur die erste Berührung zählt.
+            if (!prefs.tapAssist) return handle(view, event)
+            val single = tapAssist.filter(event) ?: return true
+            return try {
+                handle(view, single)
+            } finally {
+                if (single !== event) single.recycle()
+            }
+        }
+
+        /** Einzelfinger-Begleiter: der Finger ändert die Ansicht statt zu malen. */
+        private fun viewDragTouch(event: MotionEvent, from: Offset): Boolean {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_MOVE -> {
+                    val to = Offset(event.x, event.y)
+                    val base = viewport ?: fittedViewport()
+                    if (base != null) showView(SingleTouchView.drag(base, singleTouchMode, surfaceWidth / 2f, surfaceHeight / 2f, from, to))
+                    viewDrag = to
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    viewDrag = null
+                    if (singleTouchMode == SingleTouchMode.Rotate) viewport?.let { showView(it.snapped(surfaceWidth / 2f, surfaceHeight / 2f)) }
+                    viewportHudToken++
+                }
+            }
+            return true
+        }
+
+        private fun handle(view: View, event: MotionEvent): Boolean {
             if (quickMenuAt != null && quickMenuGlide) return glide(event)
             if (layerPicking) return layerPickTouch(event)
             if (adjustSettings != null) return adjustTouch(event)
@@ -3277,6 +3602,11 @@ class MainActivity : ComponentActivity() {
                     layerPick = layerPickAt(event.x, event.y)
                     return true
                 }
+                if (!closingPanel && singleTouchMode != SingleTouchMode.None) {
+                    viewDrag = Offset(event.x, event.y)
+                    return true
+                }
+                viewDrag = null
                 if (!closingPanel && recolor.active && event.pointerCount == 1) {
                     recoloring = true
                     recolor.down(event.x, event.y)
@@ -3310,6 +3640,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             if (closingPanel) return true
+            viewDrag?.let { return viewDragTouch(event, it) }
             if (recoloring) {
                 when (event.actionMasked) {
                     MotionEvent.ACTION_MOVE -> recolor.move(event.x, event.y)
@@ -3414,6 +3745,30 @@ class MainActivity : ComponentActivity() {
 
         /** App-Einstellungen (Spec 02 §4). */
         const val SETTINGS_FILE = "einstellungen.json"
+
+        /** Gemerkte Ansichten pro Leinwand (Erweiterte Einstellungen). */
+        const val VIEWS_FILE = "ansichten"
+
+        /** Breite der Seitenleiste beim Einpassen zwischen den Leisten. */
+        val SIDEBAR_INSET = 64.dp
+
+        /** Einzelfinger-Begleiter: Standardlage (halbe Breite, Abstand von unten) und kleinste sichtbare Fläche. */
+        val COMPANION_HALF_WIDTH = 230.dp
+        val COMPANION_BOTTOM = 96.dp
+        val COMPANION_GRIP = 48.dp
+
+        /** Feedback-Töne: Lautstärke 0..100 und Dauer. */
+        const val TONE_VOLUME = 60
+        const val TONE_MS = 120
+
+        /** Farbbeschreibung erst, wenn die Farbe so lange steht. */
+        const val COLOR_NAME_DELAY_MS = 600L
+
+        /** Modify-Taste kürzer gedrückt gilt als Tippen auf □. */
+        const val MODIFY_TAP_MS = 300L
+
+        /** Kürzel, die beim Halten der Taste wiederholen. */
+        val REPEATING_KEYS = setOf(KeyAction.Undo, KeyAction.Redo, KeyAction.BrushSize, KeyAction.Nudge)
         /** Kennung der zu öffnenden Leinwand (aus der Galerie). */
         const val EXTRA_CANVAS_ID = "app.atelier.CANVAS_ID"
 
@@ -3490,15 +3845,59 @@ class MainActivity : ComponentActivity() {
         super.onPause()
         finishRecolor()  // eine stehende Umfärben-Vorschau übernehmen, bevor gespeichert wird
         if (persistence.dirty) saveCanvas()
+        storeView()
     }
 
-    /** Kopieren-&-Einfügen-Menü: Zifferntasten 1–6 wählen den Eintrag (Spec 02 Ergänzungen). */
+    private var keyModifyDown = 0L
+
+    /**
+     * Tastaturkürzel (R01 §5); im Kopieren-&-Einfügen-Menü wählen die Zifferntasten 1–6 den Eintrag. Beim Bearbeiten
+     * von Text bleiben die Tasten beim Textfeld.
+     */
     override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent): Boolean {
         if (copyMenuOpen && keyCode in android.view.KeyEvent.KEYCODE_1..android.view.KeyEvent.KEYCODE_6) {
             copyPaste(CopyPasteAction.entries[keyCode - android.view.KeyEvent.KEYCODE_1])
             return true
         }
+        if (textEditing == null && !engine.isClosed) {
+            val cmd = KeyboardShortcuts.command(keyCode, event.isCtrlPressed, event.isShiftPressed, event.isAltPressed, transformTool != null)
+            if (cmd != null) {
+                if (cmd.action == KeyAction.Modify) {
+                    if (event.repeatCount == 0) {
+                        keyModifyDown = event.eventTime
+                        modifyHeld = true
+                    }
+                } else if (event.repeatCount == 0 || cmd.action in REPEATING_KEYS) {
+                    runKey(cmd)
+                }
+                return true
+            }
+        }
         return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: android.view.KeyEvent): Boolean {
+        if (keyModifyDown != 0L && (keyCode == android.view.KeyEvent.KEYCODE_M || keyCode == android.view.KeyEvent.KEYCODE_ALT_LEFT ||
+                keyCode == android.view.KeyEvent.KEYCODE_ALT_RIGHT)
+        ) {
+            modifyHeld = false
+            // Kurz gedrückt wie □ getippt.
+            if (event.eventTime - keyModifyDown < MODIFY_TAP_MS) modifyTap()
+            keyModifyDown = 0L
+            return true
+        }
+        return super.onKeyUp(keyCode, event)
+    }
+
+    /** Übersicht für das System (Meta halten bzw. Meta + /). */
+    override fun onProvideKeyboardShortcuts(data: MutableList<android.view.KeyboardShortcutGroup>, menu: android.view.Menu?, deviceId: Int) {
+        super.onProvideKeyboardShortcuts(data, menu, deviceId)
+        KeyboardShortcuts.overview.forEach { (group, entries) ->
+            data += android.view.KeyboardShortcutGroup(
+                getString(group),
+                entries.map { android.view.KeyboardShortcutInfo(getString(it.label), it.keyCode, it.modifiers) },
+            )
+        }
     }
 
     override fun onStop() {
@@ -3515,6 +3914,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         previews.close()
+        toneGenerator?.release()
+        toneGenerator = null
         // Ein laufendes Speichern braucht die Engine noch: sie wird erst danach geschlossen. Nicht blockierend warten –
         // das Speichern setzt nach dem Schreiben auf dem Main-Thread fort und käme sonst nie an (ANR beim Zurück).
         val job = saveJob

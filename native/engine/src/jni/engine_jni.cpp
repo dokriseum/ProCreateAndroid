@@ -832,6 +832,13 @@ Java_app_atelier_engine_JniEngineNative_nativeTakePreview(JNIEnv* env, jobject /
     return 1;
 }
 
+// Maximale Geschwindigkeitsdistanz (R01 §8.3) in Leinwandpixeln pro Sekunde.
+JNIEXPORT void JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeSetSpeedDistance(JNIEnv* /* env */, jobject /* this */, jlong handle,
+                                                               jfloat pxPerSecond) {
+    fromHandle(handle)->setSpeedDistance(pxPerSecond);
+}
+
 // Sichtbarkeit der Auswahlmaske 0..1 (Spec 02 §4).
 JNIEXPORT void JNICALL
 Java_app_atelier_engine_JniEngineNative_nativeSetSelectionVisibility(JNIEnv* /* env */, jobject /* this */,

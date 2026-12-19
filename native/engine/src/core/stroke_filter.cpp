@@ -60,7 +60,7 @@ StrokePoint StrokeFilter::filter(StrokePoint point, int64_t timestampNanos) {
     streamLine_.tilt += (point.tilt - streamLine_.tilt) * a;
     streamLine_.roll = lerpAngle(streamLine_.roll, point.roll, a);
     StrokePoint p = streamLine_;
-    p.speed = std::clamp(speed_ / kFastSpeedPx, 0.0f, 1.0f);
+    p.speed = std::clamp(speed_ / fastSpeedPx_, 0.0f, 1.0f);
 
     // Stabilisierung: Mittel über ein Zeitfenster; bei schnellen Strichen liegen die Punkte darin weiter
     // auseinander, das Mittel glättet also stärker.

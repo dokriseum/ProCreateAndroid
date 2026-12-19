@@ -50,9 +50,13 @@ class TimelapseRecorder(
     /** Bilder insgesamt (abgeschlossen und im laufenden Stück). */
     val frames: Int get() = meta.frames + pendingFrames
 
+    /** Zeitraffer für alle Leinwände aus (Erweiterte Einstellungen): es entstehen keine Bilder. */
+    @Volatile
+    var globallyDisabled = false
+
     /** Main-Thread: nach einer Änderung (Strich übernommen, Rückgängig …) ein Bild anfordern. */
     fun onChange() {
-        if (!meta.enabled || engine.isClosed) return
+        if (!meta.enabled || globallyDisabled || engine.isClosed) return
         val (w, h) = videoSize()
         engine.requestFrameCapture(maxOf(w, h))
         if (pump?.isActive != true) pump = scope.launch { pumpFrames() }

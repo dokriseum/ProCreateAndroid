@@ -190,6 +190,15 @@ void Engine::setGuide(GuideParams guide) {
     wake_.notify_all();
 }
 
+void Engine::setSpeedDistance(float pxPerSecond) {
+    {
+        std::lock_guard lock(mutex_);
+        speedDistance_ = pxPerSecond;
+        speedDistancePending_ = true;
+    }
+    wake_.notify_all();
+}
+
 void Engine::setSelectionVisibility(float visibility) {
     {
         std::lock_guard lock(mutex_);
@@ -517,6 +526,11 @@ void Engine::renderLoop() {
                 renderer.defineBrushImage(id, std::move(image));
             }
             brushImages_.clear();
+        }
+
+        if (speedDistancePending_) {
+            renderer.setSpeedDistance(speedDistance_);
+            speedDistancePending_ = false;
         }
 
         if (selectionVisibilityPending_) {

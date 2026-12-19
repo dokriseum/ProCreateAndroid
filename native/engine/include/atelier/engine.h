@@ -105,6 +105,7 @@ public:
 
     /// Sichtbarkeit der Auswahlmaske 0..1 (Spec 02 §4); gilt ab dem nächsten Frame.
     void setSelectionVisibility(float visibility);
+    void setSpeedDistance(float pxPerSecond);
 
     /// Form- oder Körnungsbild für Pinsel (Renderer::defineBrushImage); wird vor dem nächsten Pinsel übernommen.
     void defineBrushImage(int32_t id, BrushImage image);
@@ -245,6 +246,8 @@ private:
     GuideParams guide_;
     bool guidePending_ = false;
     float selectionVisibility_ = 1.0f;
+    float speedDistance_ = 0.0f;
+    bool speedDistancePending_ = false;
     bool selectionVisibilityPending_ = false;
     std::vector<std::pair<int32_t, BrushImage>> brushImages_;  ///< noch nicht an den Renderer übergeben
     std::optional<ViewTransform> view_;

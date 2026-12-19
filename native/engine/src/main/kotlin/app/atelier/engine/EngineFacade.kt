@@ -301,6 +301,13 @@ class EngineFacade internal constructor(
      * oder ohne diese Ebene.
      */
     /** Sichtbarkeit der Auswahlmaske 0..1 (Spec 02 §4), gilt ab dem nächsten Frame. */
+    /** Maximale Geschwindigkeitsdistanz (R01 §8.3): Leinwandpixel pro Sekunde, die als 100 % Geschwindigkeit gelten. */
+    fun setSpeedDistance(pxPerSecond: Float) {
+        checkUsable()
+        require(pxPerSecond > 0f) { "Geschwindigkeit muss positiv sein" }
+        native.setSpeedDistance(handle, pxPerSecond)
+    }
+
     fun setSelectionVisibility(visibility: Float) {
         checkUsable()
         native.setSelectionVisibility(handle, visibility.coerceIn(0f, 1f))

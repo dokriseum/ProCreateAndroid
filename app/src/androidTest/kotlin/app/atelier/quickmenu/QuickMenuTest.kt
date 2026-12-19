@@ -68,10 +68,12 @@ class QuickMenuTest {
         assertEquals(QuickAction.Transform, settings.quickMenu.slots[2])
         // Titel: neues Set anlegen, zurückwechseln.
         compose.onNodeWithTag("quickmenu-title").performClick()
+        compose.mainClock.advanceTimeBy(DOUBLE_TAP_WAIT_MS)
         compose.onNodeWithTag("quickmenu-new-set").performClick()
         assertEquals(2, settings.quickMenus.size)
         assertEquals("Zwei", settings.quickMenu.name)
         compose.onNodeWithTag("quickmenu-title").performClick()
+        compose.mainClock.advanceTimeBy(DOUBLE_TAP_WAIT_MS)
         compose.onNodeWithTag("quickmenu-set-0").performClick()
         assertEquals(0, settings.activeQuickMenu)
         assertFalse(dismissed)
@@ -114,5 +116,10 @@ class QuickMenuTest {
         assertEquals(app.atelier.core.io.settings.PalmRejection.Fine, settings.palmRejection)
         compose.onNodeWithTag("gesture-settings-done").performClick()
         assertTrue(closed)
+    }
+
+    private companion object {
+        /** Ein Tipp auf den Titel zählt erst nach der Doppeltipp-Wartezeit (Doppeltippen benennt um). */
+        const val DOUBLE_TAP_WAIT_MS = 400L
     }
 }

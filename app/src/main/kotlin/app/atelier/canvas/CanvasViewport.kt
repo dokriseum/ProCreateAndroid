@@ -58,15 +58,30 @@ data class CanvasViewport(
         /** Mindestabstand zum Rand beim Einpassen; wie `Renderer::kCanvasMargin`. */
         const val FIT_MARGIN = 24f
 
-        /** Eingepasst und zentriert, wie der Native-Kern es ohne Ansicht zeigt. */
-        fun fit(surfaceWidth: Int, surfaceHeight: Int, canvasWidth: Int, canvasHeight: Int): CanvasViewport {
-            val availableW = maxOf(1f, surfaceWidth - 2 * FIT_MARGIN)
-            val availableH = maxOf(1f, surfaceHeight - 2 * FIT_MARGIN)
+        /**
+         * Eingepasst und zentriert, wie der Native-Kern es ohne Ansicht zeigt. Mit Rändern ([left], [top], [right],
+         * [bottom] in Oberflächenpixeln) liegt die Leinwand im verbleibenden Bereich, etwa zwischen den Leisten
+         * (Erweiterte Einstellungen „Leinwand innerhalb der Oberfläche einpassen").
+         */
+        fun fit(
+            surfaceWidth: Int,
+            surfaceHeight: Int,
+            canvasWidth: Int,
+            canvasHeight: Int,
+            left: Float = 0f,
+            top: Float = 0f,
+            right: Float = 0f,
+            bottom: Float = 0f,
+        ): CanvasViewport {
+            val areaW = surfaceWidth - left - right
+            val areaH = surfaceHeight - top - bottom
+            val availableW = maxOf(1f, areaW - 2 * FIT_MARGIN)
+            val availableH = maxOf(1f, areaH - 2 * FIT_MARGIN)
             val scale = minOf(availableW / canvasWidth, availableH / canvasHeight)
             return CanvasViewport(
                 scale = scale,
-                originX = (surfaceWidth - canvasWidth * scale) / 2,
-                originY = (surfaceHeight - canvasHeight * scale) / 2,
+                originX = left + (areaW - canvasWidth * scale) / 2,
+                originY = top + (areaH - canvasHeight * scale) / 2,
                 fitted = true,
             )
         }

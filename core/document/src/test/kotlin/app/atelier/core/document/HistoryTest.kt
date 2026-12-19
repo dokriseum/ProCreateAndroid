@@ -26,6 +26,31 @@ class HistoryTest {
     }
 
     @Test
+    fun `Modus-Kennung wandert mit den Schritten`() {
+        val history = History(capacity = 3)
+        history.push(StrokeStep(1, LayerId(1)))
+        history.push(StrokeStep(2, LayerId(1)), group = 7)
+        history.push(StrokeStep(3, LayerId(1)), group = 7)
+        assertEquals(7L, history.undoGroup)
+        history.undo()
+        assertEquals(7L, history.redoGroup)
+        assertEquals(7L, history.undoGroup)
+        history.undo()
+        history.undo()
+        assertEquals(0L, history.undoGroup)
+        assertEquals(0L, history.redoGroup)
+        history.redo()
+        assertEquals(0L, history.undoGroup)
+        // Über die Kapazität hinaus fallen Schritt und Kennung gemeinsam heraus.
+        history.push(StrokeStep(4, LayerId(1)), group = 9)
+        history.push(StrokeStep(5, LayerId(1)), group = 9)
+        history.push(StrokeStep(6, LayerId(1)), group = 9)
+        assertEquals(3, history.undoCount)
+        repeat(3) { assertEquals(9L, history.undoGroup); history.undo() }
+        assertEquals(0L, history.undoGroup)
+    }
+
+    @Test
     fun `neuer Schritt verwirft alles Wiederholbare`() {
         val history = History()
         history.push(StrokeStep(1, LayerId(1)))

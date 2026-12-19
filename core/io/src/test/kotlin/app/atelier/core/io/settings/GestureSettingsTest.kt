@@ -63,6 +63,7 @@ class GestureSettingsTest {
         s = s.addQuickMenu("Zwei")
         assertEquals(1, s.activeQuickMenu)
         assertEquals("Zwei", s.quickMenu.name)
+        assertEquals(QuickAction.None, s.quickMenu.slots[5])
         s = s.withQuickMenu(1, s.quickMenu.withSlot(5, QuickAction.Transform))
         assertEquals(QuickAction.Transform, s.quickMenu.slots[5])
         assertEquals(QuickAction.FlipVertical, s.quickMenus[0].slots[5])
@@ -71,6 +72,20 @@ class GestureSettingsTest {
         assertEquals(0, s.activeQuickMenu)
         assertEquals(s, s.deleteQuickMenu(0), "das letzte bleibt")
         assertThrows(IllegalArgumentException::class.java) { QuickMenuSet("x", listOf(QuickAction.Undo)) }
+    }
+
+    @Test
+    fun `Neue Profile sind leer, Umbenennen, Katalog nach Gruppen`() {
+        var s = GestureSettings().addQuickMenu("Leer")
+        assertTrue(s.quickMenu.slots.all { it == QuickAction.None }, "neues Profil: alle Felder leer")
+        s = s.renameQuickMenu(1, "  Skizze  ")
+        assertEquals("Skizze", s.quickMenu.name)
+        assertEquals(s, s.renameQuickMenu(1, "   "), "leerer Name bleibt beim alten")
+        assertEquals(s, s.renameQuickMenu(5, "x"))
+        assertEquals(GestureSettings.MAX_NAME, s.renameQuickMenu(0, "x".repeat(80)).quickMenus[0].name.length)
+        // Jede Aktion gehört zu genau einer Gruppe; nur "Leer" steht allein.
+        assertEquals(listOf(QuickAction.None), QuickAction.entries.filter { it.category == QuickActionCategory.None })
+        assertTrue(QuickAction.entries.size >= 50)
     }
 
     @Test

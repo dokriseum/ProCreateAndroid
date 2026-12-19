@@ -39,6 +39,27 @@ data class InterfaceSettings(
     val colorDropThreshold: Float = DEFAULT_FILL_THRESHOLD,
     val swatchDropThreshold: Float = DEFAULT_FILL_THRESHOLD,
     val recolorFlood: Float = DEFAULT_FILL_THRESHOLD,
+    /** Barrierefreiheit (R01 §3): Einzelfinger-Begleiter einblenden. */
+    val singleTouchCompanion: Boolean = false,
+    /** Lage des Begleiters (Oberflächenpixel, links oben); null = Standardlage. */
+    val companionX: Float? = null,
+    val companionY: Float? = null,
+    /** Tipp-Assistenz: solange ein Finger liegt, zählen weitere Berührungen nicht. */
+    val tapAssist: Boolean = false,
+    /** Farbbeschreibung: Banner mit dem Farbnamen, wenn Pipette oder Palette die Farbe wechseln. */
+    val colorDescription: Boolean = false,
+    /** Feedback-Töne bei ausgeführter bzw. nicht möglicher Aktion. */
+    val feedbackTones: Boolean = false,
+    /** Erweiterte Einstellungen (R01 §8.3): Ansicht (Zoom, Drehung, Lage) pro Leinwand merken. */
+    val rememberCanvasView: Boolean = false,
+    /** Leinwand zwischen den Leisten einpassen statt darunter. */
+    val fitWithinInterface: Boolean = false,
+    /** Vereinfachtes Rückgängig: Schritte eines Modus (Auswahl, Verflüssigen …) als ein Block. */
+    val simplifiedUndo: Boolean = true,
+    /** Geschwindigkeit in Leinwandpixeln pro Sekunde, die als 100 % gilt (Geschwindigkeitsdynamik). */
+    val speedDistancePx: Int = DEFAULT_SPEED_DISTANCE,
+    /** Zeitraffer für alle Leinwände aus. */
+    val timelapseDisabled: Boolean = false,
 ) {
     fun withRapidUndoDelay(ms: Int): InterfaceSettings = copy(rapidUndoDelayMs = ms.coerceIn(MIN_RAPID_UNDO_MS, MAX_RAPID_UNDO_MS))
 
@@ -61,6 +82,9 @@ data class InterfaceSettings(
         colorDropThreshold = colorDropThreshold.unit(),
         swatchDropThreshold = swatchDropThreshold.unit(),
         recolorFlood = recolorFlood.unit(),
+        speedDistancePx = speedDistancePx.coerceIn(MIN_SPEED_DISTANCE, MAX_SPEED_DISTANCE),
+        companionX = companionX?.takeIf { it.isFinite() },
+        companionY = companionY?.takeIf { it.isFinite() },
     )
 
     companion object {
@@ -70,6 +94,9 @@ data class InterfaceSettings(
         const val DEFAULT_FILL_THRESHOLD = 0.25f
         const val MIN_RAPID_UNDO_MS = 150
         const val MAX_RAPID_UNDO_MS = 1500
+        const val DEFAULT_SPEED_DISTANCE = 2500
+        const val MIN_SPEED_DISTANCE = 250
+        const val MAX_SPEED_DISTANCE = 10000
         val IDENTITY_CURVE = listOf(0f, 0f, 1f, 1f)
 
         private fun Float.unit(): Float = if (isNaN()) 0f else coerceIn(0f, 1f)

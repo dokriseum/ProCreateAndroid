@@ -166,3 +166,26 @@ TEST(StrokeFilter, GeschwindigkeitSteigtMitDemTempoUndFaelltImStillstand) {
     ASSERT_FALSE(tail.empty());
     EXPECT_LT(tail.back().speed, 0.05f) << "nach dem Stillstand langsam";
 }
+
+TEST(StrokeFilter, GeschwindigkeitsdistanzLegtFestWasAlsSchnellGilt) {
+    // 5 px alle 4 ms = 1250 px/s: beim Standard (2500) halb schnell, bei 1250 voll.
+    auto speedAt = [](float fast) {
+        StrokeFilter filter;
+        filter.setFastSpeed(fast);
+        std::vector<StrokePoint> out;
+        filter.begin({0, 0, 1.0f}, 0, out);
+        float x = 0.0f;
+        for (int i = 1; i <= 80; ++i) {
+            x += 5.0f;
+            out.clear();
+            filter.add({x, 0, 1.0f}, i * kStep, out);
+        }
+        return out.empty() ? -1.0f : out.back().speed;
+    };
+    EXPECT_NEAR(speedAt(StrokeFilter::kFastSpeedPx), 0.5f, 0.05f);
+    EXPECT_GT(speedAt(1250.0f), 0.95f);
+    EXPECT_NEAR(speedAt(5000.0f), 0.25f, 0.05f);
+    StrokeFilter filter;
+    filter.setFastSpeed(0.0f);
+    EXPECT_EQ(filter.fastSpeed(), StrokeFilter::kFastSpeedPx) << "ungültige Werte fallen auf den Standard zurück";
+}

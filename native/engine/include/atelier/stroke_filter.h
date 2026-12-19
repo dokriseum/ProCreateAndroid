@@ -36,6 +36,9 @@ public:
     explicit StrokeFilter(SmoothingParams params = {}) : params_(params) {}
 
     void setParams(const SmoothingParams& params) { params_ = params; }
+    /// Geschwindigkeit, die als 100 % gilt (Erweiterte Einstellungen, „Maximale Geschwindigkeitsdistanz").
+    void setFastSpeed(float pxPerSecond) { fastSpeedPx_ = pxPerSecond > 1.0f ? pxPerSecond : kFastSpeedPx; }
+    float fastSpeed() const { return fastSpeedPx_; }
     const SmoothingParams& params() const { return params_; }
 
     /// Beginnt einen Strich; der Startpunkt wird unverändert in out gelegt.
@@ -54,6 +57,7 @@ private:
     void emitSegment(size_t i, std::vector<StrokePoint>& out) const;
 
     SmoothingParams params_;
+    float fastSpeedPx_ = kFastSpeedPx;
     int64_t lastNanos_ = 0;
     StrokePoint streamLine_;
     StrokePoint raw_;      ///< letzter ungefilterter Punkt (Geschwindigkeit)

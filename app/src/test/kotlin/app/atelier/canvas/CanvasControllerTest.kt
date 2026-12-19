@@ -184,6 +184,32 @@ class CanvasControllerTest {
     }
 
     @Test
+    fun `Vereinfachtes Rueckgaengig nimmt einen beendeten Modus als Block`() {
+        val c = controller()
+        c.addLayer()
+        c.beginModeGroup()
+        c.setOpacity(c.document.activeLayerId, 0.5f)
+        c.setVisible(c.document.activeLayerId, false)
+        // Solange der Modus läuft: Schritt für Schritt.
+        assertEquals(HistoryLabel.Visibility, c.undo()!!.label)
+        c.redo()
+        c.endModeGroup()
+        // Danach beide auf einmal, der Schritt davor bleibt.
+        c.undo()
+        assertEquals(1f, c.document.activeLayer.opacity)
+        assertTrue(c.document.activeLayer.visible)
+        assertEquals(2, c.document.layers.size)
+        c.redo()
+        assertFalse(c.document.activeLayer.visible)
+        assertEquals(0.5f, c.document.activeLayer.opacity)
+        // Ausgeschaltet: wieder einzeln.
+        c.simplifiedUndo = false
+        c.undo()
+        assertEquals(0.5f, c.document.activeLayer.opacity)
+        assertTrue(c.document.activeLayer.visible)
+    }
+
+    @Test
     fun `Bild einfuegen legt eine Ebene an, Rueckgaengig nimmt sie wieder weg`() {
         val c = controller()
         renderer.calls.clear()

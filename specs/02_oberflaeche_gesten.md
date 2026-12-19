@@ -99,6 +99,8 @@ Regeln: Jede Belegung einzeln an/aus; eine Funktion darf mehrere Auslöser haben
 ### 3.1a Barrierefreiheit: Einzelfinger-Begleiter
 Optional einblendbare, verschiebbare Button-Leiste für Nutzer:innen, die keine Mehrfingergesten ausführen können: **Rückgängig, Wiederholen, Zoomen, Verschieben, Einpassen** (entspricht dem „Single Touch Gestures Companion" im Referenzprodukt).
 
+> **Stand M2-UI-06:** Aktionen › Einstellungen › Barrierefreiheit › Einzelfinger-Begleiter blendet eine Leiste unten mittig ein (am Griff links verschiebbar, Position app-weit gemerkt): Rückgängig, Wiederholen, Zoomen (nach oben ziehen vergrößert, stufenlos: 240 px = Faktor e ≈ 2,7), Verschieben, Drehen (um die Bildschirmmitte, rastet beim Loslassen auf 90° ein) und Einpassen. Ist ein Modus an, malt ein Finger nicht, sondern bewegt die Ansicht; erneutes Tippen schaltet ihn aus. Solange ein Panel oder eine untere Leiste (Anpassen, Auswahl, Transformieren, Zuschneiden, Umfärben, Zeichenhilfe bearbeiten …) offen ist, ist die Leiste ausgeblendet. Daneben: Tipp-Assistenz (weitere Finger werden ignoriert, die Berührung endet mit dem ersten Finger), Farbbeschreibung (Banner mit dem Farbnamen nach 0,6 s Stillstand) und Feedback-Töne. Große-Schrift-Popups folgen.
+
 ### 3.2 Stifteingabe (Android-spezifisch)
 - `MotionEvent.TOOL_TYPE_STYLUS` → Malen; `TOOL_TYPE_FINGER` → Gesten (wenn „Malen mit Finger" aus)
 - `TOOL_TYPE_ERASER` (Stift-Rückseite) → Radierer
@@ -120,6 +122,8 @@ Tabs:
 
 > **Stand M2-UI-04:** Tab `Einstellungen` mit Helle Oberfläche (gilt auch für die Galerie), Rechtshändige Oberfläche (Seitenleiste rechts, Blasen gespiegelt), Pinselcursor (doppelter Umriss in Pinselgröße unter Stift bzw. Finger, auch beim Schweben), Dynamisches Pinselskalieren (Größe bezieht sich auf den Bildschirm: Durchmesser ÷ Zoom, in 2-%-Schritten nachgeführt), Druck und Glättung, Gestensteuerung, Schnelles Rückgängig-Verzögerung (0,15–1,5 s, Standard 0,65 s; gilt für die Pfeile und das Halten mit zwei bzw. drei Fingern) und Sichtbarkeit der Auswahlmaske (0–100 %, skaliert die Streifen). Die Einstellungen liegen app-weit in `einstellungen.json`. Projekt-Leinwand (externes Display) und der Tab Hilfe folgen.
 
+> **Stand M2-UI-06:** Tab `Hilfe` mit Erweiterte Einstellungen (Ansicht pro Leinwand merken, Leinwand innerhalb der Oberfläche einpassen – zwischen oberer Leiste und Seitenleiste, Vereinfachtes Rückgängig, Zeitraffer global aus, Maximale Geschwindigkeitsdistanz 250–10 000 px/s) und Tastaturkürzel (Übersicht nach Gruppen; dieselbe Liste meldet die App dem System für Meta + /). Sprache und Berechtigungen regelt Android in den App-Einstellungen; Neuigkeiten, Handbuch und Support folgen.
+
 > **Stand M1-IO-03:** Der Schraubenschlüssel öffnet ein Panel unter der oberen Leiste mit den Tabs `Hinzufügen` (Datei einfügen, Foto einfügen) und `Teilen` (Bildformat PNG/JPEG, Qualität bei JPEG, `Teilen`, `Speichern unter …`); Tippen auf die Leinwand schließt es wie die anderen Panels. Übrige Tabs und Einträge folgen mit ihren Paketen.
 
 ### 4.1 Leinwandinformationen
@@ -139,6 +143,8 @@ Abmessungen, Ebenenanzahl/Max., Farbprofil, Video-Einstellungen, Statistik (Anza
 - Gleitbedienung: Halten, zum Slot ziehen, loslassen = ausführen
 
 > **Stand M2-UI-03:** Sechs runde Felder im Uhrzeigersinn ab oben um den Punkt, an dem der Auslöser kam (Tippen auf □: Bildschirmmitte), immer ganz im Bild. Tippen führt aus, langes Drücken (oder Tippen auf ein leeres Feld) belegt aus 24 Aktionen: Neue Ebene, Ebene duplizieren, Nach unten zusammenführen, Ebene leeren, Ebene füllen, Horizontal/Vertikal spiegeln (an der Leinwandmitte, ein Rückgängig-Schritt), Kopieren, Ausschneiden, Einfügen, Alles kopieren, Duplizieren, Alpha-Sperre, Clipping-Maske, Ebene ausblenden, Auswählen, Auswahl umkehren, Auswahl aufheben, Transformieren, Pipette, Rückgängig, Wiederholen, Vollbild, Kopieren-&-Einfügen-Menü. Der Titel in der Mitte wechselt das Set oder legt ein neues an. Per Halten geöffnet folgt die Markierung dem Finger, Loslassen über einem Feld führt es aus, Loslassen in der Mitte lässt das Menü zum Antippen offen; ein Tipp daneben schließt. Standardbelegung nach Handbuch. Umbenennen und Löschen von Sets sowie die übrigen Aktionen folgen mit M2-UI-06.
+
+> **Stand M2-UI-06:** 55 Aktionen, im Belegen-Menü nach Gruppen (Hilfen, Ansicht, Werkzeuge, Pinsel & Farbe, Ebenen, Zwischenablage, Verlauf). Neu u. a. Zeichenhilfe, Assistiertes Zeichnen, QuickShape an/aus, Tatsächliche Größe, Einpassen, Referenz, Dynamisches Pinselskalieren, Einfinger-Verschieben/-Zoomen, Malen, Radieren, Wischen, Verflüssigen, Klonen, Anpassungen, Farbton/Sättigung/Helligkeit, Farbbalance, Kurven, Gaußscher Weichzeichner, Pinselbibliothek, Vorheriger Pinsel, Vorherige Farbe, Farbpanel, Ebene löschen, Ebeneninhalt auswählen, Ebenenauswahl (an der Menümitte), Solo, Ebenen-Panel, Ausschneiden & Einfügen, Text hinzufügen. Titel antippen öffnet die Profilliste (Wechseln, Neu – startet leer, Umbenennen, Löschen, solange mehr als ein Profil da ist), doppelt antippen benennt um (bis 40 Zeichen). Es fehlen noch die Aktionen für Animation, Seitenassistent, Projekt-Leinwand, nachträgliches QuickShape und Ebenen-Deckkraft.
 
 ## 6. Kopieren & Einfügen Menü (3-Finger nach unten)
 Ausschneiden · Kopieren · Alles kopieren · Duplizieren · Ausschneiden & Einfügen · Einfügen. System-Clipboard-Integration (Bild als PNG).
@@ -162,7 +168,7 @@ Oben mittig, kurz (1,2 s): „Rückgängig: Pinselstrich", „Ebene 3 geleert", 
 - [ ] QuickMenu: standardmäßig **aus**; Standardbelegung Neue Ebene, Horizontal spiegeln, Kopieren, Nach unten zusammenführen, Ebene leeren, Vertikal spiegeln; **59 Aktionen** (R01 §7); **unbegrenzte Profile**
 - [ ] Kopieren-&-Einfügen-Menü mit Nummern 1–6 (Zifferntasten)
 - [ ] **Ebenenauswahl per Berührung** mit Popup bei Überlappung
-- [ ] **Tastaturkürzel** vollständig (R01 §5), Übersicht per Meta-Taste
+- [x] **Tastaturkürzel** vollständig (R01 §5), Übersicht per Meta-Taste
 - [ ] Einstellungen: Pinselskalierung (Leinwand/Bildschirm), Erweiterter Cursor, Schnelles-Rückgängig-Verzögerung 0–1,5 s, Sichtbarkeit Auswahlmaske
 - [ ] Erweiterte Einstellungen: Ausrichtung pro Leinwand merken, Leinwand innerhalb der Oberfläche einpassen, **Vereinfachtes Rückgängig** (Standard an), **Maximale Geschwindigkeitsdistanz**, Drag-&-Drop-Formate, Zeitraffer global aus
 - [ ] Barrierefreiheit: Einzelfinger-Begleiter (inkl. Drehen), große-Schrift-Popups, Farbbeschreibung, Feedback-Töne, **Tipp-Assistenz** (nur erste Berührung zählt)

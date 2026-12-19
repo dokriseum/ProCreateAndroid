@@ -205,35 +205,51 @@ internal fun HarmonyPicker(color: Hsb, adjust: (Hsb) -> Unit, endAdjust: () -> U
 
 // --- Paletten (Spec 05 §1.5) ---
 
-/** Automatischer Farbname für die Kartenansicht: Grundton plus Zusatz (dunkel, hell, gedeckt). */
+/**
+ * Automatischer Farbname: Grundton plus Zusatz (dunkel, hell, gedeckt), für die Kartenansicht der Paletten und die
+ * Farbbeschreibung (R01 §3). Liefert die Texte als Ressourcen: Grundton und Zusatz (null ohne).
+ */
+object ColorNaming {
+    fun of(argb: Int): Pair<Int, Int?> {
+        val c = Hsb.of(argb)
+        val gray = c.s < 0.12f || c.b < 0.08f
+        val base = when {
+            c.b < 0.08f -> R.string.color_name_black
+            gray && c.b > 0.94f -> R.string.color_name_white
+            gray -> R.string.color_name_gray
+            (c.h < 45f || c.h >= 345f) && c.h >= 15f && c.b < 0.65f -> R.string.color_name_brown
+            c.h < 15f || c.h >= 345f -> R.string.color_name_red
+            c.h < 40f -> R.string.color_name_orange
+            c.h < 65f -> R.string.color_name_yellow
+            c.h < 90f -> R.string.color_name_lime
+            c.h < 150f -> R.string.color_name_green
+            c.h < 180f -> R.string.color_name_turquoise
+            c.h < 200f -> R.string.color_name_cyan
+            c.h < 250f -> R.string.color_name_blue
+            c.h < 290f -> R.string.color_name_violet
+            c.h < 330f -> R.string.color_name_magenta
+            else -> R.string.color_name_pink
+        }
+        val modifier = when {
+            c.b < 0.08f || (gray && c.b > 0.94f) -> null
+            c.b < 0.4f -> R.string.color_name_dark
+            c.b > 0.75f && c.s < 0.45f -> R.string.color_name_light
+            !gray && c.s < 0.4f -> R.string.color_name_muted
+            else -> null
+        }
+        return base to modifier
+    }
+
+    /** Fertiger Name, z. B. „Blau, dunkel"; [text] liest Ressourcen, [format] setzt „%1$s, %2$s" zusammen. */
+    fun describe(argb: Int, text: (Int) -> String, format: (String, String) -> String): String {
+        val (base, modifier) = of(argb)
+        return if (modifier == null) text(base) else format(text(base), text(modifier))
+    }
+}
+
 @Composable
 internal fun colorName(argb: Int): String {
-    val c = Hsb.of(argb)
-    val gray = c.s < 0.12f || c.b < 0.08f
-    val base = when {
-        c.b < 0.08f -> R.string.color_name_black
-        gray && c.b > 0.94f -> R.string.color_name_white
-        gray -> R.string.color_name_gray
-        (c.h < 45f || c.h >= 345f) && c.h >= 15f && c.b < 0.65f -> R.string.color_name_brown
-        c.h < 15f || c.h >= 345f -> R.string.color_name_red
-        c.h < 40f -> R.string.color_name_orange
-        c.h < 65f -> R.string.color_name_yellow
-        c.h < 90f -> R.string.color_name_lime
-        c.h < 150f -> R.string.color_name_green
-        c.h < 180f -> R.string.color_name_turquoise
-        c.h < 200f -> R.string.color_name_cyan
-        c.h < 250f -> R.string.color_name_blue
-        c.h < 290f -> R.string.color_name_violet
-        c.h < 330f -> R.string.color_name_magenta
-        else -> R.string.color_name_pink
-    }
-    val modifier = when {
-        c.b < 0.08f || (gray && c.b > 0.94f) -> null
-        c.b < 0.4f -> R.string.color_name_dark
-        c.b > 0.75f && c.s < 0.45f -> R.string.color_name_light
-        !gray && c.s < 0.4f -> R.string.color_name_muted
-        else -> null
-    }
+    val (base, modifier) = ColorNaming.of(argb)
     val name = stringResource(base)
     return if (modifier == null) name else stringResource(R.string.color_name_format, name, stringResource(modifier))
 }

@@ -69,6 +69,10 @@ class History(val capacity: Int = DEFAULT_CAPACITY) {
     private val undo = ArrayDeque<HistoryStep>()
     private val redo = ArrayDeque<HistoryStep>()
 
+    // Modus, in dem ein Schritt entstand (0 = keiner), für „Vereinfachtes Rückgängig" (R01 §8.3).
+    private val undoGroups = ArrayDeque<Long>()
+    private val redoGroups = ArrayDeque<Long>()
+
     init {
         require(capacity > 0) { "Kapazität muss positiv sein, war $capacity" }
     }
@@ -78,26 +82,43 @@ class History(val capacity: Int = DEFAULT_CAPACITY) {
     val undoCount: Int get() = undo.size
     val redoCount: Int get() = redo.size
 
-    fun push(step: HistoryStep) {
+    /** Legt [step] ab; [group] ≠ 0 kennzeichnet den Modus (z. B. eine Auswahl-Sitzung), in dem er entstand. */
+    fun push(step: HistoryStep, group: Long = 0) {
         redo.clear()
+        redoGroups.clear()
         val top = undo.lastOrNull()
         if (step is DocumentStep && top is DocumentStep && step.coalesceKey != null && step.coalesceKey == top.coalesceKey) {
             undo[undo.lastIndex] = step.copy(before = top.before)
             return
         }
         undo.addLast(step)
-        while (undo.size > capacity) undo.removeFirst()
+        undoGroups.addLast(group)
+        while (undo.size > capacity) {
+            undo.removeFirst()
+            undoGroups.removeFirst()
+        }
     }
 
-    /** Nimmt den jüngsten Schritt zurück; null, wenn es keinen gibt. */
-    fun undo(): HistoryStep? = undo.removeLastOrNull()?.also { redo.addLast(it) }
+    /** Modus des jüngsten bzw. nächsten wiederholbaren Schritts; 0 ohne. */
+    val undoGroup: Long get() = undoGroups.lastOrNull() ?: 0
+    val redoGroup: Long get() = redoGroups.lastOrNull() ?: 0
 
-    fun redo(): HistoryStep? = redo.removeLastOrNull()?.also { undo.addLast(it) }
+    /** Nimmt den jüngsten Schritt zurück; null, wenn es keinen gibt. */
+    fun undo(): HistoryStep? = undo.removeLastOrNull()?.also {
+        redo.addLast(it)
+        redoGroups.addLast(undoGroups.removeLast())
+    }
+
+    fun redo(): HistoryStep? = redo.removeLastOrNull()?.also {
+        undo.addLast(it)
+        undoGroups.addLast(redoGroups.removeLast())
+    }
 
     /** Verwirft den ältesten Schritt (Speicherbudget); false, wenn höchstens einer übrig ist. */
     fun dropOldest(): Boolean {
         if (undo.size <= 1) return false
         undo.removeFirst()
+        undoGroups.removeFirst()
         return true
     }
 

@@ -64,4 +64,15 @@ class CanvasViewportTest {
         val cy = (300f - fit.originY) / fit.scale
         assertEquals(500f, negative.screenX(cx, cy), 1e-2f)
     }
+
+    @Test
+    fun `Einpassen zwischen den Leisten nutzt nur den freien Bereich`() {
+        val full = CanvasViewport.fit(1000, 800, 1000, 1000)
+        val inside = CanvasViewport.fit(1000, 800, 1000, 1000, left = 64f, top = 52f)
+        assertTrue(inside.scale < full.scale)
+        // Mittig im Bereich rechts der Seitenleiste und unter der Leiste.
+        assertEquals(64f + (1000f - 64f) / 2, inside.screenX(500f, 500f), 1e-2f)
+        assertEquals(52f + (800f - 52f) / 2, inside.screenY(500f, 500f), 1e-2f)
+        assertEquals((800f - 52f - 2 * CanvasViewport.FIT_MARGIN) / 1000f, inside.scale, 1e-5f)
+    }
 }
