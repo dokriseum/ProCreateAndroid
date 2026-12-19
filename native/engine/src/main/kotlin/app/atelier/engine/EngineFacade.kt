@@ -3,6 +3,7 @@ package app.atelier.engine
 import android.view.Surface
 import app.atelier.core.document.AdjustmentParams
 import app.atelier.core.document.Document
+import app.atelier.core.document.isPageHidden
 import app.atelier.core.document.DocumentRenderer
 import app.atelier.core.document.DrawingGuide
 import app.atelier.core.document.Interpolation
@@ -659,9 +660,12 @@ internal fun nativeEntries(document: Document): List<NativeLayerEntry> = documen
     val flags = (if (layer.alphaLock) 1 else 0) or (if (layer.clipping) 2 else 0) or (if (layer.reference) 4 else 0) or
         (if (layer.isGroup && layer.passThrough) 8 else 0) or (if (document.isSoloHidden(layer.id)) 16 else 0) or
         (if (layer.isPrivate) 32 else 0)
+    // Seiten außer der aktuellen (und der Hintergrundseite) sind im Seitenassistenten wirklich unsichtbar, anders als
+    // Solo auch beim Teilen und im Galerie-Vorschaubild (Spec 08 §11): exportiert wird die aktuelle Seite.
+    val visible = layer.visible && !document.isPageHidden(layer.id)
     val own = NativeLayerEntry(
         // Textebenen nimmt der Kern wie gesperrte: Striche malen nicht hinein, ihre Pixel entstehen aus dem Text.
-        layer.id.value, layer.visible, layer.opacity, layer.blendMode.code, layer.locked || layer.isText,
+        layer.id.value, visible, layer.opacity, layer.blendMode.code, layer.locked || layer.isText,
         if (layer.isGroup) 1 else 0, layer.parentId?.value ?: 0L, flags,
     )
     val mask = layer.mask?.let { NativeLayerEntry(it.id.value, it.visible, 1f, 0, layer.locked, 2, layer.id.value, 0) }

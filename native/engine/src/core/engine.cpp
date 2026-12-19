@@ -650,6 +650,8 @@ void Engine::renderLoop() {
             } else {
                 mismatchedFrames = 0;
             }
+            // Offene Vorschaubilder in den folgenden Frames nachholen; ein Frame ohne Änderung zeichnet nichts neu.
+            if (!drawn.isEmpty() && renderer.thumbnailsPending()) renderRequested_ = true;
         }
     }
 }

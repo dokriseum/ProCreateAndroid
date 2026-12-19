@@ -68,6 +68,7 @@ import androidx.compose.ui.zIndex
 import app.atelier.R
 import app.atelier.core.document.BlendMode
 import app.atelier.core.document.Document
+import app.atelier.core.document.isViewHidden
 import app.atelier.core.document.Layer
 import app.atelier.core.document.LayerId
 import app.atelier.core.document.Placement
@@ -377,7 +378,7 @@ fun LayerPanel(
                         modeShort = if (layer.isGroup && layer.passThrough) passThroughShort else modeShort[layer.blendMode.code],
                         canDelete = actions.canDelete(layer.id),
                         solo = document.soloLayer?.id == layer.id,
-                        soloHidden = document.isSoloHidden(layer.id),
+                        soloHidden = document.isViewHidden(layer.id),
                         modifier = Modifier
                             .zIndex(if (isDragged) 1f else 0f)
                             .graphicsLayer { translationY = if (isDragged) dragOffset else 0f }

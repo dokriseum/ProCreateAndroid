@@ -14,6 +14,16 @@ import app.atelier.core.document.SelectionOp
 import app.atelier.core.document.StrokeStep
 import app.atelier.core.document.TextContent
 import app.atelier.core.document.TransformMesh
+import app.atelier.core.document.addPage
+import app.atelier.core.document.canBeBackground
+import app.atelier.core.document.canMovePage
+import app.atelier.core.document.movePage
+import app.atelier.core.document.nextPage
+import app.atelier.core.document.pages
+import app.atelier.core.document.previousPage
+import app.atelier.core.document.selectPage
+import app.atelier.core.document.setBackgroundPage
+import app.atelier.core.document.setPageAssist
 import app.atelier.layers.LayerActions
 
 /**
@@ -58,6 +68,50 @@ class CanvasController(
     override fun select(id: LayerId) {
         val next = document.selectLayer(id)
         if (next != document) show(next)
+    }
+
+    // ------------------------------------------------------------ Seitenassistent (Spec 08 §11)
+
+    /** Seitenassistent an oder aus; kein Rückgängig-Schritt (gehört zur Ansicht). */
+    fun setPageAssist(on: Boolean) {
+        val next = document.setPageAssist(on)
+        if (next != document) show(next)
+    }
+
+    /** Seite wählen; kein Rückgängig-Schritt, wie das Wählen einer Ebene. */
+    fun selectPage(id: LayerId) {
+        val next = document.selectPage(id)
+        if (next != document) show(next)
+    }
+
+    /** Neue Seite rechts neben der aktuellen. */
+    fun addPage() = change(HistoryLabel.AddPage, document.addPage(layerName(document.nextLayerNumber)))
+
+    /** Nächste Seite; auf der letzten eine neue (dann ein Rückgängig-Schritt). */
+    fun nextPage() {
+        val next = document.nextPage(layerName(document.nextLayerNumber))
+        if (next.pages.size > document.pages.size) change(HistoryLabel.AddPage, next) else if (next != document) show(next)
+    }
+
+    /** Vorherige Seite; false auf der ersten. */
+    fun previousPage(): Boolean {
+        val next = document.previousPage() ?: return false
+        show(next)
+        return true
+    }
+
+    /** Seite um eine Stelle nach links ([step] < 0) oder rechts; false, wenn es nicht geht. */
+    fun movePage(id: LayerId, step: Int): Boolean {
+        if (!document.canMovePage(id, step)) return false
+        change(HistoryLabel.MovePage, document.movePage(id, step))
+        return true
+    }
+
+    /** Seite ganz links zur Hintergrundseite machen oder wieder zur normalen Seite. */
+    fun setBackgroundPage(id: LayerId, on: Boolean): Boolean {
+        if (on && !document.canBeBackground(id)) return false
+        change(HistoryLabel.BackgroundPage, document.setBackgroundPage(id, on))
+        return true
     }
 
     override fun selectMask(id: LayerId) {
@@ -570,8 +624,8 @@ class CanvasController(
      * Daher bleibt der Zähler beim höchsten Stand.
      */
     private fun keepIdsUnique(target: Document): Document {
-        // Solo gehört zur Ansicht, nicht zum Verlauf.
-        val viewed = target.copy(soloLayerId = document.soloLayerId)
+        // Solo und Seitenassistent gehören zur Ansicht, nicht zum Verlauf.
+        val viewed = target.copy(soloLayerId = document.soloLayerId, pageAssist = document.pageAssist)
         return if (viewed.nextLayerId >= document.nextLayerId) viewed else viewed.copy(nextLayerId = document.nextLayerId)
     }
 

@@ -35,6 +35,9 @@ import app.atelier.MainActivity
 import app.atelier.R
 import app.atelier.core.document.Document
 import app.atelier.core.document.DocumentId
+import app.atelier.core.document.pages
+import app.atelier.core.document.selectPage
+import app.atelier.core.document.setPageAssist
 import app.atelier.core.io.CanvasInfo
 import app.atelier.core.io.CanvasStore
 import app.atelier.core.io.formats.ImageFileKind
@@ -329,7 +332,7 @@ class GalleryActivity : ComponentActivity() {
         lifecycleScope.launch {
             val kind = withContext(storeDispatcher) { runCatching { DocumentFiles.kind(contentResolver, uri) }.getOrNull() }
             if (kind != null && kind != ImageFileKind.Other) {
-                importLayered(uri)
+                importLayered(uri, kind)
                 return@launch
             }
             val id = DocumentId.random()
@@ -364,12 +367,16 @@ class GalleryActivity : ComponentActivity() {
      * PSD, TIFF oder PDF als neue Leinwand (Spec 09 §2): Ebenen, Gruppen, Masken und Füllmethoden bzw. Seiten als
      * Ebenen. Passt die Zahl der Ebenen nicht zur Leinwandgröße (Spec 01 §6), wird nur das fertige Bild übernommen.
      */
-    private suspend fun importLayered(uri: Uri) {
+    private suspend fun importLayered(uri: Uri, kind: ImageFileKind) {
         val id = DocumentId.random()
         var flattened = false
+        // Ein einzelnes PDF öffnet im Seitenassistenten (Spec 08 §11): alle Seiten sichtbar, gezeigt wird eine.
+        val pdf = kind == ImageFileKind.Pdf
         val ok = withContext(storeDispatcher) {
             try {
-                var image = DocumentFiles.readLayered(contentResolver, uri, CanvasTemplates.MAX_SIDE, MainActivity.MAX_IMPORT_PAGES) {
+                val pages = if (pdf) MAX_PAGE_ASSIST_PAGES else MainActivity.MAX_IMPORT_PAGES
+                val side = if (pdf) pdfSide(uri) else CanvasTemplates.MAX_SIDE
+                var image = DocumentFiles.readLayered(contentResolver, uri, side, pages, allPagesVisible = pdf) {
                     getString(R.string.import_page_name, it)
                 }
                 val needed = image.rasterCount + image.layers.count { it.mask != null }
@@ -379,6 +386,7 @@ class GalleryActivity : ComponentActivity() {
                     flattened = true
                 }
                 val document = LayeredDocument.toDocument(image, id) { getString(R.string.layer_default_name, it) }
+                    .let { if (pdf && !flattened) it.setPageAssist(true).let { d -> d.selectPage(d.pages.first().id) } else it }
                 store.create(document, ImageCodec.displayName(contentResolver, uri).orEmpty(), DEFAULT_IMPORT_DPI, System.currentTimeMillis())
                 PendingImports.put(id, image)
                 true
@@ -405,6 +413,22 @@ class GalleryActivity : ComponentActivity() {
             Toast.makeText(this, R.string.actions_import_error, Toast.LENGTH_SHORT).show()
         }
         reload()
+    }
+
+    /**
+     * Lange Kante für ein PDF im Seitenassistenten: alle Seiten müssen beim Einlesen in den Speicher und ins
+     * Ebenen-Limit passen; sonst kleiner statt nur das erste Bild (Spec 08 §11: 100 Seiten).
+     */
+    private fun pdfSide(uri: Uri): Int {
+        val (w, h, count) = DocumentFiles.pdfInfo(contentResolver, uri)
+        val pages = minOf(count, MAX_PAGE_ASSIST_PAGES)
+        var side = ImageFit.pagedSide(w, h, pages, CanvasTemplates.MAX_SIDE, Runtime.getRuntime().maxMemory() / 3)
+        while (side > MIN_PAGE_SIDE) {
+            val (cw, ch) = ImageFit.canvasSize(w, h, side)
+            if (pages <= layerLimit(cw, ch)) break
+            side = (side * 0.8f).toInt().coerceAtLeast(MIN_PAGE_SIDE)
+        }
+        return side
     }
 
     private fun layerLimit(width: Int, height: Int): Int {
@@ -567,6 +591,12 @@ class GalleryActivity : ComponentActivity() {
 
     private companion object {
         const val REFRESH_MS = 2000L
+
+        /** Seiten eines PDFs im Seitenassistenten (Spec 08 §11). */
+        const val MAX_PAGE_ASSIST_PAGES = 200
+
+        /** Kleinste lange Kante, auf die viele PDF-Seiten verkleinert werden. */
+        const val MIN_PAGE_SIDE = 512
 
         /** Anordnung der Galerie neben den Leinwänden, nicht in ihrem Verzeichnis. */
         const val LAYOUT_FILE = "galerie.json"

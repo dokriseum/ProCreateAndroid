@@ -45,10 +45,18 @@ object DocumentFiles {
      * Eine Seite je Bild (Weiß unter transparenten Stellen). Die Seitengröße folgt der Leinwand bei [dpi]; [quality]
      * verkleinert die eingebetteten Bilder.
      */
-    fun writePdf(pages: List<CanvasImage>, dpi: Int, quality: PdfQuality): ByteArray {
+    fun writePdf(pages: List<CanvasImage>, dpi: Int, quality: PdfQuality): ByteArray =
+        kotlinx.coroutines.runBlocking { writePdfPages(pages.size, dpi, quality) { pages[it] } }!!
+
+    /**
+     * Wie [writePdf], die Bilder aber erst beim Schreiben ihrer Seite aus [pageImage] – so liegt immer nur eine Seite im
+     * Speicher (Seitenassistent mit vielen Seiten). null, sobald [pageImage] null liefert.
+     */
+    suspend fun writePdfPages(count: Int, dpi: Int, quality: PdfQuality, pageImage: suspend (Int) -> CanvasImage?): ByteArray? {
         val document = PdfDocument()
         try {
-            pages.forEachIndexed { index, image ->
+            for (index in 0 until count) {
+                val image = pageImage(index) ?: return null
                 val pointsW = (image.width * 72f / dpi.coerceAtLeast(1)).coerceAtLeast(1f)
                 val pointsH = (image.height * 72f / dpi.coerceAtLeast(1)).coerceAtLeast(1f)
                 val info = PdfDocument.PageInfo.Builder(Math.round(pointsW), Math.round(pointsH), index + 1).create()
@@ -103,11 +111,26 @@ object DocumentFiles {
         ImageFileKind.Other -> throw UnsupportedImageException("Kein Ebenenformat")
     }
 
+    /** Pixelgröße der ersten Seite und Seitenzahl eines PDFs. */
+    fun pdfInfo(resolver: ContentResolver, uri: Uri): Triple<Int, Int, Int> = withPdf(resolver, uri) { renderer ->
+        val (w, h) = renderer.openPage(0).use { pdfPixelSize(it.width, it.height) }
+        Triple(w, h, renderer.pageCount)
+    }
+
     /**
      * PSD, TIFF oder PDF als Ebenen, auf höchstens [maxSide] verkleinert. TIFF- und PDF-Seiten werden Ebenen „Seite 1"
-     * … (unterste = erste Seite); bei mehreren Seiten ist nur die erste sichtbar. [maxPages] begrenzt die Seiten.
+     * … (unterste = erste Seite); bei mehreren Seiten ist nur die erste sichtbar, mit [allPagesVisible] alle (für den
+     * Seitenassistenten, der selbst nur eine zeigt). Weiße PDF-Seitenflächen werden transparent (Spec 01 Ergänzungen).
+     * [maxPages] begrenzt die Seiten.
      */
-    fun readLayered(resolver: ContentResolver, uri: Uri, maxSide: Int, maxPages: Int, pageName: (Int) -> String): LayeredImage {
+    fun readLayered(
+        resolver: ContentResolver,
+        uri: Uri,
+        maxSide: Int,
+        maxPages: Int,
+        allPagesVisible: Boolean = false,
+        pageName: (Int) -> String,
+    ): LayeredImage {
         val image = when (kind(resolver, uri)) {
             ImageFileKind.Psd -> PsdCodec.read(readAll(resolver, uri))
             ImageFileKind.Tiff -> {
@@ -119,13 +142,20 @@ object DocumentFiles {
                     sameSize.mapIndexed { i, p -> ImageLayer(pageName(i + 1), p.pixels, visible = i == 0) },
                 )
             }
-            ImageFileKind.Pdf -> readPdf(resolver, uri, maxSide, maxPages, pageName)
+            ImageFileKind.Pdf -> readPdf(resolver, uri, maxSide, maxPages, allPagesVisible, pageName)
             ImageFileKind.Other -> throw UnsupportedImageException("Kein Ebenenformat")
         }
         return fit(image, maxSide)
     }
 
-    private fun readPdf(resolver: ContentResolver, uri: Uri, maxSide: Int, maxPages: Int, pageName: (Int) -> String): LayeredImage =
+    private fun readPdf(
+        resolver: ContentResolver,
+        uri: Uri,
+        maxSide: Int,
+        maxPages: Int,
+        allPagesVisible: Boolean,
+        pageName: (Int) -> String,
+    ): LayeredImage =
         withPdf(resolver, uri) { renderer ->
             val (width, height) = renderer.openPage(0).use { pdfPixelSize(it.width, it.height) }
                 .let { ImageFit.canvasSize(it.first, it.second, maxSide) }
@@ -134,13 +164,13 @@ object DocumentFiles {
                 renderer.openPage(i).use { page ->
                     val (pw, ph) = pdfPixelSize(page.width, page.height)
                     val at = ImageFit.place(pw, ph, width, height)
+                    // Transparent statt weiß: ohne eigene Füllung bleibt die Seitenfläche durchsichtig.
                     val bitmap = createBitmap(width, height)
-                    bitmap.eraseColor(Color.WHITE)
                     page.render(bitmap, Rect(at.left, at.top, at.left + at.width, at.top + at.height), null,
                         PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                     val pixels = pixelsOf(bitmap)
                     bitmap.recycle()
-                    ImageLayer(pageName(i + 1), pixels, visible = i == 0)
+                    ImageLayer(pageName(i + 1), pixels, visible = allPagesVisible || i == 0)
                 }
             }
             LayeredImage(width, height, layers)

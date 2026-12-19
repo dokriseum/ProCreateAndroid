@@ -255,13 +255,18 @@ enum class QuickAction {
     LayersPanel,
     CutPaste,
     AddText,
+    /** Seitenassistent an/aus (Spec 08 §11). */
+    PageAssist,
+    /** Auf der letzten Seite: neue Seite anlegen. */
+    NextPage,
+    PreviousPage,
     ;
 
     /** Gruppe im Belegen-Menü (R01 §7). */
     val category: QuickActionCategory
         get() = when (this) {
             None -> QuickActionCategory.None
-            DrawingGuide, AssistedDrawing, QuickShapeToggle -> QuickActionCategory.Guides
+            DrawingGuide, AssistedDrawing, QuickShapeToggle, PageAssist, NextPage, PreviousPage -> QuickActionCategory.Guides
             ActualSize, FitScreen, Fullscreen, Reference, DynamicBrushScaling, SingleFingerPan, SingleFingerZoom ->
                 QuickActionCategory.View
             Paint, Erase, Smudge, Eyedropper, Recolor, Select, Transform, Liquify, Clone, Adjustments,

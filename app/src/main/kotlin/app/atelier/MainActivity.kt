@@ -145,6 +145,10 @@ import app.atelier.share.PdfQuality
 import app.atelier.share.PendingImports
 import app.atelier.core.io.settings.InterfaceSettings
 import app.atelier.core.io.settings.InterfaceStore
+import app.atelier.core.document.backgroundPage
+import app.atelier.core.document.pages
+import app.atelier.pages.PageActions
+import app.atelier.pages.PageAssistBar
 import app.atelier.prefs.BrushCursorOverlay
 import app.atelier.prefs.CalibrationDialog
 import app.atelier.prefs.PressurePanel
@@ -622,6 +626,8 @@ class MainActivity : ComponentActivity() {
 
         override fun setReference(on: Boolean) = showReference(on)
 
+        override fun setPageAssist(on: Boolean) = this@MainActivity.setPageAssist(on)
+
         override fun cut() = copyPaste(CopyPasteAction.Cut)
 
         override fun copy() = copyPaste(CopyPasteAction.Copy)
@@ -705,18 +711,54 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             val bytes = withContext(Dispatchers.IO) { runCatching { build(doc) }.getOrNull() }
             exporting = false
-            if (bytes == null) {
-                Toast.makeText(this@MainActivity, R.string.actions_export_error, Toast.LENGTH_SHORT).show()
-                return@launch
+            deliverExport(bytes, extension, mime, save)
+        }
+    }
+
+    /** Fertige Datei teilen oder (mit [save]) über „Speichern unter" ablegen; null meldet einen Fehler. */
+    private suspend fun deliverExport(bytes: ByteArray?, extension: String, mime: String, save: Boolean) {
+        if (bytes == null) {
+            Toast.makeText(this@MainActivity, R.string.actions_export_error, Toast.LENGTH_SHORT).show()
+            return
+        }
+        val name = ImageFit.fileName(canvasName, getString(R.string.gallery_untitled), extension)
+        if (save) {
+            pendingSave = bytes
+            createFile.getValue(mime).launch(name)
+        } else {
+            val file = withContext(Dispatchers.IO) { ImageShare.writeFile(this@MainActivity, name, bytes) }
+            startActivity(ImageShare.chooser(this@MainActivity, file, mime, getString(R.string.actions_share_title)))
+        }
+    }
+
+    /**
+     * Seitenassistent (Spec 08 §11): eine PDF-Seite je Seite, von links nach rechts, jeweils mit der Hintergrundseite
+     * darunter (diese selbst wird keine eigene Seite). Für jede Seite zeigt der Kern kurz nur sie und liefert das
+     * fertige Bild – so stimmen Füllmethoden und Gruppen; danach wieder die aktuelle Ansicht.
+     */
+    private fun exportPages(save: Boolean) {
+        if (exporting || engine.isClosed) return
+        val doc = controller.document
+        val background = doc.backgroundPage?.id
+        val pages = doc.pages.filter { it.id != background }.ifEmpty { doc.pages }
+        exporting = true
+        lifecycleScope.launch {
+            val bytes = try {
+                withContext(Dispatchers.IO) {
+                    DocumentFiles.writePdfPages(pages.size, canvasDpi, PdfQuality.Best) { i ->
+                        val shown = withContext(Dispatchers.Main) {
+                            if (engine.isClosed) false else true.also { engine.setDocument(doc.selectLayer(pages[i].id)) }
+                        }
+                        if (shown) engine.readImage() else null
+                    }
+                }
+            } catch (e: OutOfMemoryError) {
+                null
+            } finally {
+                if (!engine.isClosed) engine.setDocument(controller.document)
             }
-            val name = ImageFit.fileName(canvasName, getString(R.string.gallery_untitled), extension)
-            if (save) {
-                pendingSave = bytes
-                createFile.getValue(mime).launch(name)
-            } else {
-                val file = withContext(Dispatchers.IO) { ImageShare.writeFile(this@MainActivity, name, bytes) }
-                startActivity(ImageShare.chooser(this@MainActivity, file, mime, getString(R.string.actions_share_title)))
-            }
+            exporting = false
+            deliverExport(bytes, ExportFormat.Pdf.extension, ExportFormat.Pdf.mimeType, save)
         }
     }
 
@@ -732,6 +774,10 @@ class MainActivity : ComponentActivity() {
         if (raster.isEmpty()) return
         val base = canvasName.ifBlank { getString(R.string.gallery_untitled) }
         val names = layerFileNames(base, raster.size, "png")
+        if (kind == LayerExport.PdfPages && only == null && doc.pageAssist) {
+            exportPages(save)
+            return
+        }
         if (kind == LayerExport.PdfPages) {
             exportFile(ExportFormat.Pdf.extension, ExportFormat.Pdf.mimeType, save) {
                 val images = raster.map { l -> engine.readLayer(l.id) ?: return@exportFile null }
@@ -1220,6 +1266,52 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // ------------------------------------------------------------ Seitenassistent (Spec 08 §11)
+
+    /** Seitenassistent an oder aus; beim Einschalten zeigt die Ansicht das ganze Bild. */
+    private fun setPageAssist(on: Boolean) {
+        if (controller.document.pageAssist == on) return
+        controller.setPageAssist(on)
+        if (on) fitCanvas()
+        showToggle(R.string.actions_page_assist, on)
+    }
+
+    /** Nächste Seite (auf der letzten: neue Seite); schaltet den Seitenassistenten bei Bedarf ein. */
+    private fun nextPage() {
+        if (!controller.document.pageAssist) setPageAssist(true)
+        controller.nextPage()
+    }
+
+    private fun previousPage() {
+        if (!controller.document.pageAssist) setPageAssist(true)
+        if (!controller.previousPage()) {
+            notPossible()
+            showNotice(getString(R.string.page_first))
+        }
+    }
+
+    /** Vorschaubild einer Seite: die Ebene selbst, bei einer Gruppe die oberste Rasterebene darin. */
+    private fun pageThumbnail(id: LayerId): ImageBitmap? {
+        thumbnails[id]?.let { return it }
+        val doc = document ?: return null
+        return doc.layers.lastOrNull { !it.isGroup && doc.isInside(it.id, id) }?.let { thumbnails[it.id] }
+    }
+
+    private val pageActions = object : PageActions {
+        override fun select(id: LayerId) = controller.selectPage(id)
+        override fun add() = controller.addPage()
+        override fun duplicate(id: LayerId) = controller.duplicate(id)
+        override fun delete(id: LayerId) {
+            if (!controller.delete(id)) notPossible()
+        }
+        override fun move(id: LayerId, step: Int) {
+            if (!controller.movePage(id, step)) notPossible()
+        }
+        override fun setBackground(id: LayerId, on: Boolean) {
+            if (!controller.setBackgroundPage(id, on)) notPossible()
+        }
+    }
+
     private fun closePanels() {
         layersOpen = false
         libraryOpen = false
@@ -1517,6 +1609,9 @@ class MainActivity : ComponentActivity() {
             QuickAction.LayersPanel -> openOnly { layersOpen = true }
             QuickAction.CutPaste -> copyPaste(CopyPasteAction.CutPaste)
             QuickAction.AddText -> addText()
+            QuickAction.PageAssist -> setPageAssist(controller.document.pageAssist.not())
+            QuickAction.NextPage -> nextPage()
+            QuickAction.PreviousPage -> previousPage()
         }
     }
 
@@ -2662,6 +2757,7 @@ class MainActivity : ComponentActivity() {
                                     timelapse = timelapseState,
                                     referenceOpen = referenceOpen,
                                     prefs = prefs,
+                                    pageAssist = document?.pageAssist == true,
                                     modifier = Modifier.align(Alignment.TopStart).padding(top = BAR_HEIGHT + 8.dp, start = 72.dp),
                                 )
                             }
@@ -3007,17 +3103,35 @@ class MainActivity : ComponentActivity() {
                         LaunchedEffect(fullscreen, prefs.fitWithinInterface, prefs.rightHandedInterface) {
                             if (viewport == null) fitCanvas()
                         }
-                        // Bei offenen Panels und unteren Leisten (Anpassen, Auswahl, Transformieren …) ausgeblendet,
-                        // damit der Begleiter keine Bedienelemente verdeckt.
-                        val panelOpen = actionsOpen || layersOpen || libraryOpen || colorOpen ||
-                            pressureOpen || advancedOpen || shortcutsOpen ||
-                            adjustSettings != null || cropTool != null || transformTool != null || selecting ||
+                        // Untere Leisten (Anpassen, Auswahl, Transformieren …) haben unten Vorrang.
+                        val bottomBarOpen = adjustSettings != null || cropTool != null || transformTool != null || selecting ||
                             recolor.active || guideEditing || continueOffer || continueFill || LayerCarry.current != null
+                        // Zeitleiste des Seitenassistenten (Spec 08 §11).
+                        val pageDoc = document
+                        val pageBarShown = pageDoc != null && pageDoc.pageAssist && !fullscreen && !bottomBarOpen
+                        if (pageBarShown && pageDoc != null) {
+                            PageAssistBar(
+                                document = pageDoc,
+                                thumbnails = ::pageThumbnail,
+                                actions = pageActions,
+                                canDelete = controller::canDelete,
+                                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
+                                    .padding(start = 80.dp, end = 80.dp, bottom = 12.dp),
+                            )
+                        }
+                        // Bei offenen Panels und unteren Leisten ausgeblendet, damit der Begleiter keine Bedienelemente
+                        // verdeckt.
+                        val panelOpen = actionsOpen || layersOpen || libraryOpen || colorOpen ||
+                            pressureOpen || advancedOpen || shortcutsOpen || bottomBarOpen
                         if (prefs.singleTouchCompanion && !panelOpen) {
                             val density = LocalDensity.current
                             val at = companionOffset
                                 ?: prefs.companionX?.let { x -> prefs.companionY?.let { y -> Offset(x, y) } }
                                 ?: with(density) { Offset(surfaceWidth / 2f - COMPANION_HALF_WIDTH.toPx(), surfaceHeight - COMPANION_BOTTOM.toPx()) }
+                            // Über der Zeitleiste des Seitenassistenten bleiben.
+                            val shown = if (!pageBarShown) at else {
+                                at.copy(y = minOf(at.y, surfaceHeight - with(density) { (COMPANION_BOTTOM + PAGE_BAR_HEIGHT).toPx() }))
+                            }
                             SingleTouchCompanion(
                                 mode = singleTouchMode,
                                 canUndo = controller.canUndo,
@@ -3030,14 +3144,14 @@ class MainActivity : ComponentActivity() {
                                     viewportHudToken++
                                 },
                                 onMoveBy = { d ->
-                                    val p = (companionOffset ?: at) + d
+                                    val p = (companionOffset?.let { if (pageBarShown) shown else it } ?: shown) + d
                                     companionOffset = Offset(
                                         p.x.coerceIn(0f, maxOf(0f, surfaceWidth - with(density) { COMPANION_GRIP.toPx() })),
                                         p.y.coerceIn(0f, maxOf(0f, surfaceHeight - with(density) { COMPANION_GRIP.toPx() })),
                                     )
                                 },
                                 onMoved = { companionOffset?.let { updatePrefs(prefs.copy(companionX = it.x, companionY = it.y)) } },
-                                modifier = Modifier.offset { IntOffset(at.x.roundToInt(), at.y.roundToInt()) },
+                                modifier = Modifier.offset { IntOffset(shown.x.roundToInt(), shown.y.roundToInt()) },
                             )
                         }
                         if (pressureOpen) {
@@ -3755,6 +3869,9 @@ class MainActivity : ComponentActivity() {
         /** Einzelfinger-Begleiter: Standardlage (halbe Breite, Abstand von unten) und kleinste sichtbare Fläche. */
         val COMPANION_HALF_WIDTH = 230.dp
         val COMPANION_BOTTOM = 96.dp
+
+        /** Platz, den die Zeitleiste des Seitenassistenten unten braucht. */
+        val PAGE_BAR_HEIGHT = 110.dp
         val COMPANION_GRIP = 48.dp
 
         /** Feedback-Töne: Lautstärke 0..100 und Dauer. */

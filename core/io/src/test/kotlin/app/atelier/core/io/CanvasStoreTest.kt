@@ -11,6 +11,9 @@ import app.atelier.core.document.SymmetryMode
 import app.atelier.core.document.TextAlign
 import app.atelier.core.document.TextContent
 import app.atelier.core.document.TileBlob
+import app.atelier.core.document.addPage
+import app.atelier.core.document.setBackgroundPage
+import app.atelier.core.document.setPageAssist
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -204,6 +207,17 @@ class CanvasStoreTest {
         // Ohne neue Hilfe bleibt die gespeicherte erhalten.
         store.save(doc, "Skizze", colors, emptyList(), now = 2000)
         assertEquals(guide, store.load(doc.id).guide)
+    }
+
+    @Test
+    fun `Seitenassistent und Hintergrundseite ueberstehen Speichern und Laden`() {
+        val doc = Document.create(DocumentId.random(), 600, 300, "Seite 1").setPageAssist(true).addPage("Seite 2")
+            .setBackgroundPage(LayerId(1), true)
+        store.save(doc, "Heft", colors, emptyList(), now = 1000)
+        val loaded = store.load(doc.id).document
+        assertEquals(doc, loaded)
+        assertTrue(loaded.pageAssist)
+        assertEquals(LayerId(1), loaded.backgroundPageId)
     }
 
     @Test

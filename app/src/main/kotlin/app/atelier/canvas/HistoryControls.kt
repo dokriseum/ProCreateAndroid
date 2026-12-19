@@ -156,6 +156,9 @@ fun historyBannerText(label: HistoryLabel, undone: Boolean): String {
             HistoryLabel.Transform -> R.string.history_transform
             HistoryLabel.Adjustment -> R.string.history_adjustment
             HistoryLabel.Private -> R.string.history_private
+            HistoryLabel.AddPage -> R.string.history_add_page
+            HistoryLabel.MovePage -> R.string.history_move_page
+            HistoryLabel.BackgroundPage -> R.string.history_background_page
         },
     )
     return stringResource(if (undone) R.string.history_undone else R.string.history_redone, action)

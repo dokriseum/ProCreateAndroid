@@ -981,8 +981,10 @@ TEST(RendererCommands, VorschaubilderNachAenderungenAberNichtJedenFrame) {
     f.submit(DocumentCommand::sync(stackOf({1, 2, 3, 4}, 4)));
     f.renderer.renderFrame(f.device, kSurface);
     EXPECT_EQ(f.thumbnails.size(), 2u + Renderer::kThumbnailsPerFrame);  // höchstens zwei pro Frame
+    EXPECT_TRUE(f.renderer.thumbnailsPending());  // der Kern zeichnet dann weiter, bis alle fertig sind
     f.renderer.renderFrame(f.device, kSurface);
     EXPECT_EQ(f.thumbnails.size(), 5u);
+    EXPECT_FALSE(f.renderer.thumbnailsPending());
 }
 
 TEST(RendererCommands, ZusammenfuehrenVerliertAuchAusgeblendeteInhalteNicht) {

@@ -6,6 +6,8 @@ import app.atelier.core.document.DocumentId
 import app.atelier.core.document.DocumentRenderer
 import app.atelier.core.document.HistoryLabel
 import app.atelier.core.document.LayerId
+import app.atelier.core.document.currentPage
+import app.atelier.core.document.pages
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -277,6 +279,30 @@ class CanvasControllerTest {
         c.undo()
         assertEquals(1f, c.document.activeLayer.opacity)
         assertFalse(c.canUndo)
+    }
+
+    @Test
+    fun `Seitenassistent ist Ansicht, neue Seiten und Hintergrund sind Schritte`() {
+        val c = controller()
+        c.setPageAssist(true)
+        assertFalse(c.canUndo, "Einschalten ist kein Schritt")
+        c.nextPage()
+        assertEquals(2, c.document.pages.size, "auf der letzten Seite legt Weiter eine neue an")
+        assertEquals(HistoryLabel.AddPage, c.undo()!!.label)
+        assertTrue(c.document.pageAssist, "Rückgängig schaltet den Seitenassistenten nicht aus")
+        c.redo()
+        assertTrue(c.previousPage())
+        assertEquals(LayerId(1), c.document.currentPage.id)
+        assertFalse(c.previousPage(), "erste Seite")
+        assertTrue(c.setBackgroundPage(LayerId(1), true))
+        assertFalse(c.movePage(LayerId(2), -1), "nicht links neben die Hintergrundseite")
+        assertFalse(c.setBackgroundPage(LayerId(2), true), "nur die Seite ganz links")
+        assertEquals(HistoryLabel.BackgroundPage, c.undo()!!.label)
+        assertTrue(c.movePage(LayerId(2), -1))
+        assertEquals(listOf(LayerId(2), LayerId(1)), c.document.pages.map { it.id })
+        c.setPageAssist(false)
+        assertEquals(HistoryLabel.MovePage, c.undo()!!.label)
+        assertFalse(c.document.pageAssist)
     }
 
     @Test

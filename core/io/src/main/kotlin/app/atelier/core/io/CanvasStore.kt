@@ -199,6 +199,8 @@ class CanvasStore(private val root: File, private val appVersion: String = "") {
             nextLayerId = document.nextLayerId,
             colors = colors,
             guide = guide?.let(ManifestGuide::of) ?: previous?.guide,
+            pageAssist = document.pageAssist,
+            backgroundPage = document.backgroundPageId?.value ?: 0,
         )
         if (thumbnail != null) writeAtomically(File(dir, THUMBNAIL), thumbnail)
         if (replaceAll) {

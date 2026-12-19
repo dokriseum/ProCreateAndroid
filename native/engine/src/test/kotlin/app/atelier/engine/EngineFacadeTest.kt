@@ -1,5 +1,9 @@
 package app.atelier.engine
 
+import app.atelier.core.document.addPage
+import app.atelier.core.document.selectPage
+import app.atelier.core.document.setBackgroundPage
+import app.atelier.core.document.setPageAssist
 import android.graphics.SurfaceTexture
 import android.view.Surface
 import app.atelier.core.document.Document
@@ -765,5 +769,16 @@ class EngineFacadeTest {
         val solo = nativeEntries(doc.setPrivate(app.atelier.core.document.LayerId(1), true).setSolo(app.atelier.core.document.LayerId(1)))
         assertEquals(listOf(32, 2 or 16, 0, 8 or 16), solo.map { it.flags }, "Masken folgen ihrer Ebene")
         assertEquals(listOf(true, true, true, true), solo.map { it.visible }, "die Sichtbarkeit selbst bleibt")
+    }
+
+    @Test
+    fun `Seitenassistent macht andere Seiten wirklich unsichtbar, die Hintergrundseite nicht`() {
+        val doc = app.atelier.core.document.Document.create(app.atelier.core.document.DocumentId.random(), 100, 100, "1")
+            .setPageAssist(true).addPage("2").addPage("3")
+            .setBackgroundPage(app.atelier.core.document.LayerId(1), true)
+        val entries = nativeEntries(doc.selectPage(app.atelier.core.document.LayerId(2)))
+        assertEquals(listOf(true, true, false), entries.map { it.visible }, "Seite 3 ist aus, auch beim Teilen")
+        assertEquals(listOf(0, 0, 0), entries.map { it.flags }, "kein Solo-Kennzeichen")
+        assertEquals(listOf(true, true, true), nativeEntries(doc.setPageAssist(false)).map { it.visible })
     }
 }

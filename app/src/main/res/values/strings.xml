@@ -896,6 +896,9 @@
     <string name="layers_share">Share</string>
     <string name="layers_carry">Move to another canvas</string>
     <string name="history_private">Private layer</string>
+    <string name="history_add_page">New page</string>
+    <string name="history_move_page">Move page</string>
+    <string name="history_background_page">Background page</string>
     <string name="actions_insert_private_photo">Insert a private photo</string>
     <string name="layer_private_photo">Private photo</string>
     <string name="gestures_fn_layer_select">Layer select</string>
@@ -1001,6 +1004,17 @@
     <string name="quick_action_solo">Solo visibility</string>
     <string name="quick_action_layers_panel">Layers panel</string>
     <string name="quick_action_add_text">Add text</string>
+    <string name="actions_page_assist">Page assist</string>
+    <string name="quick_action_next_page">Next page</string>
+    <string name="quick_action_previous_page">Previous page</string>
+    <string name="page_add">+</string>
+    <string name="page_duplicate">Duplicate</string>
+    <string name="page_delete">Delete</string>
+    <string name="page_background">Background</string>
+    <string name="page_background_short">Background</string>
+    <string name="page_move_left">Move left</string>
+    <string name="page_move_right">Move right</string>
+    <string name="page_first">This is the first page</string>
     <string name="actions_tab_help">Help</string>
     <string name="help_advanced">Advanced settings</string>
     <string name="help_shortcuts">Keyboard shortcuts</string>

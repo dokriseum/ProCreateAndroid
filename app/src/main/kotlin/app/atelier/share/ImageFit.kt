@@ -29,6 +29,20 @@ object ImageFit {
             max(1, (imageHeight * scale).roundToInt()).coerceAtMost(maxSide)
     }
 
+    /**
+     * Lange Kante für [pages] Seiten der Größe [pageWidth] × [pageHeight], damit alle zusammen (RGBA8) in
+     * [budgetBytes] passen; höchstens [maxSide], mindestens [minSide] (Seitenassistent mit vielen PDF-Seiten).
+     */
+    fun pagedSide(pageWidth: Int, pageHeight: Int, pages: Int, maxSide: Int, budgetBytes: Long, minSide: Int = 512): Int {
+        require(pageWidth > 0 && pageHeight > 0 && pages > 0 && maxSide > 0)
+        val (w, h) = canvasSize(pageWidth, pageHeight, maxSide)
+        val needed = pages.toDouble() * w * h * 4
+        val side = max(w, h)
+        if (needed <= budgetBytes) return side
+        val scale = kotlin.math.sqrt(budgetBytes / needed)
+        return (side * scale).toInt().coerceIn(minOf(minSide, side), side)
+    }
+
     /** Dateiname zum Teilen: Name der Leinwand ohne Zeichen, die Dateisysteme nicht mögen. */
     fun fileName(name: String, fallback: String, extension: String): String {
         val cleaned = name.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").trim().trim('.').take(MAX_NAME)

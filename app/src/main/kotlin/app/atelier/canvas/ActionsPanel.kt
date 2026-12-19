@@ -72,6 +72,9 @@ interface CanvasActions {
     /** Leinwand › Referenz (Spec 08 §5). */
     fun setReference(on: Boolean) {}
 
+    /** Leinwand › Seitenassistent (Spec 08 §11). */
+    fun setPageAssist(on: Boolean) {}
+
     /** Hinzufügen › Ausschneiden, Kopieren, Leinwand kopieren, Einfügen (Spec 02 §4, §6). */
     fun cut() {}
 
@@ -130,6 +133,7 @@ fun ActionsPanel(
     timelapse: TimelapseState? = null,
     referenceOpen: Boolean = false,
     prefs: InterfaceSettings = InterfaceSettings(),
+    pageAssist: Boolean = false,
 ) {
     var tab by rememberSaveable { mutableStateOf(ActionsTab.Add) }
     var format by rememberSaveable { mutableStateOf(ExportFormat.Png) }
@@ -206,6 +210,14 @@ fun ActionsPanel(
                             modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
                         )
                         Switch(checked = referenceOpen, onCheckedChange = actions::setReference, modifier = Modifier.testTag("actions-reference"))
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            stringResource(R.string.actions_page_assist),
+                            style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
+                        )
+                        Switch(checked = pageAssist, onCheckedChange = actions::setPageAssist, modifier = Modifier.testTag("actions-page-assist"))
                     }
                     ActionRow(stringResource(R.string.actions_fullscreen), "actions-fullscreen", actions::fullscreen)
                 }

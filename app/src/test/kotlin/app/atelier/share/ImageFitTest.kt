@@ -1,6 +1,7 @@
 package app.atelier.share
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class ImageFitTest {
@@ -22,6 +23,17 @@ class ImageFitTest {
         assertEquals(1200 to 800, ImageFit.canvasSize(1200, 800, 4096))
         assertEquals(4096 to 3072, ImageFit.canvasSize(8000, 6000, 4096))
         assertEquals(1 to 4096, ImageFit.canvasSize(1, 9000, 4096))
+    }
+
+    @Test
+    fun `viele Seiten werden kleiner, bis sie in den Speicher passen`() {
+        // A4 bei 144 DPI: 1190 × 1684, gut 8 MB je Seite.
+        assertEquals(1684, ImageFit.pagedSide(1190, 1684, 10, 4096, 200L shl 20))
+        val side = ImageFit.pagedSide(1190, 1684, 100, 4096, 200L shl 20)
+        val (w, h) = ImageFit.canvasSize(1190, 1684, side)
+        assertTrue(100L * w * h * 4 <= 200L shl 20)
+        assertTrue(side > 800, "nur so weit wie nötig: $side")
+        assertEquals(512, ImageFit.pagedSide(1190, 1684, 1000, 4096, 10L shl 20), "nie unter die Untergrenze")
     }
 
     @Test

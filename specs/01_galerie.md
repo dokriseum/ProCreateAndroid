@@ -87,7 +87,7 @@ Anzeige nach Leinwand-Erstellung im Ebenen-Panel („Verfügbare Ebenen").
 - [x] Mehrfachauswahl durch leichtes Darüberwischen; beim Ziehen weitere Kacheln antippen = mitnehmen
 - [x] In Stack ablegen: halten bis Stack zweimal blau blinkt; Herausnehmen über Zurück-Button „‹ Stack"
 - [x] Standardnamen „Unbenanntes Kunstwerk" / „Stack"
-- [ ] PDF-Import: Seite = Ebene, öffnet im Seitenassistenten (Spec 08 §11), weiße Seiten werden transparent
+- [x] PDF-Import: Seite = Ebene, öffnet im Seitenassistenten (Spec 08 §11), weiße Seiten werden transparent
 - [ ] Drag-&-Drop-Export mit einstellbarem Standardformat
 - [ ] Zeitraffer-Einstellungen bei Leinwanderstellung: Auflösung, Qualität, HEVC-Schalter (transparenter Zeitraffer nur mit sRGB + HEVC)
 - [ ] Startbildschirm-Widget mit zuletzt bearbeitetem Werk (Glance)

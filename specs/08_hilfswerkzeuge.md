@@ -107,7 +107,9 @@ Siehe referenz/R04 §5.
 - QuickMenu: Seitenassistent, Nächste Seite (legt am Ende neue an), Vorherige Seite
 - Export als mehrseitiges PDF
 
-**Akzeptanzkriterien:** [ ] 100-seitiges PDF importieren und flüssig blättern · [ ] Hintergrundseite liegt unter allen Seiten · [ ] Export-PDF mit korrekter Seitenreihenfolge
+**Akzeptanzkriterien:** [x] 100-seitiges PDF importieren und flüssig blättern · [x] Hintergrundseite liegt unter allen Seiten · [x] Export-PDF mit korrekter Seitenreihenfolge
+
+> **Stand M2-TL-08:** Seiten sind die Ebenen und Gruppen der obersten Stufe (unten = links); die aktuelle Seite ist die, in der die aktive Ebene liegt. Der Seitenassistent gehört zur Ansicht (gespeichert mit der Leinwand, kein Rückgängig-Schritt), Hintergrundseite und Reihenfolge sind Inhalt mit eigenen Schritten („Neue Seite", „Seite verschieben", „Hintergrundseite"). Ausgeblendete Seiten gehen als unsichtbar an den Kern, daher zeigen auch Teilen (PNG, JPEG …) und das Galerie-Vorschaubild die aktuelle Seite samt Hintergrund. Zeitleiste unten: Vorschaubild je Seite, aktuelle blau unterstrichen, Tippen wählt, Wischen blättert, „+" legt rechts daneben eine an; erneutes Tippen öffnet Duplizieren, Löschen, Hintergrund (nur ganz links, höchstens eine) sowie Nach links/rechts – die Hintergrundseite bleibt ganz links. Eine neue Ebene im Ebenen-Panel entsteht über der aktiven, in der obersten Stufe also als neue Seite; Ziehen in der obersten Stufe ordnet Seiten um. PDF-Import aus der Galerie: alle Seiten, Start auf Seite 1, bis 200 Seiten; reicht der Speicher nicht für alle in voller Auflösung (144 dpi), werden sie gleichmäßig kleiner (mindestens 512 px lange Kante). Teilen › Ebenen › PDF schreibt je Seite das fertige Bild mit Hintergrundseite darunter, die Hintergrundseite selbst wird keine eigene Seite; geprüft mit 100 Seiten (gut 10 s im Emulator) und erneutem Import. Ziehen von Seiten direkt in der Zeitleiste fehlt noch (dort: Nach links/rechts).
 
 ## Ergänzungen aus dem Handbuch (siehe referenz/R04)
 - [ ] Zeichenhilfe-Editor zoomt auf das ganze Bild; Abbrechen/Fertig; erste Hilfe einer Leinwand = 2D-Raster, danach zuletzt genutzte

@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import app.atelier.R
 import app.atelier.core.document.Document
+import app.atelier.core.document.isViewHidden
 import app.atelier.core.document.LayerId
 import kotlin.math.roundToInt
 
@@ -43,7 +44,7 @@ object LayerHitTest {
     fun layersAt(document: Document, u: Float, v: Float, alpha: (LayerId, Float, Float) -> Int?): List<LayerId> {
         if (u !in 0f..1f || v !in 0f..1f) return emptyList()
         return document.layers.asReversed()
-            .filter { !it.isGroup && document.isShown(it.id) && !document.isSoloHidden(it.id) && it.opacity > 0f }
+            .filter { !it.isGroup && document.isShown(it.id) && !document.isViewHidden(it.id) && it.opacity > 0f }
             .filter { (alpha(it.id, u, v) ?: 0) >= ALPHA_THRESHOLD }
             .map { it.id }
     }

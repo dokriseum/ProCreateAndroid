@@ -894,6 +894,9 @@
     <string name="layers_share">Teilen</string>
     <string name="layers_carry">In andere Leinwand mitnehmen</string>
     <string name="history_private">Private Ebene</string>
+    <string name="history_add_page">Neue Seite</string>
+    <string name="history_move_page">Seite verschieben</string>
+    <string name="history_background_page">Hintergrundseite</string>
     <string name="actions_insert_private_photo">Privates Foto einfügen</string>
     <string name="layer_private_photo">Privates Foto</string>
     <string name="gestures_fn_layer_select">Ebenenauswahl</string>
@@ -999,6 +1002,17 @@
     <string name="quick_action_solo">Solo-Sichtbarkeit</string>
     <string name="quick_action_layers_panel">Ebenenpanel</string>
     <string name="quick_action_add_text">Text hinzufügen</string>
+    <string name="actions_page_assist">Seitenassistent</string>
+    <string name="quick_action_next_page">Nächste Seite</string>
+    <string name="quick_action_previous_page">Vorherige Seite</string>
+    <string name="page_add">+</string>
+    <string name="page_duplicate">Duplizieren</string>
+    <string name="page_delete">Löschen</string>
+    <string name="page_background">Hintergrund</string>
+    <string name="page_background_short">Hintergrund</string>
+    <string name="page_move_left">Nach links</string>
+    <string name="page_move_right">Nach rechts</string>
+    <string name="page_first">Das ist die erste Seite</string>
     <string name="actions_tab_help">Hilfe</string>
     <string name="help_advanced">Erweiterte Einstellungen</string>
     <string name="help_shortcuts">Tastaturkürzel</string>

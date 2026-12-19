@@ -129,6 +129,8 @@ public:
     void setThumbnailSink(ThumbnailSink sink) { thumbnailSink_ = std::move(sink); }
     /// Vorschaubilder pro Frame höchstens neu rechnen (jedes kostet ein Zurücklesen).
     static constexpr size_t kThumbnailsPerFrame = 2;
+    /// Noch offene Vorschaubilder: dann folgt ein weiterer Frame, auch ohne neue Eingabe (viele Seiten auf einmal).
+    bool thumbnailsPending() const { return strokeTexture_ && thumbnailSink_ && !thumbnailsDirty_.empty(); }
 
     /// Wird auf dem Render-Thread nach jedem übernommenen Strich aufgerufen: Pixel-Eintrag und Ebene.
     /// Die Historie in Kotlin macht daraus einen Rückgängig-Schritt.

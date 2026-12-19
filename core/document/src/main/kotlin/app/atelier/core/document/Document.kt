@@ -55,6 +55,16 @@ data class Document(
      * Kein Rückgängig-Schritt, wird nicht gespeichert. Eine Id, die es nicht mehr gibt, zählt als aus.
      */
     val soloLayerId: LayerId? = null,
+    /**
+     * Seitenassistent (Spec 08 §11, [pages]): jeder oberste Knoten ist eine Seite, gezeigt werden nur die aktuelle und
+     * die Hintergrundseite. Gehört zur Ansicht (kein Rückgängig-Schritt), wird aber mit der Leinwand gespeichert.
+     */
+    val pageAssist: Boolean = false,
+    /**
+     * Hintergrundseite (Spec 08 §11): liegt unter allen Seiten. Gilt nur, solange die Ebene ganz links (unten) liegt,
+     * siehe [backgroundPage]. Gehört zum Inhalt und damit zum Verlauf.
+     */
+    val backgroundPageId: LayerId? = null,
 ) {
     init {
         require(width > 0 && height > 0) { "Leinwandgröße muss positiv sein: ${width}x$height" }

@@ -53,6 +53,10 @@ data class CanvasManifest(
     val colors: CanvasColors? = null,
     /** Zeichenhilfe der Leinwand (Spec 08 §1); null = nie eingerichtet. */
     val guide: ManifestGuide? = null,
+    /** Seitenassistent an (Spec 08 §11). */
+    val pageAssist: Boolean = false,
+    /** Hintergrundseite; 0 = keine. */
+    val backgroundPage: Long = 0,
 ) {
     fun toDocument(): Document = Document(
         id = DocumentId(id),
@@ -64,6 +68,8 @@ data class CanvasManifest(
         nextLayerNumber = nextLayerNumber,
         nextLayerId = nextLayerId,
         maskSelected = maskSelected && layers.any { it.id == activeLayer && it.mask != null },
+        pageAssist = pageAssist,
+        backgroundPageId = backgroundPage.takeIf { id -> id > 0L && layers.any { it.id == id } }?.let(::LayerId),
     )
 
     companion object {

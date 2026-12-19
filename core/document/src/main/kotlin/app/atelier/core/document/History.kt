@@ -36,6 +36,9 @@ enum class HistoryLabel {
     Transform,
     Adjustment,
     Private,
+    AddPage,
+    MovePage,
+    BackgroundPage,
 }
 
 /** Ein Schritt der Historie (Architektur §6). */
