@@ -3,7 +3,11 @@ name: APK bauen
 on:
   push:
     branches: [main]
+    tags: ['v*']
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   apk:
@@ -11,10 +15,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Quellcode holen
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: JDK 17 einrichten
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 17
@@ -28,8 +32,17 @@ jobs:
         run: ./gradlew --no-daemon --stacktrace :app:assembleDebug
 
       - name: APK hochladen
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: atelier-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           retention-days: 14
+
+      # Nur bei Versions-Tags (z. B. v0.9): GitHub-Release mit angehängter APK.
+      # Normale Pushes auf main liefern weiterhin nur das Build-Artefakt.
+      - name: Release mit APK veröffentlichen
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: app/build/outputs/apk/debug/*.apk
+          generate_release_notes: true
