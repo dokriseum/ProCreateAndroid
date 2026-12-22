@@ -1,5 +1,7 @@
 package app.atelier.canvas
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -130,6 +132,13 @@ fun CanvasTopBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
+        // Schmale Fenster (geteilter Bildschirm, DeX, M3-UI-05): Werkzeuge, Ebenen und Farbe rechts bleiben immer
+        // sichtbar; die linke Gruppe nimmt den Rest und lässt sich bei Platzmangel seitlich schieben.
+        Row(
+            modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()).testTag("topbar-left"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
         BarTextButton(stringResource(R.string.toolbar_gallery), enabled = true, onClick = onGallery, tag = "topbar-gallery")
         BarIconButton(
             ChromeIcon.Actions, stringResource(R.string.toolbar_actions),
@@ -154,7 +163,7 @@ fun CanvasTopBar(
             selected = transformActive, onClick = onTransform,
             modifier = Modifier.testTag("topbar-transform"),
         )
-        Spacer(Modifier.weight(1f))
+        }
         BarIconButton(
             ChromeIcon.Paint, stringResource(R.string.tool_paint),
             selected = tools.tool == Tool.Paint, onClick = { onSelectTool(Tool.Paint) },

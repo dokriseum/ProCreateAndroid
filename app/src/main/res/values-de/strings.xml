@@ -740,6 +740,8 @@
     <string name="prefs_right_handed">Rechtshändige Oberfläche</string>
     <string name="prefs_brush_cursor">Pinselcursor</string>
     <string name="prefs_dynamic_scaling">Dynamisches Pinselskalieren</string>
+    <string name="prefs_project_canvas">Projekt-Leinwand</string>
+    <string name="drop_unsupported">Diese Datei lässt sich nicht auf der Leinwand ablegen</string>
     <string name="prefs_rapid_undo">Schnelles Rückgängig: Verzögerung %1$.2f s</string>
     <string name="prefs_selection_mask">Sichtbarkeit der Auswahlmaske: %1$d %%</string>
     <string name="actions_fullscreen">Vollbild</string>

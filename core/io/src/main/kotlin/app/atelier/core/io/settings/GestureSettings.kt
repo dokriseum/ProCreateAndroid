@@ -262,6 +262,8 @@ enum class QuickAction {
     PreviousPage,
     /** Animationsassistent an/aus (Spec 08 §6). */
     AnimationAssist,
+    /** Projekt-Leinwand an/aus (Spec 08 §9). */
+    ProjectCanvas,
     ;
 
     /** Gruppe im Belegen-Menü (R01 §7). */
@@ -270,7 +272,7 @@ enum class QuickAction {
             None -> QuickActionCategory.None
             DrawingGuide, AssistedDrawing, QuickShapeToggle, PageAssist, NextPage, PreviousPage, AnimationAssist ->
                 QuickActionCategory.Guides
-            ActualSize, FitScreen, Fullscreen, Reference, DynamicBrushScaling, SingleFingerPan, SingleFingerZoom ->
+            ActualSize, FitScreen, Fullscreen, Reference, DynamicBrushScaling, SingleFingerPan, SingleFingerZoom, ProjectCanvas ->
                 QuickActionCategory.View
             Paint, Erase, Smudge, Eyedropper, Recolor, Select, Transform, Liquify, Clone, Adjustments,
             HueSaturationBrightness, ColorBalance, Curves, GaussianBlur, InvertSelection, Deselect -> QuickActionCategory.Tools

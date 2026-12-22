@@ -198,6 +198,13 @@ import app.atelier.color.ContinueFillBanner
 import app.atelier.color.ThresholdBar
 import app.atelier.canvas.ColorDrag
 import androidx.compose.foundation.background
+import androidx.compose.foundation.draganddrop.dragAndDropTarget
+import androidx.compose.ui.draganddrop.DragAndDropEvent
+import androidx.compose.ui.draganddrop.DragAndDropTarget
+import androidx.compose.ui.draganddrop.mimeTypes
+import androidx.compose.ui.draganddrop.toAndroidDragEvent
+import app.atelier.display.ProjectCanvas
+import app.atelier.share.CanvasDrop
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
@@ -1260,6 +1267,7 @@ class MainActivity : ComponentActivity() {
         }
         controller.simplifiedUndo = prefs.simplifiedUndo
         timelapse?.globallyDisabled = prefs.timelapseDisabled
+        projectCanvas.enabled = prefs.projectCanvas
         restoreView()
     }
 
@@ -1891,6 +1899,10 @@ class MainActivity : ComponentActivity() {
                 viewportHudToken++
             }
             QuickAction.Reference -> showReference(!referenceOpen)
+            QuickAction.ProjectCanvas -> {
+                updatePrefs(prefs.copy(projectCanvas = !prefs.projectCanvas))
+                showToggle(R.string.prefs_project_canvas, prefs.projectCanvas)
+            }
             QuickAction.DynamicBrushScaling -> {
                 updatePrefs(prefs.copy(dynamicBrushScaling = !prefs.dynamicBrushScaling))
                 showToggle(R.string.quick_action_dynamic_scaling, prefs.dynamicBrushScaling)
@@ -2056,9 +2068,43 @@ class MainActivity : ComponentActivity() {
         cameraAllowed = granted
     }
 
+    /**
+     * Gesamtansicht für Referenzfenster und Projekt-Leinwand anfordern (eine Anforderung, die größere Seite gilt;
+     * das Referenzfenster verkleinert beim Zeichnen).
+     */
     private fun requestReferencePreview() {
-        if (referenceOpen && referenceWindow.mode == ReferenceMode.Canvas && !engine.isClosed) {
-            engine.requestPreview(REFERENCE_PREVIEW_SIDE)
+        if (engine.isClosed) return
+        val reference = if (referenceOpen && referenceWindow.mode == ReferenceMode.Canvas) REFERENCE_PREVIEW_SIDE else 0
+        val side = maxOf(reference, projectCanvas.previewSide)
+        if (side > 0) engine.requestPreview(side)
+    }
+
+    // Projekt-Leinwand (Spec 08 §9): externes Display zeigt nur das Kunstwerk.
+    // Neue Bilder nach jedem Schritt und jeder Änderung am Dokument, nicht während des Strichs: das Zurücklesen der
+    // ganzen Leinwand auf dem Render-Thread verzögerte im Emulator die Eingabe sonst um ein Vielfaches.
+    private val projectCanvas by lazy { ProjectCanvas(this) { active -> if (active) requestReferencePreview() } }
+
+    // Drag & Drop aus anderen Apps auf die Leinwand (Spec 01 §5): Bild als Ebene, Schrift, Pinsel.
+    private val canvasDropTarget = object : DragAndDropTarget {
+        override fun onDrop(event: DragAndDropEvent): Boolean {
+            val drag = event.toAndroidDragEvent()
+            requestDragAndDropPermissions(drag)
+            val clip = drag.clipData ?: return false
+            val uris = (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri }
+            if (uris.isEmpty()) return false
+            var handled = false
+            for (uri in uris) {
+                val kind = CanvasDrop.of(contentResolver.getType(uri), ImageCodec.fileName(contentResolver, uri))
+                when (kind) {
+                    CanvasDrop.Image -> insertImage(uri)
+                    CanvasDrop.Font -> importFont(uri)
+                    CanvasDrop.Brush -> importBrushFile(uri)
+                    CanvasDrop.None -> continue
+                }
+                handled = true
+            }
+            if (!handled) showNotice(getString(R.string.drop_unsupported))
+            return handled
         }
     }
 
@@ -2674,6 +2720,7 @@ class MainActivity : ComponentActivity() {
             onChange = {
                 document = it
                 persistence.markChanged()
+                if (projectCanvas.active) requestReferencePreview()  // auch Sichtbarkeit, Deckkraft … ohne Schritt
             },
             onHistoryChange = {
                 historyVersion++
@@ -2808,7 +2855,11 @@ class MainActivity : ComponentActivity() {
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(padding)
-                            .onGloballyPositioned { boxOrigin = it.positionInRoot() },
+                            .onGloballyPositioned { boxOrigin = it.positionInRoot() }
+                            .dragAndDropTarget(
+                                shouldStartDragAndDrop = { event -> event.mimeTypes().any(CanvasDrop::accepts) },
+                                target = canvasDropTarget,
+                            ),
                     ) {
                         barHeightPx = with(LocalDensity.current) { BAR_HEIGHT.toPx() }
                         val canvasDescription = stringResource(R.string.canvas_description)
@@ -2866,11 +2917,12 @@ class MainActivity : ComponentActivity() {
                                         shapeOfferVersion = historyVersion
                                     }
                                     engine.takeColorSample()?.let(eyedropper::onSample)
-                                    if (referenceOpen) {
+                                    if (referenceOpen || projectCanvas.active) {
                                         engine.takePreview()?.let { p ->
                                             val b = android.graphics.Bitmap.createBitmap(p.width, p.height, android.graphics.Bitmap.Config.ARGB_8888)
                                             b.copyPixelsFromBuffer(p.pixels)
-                                            referencePreview = b.asImageBitmap()
+                                            if (referenceOpen) referencePreview = b.asImageBitmap()
+                                            if (projectCanvas.active) projectCanvas.show(b)
                                         }
                                     }
                                     colorDrop.poll(android.os.SystemClock.uptimeMillis(), colorDrop.y > barHeightPx)
@@ -4489,8 +4541,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        projectCanvas.start()
+    }
+
     override fun onStop() {
         super.onStop()
+        projectCanvas.stop()
         // Das laufende Zeitraffer-Stück abschließen: wird die App beendet, bleibt es sonst unbrauchbar.
         timelapse?.let { rec -> lifecycleScope.launch { rec.flush() } }
         // Beim Verlassen nichts Ungespeichertes zurücklassen (kleine Datei, einmaliges Schreiben).

@@ -95,4 +95,16 @@ class InterfaceSettingsTest {
         assertTrue(s.tipBinding)
         assertEquals(InterfaceSettings.IDENTITY_CURVE, s.pressureCurve)
     }
+
+    @Test
+    fun `Projekt-Leinwand standardmaessig an, auch in aelteren Dateien`() {
+        assertTrue(InterfaceSettings().projectCanvas)
+        val file = File(dir, "einstellungen.json")
+        file.writeText("""{"format":"${InterfaceSettings.FORMAT}","version":1,"brushCursor":false}""")
+        val loaded = InterfaceStore(file).load()
+        assertFalse(loaded.brushCursor)
+        assertTrue(loaded.projectCanvas)
+        InterfaceStore(file).save(loaded.copy(projectCanvas = false))
+        assertFalse(InterfaceStore(file).load().projectCanvas)
+    }
 }

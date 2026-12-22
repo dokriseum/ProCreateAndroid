@@ -95,6 +95,8 @@ Aktionen > Leinwand > Animationsassistent → Zeitleiste unten.
 ## 9. Externe Bildschirme / Präsentation
 - Bei angeschlossenem Display (Samsung DeX, USB-C): Projekt-Leinwand zeigt nur das Kunstwerk ohne UI (Android `Presentation` API)
 
+> **Stand M3-UI-05:** Solange die Leinwand offen ist, zeigt das erste Präsentations-Display, das nicht das eigene ist (USB-C/HDMI, Miracast, DeX-Monitor), das fertige Bild in voller Display-Auflösung (lange Kante, höchstens Leinwandgröße), eingepasst auf Schwarz, ohne Oberfläche, Zoom oder Drehung; der Bildschirm bleibt dabei an. Anschließen und Trennen werden verfolgt, in der Galerie und im Hintergrund ist nichts zu sehen. Das Bild kommt aus derselben Gesamtansicht wie das Referenzfenster (bei beiden gilt die größere Seite) und wird nach jedem Rückgängig-Schritt und jeder Dokumentänderung (Sichtbarkeit, Deckkraft …) neu angefordert, nicht während eines Strichs: das Zurücklesen der ganzen Leinwand auf dem Render-Thread verzögerte im Emulator die Eingabe sonst von im Mittel 33 auf 127 ms. Ein- und ausschalten über Aktionen › Einstellungen › Projekt-Leinwand (Standard an) oder die QuickMenu-Aktion gleichen Namens (Gruppe Ansicht). Geprüft mit einem virtuellen Präsentations-Display im Gerätetest und einem Overlay-Display im Emulator; an echter Hardware (DeX, USB-C-Monitor) noch nicht.
+
 ## 10. Akzeptanzkriterien
 - [x] Alle Zeichenhilfen + Assistiertes Zeichnen (offen: Horizont ziehen, Symmetrie beim Wischen)
 - [ ] QuickShape-Erkennungsrate ≥ 95 % auf Testkorpus (200 handgezeichnete Formen) – synthetischer Korpus (204 Formen) erfüllt, echte Handzeichnungen offen

@@ -742,6 +742,8 @@
     <string name="prefs_right_handed">Right-hand interface</string>
     <string name="prefs_brush_cursor">Brush cursor</string>
     <string name="prefs_dynamic_scaling">Dynamic brush scaling</string>
+    <string name="prefs_project_canvas">Project canvas</string>
+    <string name="drop_unsupported">This file can\'t be placed on the canvas</string>
     <string name="prefs_rapid_undo">Rapid undo delay: %1$.2f s</string>
     <string name="prefs_selection_mask">Selection mask visibility: %1$d %%</string>
     <string name="actions_fullscreen">Full screen</string>

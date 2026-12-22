@@ -55,6 +55,13 @@ enum class LayerExport { PngFiles, PdfPages }
  */
 object ImageCodec {
 
+    /** Dateiname samt Endung; null, wenn ihn die Quelle nicht nennt. */
+    fun fileName(resolver: ContentResolver, uri: Uri): String? = runCatching {
+        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0)?.takeIf { it.isNotBlank() } else null
+        }
+    }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/')
+
     /** Anzeigename der Datei ohne Endung; null, wenn ihn die Quelle nicht nennt. */
     fun displayName(resolver: ContentResolver, uri: Uri): String? = runCatching {
         resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->

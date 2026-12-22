@@ -86,6 +86,8 @@ class GestureSettingsTest {
         // Jede Aktion gehört zu genau einer Gruppe; nur "Leer" steht allein.
         assertEquals(listOf(QuickAction.None), QuickAction.entries.filter { it.category == QuickActionCategory.None })
         assertTrue(QuickAction.entries.size >= 50)
+        assertEquals(QuickActionCategory.View, QuickAction.ProjectCanvas.category)
+        assertEquals(QuickAction.ProjectCanvas, QuickAction.entries.last())
     }
 
     @Test

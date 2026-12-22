@@ -60,6 +60,8 @@ data class InterfaceSettings(
     val speedDistancePx: Int = DEFAULT_SPEED_DISTANCE,
     /** Zeitraffer für alle Leinwände aus. */
     val timelapseDisabled: Boolean = false,
+    /** Projekt-Leinwand (Spec 08 §9): an einem externen Display nur das Kunstwerk zeigen. */
+    val projectCanvas: Boolean = true,
 ) {
     fun withRapidUndoDelay(ms: Int): InterfaceSettings = copy(rapidUndoDelayMs = ms.coerceIn(MIN_RAPID_UNDO_MS, MAX_RAPID_UNDO_MS))
 

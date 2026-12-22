@@ -276,6 +276,9 @@ fun ActionsPanel(
                     PrefSwitch(stringResource(R.string.prefs_dynamic_scaling), "prefs-dynamic-scaling", prefs.dynamicBrushScaling) {
                         actions.updatePrefs(prefs.copy(dynamicBrushScaling = it))
                     }
+                    PrefSwitch(stringResource(R.string.prefs_project_canvas), "prefs-project-canvas", prefs.projectCanvas) {
+                        actions.updatePrefs(prefs.copy(projectCanvas = it))
+                    }
                     ActionRow(stringResource(R.string.actions_pressure), "actions-pressure", actions::pressureSettings)
                     ActionRow(stringResource(R.string.actions_gestures), "actions-gestures", actions::gestureControls)
                     Text(
