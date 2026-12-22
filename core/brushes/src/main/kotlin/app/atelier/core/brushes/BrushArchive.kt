@@ -138,9 +138,14 @@ object BrushArchive {
 
     // --- Lesen ---
 
-    /** Eigene Pinseldatei oder `.brush`/`.brushset`. @throws IOException wenn es keine lesbare Pinseldatei ist. */
-    fun read(bytes: ByteArray): Contents {
-        // Interop: .brush / .brushset (Spec 09 §2).
+    /**
+     * Eigene Pinseldatei, `.brush`/`.brushset` oder `.abr`.
+     * @param fileName Dateiname ohne Endung; Set-Name für `.abr` mit mehreren Spitzen.
+     * @throws IOException wenn es keine lesbare Pinseldatei ist.
+     */
+    fun read(bytes: ByteArray, fileName: String? = null): Contents {
+        // Interop (Spec 09 §2): .abr hat keinen ZIP-Kopf, .brush / .brushset sind ZIP mit Brush.archive.
+        if (AbrBrushes.looksLike(bytes)) return AbrBrushes.read(bytes, fileName)
         if (ProcreateBrushes.looksLike(bytes)) return ProcreateBrushes.read(bytes)
         val entries = unzip(bytes)
         entries[SET_JSON]?.let { setJson ->

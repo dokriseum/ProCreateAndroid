@@ -3665,7 +3665,8 @@ class MainActivity : ComponentActivity() {
                         }
                         out.toByteArray()
                     } ?: throw java.io.IOException("Datei nicht lesbar")
-                    val contents = BrushArchive.read(bytes)
+                    val fileName = app.atelier.share.ImageCodec.displayName(contentResolver, uri)
+                    val contents = BrushArchive.read(bytes, fileName)
                     val builtIn = { name: String -> if (BrushTextures.isBuiltIn(name)) brushImage(name) else null }
                     contents.setName to contents.brushes.map { BrushArchive.resolve(it, builtIn, brushImageStore::save) }
                 }
