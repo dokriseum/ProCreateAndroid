@@ -261,6 +261,15 @@ Java_app_atelier_engine_JniEngineNative_nativeSetLayers(JNIEnv* env, jobject /* 
         desc.passThrough = (flags & 8) != 0;
         desc.soloHidden = (flags & 16) != 0;
         desc.privateLayer = (flags & 32) != 0;
+        // Anzeige (Zwiebelhaut): Bit 6 zeigt trotz Ausblenden, Bit 7 färbt ein; obere 32 Bit = ARGB, A = Deckkraft-Faktor.
+        desc.viewShown = (flags & 64) != 0;
+        const auto view = static_cast<uint32_t>(static_cast<uint64_t>(flags) >> 32);
+        if (view != 0) {
+            desc.viewOpacity = static_cast<float>((view >> 24) & 0xFFu) / 255.0f;
+            desc.tinted = (flags & 128) != 0;
+            desc.tint = {static_cast<float>((view >> 16) & 0xFFu) / 255.0f, static_cast<float>((view >> 8) & 0xFFu) / 255.0f,
+                         static_cast<float>(view & 0xFFu) / 255.0f};
+        }
         stack.layers.push_back(desc);
     }
     stack.activeId = activeId;

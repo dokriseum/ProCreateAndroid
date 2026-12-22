@@ -324,6 +324,7 @@ fun quickActionLabel(action: QuickAction): String = stringResource(
         QuickAction.CutPaste -> R.string.copy_menu_cut_paste
         QuickAction.AddText -> R.string.quick_action_add_text
         QuickAction.PageAssist -> R.string.actions_page_assist
+        QuickAction.AnimationAssist -> R.string.quick_action_animation_assist
         QuickAction.NextPage -> R.string.quick_action_next_page
         QuickAction.PreviousPage -> R.string.quick_action_previous_page
     },

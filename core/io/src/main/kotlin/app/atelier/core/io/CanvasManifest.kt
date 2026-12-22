@@ -1,5 +1,6 @@
 package app.atelier.core.io
 
+import app.atelier.core.document.AnimationSettings
 import app.atelier.core.document.Background
 import app.atelier.core.document.BlendMode
 import app.atelier.core.document.Document
@@ -11,6 +12,7 @@ import app.atelier.core.document.Layer
 import app.atelier.core.document.LayerId
 import app.atelier.core.document.LayerKind
 import app.atelier.core.document.LayerMask
+import app.atelier.core.document.PlaybackMode
 import app.atelier.core.document.SymmetryMode
 import app.atelier.core.document.TextAlign
 import app.atelier.core.document.TextContent
@@ -57,6 +59,12 @@ data class CanvasManifest(
     val pageAssist: Boolean = false,
     /** Hintergrundseite; 0 = keine. */
     val backgroundPage: Long = 0,
+    /** Animationsassistent an (Spec 08 §6). */
+    val animationAssist: Boolean = false,
+    /** Einstellungen des Animationsassistenten; null = nie geändert. */
+    val animation: ManifestAnimation? = null,
+    /** Vordergrund-Frame; 0 = keiner. */
+    val foregroundFrame: Long = 0,
 ) {
     fun toDocument(): Document = Document(
         id = DocumentId(id),
@@ -70,6 +78,9 @@ data class CanvasManifest(
         maskSelected = maskSelected && layers.any { it.id == activeLayer && it.mask != null },
         pageAssist = pageAssist,
         backgroundPageId = backgroundPage.takeIf { id -> id > 0L && layers.any { it.id == id } }?.let(::LayerId),
+        animationAssist = animationAssist && !pageAssist,
+        animation = animation?.toSettings() ?: AnimationSettings(),
+        foregroundFrameId = foregroundFrame.takeIf { id -> id > 0L && layers.any { it.id == id } }?.let(::LayerId),
     )
 
     companion object {
@@ -112,6 +123,8 @@ data class ManifestLayer(
     val text: ManifestText? = null,
     /** Private Ebene: fehlt im Vorschaubild und im Zeitraffer. */
     val privateLayer: Boolean = false,
+    /** Haltedauer als Frame im Animationsassistenten. */
+    val hold: Int = 0,
 ) {
     fun toLayer() = Layer(
         id = LayerId(id),
@@ -131,7 +144,36 @@ data class ManifestLayer(
         assisted = assisted && !group,
         text = text?.takeIf { !group }?.toContent(),
         isPrivate = privateLayer && !group,
+        hold = hold.coerceIn(0, AnimationSettings.MAX_HOLD),
     )
+}
+
+/** Einstellungen des Animationsassistenten (Spec 08 §6); Wiedergabe als Name, Werte beim Laden begrenzt. */
+@Serializable
+data class ManifestAnimation(
+    val playback: String = PlaybackMode.Loop.name,
+    val fps: Int = AnimationSettings.DEFAULT_FPS,
+    val onionFrames: Int = 2,
+    val onionOpacity: Float = 0.5f,
+    val blendPrimary: Boolean = false,
+    val previousColor: Int = AnimationSettings.DEFAULT_PREVIOUS,
+    val nextColor: Int = AnimationSettings.DEFAULT_NEXT,
+) {
+    fun toSettings() = AnimationSettings(
+        playback = PlaybackMode.entries.firstOrNull { it.name == playback } ?: PlaybackMode.Loop,
+        fps = fps.coerceIn(AnimationSettings.MIN_FPS, AnimationSettings.MAX_FPS),
+        onionFrames = onionFrames.coerceIn(0, AnimationSettings.MAX_ONION_FRAMES),
+        onionOpacity = onionOpacity.coerceIn(0f, 1f),
+        blendPrimary = blendPrimary,
+        previousColor = previousColor,
+        nextColor = nextColor,
+    )
+
+    companion object {
+        fun of(s: AnimationSettings) = ManifestAnimation(
+            s.playback.name, s.fps, s.onionFrames, s.onionOpacity, s.blendPrimary, s.previousColor, s.nextColor,
+        )
+    }
 }
 
 /** Ebenenmaske (Spec 04 §4): Tiles unter `layers/<id>/tiles/` mit der Id der Maske. */

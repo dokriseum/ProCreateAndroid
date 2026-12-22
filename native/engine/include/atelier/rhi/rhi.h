@@ -174,6 +174,10 @@ struct CompositeOptions {
     /// Mit selection: Ergebnis = backdrop + (source − backdrop) · Auswahl, ohne Füllmethode (Zurücksetzen außerhalb der
     /// Auswahl nach direktem Malen; backdrop ist dann der Stand davor).
     bool selectionBlend = false;
+    /// Einfärben (Zwiebelhaut, Spec 08 §6): source bekommt nach Maske und Clipping die Farbe tint (nicht
+    /// vormultipliziert), seine Deckung bleibt.
+    bool tinted = false;
+    float tint[3] = {0.0f, 0.0f, 0.0f};
 };
 
 /// Ergebnis von Device::queryPresentTime.

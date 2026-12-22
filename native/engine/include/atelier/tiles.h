@@ -3,6 +3,7 @@
 // Tile-System (Architektur §4.3–4.4): Leinwand in 256²-Tiles, Pixel in einem GPU-Atlas aus Seiten.
 // Reine Buchführung ohne GPU-Aufrufe; der Renderer legt die Seiten-Texturen an und zeichnet.
 
+#include <array>
 #include <cstdint>
 #include <vector>
 
@@ -101,6 +102,9 @@ public:
     bool passThrough = false;  ///< Gruppe: Durchreichen statt isoliert zusammensetzen
     bool docVisible = true;    ///< Sichtbarkeit laut Dokument (ohne Solo); visible ist die angezeigte
     bool privateLayer = false; ///< fehlt im Vorschaubild und im Zeitraffer
+    float docOpacity = 1.0f;   ///< Deckkraft laut Dokument; opacity ist die angezeigte (Zwiebelhaut)
+    bool tinted = false;       ///< nur Anzeige: Farbe durch tint ersetzen (Zwiebelhaut)
+    std::array<float, 3> tint{0.0f, 0.0f, 0.0f};
 
 private:
     std::vector<TileSlot> slots_;

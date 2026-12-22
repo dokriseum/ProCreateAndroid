@@ -6,6 +6,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -71,6 +72,35 @@ class TalkBackAuditTest {
             }
             compose.onNodeWithTag(tag).performClick()
         }
+        findings.forEach { Log.w("TalkBackAudit", it) }
+        assertTrue(findings.distinct().joinToString("\n"), findings.isEmpty())
+    }
+
+    /** Animationsassistent (Spec 08 §6): Zeitleiste, Einstellungen, Frame-Optionen und Exportdialog. */
+    @Test
+    fun animationsassistentIstFuerTalkBackBedienbar() {
+        val findings = mutableListOf<String>()
+        compose.onNodeWithTag("topbar-actions").performClick()
+        compose.onNodeWithTag("actions-tab-Canvas").performClick()
+        // Die zuletzt bearbeitete Leinwand kann den Assistenten schon an haben.
+        if (compose.onAllNodes(androidx.compose.ui.test.hasTestTag("animation-bar")).fetchSemanticsNodes().isEmpty()) {
+            compose.onNodeWithTag("actions-animation-assist").performClick()
+        }
+        compose.onNodeWithTag("topbar-actions").performClick()
+        findings += audit("Zeitleiste")
+        compose.onNodeWithTag("animation-settings").performClick()
+        findings += audit("Animationseinstellungen")
+        compose.onNodeWithTag("animation-settings").performClick()
+        compose.onNodeWithTag("topbar-actions").performClick()
+        compose.onNodeWithTag("actions-tab-Share").performClick()
+        compose.onNodeWithTag("actions-animation-export").performClick()
+        findings += audit("Animationsexport")
+        compose.onNodeWithTag("animation-export-cancel").performClick()
+        compose.onNodeWithTag("animation-add").performClick()
+        compose.waitForIdle()
+        // Der neue Frame ist der aktuelle; erneutes Tippen öffnet seine Optionen.
+        compose.onAllNodes(androidx.compose.ui.test.isSelected() and androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.hasTestTag("animation-bar"))).onFirst().performClick()
+        findings += audit("Frame-Optionen")
         findings.forEach { Log.w("TalkBackAudit", it) }
         assertTrue(findings.distinct().joinToString("\n"), findings.isEmpty())
     }

@@ -445,6 +445,7 @@ private:
     rhi::CompositeInput maskInput(rhi::Device& device, size_t tile, size_t owner, const ComposeCtx& ctx);
     void draw(rhi::Device& device, size_t tile, Target& target, rhi::CompositeInput source, rhi::CompositeInput overlay,
               BlendMode mode, float opacity, const rhi::CompositeOptions& options);
+    static void applyTint(const TileLayer& layer, rhi::CompositeOptions& options);
     void drawLayer(rhi::Device& device, size_t tile, size_t index, rhi::CompositeInput clip, Target& target,
                    const ComposeCtx& ctx);
     void composeNode(rhi::Device& device, size_t tile, const ComposeNode& node, Target& target, const ComposeCtx& ctx);

@@ -13,7 +13,7 @@ layers/<layerId>/mask/…              # Maskentiles (8-bit)
 text/<layerId>.json                  # Textebenen (Inhalt, Stil, Font-Referenz)
 selections/<id>/…                    # gespeicherte Auswahlen
 guides.json                          # Zeichenhilfen
-animation.json                       # Animationsassistent-Einstellungen
+animation.json                       # Animationsassistent-Einstellungen (umgesetzt im Manifest, siehe Spec 08 §6)
 palette.json                         # in Leinwand eingebettete Farben (letzte Farben)
 timelapse/segment_000.mp4 …          # Zeitraffer-Segmente
 fonts/                               # eingebettete Schriften (nur wenn Lizenz erlaubt; sonst Name)
@@ -87,7 +87,7 @@ history/                             # optional: Undo-Historie (nicht persistier
 
 ## Ergänzungen aus dem Handbuch (siehe referenz/R01 §9.5–9.6, R02 §6.6)
 - [ ] GIF-Import (alle Frames → Animationsassistent), MP4-/HEVC-Import als Frames (Limit = max. Ebenen)
-- [ ] Animierter Export: Max. Auflösung / Web-tauglich, FPS, Schleife; GIF mit Dithering, Palette pro Frame, Transparenz + Alpha-Schwelle
+- [x] Animierter Export: Max. Auflösung / Web-tauglich, FPS, Schleife; GIF mit Dithering, Palette pro Frame, Transparenz + Alpha-Schwelle (M3-TL-06)
 - [ ] Ebenen-PNG-Dateinamen „Name-1", „Name-2", … (unterste Ebene zuerst)
 - [ ] Paletten: `.swatches` (Interop, rechtlich prüfen), `.ase`, `.aco`
 - [ ] Pinsel: `.brushlibrary` (Interop), `.abr`

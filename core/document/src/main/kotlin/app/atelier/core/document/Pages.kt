@@ -31,15 +31,24 @@ val Document.currentPage: Layer
 val Document.currentPageIndex: Int
     get() = pages.indexOfFirst { it.id == currentPage.id }
 
-/** Blendet der Seitenassistent [id] aus? Sichtbar bleiben die aktuelle Seite und die Hintergrundseite samt Inhalt. */
+/**
+ * Blendet der Seiten- oder Animationsassistent [id] aus? Sichtbar bleiben die aktuelle Seite und die Hintergrundseite
+ * samt Inhalt, im Animationsassistenten auch der Vordergrund. Die Zwiebelhaut zeigt die Anzeige zusätzlich, siehe
+ * [onionSkinOf].
+ */
 fun Document.isPageHidden(id: LayerId): Boolean {
-    if (!pageAssist) return false
+    if (!pageAssist && !animationAssist) return false
     val page = pageOf(id) ?: return false
-    return page.id != currentPage.id && page.id != backgroundPage?.id
+    return page.id != currentPage.id && page.id != backgroundPage?.id &&
+        !(animationAssist && page.id == foregroundFrame?.id)
 }
 
-/** Seitenassistent an oder aus. */
-fun Document.setPageAssist(on: Boolean): Document = if (on == pageAssist) this else copy(pageAssist = on)
+/** Seitenassistent an oder aus; schaltet den Animationsassistenten ab (beide teilen sich die Zeitleiste). */
+fun Document.setPageAssist(on: Boolean): Document = when {
+    on == pageAssist -> this
+    on -> copy(pageAssist = true, animationAssist = false)
+    else -> copy(pageAssist = false)
+}
 
 /** Seite [id] wählen: sie wird aktiv (bei einer Gruppe die Gruppe). */
 fun Document.selectPage(id: LayerId): Document {
@@ -60,10 +69,18 @@ fun Document.previousPage(): Document? {
     return if (index <= 0) null else selectLayer(pages[index - 1].id)
 }
 
-/** Neue, leere Seite [name] direkt rechts neben der aktuellen; sie wird aktiv. */
+/**
+ * Neue, leere Seite [name] direkt rechts neben der aktuellen; sie wird aktiv. Ist die aktuelle der Vordergrund-Frame,
+ * entsteht sie links von ihm – an ihm kommt keine vorbei.
+ */
 fun Document.addPage(name: String): Document {
     val layer = Layer(LayerId(nextLayerId), name)
-    val at = layers.indexOfFirst { it.id == currentPage.id } + 1
+    val current = currentPage
+    val at = if (current.id == foregroundFrame?.id) {
+        layers.indexOfFirst { it.id == current.id || isInside(it.id, current.id) }
+    } else {
+        layers.indexOfFirst { it.id == current.id } + 1
+    }
     return copy(
         layers = layers.toMutableList().apply { add(at, layer) },
         activeLayerId = layer.id,
@@ -74,8 +91,9 @@ fun Document.addPage(name: String): Document {
 }
 
 /**
- * Seite [id] um eine Stelle nach links ([step] < 0) oder rechts verschieben. Die Hintergrundseite bleibt ganz links:
- * sie selbst rückt nicht, und keine Seite rückt vor sie. Unverändert, wenn es nicht geht.
+ * Seite [id] um eine Stelle nach links ([step] < 0) oder rechts verschieben. Die Hintergrundseite bleibt ganz links,
+ * der Vordergrund-Frame ganz rechts: sie selbst rücken nicht, und keine Seite rückt an ihnen vorbei. Unverändert, wenn
+ * es nicht geht.
  */
 fun Document.movePage(id: LayerId, step: Int): Document {
     if (!canMovePage(id, step)) return this
@@ -92,14 +110,14 @@ fun Document.canMovePage(id: LayerId, step: Int): Boolean {
     if (index < 0 || step == 0) return false
     val target = index + step.coerceIn(-1, 1)
     if (target !in all.indices) return false
-    val background = backgroundPage?.id ?: return true
-    return id != background && all[target].id != background
+    val fixed = setOfNotNull(backgroundPage?.id, foregroundFrame?.id)
+    return id !in fixed && all[target].id !in fixed
 }
 
 /** Kann [id] Hintergrundseite werden? Nur die Seite ganz links, und nur wenn es weitere Seiten gibt. */
 fun Document.canBeBackground(id: LayerId): Boolean {
     val all = pages
-    return all.size > 1 && all.first().id == id
+    return all.size > 1 && all.first().id == id && foregroundFrame?.id != id
 }
 
 /** Seite [id] zur Hintergrundseite machen ([on]) oder wieder zur normalen Seite. Es gibt höchstens eine. */

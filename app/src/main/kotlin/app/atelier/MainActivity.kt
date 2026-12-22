@@ -149,6 +149,17 @@ import app.atelier.core.document.backgroundPage
 import app.atelier.core.document.pages
 import app.atelier.pages.PageActions
 import app.atelier.pages.PageAssistBar
+import app.atelier.animation.AnimationActions
+import app.atelier.animation.AnimationAssistBar
+import app.atelier.animation.AnimationExportDialog
+import app.atelier.animation.AnimationExportOptions
+import app.atelier.animation.AnimationExporter
+import app.atelier.animation.AnimationFormat
+import app.atelier.animation.AnimationSettingsPanel
+import app.atelier.animation.VideoEncoders
+import app.atelier.core.document.PlaybackMode
+import app.atelier.core.document.frameForOutput
+import app.atelier.core.document.frameSequence
 import app.atelier.prefs.BrushCursorOverlay
 import app.atelier.prefs.CalibrationDialog
 import app.atelier.prefs.PressurePanel
@@ -599,7 +610,7 @@ class MainActivity : ComponentActivity() {
     }
     /** „Speichern unter" (SAF) je MIME-Typ: der Typ gehört zum Vertrag und muss vor dem Start feststehen. */
     private val createFile: Map<String, androidx.activity.result.ActivityResultLauncher<String>> =
-        (ExportFormat.entries.map { it.mimeType } + ZIP_MIME).distinct().associateWith { mime ->
+        (ExportFormat.entries.map { it.mimeType } + ZIP_MIME + AnimationFormat.entries.map { it.mimeType }).distinct().associateWith { mime ->
             registerForActivityResult(ActivityResultContracts.CreateDocument(mime)) { writePendingSave(it) }
         }
 
@@ -628,6 +639,13 @@ class MainActivity : ComponentActivity() {
         override fun setReference(on: Boolean) = showReference(on)
 
         override fun setPageAssist(on: Boolean) = this@MainActivity.setPageAssist(on)
+
+        override fun setAnimationAssist(on: Boolean) = this@MainActivity.setAnimationAssist(on)
+
+        override fun exportAnimation() {
+            actionsOpen = false
+            animationExportOpen = true
+        }
 
         override fun cut() = copyPaste(CopyPasteAction.Cut)
 
@@ -1272,6 +1290,8 @@ class MainActivity : ComponentActivity() {
     /** Seitenassistent an oder aus; beim Einschalten zeigt die Ansicht das ganze Bild. */
     private fun setPageAssist(on: Boolean) {
         if (controller.document.pageAssist == on) return
+        stopAnimation()
+        animationSettingsOpen = false
         controller.setPageAssist(on)
         if (on) fitCanvas()
         showToggle(R.string.actions_page_assist, on)
@@ -1311,6 +1331,144 @@ class MainActivity : ComponentActivity() {
         override fun setBackground(id: LayerId, on: Boolean) {
             if (!controller.setBackgroundPage(id, on)) notPossible()
         }
+    }
+
+    // ------------------------------------------------------------ Animationsassistent (Spec 08 §6)
+
+    /** Gerade abgespielter Frame; null = keine Wiedergabe. */
+    private var animationFrame by mutableStateOf<LayerId?>(null)
+    private var animationJob: Job? = null
+    private var animationSettingsOpen by mutableStateOf(false)
+    private var animationExportOpen by mutableStateOf(false)
+
+    /** Animationsassistent an oder aus; beim Einschalten zeigt die Ansicht das ganze Bild. */
+    private fun setAnimationAssist(on: Boolean) {
+        if (controller.document.animationAssist == on) return
+        stopAnimation()
+        animationSettingsOpen = false
+        controller.setAnimationAssist(on)
+        if (on) fitCanvas()
+        showToggle(R.string.actions_animation_assist, on)
+    }
+
+    /**
+     * Abspielen (R04 §4.1): die Bildfolge mit Haltedauer im eingestellten Takt, ohne Zwiebelhaut; der Kern zeigt je Bild
+     * nur den Frame mit Hinter- und Vordergrund. „Einmal" endet auf dem letzten Bild; Tippen auf Leinwand oder
+     * Zeitleiste hält an, danach wieder die normale Ansicht.
+     */
+    private fun startAnimation() {
+        if (animationJob != null || engine.isClosed) return
+        animationSettingsOpen = false
+        animationJob = lifecycleScope.launch {
+            try {
+                var index = 0
+                var next = android.os.SystemClock.uptimeMillis()
+                while (true) {
+                    val doc = controller.document
+                    if (!doc.animationAssist || engine.isClosed) break
+                    val sequence = doc.frameSequence()
+                    if (sequence.isEmpty()) break
+                    if (index >= sequence.size) {
+                        if (doc.animation.playback == PlaybackMode.Once) break
+                        index = 0
+                    }
+                    val frame = sequence[index]
+                    if (frame != animationFrame || index == 0) {
+                        engine.setDocument(doc.frameForOutput(frame))
+                        animationFrame = frame
+                    }
+                    index++
+                    next += 1000L / doc.animation.fps
+                    kotlinx.coroutines.delay((next - android.os.SystemClock.uptimeMillis()).coerceAtLeast(1))
+                }
+            } finally {
+                animationFrame = null
+                animationJob = null
+                if (!engine.isClosed) engine.setDocument(controller.document)
+            }
+        }
+    }
+
+    private fun stopAnimation() {
+        animationJob?.cancel()
+    }
+
+    private val animationActions = object : AnimationActions {
+        override fun select(id: LayerId) = controller.selectPage(id)
+        override fun add() = controller.addPage()
+        override fun duplicate(id: LayerId) = controller.duplicateFrame(id)
+        override fun delete(id: LayerId) {
+            if (!controller.delete(id)) notPossible()
+        }
+        override fun move(id: LayerId, step: Int) {
+            if (!controller.movePage(id, step)) notPossible()
+        }
+        override fun setBackground(id: LayerId, on: Boolean) {
+            if (!controller.setBackgroundPage(id, on)) notPossible()
+        }
+        override fun setForeground(id: LayerId, on: Boolean) {
+            if (!controller.setForegroundFrame(id, on)) notPossible()
+        }
+        override fun setHold(id: LayerId, frames: Int) = controller.setHold(id, frames)
+        override fun togglePlayback() {
+            if (animationJob != null) stopAnimation() else startAnimation()
+        }
+        override fun toggleSettings() {
+            stopAnimation()
+            animationSettingsOpen = !animationSettingsOpen
+        }
+    }
+
+    /**
+     * Animation exportieren (Spec 08 §6): je Bild der Bildfolge zeigt der Kern kurz nur diesen Frame (mit Hinter- und
+     * Vordergrund, ohne Zwiebelhaut; bei Transparenz ohne Hintergrundfarbe, bei Video immer mit) und liefert das fertige
+     * Bild; danach wieder die aktuelle Ansicht.
+     */
+    private fun exportAnimation(options: AnimationExportOptions, save: Boolean) {
+        if (exporting || engine.isClosed) return
+        stopAnimation()
+        val doc = controller.document
+        val transparent = options.transparent && options.format.transparency
+        val base = doc.copy(background = doc.background.copy(visible = !transparent))
+        val exporter = AnimationExporter(base, options)
+        exporting = true
+        showNotice(getString(R.string.animation_exporting))
+        lifecycleScope.launch {
+            val file = java.io.File(cacheDir, "animation.${options.format.extension}")
+            val ok = try {
+                withContext(Dispatchers.IO) {
+                    exporter.export(file) { id ->
+                        val shown = withContext(Dispatchers.Main) {
+                            if (engine.isClosed) false else true.also { engine.setDocument(base.frameForOutput(id)) }
+                        }
+                        if (shown) engine.readImage() else null
+                    }
+                }
+            } catch (e: RuntimeException) {
+                false
+            } catch (e: OutOfMemoryError) {
+                false
+            } finally {
+                if (!engine.isClosed) engine.setDocument(controller.document)
+            }
+            val bytes = if (ok) withContext(Dispatchers.IO) { runCatching { file.readBytes() }.getOrNull() } else null
+            file.delete()
+            exporting = false
+            if (bytes == null) {
+                Toast.makeText(this@MainActivity, R.string.animation_export_failed, Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            animationExportOpen = false
+            deliverExport(bytes, options.format.extension, options.format.mimeType, save)
+        }
+    }
+
+    /** Länge und Größe für den Exportdialog. */
+    private fun animationSummary(options: AnimationExportOptions): String {
+        val exporter = AnimationExporter(controller.document, options)
+        val frames = exporter.frameCount
+        val seconds = "%.1f".format(java.util.Locale.getDefault(), frames.toFloat() / options.fps)
+        return getString(R.string.animation_export_summary, frames, seconds, exporter.size.first, exporter.size.second)
     }
 
     private fun closePanels() {
@@ -1611,6 +1769,7 @@ class MainActivity : ComponentActivity() {
             QuickAction.CutPaste -> copyPaste(CopyPasteAction.CutPaste)
             QuickAction.AddText -> addText()
             QuickAction.PageAssist -> setPageAssist(controller.document.pageAssist.not())
+            QuickAction.AnimationAssist -> setAnimationAssist(controller.document.animationAssist.not())
             QuickAction.NextPage -> nextPage()
             QuickAction.PreviousPage -> previousPage()
         }
@@ -2767,6 +2926,7 @@ class MainActivity : ComponentActivity() {
                                     referenceOpen = referenceOpen,
                                     prefs = prefs,
                                     pageAssist = document?.pageAssist == true,
+                                    animationAssist = document?.animationAssist == true,
                                     modifier = Modifier.align(Alignment.TopStart).padding(top = BAR_HEIGHT + 8.dp, start = 72.dp),
                                 )
                             }
@@ -3117,8 +3277,41 @@ class MainActivity : ComponentActivity() {
                             recolor.active || guideEditing || continueOffer || continueFill || LayerCarry.current != null
                         // Zeitleiste des Seitenassistenten (Spec 08 §11).
                         val pageDoc = document
-                        val pageBarShown = pageDoc != null && pageDoc.pageAssist && !fullscreen && !bottomBarOpen
-                        if (pageBarShown && pageDoc != null) {
+                        val pageAssistShown = pageDoc != null && pageDoc.pageAssist && !fullscreen && !bottomBarOpen
+                        // Zeitleiste des Animationsassistenten (Spec 08 §6), mit Einstellungen darüber.
+                        val animationShown = pageDoc != null && pageDoc.animationAssist && !fullscreen && !bottomBarOpen
+                        val pageBarShown = pageAssistShown || animationShown
+                        if (animationShown && pageDoc != null) {
+                            AnimationAssistBar(
+                                document = pageDoc,
+                                thumbnails = ::pageThumbnail,
+                                actions = animationActions,
+                                canDelete = controller::canDelete,
+                                playing = animationFrame,
+                                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
+                                    .padding(start = 80.dp, end = 80.dp, bottom = 12.dp),
+                            )
+                            if (animationSettingsOpen) {
+                                AnimationSettingsPanel(
+                                    settings = pageDoc.animation,
+                                    onChange = controller::setAnimationSettings,
+                                    modifier = Modifier.align(Alignment.BottomStart).navigationBarsPadding()
+                                        .padding(start = 80.dp, bottom = 12.dp + PAGE_BAR_HEIGHT),
+                                )
+                            }
+                        }
+                        if (animationExportOpen) {
+                            AnimationExportDialog(
+                                formats = androidx.compose.runtime.remember { VideoEncoders.available() },
+                                initialFps = pageDoc?.animation?.fps ?: app.atelier.core.document.AnimationSettings.DEFAULT_FPS,
+                                summary = ::animationSummary,
+                                busy = exporting,
+                                onShare = { exportAnimation(it, save = false) },
+                                onSave = { exportAnimation(it, save = true) },
+                                onDismiss = { animationExportOpen = false },
+                            )
+                        }
+                        if (pageAssistShown && pageDoc != null) {
                             PageAssistBar(
                                 document = pageDoc,
                                 thumbnails = ::pageThumbnail,
@@ -3315,6 +3508,7 @@ class MainActivity : ComponentActivity() {
      * an den Native-Kern.
      */
     private inner class CanvasTouchListener(private val input: EngineInputListener) : View.OnTouchListener {
+        private var swallowGesture = false
         private var closingPanel = false
         private var picking = false
         private var filling = false
@@ -3656,6 +3850,13 @@ class MainActivity : ComponentActivity() {
         private var viewDrag: Offset? = null
 
         override fun onTouch(view: View, event: MotionEvent): Boolean {
+            // Wiedergabe des Animationsassistenten: Tippen auf die Leinwand hält an; die Berührung malt nicht.
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) swallowGesture = animationJob != null
+            if (swallowGesture) {
+                if (event.actionMasked == MotionEvent.ACTION_DOWN) stopAnimation()
+                if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) swallowGesture = false
+                return true
+            }
             // Tipp-Assistenz (R01 §3): nur die erste Berührung zählt.
             if (!prefs.tapAssist) return handle(view, event)
             val single = tapAssist.filter(event) ?: return true

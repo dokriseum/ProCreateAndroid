@@ -1,6 +1,9 @@
 package app.atelier.engine
 
 import app.atelier.core.document.addPage
+import app.atelier.core.document.frameForOutput
+import app.atelier.core.document.setAnimationSettings
+import app.atelier.core.document.setAnimationAssist
 import app.atelier.core.document.selectPage
 import app.atelier.core.document.setBackgroundPage
 import app.atelier.core.document.setPageAssist
@@ -780,5 +783,28 @@ class EngineFacadeTest {
         assertEquals(listOf(true, true, false), entries.map { it.visible }, "Seite 3 ist aus, auch beim Teilen")
         assertEquals(listOf(0, 0, 0), entries.map { it.flags }, "kein Solo-Kennzeichen")
         assertEquals(listOf(true, true, true), nativeEntries(doc.setPageAssist(false)).map { it.visible })
+    }
+
+    @Test
+    fun `Zwiebelhaut geht nur als Anzeige-Kennzeichen an den Kern`() {
+        val settings = app.atelier.core.document.AnimationSettings(onionFrames = 1, onionOpacity = 1f, blendPrimary = true)
+        val doc = Document.create(DocumentId.random(), 100, 100, "1").setAnimationAssist(true).addPage("2").addPage("3")
+            .setAnimationSettings(settings).selectPage(LayerId(2))
+        val entries = nativeEntries(doc)
+        assertEquals(listOf(false, true, false), entries.map { it.visible }, "im Dokument nur der aktuelle Frame")
+        assertEquals(listOf(64 or 128, 0, 64 or 128), entries.map { it.flags })
+        assertEquals(0xFF000000.toInt() or (settings.previousColor and 0xFFFFFF), entries[0].view)
+        assertEquals(0xFF000000.toInt() or (settings.nextColor and 0xFFFFFF), entries[2].view)
+        assertEquals(128 shl 24, entries[1].view, "Primärframe halb")
+        // Gruppenframe: Farbe an der Gruppe, ihr Inhalt wird nur gezeigt.
+        val grouped = doc.groupLayers(listOf(LayerId(2)), "G").selectPage(LayerId(1))
+        val e = nativeEntries(grouped).associateBy { it.id }
+        val group = grouped.layers.first { it.isGroup }.id.value
+        assertEquals(64 or 128, e.getValue(group).flags and 192)
+        assertEquals(64, e.getValue(2).flags and 192)
+        assertEquals(0, e.getValue(2).view)
+        // Ausgabe eines Frames: keine Zwiebelhaut, keine Mischung.
+        val out = nativeEntries(doc.frameForOutput(LayerId(2)))
+        assertTrue(out.all { it.flags and 192 == 0 && it.view == 0 })
     }
 }

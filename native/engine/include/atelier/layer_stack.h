@@ -3,6 +3,7 @@
 // Ebenenstapel, wie ihn das Dokumentmodell in Kotlin vorgibt (Architektur §5, Spec 04).
 // Kotlin hält die Metadaten; der Native-Kern gleicht seine Tile-Ebenen über die LayerId damit ab.
 
+#include <array>
 #include <cstdint>
 #include <vector>
 
@@ -33,6 +34,13 @@ struct LayerDesc {
     bool soloHidden = false;
     /// Private Ebene: fehlt im Vorschaubild der Galerie und im Zeitraffer, nicht im Export.
     bool privateLayer = false;
+    /// Nur in der Anzeige (Zwiebelhaut, Spec 08 §6): trotz visible = false gezeigt; Export und Vorschaubild sehen sie nicht.
+    bool viewShown = false;
+    /// Nur in der Anzeige: Deckkraft mal diesen Faktor (Zwiebelhaut, Primärframe mischen).
+    float viewOpacity = 1.0f;
+    /// Nur in der Anzeige: Farbe der Ebene durch tint ersetzen, Deckung bleibt (Zwiebelhaut-Farben).
+    bool tinted = false;
+    std::array<float, 3> tint{0.0f, 0.0f, 0.0f};
 
     bool operator==(const LayerDesc&) const = default;
 };

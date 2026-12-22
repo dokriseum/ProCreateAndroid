@@ -39,6 +39,12 @@ enum class HistoryLabel {
     AddPage,
     MovePage,
     BackgroundPage,
+    AddFrame,
+    MoveFrame,
+    BackgroundFrame,
+    ForegroundFrame,
+    Hold,
+    DuplicateFrame,
 }
 
 /** Ein Schritt der Historie (Architektur §6). */

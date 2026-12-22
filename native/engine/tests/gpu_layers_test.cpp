@@ -330,3 +330,56 @@ TEST(GpuLayers, SoloUndPrivateEbenenJeNachAnsicht) {
     EXPECT_GT(thumb[i], 240);
     EXPECT_NEAR(pixel(g, 400, 100)[2], 230, 3) << "Anzeige unverändert";
 }
+
+TEST(GpuLayers, ZwiebelhautNurInDerAnzeigeEingefaerbtUndAbgeschwaecht) {
+    using View = Renderer::CanvasView;
+    GpuRenderer g;
+    ASSERT_TRUE(g.device);
+    brush(g, kRed, 40.0f);
+    g.stroke(40, 100, 300, 100);  // Frame 1
+    LayerStack s = stackOf({raster(1), raster(2)}, 2);
+    g.submit(DocumentCommand::sync(s));
+    brush(g, kBlue, 40.0f);
+    g.stroke(40, 300, 300, 300);  // Frame 2, aktiv
+    // Frame 1 ist im Dokument ausgeblendet und wird nur als grüne Zwiebelhaut zu 50 % gezeigt.
+    s.layers[0].visible = false;
+    s.layers[0].viewShown = true;
+    s.layers[0].viewOpacity = 0.5f;
+    s.layers[0].tinted = true;
+    s.layers[0].tint = {0.0f, 1.0f, 0.0f};
+    g.submit(DocumentCommand::sync(s));
+    auto p = pixel(g, 150, 100);
+    EXPECT_NEAR(p[0], 128, 3) << "halb Grün über Weiß";
+    EXPECT_NEAR(p[1], 255, 2);
+    EXPECT_NEAR(p[2], 128, 3);
+    // Export und Vorschaubild sehen die Zwiebelhaut nicht, Frame 2 aber voll.
+    const auto at = [&](View view, int x, int y) {
+        const std::vector<uint8_t> c = g.renderer.readCanvas(*g.device, view);
+        const size_t i = (static_cast<size_t>(y) * 512 + static_cast<size_t>(x)) * 4;
+        return std::array<int, 4>{c[i], c[i + 1], c[i + 2], c[i + 3]};
+    };
+    EXPECT_GT(at(View::Document, 150, 100)[1], 240);
+    EXPECT_GT(at(View::Document, 150, 100)[0], 240) << "Weiß statt Zwiebelhaut";
+    EXPECT_GT(at(View::Preview, 150, 100)[0], 240);
+    EXPECT_NEAR(at(View::Document, 150, 300)[2], 230, 3);
+    // Danach wieder die Anzeige mit Zwiebelhaut.
+    EXPECT_NEAR(pixel(g, 150, 100)[0], 128, 3);
+    // Primärframe mischen: nur in der Anzeige halb, der Export voll.
+    s.layers[1].viewOpacity = 0.5f;
+    g.submit(DocumentCommand::sync(s));
+    EXPECT_NEAR(pixel(g, 150, 300)[0], 140, 4) << "halb Blau über Weiß";
+    EXPECT_NEAR(at(View::Document, 150, 300)[0], 25, 3);
+    // Eine eingefärbte Gruppe färbt ihren ganzen Inhalt.
+    LayerStack grouped = stackOf({raster(1, 3), group(3, true), raster(2)}, 2);
+    grouped.layers[1].visible = false;
+    grouped.layers[0].visible = false;
+    grouped.layers[0].viewShown = true;
+    grouped.layers[1].viewShown = true;
+    grouped.layers[1].tinted = true;
+    grouped.layers[1].tint = {1.0f, 0.0f, 1.0f};
+    g.submit(DocumentCommand::sync(grouped));
+    p = pixel(g, 150, 100);
+    EXPECT_NEAR(p[0], 255, 2);
+    EXPECT_LT(p[1], 3);
+    EXPECT_NEAR(p[2], 255, 2);
+}

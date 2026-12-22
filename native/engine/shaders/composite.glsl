@@ -3,7 +3,8 @@
 // Ziel in Pixeln (uRect); sechs gleich große Texturausschnitte, je mit ihrer Lage in der Textur (Pixel).
 // uFlags: Bits 0–4 = source, backdrop, overlay, mask, clip vorhanden; 8 = Auswahl vorhanden; 5 = overlay radiert;
 // 6 = Alpha-Sperre (overlay ändert nur die Farbe); 7 = Alpha von clip übernehmen statt damit abzuschwächen;
-// 9 = Ergebnis zwischen backdrop und source nach der Auswahl mischen (ohne Füllmethode).
+// 9 = Ergebnis zwischen backdrop und source nach der Auswahl mischen (ohne Füllmethode);
+// 10 = source in uTint.rgb einfärben, Deckung bleibt (Zwiebelhaut).
 
 PARAMS
     PARAM vec4 uRect;
@@ -19,6 +20,7 @@ PARAMS
     PARAM float uOverlayOpacity;
     PARAM int uMode;
     PARAM int uFlags;
+    PARAM vec4 uTint;
 END_PARAMS
 
 LOC(0) VARYING vec2 vLocal;
@@ -146,6 +148,7 @@ void main() {
         float c = clamp(fetch(uClip, uClipAt).a, 0.0, 1.0);
         s = hasFlag(128) ? (s.a > 0.0 ? vec4(s.rgb / s.a * c, c) : vec4(0.0)) : s * c;
     }
+    if (hasFlag(1024)) s = vec4(uTint.rgb * s.a, s.a);
     s *= clamp(uOpacity, 0.0, 1.0);
     vec4 b = hasFlag(2) ? fetch(uBackdrop, uBackdropAt) : vec4(0.0);
     if (hasFlag(512)) {

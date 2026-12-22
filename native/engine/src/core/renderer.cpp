@@ -327,6 +327,18 @@ void Renderer::cancelStroke() {
     ops_.push_back({OpType::CancelStroke});
 }
 
+namespace {
+
+/// Angezeigt: laut Dokument und nicht durch Solo ausgeblendet, oder nur für die Anzeige gezeigt (Zwiebelhaut).
+bool shownFor(const LayerDesc& desc) { return (desc.visible && !desc.soloHidden) || desc.viewShown; }
+
+/// Angezeigte Deckkraft: Dokument mal Anzeige-Faktor.
+float viewOpacityFor(const LayerDesc& desc) {
+    return std::clamp(desc.opacity * std::clamp(desc.viewOpacity, 0.0f, 1.0f), 0.0f, 1.0f);
+}
+
+}  // namespace
+
 void Renderer::syncLayers(const LayerStack& stack) {
     if (stack.layers.empty()) return;
 
@@ -362,8 +374,8 @@ void Renderer::syncLayers(const LayerStack& stack) {
             taken[old] = true;
             next.push_back(std::move(layers_[old]));
             const TileLayer& l = next.back();
-            if (l.visible != (desc.visible && !desc.soloHidden) || l.opacity != desc.opacity ||
-                l.blendMode != desc.blendMode) {
+            if (l.visible != shownFor(desc) || l.opacity != viewOpacityFor(desc) || l.blendMode != desc.blendMode ||
+                l.tinted != desc.tinted || (desc.tinted && l.tint != desc.tint)) {
                 changed.push_back(next.size() - 1);
             }
         } else if (auto revived = removed_.find(desc.id); revived != removed_.end()) {
@@ -377,10 +389,13 @@ void Renderer::syncLayers(const LayerStack& stack) {
             thumbnailsDirty_.insert(desc.id);  // leeres Vorschaubild
         }
         next.back().locked = desc.locked;
-        next.back().visible = desc.visible && !desc.soloHidden;
+        next.back().visible = shownFor(desc);
         next.back().docVisible = desc.visible;
         next.back().privateLayer = desc.privateLayer;
-        next.back().opacity = std::clamp(desc.opacity, 0.0f, 1.0f);
+        next.back().opacity = viewOpacityFor(desc);
+        next.back().docOpacity = std::clamp(desc.opacity, 0.0f, 1.0f);
+        next.back().tinted = desc.tinted;
+        next.back().tint = desc.tint;
         next.back().blendMode = desc.blendMode;
         next.back().kind = desc.kind;
         next.back().parent = desc.parent;
@@ -1361,6 +1376,12 @@ rhi::CompositeInput Renderer::maskInput(rhi::Device& device, size_t tile, size_t
     return layerInput(mask, layerPages_, tile);
 }
 
+void Renderer::applyTint(const TileLayer& layer, rhi::CompositeOptions& options) {
+    if (!layer.tinted) return;
+    options.tinted = true;
+    std::copy(layer.tint.begin(), layer.tint.end(), options.tint);
+}
+
 void Renderer::drawLayer(rhi::Device& device, size_t tile, size_t index, rhi::CompositeInput clip, Target& target,
                          const ComposeCtx& ctx) {
     const TileLayer& layer = layers_[index];
@@ -1372,6 +1393,7 @@ void Renderer::drawLayer(rhi::Device& device, size_t tile, size_t index, rhi::Co
     options.clip = clip;
     options.overlayKeepsAlpha = stroke && layer.alphaLock;
     if (stroke) options.selection = selectionInput(tile);
+    applyTint(layer, options);
     draw(device, tile, target, layerInput(layer, layerPages_, tile), stroke ? strokeInput(tile) : rhi::CompositeInput{},
          layer.blendMode, layer.opacity, options);
 }
@@ -1393,7 +1415,7 @@ void Renderer::composeNode(rhi::Device& device, size_t tile, const ComposeNode& 
     const TileLayer& layer = layers_[node.layer];
     if (layer.kind == LayerKind::Group) {
         if (!nodeHasContent(node, tile, ctx)) return;
-        if (layer.passThrough && layer.opacity >= 1.0f) {
+        if (layer.passThrough && layer.opacity >= 1.0f && !layer.tinted) {
             // Durchreichen: die Kinder liegen direkt auf dem Bild darunter.
             for (const ComposeNode& child : node.children) composeNode(device, tile, child, target, ctx);
             return;
@@ -1404,8 +1426,10 @@ void Renderer::composeNode(rhi::Device& device, size_t tile, const ComposeNode& 
         device.setRenderTarget(scratchAt(inner.level, 0));
         device.clear(kTransparent);
         for (const ComposeNode& child : node.children) composeNode(device, tile, child, inner, ctx);
+        rhi::CompositeOptions groupOptions;
+        applyTint(layer, groupOptions);
         draw(device, tile, target, {scratchAt(inner.level, inner.current), scratchRect(tile)}, {},
-             layer.passThrough ? BlendMode::Normal : layer.blendMode, layer.opacity, {});
+             layer.passThrough ? BlendMode::Normal : layer.blendMode, layer.opacity, groupOptions);
         return;
     }
     drawLayer(device, tile, node.layer, {}, target, ctx);
@@ -1438,7 +1462,9 @@ bool Renderer::normalNode(const ComposeNode& node) const {
     const TileLayer& layer = layers_[node.layer];
     if (!layer.visible || layer.opacity <= 0.0f) return true;
     if (layer.kind == LayerKind::Group) {
-        if (!(layer.passThrough && layer.opacity >= 1.0f)) return layer.passThrough || layer.blendMode == BlendMode::Normal;
+        if (!(layer.passThrough && layer.opacity >= 1.0f && !layer.tinted)) {
+            return layer.passThrough || layer.blendMode == BlendMode::Normal;
+        }
         return std::all_of(node.children.begin(), node.children.end(), [&](const ComposeNode& c) { return normalNode(c); });
     }
     if (layer.blendMode != BlendMode::Normal) return false;
@@ -2493,12 +2519,18 @@ std::vector<uint8_t> Renderer::readCanvas(rhi::Device& device) {
 
 std::vector<uint8_t> Renderer::readCanvas(rhi::Device& device, CanvasView view) {
     if (view == CanvasView::Display) return readCanvas(device);
-    std::vector<bool> shown;
+    // Ohne Solo und ohne Zwiebelhaut: Sichtbarkeit und Deckkraft laut Dokument, keine Einfärbung.
+    struct Shown {
+        bool visible;
+        float opacity;
+        bool tinted;
+    };
+    std::vector<Shown> shown;
     bool differs = false;
     for (const TileLayer& layer : layers_) {
-        shown.push_back(layer.visible);
+        shown.push_back({layer.visible, layer.opacity, layer.tinted});
         const bool want = layer.docVisible && !(view == CanvasView::Preview && layer.privateLayer);
-        differs = differs || want != layer.visible;
+        differs = differs || want != layer.visible || layer.opacity != layer.docOpacity || layer.tinted;
     }
     if (!differs) return readCanvas(device);
     const auto recompose = [this] {
@@ -2509,10 +2541,16 @@ std::vector<uint8_t> Renderer::readCanvas(rhi::Device& device, CanvasView view) 
     };
     for (TileLayer& layer : layers_) {
         layer.visible = layer.docVisible && !(view == CanvasView::Preview && layer.privateLayer);
+        layer.opacity = layer.docOpacity;
+        layer.tinted = false;
     }
     recompose();
     std::vector<uint8_t> out = readCanvas(device);
-    for (size_t i = 0; i < layers_.size(); ++i) layers_[i].visible = shown[i];
+    for (size_t i = 0; i < layers_.size(); ++i) {
+        layers_[i].visible = shown[i].visible;
+        layers_[i].opacity = shown[i].opacity;
+        layers_[i].tinted = shown[i].tinted;
+    }
     recompose();
     return out;
 }

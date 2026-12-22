@@ -3,7 +3,10 @@ package app.atelier.engine
 import android.view.Surface
 import app.atelier.core.document.AdjustmentParams
 import app.atelier.core.document.Document
+import app.atelier.core.document.currentPage
 import app.atelier.core.document.isPageHidden
+import app.atelier.core.document.onionSkins
+import app.atelier.core.document.pageOf
 import app.atelier.core.document.DocumentRenderer
 import app.atelier.core.document.DrawingGuide
 import app.atelier.core.document.Interpolation
@@ -100,7 +103,7 @@ class EngineFacade internal constructor(
         entries.forEachIndexed { i, e ->
             structure[i * 3] = e.kind.toLong()
             structure[i * 3 + 1] = e.parent
-            structure[i * 3 + 2] = e.flags.toLong()
+            structure[i * 3 + 2] = (e.flags.toLong() and 0xFFFFFFFFL) or (e.view.toLong() shl 32)
         }
         val accepted = native.setLayers(
             handle,
@@ -652,24 +655,50 @@ internal data class NativeLayerEntry(
     val kind: Int,
     /** Gruppe bzw. Eigentümerin der Maske; 0 = keins */
     val parent: Long,
-    /** 1 Alpha-Sperre, 2 Clipping, 4 Referenz, 8 Durchreichen, 16 durch Solo ausgeblendet, 32 privat */
+    /**
+     * 1 Alpha-Sperre, 2 Clipping, 4 Referenz, 8 Durchreichen, 16 durch Solo ausgeblendet, 32 privat; nur Anzeige:
+     * 64 trotz Ausblenden gezeigt (Zwiebelhaut), 128 in [view] eingefärbt
+     */
     val flags: Int,
+    /** Nur Anzeige: ARGB, A = Deckkraft-Faktor, RGB = Farbe bei Flag 128; 0 = unverändert. */
+    val view: Int = 0,
 )
 
-internal fun nativeEntries(document: Document): List<NativeLayerEntry> = document.layers.flatMap { layer ->
-    val flags = (if (layer.alphaLock) 1 else 0) or (if (layer.clipping) 2 else 0) or (if (layer.reference) 4 else 0) or
-        (if (layer.isGroup && layer.passThrough) 8 else 0) or (if (document.isSoloHidden(layer.id)) 16 else 0) or
-        (if (layer.isPrivate) 32 else 0)
-    // Seiten außer der aktuellen (und der Hintergrundseite) sind im Seitenassistenten wirklich unsichtbar, anders als
-    // Solo auch beim Teilen und im Galerie-Vorschaubild (Spec 08 §11): exportiert wird die aktuelle Seite.
-    val visible = layer.visible && !document.isPageHidden(layer.id)
-    val own = NativeLayerEntry(
-        // Textebenen nimmt der Kern wie gesperrte: Striche malen nicht hinein, ihre Pixel entstehen aus dem Text.
-        layer.id.value, visible, layer.opacity, layer.blendMode.code, layer.locked || layer.isText,
-        if (layer.isGroup) 1 else 0, layer.parentId?.value ?: 0L, flags,
-    )
-    val mask = layer.mask?.let { NativeLayerEntry(it.id.value, it.visible, 1f, 0, layer.locked, 2, layer.id.value, 0) }
-    listOfNotNull(own, mask)
+/** Anzeige-Wort für den Kern: Deckkraft-Faktor im Alpha (mindestens 1/255, 0 hieße „unverändert"), Farbe in RGB. */
+private fun viewWord(opacity: Float, color: Int): Int {
+    val a = (opacity.coerceIn(0f, 1f) * 255f + 0.5f).toInt().coerceIn(1, 255)
+    return (a shl 24) or (color and 0xFFFFFF)
+}
+
+internal fun nativeEntries(document: Document): List<NativeLayerEntry> {
+    val skins = document.onionSkins()
+    val current = if (document.animationAssist) document.currentPage.id else null
+    return document.layers.flatMap { layer ->
+        val flags = (if (layer.alphaLock) 1 else 0) or (if (layer.clipping) 2 else 0) or (if (layer.reference) 4 else 0) or
+            (if (layer.isGroup && layer.passThrough) 8 else 0) or (if (document.isSoloHidden(layer.id)) 16 else 0) or
+            (if (layer.isPrivate) 32 else 0)
+        // Seiten außer der aktuellen (und der Hintergrundseite) sind im Seitenassistenten wirklich unsichtbar, anders als
+        // Solo auch beim Teilen und im Galerie-Vorschaubild (Spec 08 §11): exportiert wird die aktuelle Seite.
+        val visible = layer.visible && !document.isPageHidden(layer.id)
+        // Animationsassistent (Spec 08 §6), nur in der Anzeige: Zwiebelhaut zeigt benachbarte Frames eingefärbt und
+        // schwächer (die Farbe am Frame selbst, sein Inhalt wird nur gezeigt), „Primärframe mischen" den aktuellen halb.
+        val onion = if (layer.visible && skins.isNotEmpty()) document.pageOf(layer.id)?.let { skins[it.id] } else null
+        val page = layer.parentId == null
+        val view = when {
+            onion != null && page -> viewWord(onion.opacity, onion.color)
+            document.animationAssist && document.animation.blendPrimary && page && layer.id == current &&
+                document.animation.onionFrames > 0 -> viewWord(0.5f, 0)
+            else -> 0
+        }
+        val viewFlags = (if (onion != null) 64 else 0) or (if (onion != null && page) 128 else 0)
+        val own = NativeLayerEntry(
+            // Textebenen nimmt der Kern wie gesperrte: Striche malen nicht hinein, ihre Pixel entstehen aus dem Text.
+            layer.id.value, visible, layer.opacity, layer.blendMode.code, layer.locked || layer.isText,
+            if (layer.isGroup) 1 else 0, layer.parentId?.value ?: 0L, flags or viewFlags, view,
+        )
+        val mask = layer.mask?.let { NativeLayerEntry(it.id.value, it.visible, 1f, 0, layer.locked, 2, layer.id.value, 0) }
+        listOfNotNull(own, mask)
+    }
 }
 
 /**

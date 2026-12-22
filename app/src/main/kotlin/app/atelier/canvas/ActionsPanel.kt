@@ -76,6 +76,12 @@ interface CanvasActions {
     /** Leinwand › Seitenassistent (Spec 08 §11). */
     fun setPageAssist(on: Boolean) {}
 
+    /** Leinwand › Animationsassistent (Spec 08 §6). */
+    fun setAnimationAssist(on: Boolean) {}
+
+    /** Teilen › Animation: GIF, APNG, Video oder PNG je Frame (Spec 08 §6). */
+    fun exportAnimation() {}
+
     /** Hinzufügen › Ausschneiden, Kopieren, Leinwand kopieren, Einfügen (Spec 02 §4, §6). */
     fun cut() {}
 
@@ -135,6 +141,7 @@ fun ActionsPanel(
     referenceOpen: Boolean = false,
     prefs: InterfaceSettings = InterfaceSettings(),
     pageAssist: Boolean = false,
+    animationAssist: Boolean = false,
 ) {
     var tab by rememberSaveable { mutableStateOf(ActionsTab.Add) }
     var format by rememberSaveable { mutableStateOf(ExportFormat.Png) }
@@ -219,6 +226,18 @@ fun ActionsPanel(
                             modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
                         )
                         Switch(checked = pageAssist, onCheckedChange = actions::setPageAssist, modifier = Modifier.spokenAs(stringResource(R.string.actions_page_assist)).testTag("actions-page-assist"))
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            stringResource(R.string.actions_animation_assist),
+                            style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
+                        )
+                        Switch(
+                            checked = animationAssist,
+                            onCheckedChange = actions::setAnimationAssist,
+                            modifier = Modifier.spokenAs(stringResource(R.string.actions_animation_assist)).testTag("actions-animation-assist"),
+                        )
                     }
                     ActionRow(stringResource(R.string.actions_fullscreen), "actions-fullscreen", actions::fullscreen)
                 }
@@ -414,6 +433,7 @@ fun ActionsPanel(
                             ) { Text(stringResource(R.string.actions_save_short)) }
                         }
                     }
+                    ActionRow(stringResource(R.string.actions_animation_export), "actions-animation-export", actions::exportAnimation)
                 }
             }
         }

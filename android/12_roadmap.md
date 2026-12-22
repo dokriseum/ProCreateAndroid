@@ -81,7 +81,7 @@ Bereiche: `SET` Setup · `IN` Eingabe · `RD` Rendering · `BR` Pinsel · `LY` E
 
 | ID | Aufgabe | Spec |
 |---|---|---|
-| M3-TL-06 | Animationsassistent + Export GIF/APNG/MP4/WebM | 08 §6 |
+| M3-TL-06 ✅ | Animationsassistent: Aktionen › Leinwand › Animationsassistent und QuickMenu-Aktion. Jede Ebene oder Gruppe der obersten Stufe ist ein Frame; Zeitleiste unten mit Abspielen/Pause, Einstellungen, Vorschaubildern (gehaltene Frames mit grauer Verlängerung „+n") und „Frame hinzufügen". Zwiebelhaut im Native-Kern als reine Anzeige (eingefärbt in den Zwiebelhaut-Farben, Deckkraft fällt je Abstand ab; nie in Export, Vorschaubildern oder Zeitraffer), Primärframe mischen. Einstellungen: Schleife/Ping-Pong/Einmal, 1–60 fps, Zwiebelhaut-Frames 0–12, -Deckkraft, Farben. Frame-Optionen: Haltedauer 0–120, Duplizieren, Löschen, Hintergrund (ganz links), Vordergrund (ganz rechts), Nach links/rechts; langes Drücken und Ziehen ordnet um. Wiedergabe im Takt mit Haltedauer, Tippen auf Leinwand oder Zeitleiste hält an. Export (Teilen › Animation): GIF (Palette je Frame, Median-Cut, Floyd-Steinberg, Transparenz mit Alpha-Schwelle, Haltedauer als Verzögerung), APNG, MP4 (H.264), WebM (VP9/VP8), HEVC nur mit Hardware-Encoder, PNG je Frame als ZIP; Max. Auflösung oder Web-tauglich (1080 px), Schleife, transparenter Hintergrund | 08 §6 |
 | M3-TL-07 | 3D-Malen (glTF/OBJ), Lichtstudio | 08 §8 |
 | M3-IO-06 | Interop-Import `.procreate`, `.brush(set)` (nach rechtlicher Freigabe) | 09 §2 |
 | M3-IO-07 | `.abr`-Import | 09 §2 |

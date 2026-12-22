@@ -256,6 +256,7 @@ bool GlesDevice::initPipelines() {
     compositeMode_ = glGetUniformLocation(compositeProgram_, "uMode");
     compositeOpacity_ = glGetUniformLocation(compositeProgram_, "uOpacity");
     compositeOverlayOpacity_ = glGetUniformLocation(compositeProgram_, "uOverlayOpacity");
+    compositeTint_ = glGetUniformLocation(compositeProgram_, "uTint");
     glUseProgram(0);
     quadRect_ = glGetUniformLocation(quadProgram_, "uRect");
     quadMapX_ = glGetUniformLocation(quadProgram_, "uMapX");
@@ -598,6 +599,8 @@ void GlesDevice::drawComposite(rhi::Rect destination, rhi::CompositeInput source
     if (options.overlayKeepsAlpha) flags |= 64;
     if (options.clipReplacesAlpha) flags |= 128;
     if (options.selectionBlend) flags |= 512;
+    if (options.tinted) flags |= 1024;
+    glUniform4f(compositeTint_, options.tint[0], options.tint[1], options.tint[2], 1.0f);
     glUniform1i(compositeFlags_, flags);
     glUniform1i(compositeMode_, static_cast<GLint>(mode));
     glUniform1f(compositeOpacity_, opacity);

@@ -77,9 +77,13 @@ struct CompositeParams {
     float opacity;
     float overlayOpacity;
     int32_t mode;
-    int32_t flags;  ///< Bits 0–4, 8: Eingang vorhanden; 5: overlay radiert; 6: Alpha-Sperre; 7: Alpha aus clip; 9: Auswahl-Mischung
+    int32_t flags;  ///< Bits 0–4, 8: Eingang vorhanden; 5: overlay radiert; 6: Alpha-Sperre; 7: Alpha aus clip; 9: Auswahl-Mischung; 10: einfärben
+    float pad;      ///< vec4 beginnt auf 16 Byte
+    float tint[4];
 };
-static_assert(sizeof(CompositeParams) == 92 && offsetof(CompositeParams, flags) == 88, "Layout wie composite.glsl");
+static_assert(sizeof(CompositeParams) == 112 && offsetof(CompositeParams, flags) == 88 && offsetof(CompositeParams, tint) == 96,
+              "Layout wie composite.glsl");
+static_assert(sizeof(CompositeParams) <= kPushConstantBytes, "Push-Konstanten");
 static_assert(sizeof(DabParams) <= kPushConstantBytes, "Push-Konstanten");
 
 bool hasExtension(const std::vector<VkExtensionProperties>& list, const char* name) {
@@ -1611,6 +1615,11 @@ void VulkanDevice::drawComposite(rhi::Rect destination, rhi::CompositeInput sour
     if (options.overlayKeepsAlpha) p.flags |= 64;
     if (options.clipReplacesAlpha) p.flags |= 128;
     if (options.selectionBlend) p.flags |= 512;
+    if (options.tinted) p.flags |= 1024;
+    p.tint[0] = options.tint[0];
+    p.tint[1] = options.tint[1];
+    p.tint[2] = options.tint[2];
+    p.tint[3] = 1.0f;
     p.viewport[0] = static_cast<float>(targetSize_.width);
     p.viewport[1] = static_cast<float>(targetSize_.height);
     p.ySign = 1.0f;

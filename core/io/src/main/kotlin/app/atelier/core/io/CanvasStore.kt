@@ -1,5 +1,6 @@
 package app.atelier.core.io
 
+import app.atelier.core.document.AnimationSettings
 import app.atelier.core.document.Document
 import app.atelier.core.document.DocumentId
 import app.atelier.core.document.DrawingGuide
@@ -190,6 +191,7 @@ class CanvasStore(private val root: File, private val appVersion: String = "") {
                     assisted = layer.assisted,
                     text = layer.text?.let(ManifestText::of),
                     privateLayer = layer.isPrivate,
+                    hold = layer.hold,
                     mask = layer.mask?.let { ManifestMask(it.id.value, it.visible, sortedTiles(maps[it.id.value])) },
                 )
             },
@@ -201,6 +203,9 @@ class CanvasStore(private val root: File, private val appVersion: String = "") {
             guide = guide?.let(ManifestGuide::of) ?: previous?.guide,
             pageAssist = document.pageAssist,
             backgroundPage = document.backgroundPageId?.value ?: 0,
+            animationAssist = document.animationAssist,
+            animation = document.animation.takeIf { it != AnimationSettings() }?.let(ManifestAnimation::of),
+            foregroundFrame = document.foregroundFrameId?.value ?: 0,
         )
         if (thumbnail != null) writeAtomically(File(dir, THUMBNAIL), thumbnail)
         if (replaceAll) {

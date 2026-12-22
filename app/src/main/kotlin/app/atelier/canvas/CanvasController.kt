@@ -24,6 +24,13 @@ import app.atelier.core.document.previousPage
 import app.atelier.core.document.selectPage
 import app.atelier.core.document.setBackgroundPage
 import app.atelier.core.document.setPageAssist
+import app.atelier.core.document.setHold
+import app.atelier.core.document.setForegroundFrame
+import app.atelier.core.document.setAnimationSettings
+import app.atelier.core.document.setAnimationAssist
+import app.atelier.core.document.duplicateFrame
+import app.atelier.core.document.canBeForeground
+import app.atelier.core.document.AnimationSettings
 import app.atelier.layers.LayerActions
 
 /**
@@ -84,8 +91,11 @@ class CanvasController(
         if (next != document) show(next)
     }
 
-    /** Neue Seite rechts neben der aktuellen. */
-    fun addPage() = change(HistoryLabel.AddPage, document.addPage(layerName(document.nextLayerNumber)))
+    /** Neue Seite (im Animationsassistenten: neuer Frame) rechts neben der aktuellen. */
+    fun addPage() = change(
+        if (document.animationAssist) HistoryLabel.AddFrame else HistoryLabel.AddPage,
+        document.addPage(layerName(document.nextLayerNumber)),
+    )
 
     /** Nächste Seite; auf der letzten eine neue (dann ein Rückgängig-Schritt). */
     fun nextPage() {
@@ -100,17 +110,51 @@ class CanvasController(
         return true
     }
 
-    /** Seite um eine Stelle nach links ([step] < 0) oder rechts; false, wenn es nicht geht. */
+    /** Seite um [step] Stellen nach links ([step] < 0) oder rechts, ein Schritt; false, wenn es nicht geht. */
     fun movePage(id: LayerId, step: Int): Boolean {
         if (!document.canMovePage(id, step)) return false
-        change(HistoryLabel.MovePage, document.movePage(id, step))
+        var next = document
+        repeat(kotlin.math.abs(step)) { if (next.canMovePage(id, step)) next = next.movePage(id, step) }
+        change(if (document.animationAssist) HistoryLabel.MoveFrame else HistoryLabel.MovePage, next)
         return true
+    }
+
+    // ------------------------------------------------------------ Animationsassistent (Spec 08 §6)
+
+    /** Animationsassistent an oder aus; kein Rückgängig-Schritt (gehört zur Ansicht). */
+    fun setAnimationAssist(on: Boolean) {
+        val next = document.setAnimationAssist(on)
+        if (next != document) show(next)
+    }
+
+    /** Einstellungen des Animationsassistenten (Ansicht). */
+    fun setAnimationSettings(settings: AnimationSettings) {
+        val next = document.setAnimationSettings(settings)
+        if (next != document) show(next)
+    }
+
+    /** Haltedauer eines Frames; aufeinanderfolgende Änderungen am selben Frame sind ein Schritt. */
+    fun setHold(id: LayerId, frames: Int) =
+        change(HistoryLabel.Hold, document.setHold(id, frames), coalesceKey = HistoryLabel.Hold to id)
+
+    /** Frame ganz rechts zum Vordergrund machen oder wieder zum normalen Frame. */
+    fun setForegroundFrame(id: LayerId, on: Boolean): Boolean {
+        if (on && !document.canBeForeground(id)) return false
+        change(HistoryLabel.ForegroundFrame, document.setForegroundFrame(id, on))
+        return true
+    }
+
+    /** Frame duplizieren: die Kopie daneben, vom Vordergrund links von ihm. */
+    fun duplicateFrame(id: LayerId) {
+        val result = document.duplicateFrame(id)
+        change(HistoryLabel.DuplicateFrame, result.document)
+        for ((from, to) in result.copies) renderer.copyLayerPixels(from, to)
     }
 
     /** Seite ganz links zur Hintergrundseite machen oder wieder zur normalen Seite. */
     fun setBackgroundPage(id: LayerId, on: Boolean): Boolean {
         if (on && !document.canBeBackground(id)) return false
-        change(HistoryLabel.BackgroundPage, document.setBackgroundPage(id, on))
+        change(if (document.animationAssist) HistoryLabel.BackgroundFrame else HistoryLabel.BackgroundPage, document.setBackgroundPage(id, on))
         return true
     }
 
@@ -624,8 +668,13 @@ class CanvasController(
      * Daher bleibt der Zähler beim höchsten Stand.
      */
     private fun keepIdsUnique(target: Document): Document {
-        // Solo und Seitenassistent gehören zur Ansicht, nicht zum Verlauf.
-        val viewed = target.copy(soloLayerId = document.soloLayerId, pageAssist = document.pageAssist)
+        // Solo, Seiten- und Animationsassistent gehören zur Ansicht, nicht zum Verlauf.
+        val viewed = target.copy(
+            soloLayerId = document.soloLayerId,
+            pageAssist = document.pageAssist,
+            animationAssist = document.animationAssist,
+            animation = document.animation,
+        )
         return if (viewed.nextLayerId >= document.nextLayerId) viewed else viewed.copy(nextLayerId = document.nextLayerId)
     }
 

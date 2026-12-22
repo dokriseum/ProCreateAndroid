@@ -1,5 +1,11 @@
 package app.atelier.core.io
 
+import app.atelier.core.document.setAnimationSettings
+import app.atelier.core.document.setHold
+import app.atelier.core.document.setForegroundFrame
+import app.atelier.core.document.setAnimationAssist
+import app.atelier.core.document.PlaybackMode
+import app.atelier.core.document.AnimationSettings
 import app.atelier.core.document.BlendMode
 import app.atelier.core.document.Document
 import app.atelier.core.document.DocumentId
@@ -218,6 +224,26 @@ class CanvasStoreTest {
         assertEquals(doc, loaded)
         assertTrue(loaded.pageAssist)
         assertEquals(LayerId(1), loaded.backgroundPageId)
+    }
+
+    @Test
+    fun `Animationsassistent mit Einstellungen, Vordergrund und Haltedauer uebersteht Speichern und Laden`() {
+        val settings = AnimationSettings(
+            playback = PlaybackMode.PingPong, fps = 24, onionFrames = 5, onionOpacity = 0.3f, blendPrimary = true,
+            previousColor = 0xFF0000FF.toInt(), nextColor = 0xFFFFFF00.toInt(),
+        )
+        val doc = Document.create(DocumentId.random(), 600, 300, "Frame 1").setAnimationAssist(true).addPage("Frame 2")
+            .addPage("Frame 3").setForegroundFrame(LayerId(3), true).setHold(LayerId(2), 7).setAnimationSettings(settings)
+        store.save(doc, "Trickfilm", colors, emptyList(), now = 1000)
+        val loaded = store.load(doc.id).document
+        assertEquals(doc, loaded)
+        assertEquals(settings, loaded.animation)
+        assertEquals(7, loaded.layer(LayerId(2))!!.hold)
+        assertEquals(LayerId(3), loaded.foregroundFrameId)
+        // Standardwerte schreiben nichts.
+        val plain = Document.create(DocumentId.random(), 10, 10, "a")
+        store.save(plain, "x", colors, emptyList(), now = 1000)
+        assertFalse(java.io.File(store.directory(plain.id), "manifest.json").readText().contains("\"animation\""))
     }
 
     @Test

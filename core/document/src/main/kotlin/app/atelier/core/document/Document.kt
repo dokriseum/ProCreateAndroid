@@ -27,8 +27,7 @@ enum class Placement {
  * zusammenhängenden Abschnitt direkt unter ihr (Tiefensuche, Kinder vor der Gruppe). Die aktive Ebene ist eine
  * Raster- oder Gruppenebene; mit [maskSelected] wird auf ihrer Maske gemalt.
  *
- * Noch nicht enthalten (folgen mit den jeweiligen Paketen): Textebenen, DPI, Farbprofil, Bittiefe, Hilfslinien,
- * Animation, gespeicherte Auswahlen.
+ * Noch nicht enthalten (folgen mit den jeweiligen Paketen): Farbprofil, Bittiefe, gespeicherte Auswahlen.
  */
 data class Document(
     val id: DocumentId,
@@ -65,6 +64,18 @@ data class Document(
      * siehe [backgroundPage]. Gehört zum Inhalt und damit zum Verlauf.
      */
     val backgroundPageId: LayerId? = null,
+    /**
+     * Animationsassistent (Spec 08 §6, [frames]): jeder oberste Knoten ist ein Frame, gezeigt werden der aktuelle,
+     * Hinter- und Vordergrund und die Zwiebelhaut. Gehört zur Ansicht, wird mit der Leinwand gespeichert.
+     */
+    val animationAssist: Boolean = false,
+    /** Einstellungen des Animationsassistenten (Ansicht, gespeichert). */
+    val animation: AnimationSettings = AnimationSettings(),
+    /**
+     * Vordergrund-Frame (Spec 08 §6): liegt über allen Frames. Gilt nur, solange er ganz rechts (oben) liegt, siehe
+     * [foregroundFrame]. Gehört zum Inhalt und damit zum Verlauf.
+     */
+    val foregroundFrameId: LayerId? = null,
 ) {
     init {
         require(width > 0 && height > 0) { "Leinwandgröße muss positiv sein: ${width}x$height" }

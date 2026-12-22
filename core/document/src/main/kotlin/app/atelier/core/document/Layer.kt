@@ -63,9 +63,12 @@ data class Layer(
     val text: TextContent? = null,
     /** Private Ebene (Spec 04 Ergänzungen): fehlt im Vorschaubild der Galerie und im Zeitraffer; Label „Privat". */
     val isPrivate: Boolean = false,
+    /** Haltedauer im Animationsassistenten (Spec 08 §6): so viele Frames steht dieser Frame zusätzlich. */
+    val hold: Int = 0,
 ) {
     init {
         require(opacity in 0f..1f) { "Deckkraft muss in 0..1 liegen, war $opacity" }
+        require(hold in 0..AnimationSettings.MAX_HOLD) { "Haltedauer in 0..${AnimationSettings.MAX_HOLD}, war $hold" }
         require(kind == LayerKind.Raster || (mask == null && !clipping && !alphaLock && !reference && !assisted && text == null)) {
             "Gruppen haben keine Maske, kein Clipping, keine Alpha-Sperre, sind keine Referenz und nicht unterstützt"
         }

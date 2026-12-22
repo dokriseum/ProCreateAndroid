@@ -110,6 +110,7 @@ private:
     rhi::Transform2D quadTransform_;
     bool quadNearest_ = false;
     GLint compositeOverlayOpacity_ = -1;
+    GLint compositeTint_ = -1;
 
     /// EGL_KHR_mutable_render_buffer: Front-Buffer angefordert bzw. vom Treiber tatsächlich aktiv.
     bool singleBufferRequested_ = false;

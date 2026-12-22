@@ -306,6 +306,34 @@ class CanvasControllerTest {
     }
 
     @Test
+    fun `Animationsassistent – Frames, Haltedauer und Vordergrund sind Schritte, Einstellungen nicht`() {
+        val c = controller()
+        c.setAnimationAssist(true)
+        c.setAnimationSettings(c.document.animation.copy(fps = 24, onionFrames = 1))
+        assertFalse(c.canUndo, "Einschalten und Einstellungen sind Ansicht")
+        c.addPage()
+        c.addPage()
+        assertEquals(HistoryLabel.AddFrame, c.undo()!!.label)
+        c.redo()
+        c.setHold(LayerId(2), 3)
+        c.setHold(LayerId(2), 5)
+        assertEquals(5, c.document.layer(LayerId(2))!!.hold)
+        assertEquals(HistoryLabel.Hold, c.undo()!!.label)
+        assertEquals(0, c.document.layer(LayerId(2))!!.hold, "aufeinanderfolgende Änderungen sind ein Schritt")
+        assertFalse(c.setForegroundFrame(LayerId(1), true), "nur der Frame ganz rechts")
+        assertTrue(c.setForegroundFrame(LayerId(3), true))
+        assertFalse(c.movePage(LayerId(2), 1), "nicht rechts neben den Vordergrund")
+        c.duplicateFrame(LayerId(3))
+        assertEquals(LayerId(3), c.document.pages.last().id, "die Kopie des Vordergrunds kommt links davor")
+        assertEquals(HistoryLabel.DuplicateFrame, c.undo()!!.label)
+        assertEquals(HistoryLabel.ForegroundFrame, c.undo()!!.label)
+        assertTrue(c.movePage(LayerId(1), 2))
+        assertEquals(HistoryLabel.MoveFrame, c.undo()!!.label)
+        assertTrue(c.document.animationAssist, "Rückgängig schaltet den Assistenten nicht aus")
+        assertEquals(24, c.document.animation.fps)
+    }
+
+    @Test
     fun `Auswahl der aktiven Ebene ist kein Schritt`() {
         val c = controller()
         c.addLayer()
