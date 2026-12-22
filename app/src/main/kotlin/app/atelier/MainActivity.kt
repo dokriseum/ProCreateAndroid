@@ -223,6 +223,7 @@ import app.atelier.engine.BrushImage
 import app.atelier.brushes.adoptPaintBrush
 import app.atelier.brushes.rememberAll
 import app.atelier.brushes.syncedWith
+import app.atelier.brushes.withStarterNames
 import app.atelier.core.brushes.BrushImageIds
 import androidx.compose.ui.graphics.asAndroidBitmap
 import app.atelier.core.brushes.Brush
@@ -2273,7 +2274,13 @@ class MainActivity : ComponentActivity() {
         endTextEdit(apply = true)
         finishAdjust(apply = true)
         finishTransform()
-        controller.undo()?.let { showBanner(it, undone = true) } ?: tone(ok = false)
+        // Spur für die Undo-Messung (Spec 10 §2, :benchmark).
+        android.os.Trace.beginSection(TRACE_UNDO)
+        try {
+            controller.undo()?.let { showBanner(it, undone = true) } ?: tone(ok = false)
+        } finally {
+            android.os.Trace.endSection()
+        }
         if (::recolor.isInitialized) recolor.previewDropped()
     }
 
@@ -2454,7 +2461,7 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch { palettes = withContext(Dispatchers.IO) { paletteStore.load() } }
         libraryStore = BrushLibraryStore(File(filesDir, LIBRARY_FILE))
         lifecycleScope.launch {
-            val loaded = withContext(Dispatchers.IO) { libraryStore.load() }
+            val loaded = withContext(Dispatchers.IO) { libraryStore.load().withStarterNames(this@MainActivity) }
             library = loaded
             tools = tools.syncedWith(loaded)
         }
@@ -2477,6 +2484,8 @@ class MainActivity : ComponentActivity() {
                             modifier = Modifier.fillMaxSize().semantics { contentDescription = canvasDescription },
                             factory = { context ->
                                 SurfaceView(context).apply {
+                                    // Auf der View selbst: Bedienungshilfen sehen die Oberfläche, nicht die Compose-Hülle.
+                                    contentDescription = canvasDescription
                                     holder.addCallback(EngineSurfaceCallback(engine))
                                     addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
                                         val changed = surfaceWidth != v.width || surfaceHeight != v.height
@@ -3888,6 +3897,7 @@ class MainActivity : ComponentActivity() {
         val REPEATING_KEYS = setOf(KeyAction.Undo, KeyAction.Redo, KeyAction.BrushSize, KeyAction.Nudge)
         /** Kennung der zu öffnenden Leinwand (aus der Galerie). */
         const val EXTRA_CANVAS_ID = "app.atelier.CANVAS_ID"
+        const val TRACE_UNDO = "atelier.undo"
 
         /** Mitgenommene Ebenen (LayerCarry) unter cacheDir. */
         private const val CARRY_DIR = "carry"

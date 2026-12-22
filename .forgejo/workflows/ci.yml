@@ -39,6 +39,12 @@ jobs:
         working-directory: src
         run: ./gradlew --no-daemon --stacktrace build
 
+      # Performance-Gate ohne Gerät (Spec 10 §2): APK-Größe. Die Laufzeit-Budgets (Start, Leinwand, Frames, Undo)
+      # brauchen ein Gerät: ./gradlew :benchmark:perfGate, siehe README.
+      - name: Performance-Gate (APK-Größe)
+        working-directory: src
+        run: ./gradlew --no-daemon :app:apkSizeGate
+
   native:
     name: Native-Kern (Host-Tests)
     runs-on: codeberg-small

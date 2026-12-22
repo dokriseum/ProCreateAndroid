@@ -43,3 +43,4 @@ include(":feature:animation")
 include(":feature:settings")
 
 include(":native:engine")
+include(":benchmark")

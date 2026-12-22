@@ -1,5 +1,6 @@
 package app.atelier.canvas
 
+import app.atelier.spokenAs
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -199,7 +200,7 @@ fun ActionsPanel(
                         Switch(
                             checked = guideEnabled,
                             onCheckedChange = actions::setDrawingGuide,
-                            modifier = Modifier.testTag("actions-drawing-guide"),
+                            modifier = Modifier.spokenAs(stringResource(R.string.actions_drawing_guide)).testTag("actions-drawing-guide"),
                         )
                     }
                     ActionRow(stringResource(R.string.actions_edit_drawing_guide), "actions-edit-drawing-guide", actions::editDrawingGuide)
@@ -209,7 +210,7 @@ fun ActionsPanel(
                             style = MaterialTheme.typography.bodyLarge,
                             modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
                         )
-                        Switch(checked = referenceOpen, onCheckedChange = actions::setReference, modifier = Modifier.testTag("actions-reference"))
+                        Switch(checked = referenceOpen, onCheckedChange = actions::setReference, modifier = Modifier.spokenAs(stringResource(R.string.actions_reference)).testTag("actions-reference"))
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
@@ -217,7 +218,7 @@ fun ActionsPanel(
                             style = MaterialTheme.typography.bodyLarge,
                             modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
                         )
-                        Switch(checked = pageAssist, onCheckedChange = actions::setPageAssist, modifier = Modifier.testTag("actions-page-assist"))
+                        Switch(checked = pageAssist, onCheckedChange = actions::setPageAssist, modifier = Modifier.spokenAs(stringResource(R.string.actions_page_assist)).testTag("actions-page-assist"))
                     }
                     ActionRow(stringResource(R.string.actions_fullscreen), "actions-fullscreen", actions::fullscreen)
                 }
@@ -298,7 +299,7 @@ fun ActionsPanel(
                             checked = (timelapse?.recording ?: true) && !prefs.timelapseDisabled,
                             onCheckedChange = actions::setTimelapseRecording,
                             enabled = !prefs.timelapseDisabled,
-                            modifier = Modifier.testTag("timelapse-recording"),
+                            modifier = Modifier.spokenAs(stringResource(R.string.timelapse_record)).testTag("timelapse-recording"),
                         )
                     }
                     if (prefs.timelapseDisabled) {
@@ -423,7 +424,7 @@ fun ActionsPanel(
 private fun PrefSwitch(text: String, tag: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f).padding(horizontal = 4.dp))
-        Switch(checked = checked, onCheckedChange = onChange, modifier = Modifier.testTag(tag))
+        Switch(checked = checked, onCheckedChange = onChange, modifier = Modifier.spokenAs(text).testTag(tag))
     }
 }
 

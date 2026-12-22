@@ -211,6 +211,25 @@ TEST(EngineRendering, SchnelleOberflaechenwechselLassenKeinGeraetUeberleben) {
     EXPECT_TRUE(keinGeraetUeberlebtSeineOberflaeche(r.log.entries()));
 }
 
+TEST(EngineRendering, PinselNachSofortGeloesterOberflaecheErzeugtKeinGeraetOhneOberflaeche) {
+    // Leinwand schließt gleich nach dem Öffnen: die Oberfläche ist weg, bevor der Render-Thread ein Gerät zu ihr
+    // erzeugt hat. Ein Pinselwechsel danach weckt die Schleife ohne Oberfläche; sie darf kein Gerät erzeugen.
+    CallLog log;
+    atelier::Engine engine([&log](atelier::RenderSurface& surface) {
+        if (surface.width() <= 0) return std::unique_ptr<atelier::rhi::Device>();  // greift auf die Oberfläche zu
+        return std::unique_ptr<atelier::rhi::Device>(std::make_unique<FakeDevice>(&log));
+    }, kTestCanvas);
+    for (int i = 0; i < 100; ++i) {
+        engine.attachSurface(std::make_unique<LoggingSurface>(&log));
+        engine.detachSurface();
+        engine.setBrush(atelier::BrushParams{});
+        (void)engine.exportTiles({}, 0, 200);  // wartet, bis die Schleife den Pinsel übernommen hat
+    }
+    EXPECT_EQ(log.count("surface-released"), 100u);
+    EXPECT_EQ(log.count("device-created"), log.count("device-destroyed"));
+    EXPECT_TRUE(keinGeraetUeberlebtSeineOberflaeche(log.entries()));
+}
+
 /// Engine, deren Geräte einen hinterherhinkenden Puffer simulieren.
 struct StaleBufferEngine {
     explicit StaleBufferEngine(int staleFrames)

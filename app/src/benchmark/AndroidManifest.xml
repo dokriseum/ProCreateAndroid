@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Nur im Build-Typ benchmark (Spec 10 §4): profilierbar, Leinwand direkt startbar, Messleinwand anlegen. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <application>
+        <profileable android:shell="true" tools:targetApi="29" />
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            tools:replace="android:exported" />
+        <activity
+            android:name=".BenchmarkFixtureActivity"
+            android:exported="true" />
+    </application>
+</manifest>

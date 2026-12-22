@@ -1,5 +1,6 @@
 package app.atelier.adjust
 
+import app.atelier.spokenAs
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -301,7 +302,7 @@ private fun AdjustControls(s: AdjustSettings, onChange: (AdjustSettings) -> Unit
                         )
                     }
                 Text(stringResource(R.string.adjust_noise_overlay), modifier = Modifier.padding(start = 8.dp))
-                Switch(checked = s.noiseOverlay, onCheckedChange = { onChange(s.copy(noiseOverlay = it)) }, modifier = Modifier.testTag("adjust-noise-overlay"))
+                Switch(checked = s.noiseOverlay, onCheckedChange = { onChange(s.copy(noiseOverlay = it)) }, modifier = Modifier.spokenAs(stringResource(R.string.adjust_noise_overlay)).testTag("adjust-noise-overlay"))
                 TextButton(onClick = { onChange(s.copy(seed = s.seed + 1)) }, modifier = Modifier.testTag("adjust-noise-seed")) {
                     Text(stringResource(R.string.adjust_noise_new))
                 }

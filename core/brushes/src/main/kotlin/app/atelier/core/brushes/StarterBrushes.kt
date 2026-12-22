@@ -501,6 +501,11 @@ object StarterBrushes {
     /** Stand, mit dem ein Startpinsel dazukam. */
     private val levels: Map<String, Int> by lazy { sets().flatMap { it.levels.entries }.associate { it.key to it.value } }
 
+    /** Mitgelieferte (deutsche) Namen der Startpinsel und -Sets nach Id; die App übersetzt sie (Spec 10 §5). */
+    val defaultNames: Map<String, String> by lazy {
+        sets().flatMap { s -> listOf(s.id to s.name) + s.brushes.map { it.id to it.name } }.toMap()
+    }
+
     /** Frische Bibliothek mit allen Startpinseln (erster Start, unlesbare Datei). */
     fun library(): BrushLibrary {
         val sets = sets()

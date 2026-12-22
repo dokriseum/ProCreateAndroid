@@ -1,5 +1,6 @@
 package app.atelier.prefs
 
+import app.atelier.spokenAs
 import android.os.Build
 import android.view.MotionEvent
 import androidx.compose.foundation.BorderStroke
@@ -115,7 +116,7 @@ fun PressurePanel(
                         Switch(
                             checked = settings.tipBinding,
                             onCheckedChange = { onChange(settings.copy(tipBinding = it)) },
-                            modifier = Modifier.testTag("pressure-tip-binding"),
+                            modifier = Modifier.spokenAs(stringResource(R.string.pressure_tip_binding)).testTag("pressure-tip-binding"),
                         )
                     }
                     Text(

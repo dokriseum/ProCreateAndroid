@@ -313,6 +313,7 @@ private fun History(history: List<Int>, onPick: (Int) -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.testTag("color-history")) {
         for (i in 0 until ColorState.HISTORY_SIZE) {
             val argb = history.getOrNull(i)
+            val description = argb?.let { stringResource(R.string.color_history_item, i + 1, "#%06X".format(java.util.Locale.ROOT, it and 0xFFFFFF)) }
             Box(
                 modifier = Modifier
                     .size(26.dp)
@@ -321,7 +322,9 @@ private fun History(history: List<Int>, onPick: (Int) -> Unit) {
                     .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f), CircleShape)
                     .then(
                         if (argb != null) {
-                            Modifier.clickable(role = Role.Button) { onPick(argb) }.testTag("color-history-$i")
+                            Modifier.semantics { contentDescription = description.orEmpty() }
+                                .clickable(role = Role.Button) { onPick(argb) }
+                                .testTag("color-history-$i")
                         } else {
                             Modifier
                         },

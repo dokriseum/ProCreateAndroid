@@ -1,5 +1,6 @@
 package app.atelier.prefs
 
+import app.atelier.spokenAs
 import android.view.KeyEvent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -134,6 +135,6 @@ private fun Setting(title: Int, hint: Int, tag: String, checked: Boolean, onChan
             Text(stringResource(title), style = MaterialTheme.typography.bodyLarge)
             Text(stringResource(hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Switch(checked = checked, onCheckedChange = onChange, modifier = Modifier.testTag(tag))
+        Switch(checked = checked, onCheckedChange = onChange, modifier = Modifier.spokenAs(stringResource(title)).testTag(tag))
     }
 }

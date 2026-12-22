@@ -1,5 +1,6 @@
 package app.atelier.brushstudio
 
+import app.atelier.spokenAs
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
@@ -153,7 +154,7 @@ internal fun ToggleRow(label: String, checked: Boolean, onChange: (Boolean) -> U
             color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outline,
             modifier = Modifier.weight(1f),
         )
-        Switch(checked = checked, onCheckedChange = onChange, enabled = enabled, modifier = Modifier.testTag("studio-$tag"))
+        Switch(checked = checked, onCheckedChange = onChange, enabled = enabled, modifier = Modifier.spokenAs(label).testTag("studio-$tag"))
     }
 }
 

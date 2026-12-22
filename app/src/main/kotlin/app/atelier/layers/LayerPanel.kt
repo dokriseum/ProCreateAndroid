@@ -62,6 +62,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -503,10 +504,11 @@ fun LayerPanel(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(stringResource(R.string.layers_background), modifier = Modifier.weight(1f))
+                val backgroundLabel = stringResource(R.string.layers_visibility_of, stringResource(R.string.layers_background))
                 Checkbox(
                     checked = document.background.visible,
                     onCheckedChange = actions::setBackgroundVisible,
-                    modifier = Modifier.testTag("layer-background-visible"),
+                    modifier = Modifier.semantics { contentDescription = backgroundLabel }.testTag("layer-background-visible"),
                 )
             }
         }
@@ -729,7 +731,7 @@ private fun LayerRow(
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
-                VisibilityBox(layer.visible, solo, "layer-visible-${layer.id}", onVisibleChange, onVisibleHold)
+                VisibilityBox(layer.visible, solo, layer.name, "layer-visible-${layer.id}", onVisibleChange, onVisibleHold)
             }
         }
         menus()
@@ -777,8 +779,10 @@ private fun MaskRow(
 /** Sichtbarkeits-Häkchen: Tippen schaltet die Sichtbarkeit, Halten die Solo-Sichtbarkeit. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun VisibilityBox(visible: Boolean, solo: Boolean, tag: String, onChange: (Boolean) -> Unit, onHold: () -> Unit) {
+private fun VisibilityBox(visible: Boolean, solo: Boolean, name: String, tag: String, onChange: (Boolean) -> Unit, onHold: () -> Unit) {
     val soloLabel = stringResource(R.string.layers_solo_hold)
+    val label = stringResource(R.string.layers_visibility_of, name)
+    val soloState = if (solo) stringResource(R.string.layers_solo) else null
     Box(
         modifier = Modifier
             .size(48.dp)
@@ -790,6 +794,10 @@ private fun VisibilityBox(visible: Boolean, solo: Boolean, tag: String, onChange
                 onLongClick = onHold,
                 onClick = { onChange(!visible) },
             )
+            .semantics {
+                contentDescription = label
+                soloState?.let { stateDescription = it }
+            }
             .testTag(tag),
         contentAlignment = Alignment.Center,
     ) {

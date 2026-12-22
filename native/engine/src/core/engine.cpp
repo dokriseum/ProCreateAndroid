@@ -9,6 +9,28 @@
 
 #include "atelier/renderer.h"
 
+#if defined(__ANDROID__)
+#include <android/trace.h>
+#endif
+
+namespace {
+// Spur je gezeichnetem Frame (Spec 10 §2): das Benchmark-Modul misst daran Frame-Dauer und -Anzahl.
+struct FrameTrace {
+    FrameTrace() {
+#if defined(__ANDROID__)
+        ATrace_beginSection("atelier.frame");
+#endif
+    }
+    ~FrameTrace() {
+#if defined(__ANDROID__)
+        ATrace_endSection();
+#endif
+    }
+    FrameTrace(const FrameTrace&) = delete;
+    FrameTrace& operator=(const FrameTrace&) = delete;
+};
+}  // namespace
+
 namespace atelier {
 
 Engine::Engine(DeviceFactory deviceFactory, SurfaceSize canvasSize)
@@ -579,7 +601,9 @@ void Engine::renderLoop() {
             continue;  // Zustand kann sich ohne Sperre geändert haben: Bedingungen neu prüfen
         }
 
-        if (generation_ != deviceGeneration) {
+        // Nur mit Oberfläche: wurde sie gelöst, bevor ein Gerät dazu entstand, bleibt die Generation verschieden, und
+        // ein Export oder Bildwunsch weckt die Schleife ohne Oberfläche.
+        if (surface_ && generation_ != deviceGeneration) {
             dropDevice();
             // Die Sperre bleibt gehalten: detachSurface kann die Oberfläche so nicht mitten in der Erzeugung entfernen.
             device = deviceFactory_(*surface_);
@@ -594,6 +618,7 @@ void Engine::renderLoop() {
         renderRequested_ = false;
 
         if (device) {
+            const FrameTrace frameTrace;
             const std::optional<SampleRequest> sample = std::exchange(sampleRequest_, std::nullopt);
             const int32_t capture = std::exchange(captureSide_, 0);
             const int32_t previewSide = std::exchange(previewSide_, 0);

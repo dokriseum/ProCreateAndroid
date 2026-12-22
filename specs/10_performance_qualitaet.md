@@ -26,6 +26,8 @@
 
 **Messung in der App (Latenz-Overlay, nur Debug-Builds):** Pro Frame die Zeit vom Zeitstempel des jüngsten gezeichneten MotionEvents bis zur Übergabe (`eglSwapBuffers`) und – wo das Gerät `EGL_ANDROID_get_frame_timestamps` unterstützt – bis zur tatsächlichen Anzeige; jeweils letzter Wert, Mittel und Maximum über rund eine Sekunde, eingefärbt nach den Budgets oben. Die Latenz des Digitizers vor dem Event-Zeitstempel ist nicht enthalten: die Werte sind eine Untergrenze der Kameramessung und ersetzen sie nicht.
 
+> **Stand M2-QA-02:** Performance-Gate mit Macrobenchmark (Modul `benchmark/`) gegen den Build-Typ `benchmark` der App (wie release, Debug-Schlüssel, profilierbar). Gemessen: Kaltstart bis Galerie und Leinwand öffnen (Zeit bis zur ersten Anzeige; die Leinwand ist eine eigene Messleinwand 3840 × 2160 mit 20 bemalten Ebenen, die die App im Build-Typ benchmark selbst anlegt), Malen und Verschieben/Zoomen (mittlere Dauer je Engine-Frame über die Spur `atelier.frame`, inklusive Übergabe an die Anzeige; der Kern zeichnet auf eigener Oberfläche, Frame-Metriken der Compose-Oberfläche sagen darüber nichts), Rückgängig (Spur `atelier.undo` um den Aufruf auf dem Main-Thread; das Nachzeichnen danach gehört zur Frame-Messung). Ziel (High-End) und Grenze (Mittelklasse) stehen in `benchmark/budgets.json`; `./gradlew :benchmark:perfGate` bricht über der Grenze ab. Die CI hat kein Gerät und prüft dort die APK-Größe (`:app:apkSizeGate`: Release-APK mit allen ABIs ≤ 60 MB, die Download-Größe aus dem App-Bundle ist kleiner). Nicht gemessen: Stift-zu-Pixel-Latenz (Latenz-Overlay bzw. Kamera), maximale Leinwand, Undo-Tiefe. Werte vom Emulator sind nicht maßgeblich (dort nur Bericht).
+
 ## 3. Techniken (verbindlich)
 - **Front-Buffer-Rendering** für den aktuellen Strich (Umsetzung: nativ über `EGL_KHR_mutable_render_buffer` bzw. `VK_KHR_shared_presentable_image`, siehe Architektur §4.2)
 - **Motion Prediction**: `androidx.input:input-motionprediction`
@@ -53,6 +55,8 @@
 - TalkBack-Labels für alle Bedienelemente, Mindest-Touch-Ziel 48 dp
 - Kontrastmodus, skalierbare UI (Systemschriftgröße)
 - Sprachen 1.0: Deutsch, Englisch; danach ES, FR, JA, KO, ZH, PT-BR
+
+> **Stand M2-QA-02:** Ein Prüftest (`TalkBackAuditTest`, `GalleryTalkBackTest`) geht Leinwand, alle Panels der oberen Leiste samt der Tabs von Aktionen und Farbe sowie die Galerie durch: jedes antippbare Element braucht eine Beschriftung (Text, Inhaltsbeschreibung oder Zustand) und ein Berührungsziel von mindestens 48 dp; am Rand abgeschnittene Listeneinträge zählen erst ganz sichtbar. Schalter, deren Text daneben steht, tragen ihn als Inhaltsbeschreibung (`Modifier.spokenAs`). Alle Oberflächentexte gibt es auf Deutsch und Englisch (Lint prüft fehlende Übersetzungen); die Namen der Startpinsel und -Sets folgen der Systemsprache, solange sie nicht umbenannt sind. Offen: Kontrastmodus, Prüfung mit großer Systemschrift, Menüs und Dialoge im Prüftest.
 
 ## 6. Datenschutz
 - Keine Telemetrie ohne Opt-in; Crash-Reports opt-in

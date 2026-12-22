@@ -52,6 +52,9 @@ add_library(atelier_core STATIC
 target_include_directories(atelier_core PUBLIC include)
 find_package(Threads REQUIRED)
 target_link_libraries(atelier_core PUBLIC Threads::Threads PRIVATE atelier_lz4)
+if(ANDROID)
+    target_link_libraries(atelier_core PUBLIC android)  # ATrace für die Frame-Spur
+endif()
 target_compile_definitions(atelier_core PRIVATE ATELIER_ENGINE_VERSION="${PROJECT_VERSION}")
 if(MSVC)
     target_compile_options(atelier_core PRIVATE /W4)

@@ -184,6 +184,7 @@
     <!-- Farbpanel und Pipette (M1-CL-01) -->
     <string name="color_title">Farbe</string>
     <string name="color_primary">Primärfarbe</string>
+    <string name="color_history_item">Zuletzt verwendete Farbe %1$d, %2$s</string>
     <string name="color_secondary">Sekundärfarbe (Tippen tauscht)</string>
     <string name="color_tab_disc">Scheibe</string>
     <string name="color_tab_classic">Klassisch</string>
@@ -886,6 +887,7 @@
     </plurals>
     <!-- Ebenen-Ergänzungen (Spec 04, M2-LY-05) -->
     <string name="layers_solo">Solo</string>
+    <string name="layers_visibility_of">Sichtbarkeit von %1$s</string>
     <string name="layers_solo_hold">Solo-Sichtbarkeit</string>
     <string name="layers_solo_on">Solo-Sichtbarkeit an · %1$s</string>
     <string name="layers_private">Privat</string>

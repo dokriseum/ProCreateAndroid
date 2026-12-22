@@ -1,5 +1,6 @@
 package app.atelier.quickmenu
 
+import app.atelier.spokenAs
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -189,7 +190,7 @@ private fun SwitchRow(label: String, checked: Boolean, conflict: Boolean, tag: S
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
         if (conflict) ConflictMark(tag)
-        Switch(checked = checked, onCheckedChange = onChange, modifier = Modifier.padding(start = 8.dp).testTag(tag))
+        Switch(checked = checked, onCheckedChange = onChange, modifier = Modifier.padding(start = 8.dp).spokenAs(label).testTag(tag))
     }
 }
 

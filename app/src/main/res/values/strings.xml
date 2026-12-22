@@ -186,6 +186,7 @@
     <!-- Colour panel and eyedropper (M1-CL-01) -->
     <string name="color_title">Colour</string>
     <string name="color_primary">Primary colour</string>
+    <string name="color_history_item">Recent colour %1$d, %2$s</string>
     <string name="color_secondary">Secondary colour (tap to swap)</string>
     <string name="color_tab_disc">Disc</string>
     <string name="color_tab_classic">Classic</string>
@@ -888,6 +889,7 @@
     </plurals>
     <!-- Ebenen-Ergänzungen (Spec 04, M2-LY-05) -->
     <string name="layers_solo">Solo</string>
+    <string name="layers_visibility_of">Visibility of %1$s</string>
     <string name="layers_solo_hold">Solo visibility</string>
     <string name="layers_solo_on">Solo visibility on · %1$s</string>
     <string name="layers_private">Private</string>

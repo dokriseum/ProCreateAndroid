@@ -1,0 +1,8 @@
+{
+  "_info": "Budgets aus Spec 10 §2: target = Ziel High-End, limit = Grenze Mittelklasse (darüber bricht perfGate ab). Zeiten in ms.",
+  "kaltstartBisGalerie": { "metric": "timeToInitialDisplayMs", "stat": "median", "target": 800, "limit": 1500 },
+  "leinwandOeffnen4k20Ebenen": { "metric": "timeToInitialDisplayMs", "stat": "median", "target": 600, "limit": 1200 },
+  "malen": { "metric": "atelier.frameAverageMs", "stat": "median", "target": 8.3, "limit": 16.7 },
+  "verschiebenUndZoomen": { "metric": "atelier.frameAverageMs", "stat": "median", "target": 8.3, "limit": 16.7 },
+  "rueckgaengig": { "metric": "atelier.undoMaxMs", "stat": "median", "target": 50, "limit": 100 }
+}

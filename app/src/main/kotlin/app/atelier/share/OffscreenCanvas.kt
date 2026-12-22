@@ -62,6 +62,13 @@ object OffscreenCanvas {
             engine.exportForSave(document.pixelLayerIds, thumbnailSide)
         }
 
+    /** Wie [compose], die Pixel aber erst je Ebene erzeugt (Index in [layers]): nie alle zugleich im Speicher. */
+    suspend fun composeEach(document: Document, layers: List<LayerId>, thumbnailSide: Int, pixels: (Int) -> ByteArray): SaveExport? =
+        withEngine(document) { engine ->
+            layers.forEachIndexed { index, id -> engine.placeImage(id, pixels(index)) }
+            engine.exportForSave(document.pixelLayerIds, thumbnailSide)
+        }
+
     /** Vorschaubild als WebP (Galerie-Kachel). */
     fun encodeThumbnail(thumbnail: Thumbnail, quality: Int): ByteArray? = runCatching {
         val bitmap = createBitmap(thumbnail.width, thumbnail.height)

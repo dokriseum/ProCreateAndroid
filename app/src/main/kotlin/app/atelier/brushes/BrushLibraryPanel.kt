@@ -712,7 +712,7 @@ private fun SetRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(if (subtitle != null) 56.dp else 44.dp)
+            .height(if (subtitle != null) 56.dp else 48.dp)
             .clip(RoundedCornerShape(8.dp))
             .background(background)
             .semantics { selected = open }

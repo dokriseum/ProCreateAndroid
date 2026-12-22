@@ -1,5 +1,6 @@
 package app.atelier.crop
 
+import app.atelier.spokenAs
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -170,12 +171,12 @@ fun CropPanel(
                         tool.model = tool.model.withResample(it)
                         degrees = 0f
                     },
-                    modifier = Modifier.testTag("crop-resample"),
+                    modifier = Modifier.spokenAs(stringResource(R.string.crop_resample)).testTag("crop-resample"),
                 )
                 Text(stringResource(R.string.crop_grid))
-                Switch(checked = tool.grid, onCheckedChange = { tool.grid = it }, modifier = Modifier.testTag("crop-grid"))
+                Switch(checked = tool.grid, onCheckedChange = { tool.grid = it }, modifier = Modifier.spokenAs(stringResource(R.string.crop_grid)).testTag("crop-grid"))
                 Text(stringResource(R.string.crop_snapping))
-                Switch(checked = tool.snapping, onCheckedChange = { tool.snapping = it }, modifier = Modifier.testTag("crop-snapping"))
+                Switch(checked = tool.snapping, onCheckedChange = { tool.snapping = it }, modifier = Modifier.spokenAs(stringResource(R.string.crop_snapping)).testTag("crop-snapping"))
             }
             Text(
                 stringResource(R.string.crop_max_layers, model.newWidth, model.newHeight, maxLayersFor(model.newWidth, model.newHeight)) +
