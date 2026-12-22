@@ -88,12 +88,19 @@ fun ReferenceWindow(
         val parentW = maxWidth.value
         val parentH = maxHeight.value
         val density = LocalDensity.current
+        // Gesichtsmalerei im Vollbild (R01 §10): das Fenster füllt die Fläche.
+        val full = state.fullscreen && state.mode == ReferenceMode.Face && !state.minimized
         Surface(
-            modifier = Modifier
-                .offset { with(density) { IntOffset(state.x.dp.roundToPx(), state.y.dp.roundToPx()) } }
-                .width(state.width.dp)
-                .height(state.visibleHeight.dp)
-                .testTag("reference-window"),
+            modifier = (
+                if (full) {
+                    Modifier.fillMaxSize()
+                } else {
+                    Modifier
+                        .offset { with(density) { IntOffset(state.x.dp.roundToPx(), state.y.dp.roundToPx()) } }
+                        .width(state.width.dp)
+                        .height(state.visibleHeight.dp)
+                }
+                ).testTag("reference-window"),
             shape = RoundedCornerShape(12.dp),
             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
             tonalElevation = 6.dp,

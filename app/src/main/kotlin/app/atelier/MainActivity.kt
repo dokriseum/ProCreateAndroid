@@ -82,7 +82,6 @@ import app.atelier.quickmenu.QUICK_MENU_RADIUS
 import app.atelier.quickmenu.QUICK_MENU_SLOT
 import app.atelier.quickmenu.QuickMenu
 import app.atelier.quickmenu.QuickMenuMath
-import app.atelier.reference.FaceCamera
 import app.atelier.reference.ReferenceMode
 import app.atelier.reference.ReferenceView
 import app.atelier.reference.ReferenceWindow
@@ -2073,6 +2072,35 @@ class MainActivity : ComponentActivity() {
     private var referenceImage by mutableStateOf<ImageBitmap?>(null)
     private var referenceView by mutableStateOf(ReferenceView())
     private var cameraAllowed by mutableStateOf(false)
+
+    // Gesichtsmalerei (R01 §10): Optionen für die Sitzung, Texturkoordinaten des Gesichtsnetzes für die Hilfslinien.
+    private var faceOptions by mutableStateOf(app.atelier.reference.FacePaintOptions())
+    private val faceUvStore by lazy { app.atelier.reference.FaceUvStore(java.io.File(filesDir, "face_uv.bin")) }
+    private var faceUv by mutableStateOf<FloatArray?>(null)
+    private var faceUvLoaded = false
+
+    private fun loadFaceUv() {
+        if (faceUvLoaded) return
+        faceUvLoaded = true
+        lifecycleScope.launch { faceUv = withContext(Dispatchers.IO) { faceUvStore.load() } }
+    }
+
+    private fun rememberFaceUv(uv: FloatArray) {
+        if (faceUv != null && faceUv.contentEquals(uv)) return
+        faceUv = uv
+        lifecycleScope.launch(Dispatchers.IO) { faceUvStore.save(uv) }
+    }
+
+    /** Foto der Gesichtsmalerei (3-s-Timer) als PNG teilen. */
+    private fun shareFacePhoto(photo: android.graphics.Bitmap) {
+        lifecycleScope.launch {
+            val bytes = withContext(Dispatchers.Default) {
+                java.io.ByteArrayOutputStream().also { photo.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+            }
+            photo.recycle()
+            deliverExport(bytes, "png", "image/png", save = false)
+        }
+    }
     private val referenceFile: File? get() = document?.id?.let { File(canvasStore.directory(it), REFERENCE_FILE) }
     private val pickReferenceImage = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         uri?.let(::importReferenceImage)
@@ -2087,7 +2115,12 @@ class MainActivity : ComponentActivity() {
      */
     private fun requestReferencePreview() {
         if (engine.isClosed) return
-        val reference = if (referenceOpen && referenceWindow.mode == ReferenceMode.Canvas) REFERENCE_PREVIEW_SIDE else 0
+        val reference = when {
+            !referenceOpen -> 0
+            referenceWindow.mode == ReferenceMode.Canvas -> REFERENCE_PREVIEW_SIDE
+            referenceWindow.mode == ReferenceMode.Face -> FACE_TEXTURE_SIDE  // Textur auf dem Gesicht
+            else -> 0
+        }
         val side = maxOf(reference, projectCanvas.previewSide)
         if (side > 0) engine.requestPreview(side)
     }
@@ -3009,6 +3042,12 @@ class MainActivity : ComponentActivity() {
                         if (overlayDoc != null && (guide.enabled || guideEditing)) {
                             canvasMapping()?.let { m -> GuideOverlay(guide, overlayDoc.width, overlayDoc.height, m, guideEditing) }
                         }
+                        val uv = faceUv
+                        if (overlayDoc != null && uv != null && faceOptions.guides && referenceOpen && referenceWindow.mode == ReferenceMode.Face) {
+                            canvasMapping()?.let { m ->
+                                app.atelier.reference.FaceGuideOverlay(uv, overlayDoc.width, overlayDoc.height, m::toScreen)
+                            }
+                        }
                         if (prefs.brushCursor) {
                             BrushCursorOverlay(at = { brushCursorAt }, diameterPx = brushCanvasDiameter * viewScale)
                         }
@@ -3479,7 +3518,22 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onPickColor = { argb -> updateColors(colors.pick(Hsb.of(argb, colors.primary.h))) },
                                 onClose = { referenceOpen = false },
-                                face = { FaceCamera(cameraAllowed) { requestCamera.launch(android.Manifest.permission.CAMERA) } },
+                                face = {
+                                    LaunchedEffect(Unit) { loadFaceUv() }
+                                    app.atelier.reference.FacePaint(
+                                        hasPermission = cameraAllowed,
+                                        onRequestPermission = { requestCamera.launch(android.Manifest.permission.CAMERA) },
+                                        canvas = referencePreview,
+                                        background = document?.background?.color ?: 0xFF202020.toInt(),
+                                        options = faceOptions,
+                                        onOptions = { faceOptions = it },
+                                        fullscreen = referenceWindow.fullscreen,
+                                        onFullscreen = { referenceWindow = referenceWindow.copy(fullscreen = it) },
+                                        guidesKnown = faceUv != null,
+                                        onUv = ::rememberFaceUv,
+                                        onPhoto = ::shareFacePhoto,
+                                    )
+                                },
                             )
                         }
                         if (copyMenuOpen) {
@@ -4471,6 +4525,7 @@ class MainActivity : ComponentActivity() {
         const val REFERENCE_FILE = "reference.png"
         const val REFERENCE_IMAGE_SIDE = 2048
         const val REFERENCE_PREVIEW_SIDE = 640
+        const val FACE_TEXTURE_SIDE = 1024
         const val TIMELAPSE_DIR = "timelapse"
         const val TIMELAPSE_PLAY_FILE = "timelapse_play.mp4"
         const val MAX_FONT_FILE = 64 * 1024 * 1024

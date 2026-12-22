@@ -881,6 +881,7 @@ private fun templateName(kind: TemplateKind) = stringResource(
         TemplateKind.A4 -> R.string.template_a4
         TemplateKind.Photo4x6 -> R.string.template_photo
         TemplateKind.UsLetter -> R.string.template_letter
+        TemplateKind.FacePaint -> R.string.template_face_paint
     },
 )
 

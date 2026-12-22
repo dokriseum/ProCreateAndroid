@@ -16,6 +16,7 @@ class CanvasTemplatesTest {
         assertEquals(CanvasTemplate(TemplateKind.A4, 2480, 3508, 300), all[TemplateKind.A4])
         assertEquals(CanvasTemplate(TemplateKind.Photo4x6, 1800, 1200, 300), all[TemplateKind.Photo4x6])
         assertEquals(CanvasTemplate(TemplateKind.UsLetter, 2550, 3300, 300), all[TemplateKind.UsLetter])
+        assertEquals(CanvasTemplate(TemplateKind.FacePaint, 2048, 2048, 132), all[TemplateKind.FacePaint])
         assertTrue(all.values.all { CanvasTemplates.valid(it.width, it.height) })
         assertEquals(4096, CanvasTemplates.all(5000, 3000).first().width, "Bildschirm auf die Höchstgröße begrenzt")
     }

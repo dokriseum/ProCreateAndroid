@@ -15,6 +15,7 @@ androidxTestRunner = "1.7.0"
 androidxMotionPrediction = "1.0.0"
 androidxBenchmark = "1.4.1"
 androidxUiautomator = "2.3.0"
+arcore = "1.58.0"
 
 # Android-Build
 compileSdk = "36"
@@ -53,6 +54,7 @@ androidx-test-junit = { module = "androidx.test.ext:junit", version.ref = "andro
 androidx-test-runner = { module = "androidx.test:runner", version.ref = "androidxTestRunner" }
 androidx-input-motionprediction = { module = "androidx.input:input-motionprediction", version.ref = "androidxMotionPrediction" }
 androidx-benchmark-macro = { module = "androidx.benchmark:benchmark-macro-junit4", version.ref = "androidxBenchmark" }
+google-arcore = { module = "com.google.ar:core", version.ref = "arcore" }
 androidx-test-uiautomator = { module = "androidx.test.uiautomator:uiautomator", version.ref = "androidxUiautomator" }
 
 # Nur für build-logic

@@ -32,6 +32,8 @@ data class ReferenceWindowState(
     val height: Float = 240f,
     val minimized: Boolean = false,
     val mode: ReferenceMode = ReferenceMode.Canvas,
+    /** Gesichtsmalerei im Vollbild (R01 §10); gilt nur im Modus Gesicht. */
+    val fullscreen: Boolean = false,
 ) {
     /** Verschieben, im Elternbereich gehalten; nahe am linken oder rechten Rand dockt es an (Abstand [DOCK_MARGIN]). */
     fun moved(dx: Float, dy: Float, parentWidth: Float, parentHeight: Float): ReferenceWindowState {

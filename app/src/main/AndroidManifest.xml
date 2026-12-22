@@ -47,6 +47,11 @@
             android:windowSoftInputMode="adjustResize">
             <layout android:minWidth="480dp" android:minHeight="400dp" />
         </activity>
+        <!-- Gesichtsmalerei: ARCore optional, die App läuft ohne (R01 §10). -->
+        <meta-data
+            android:name="com.google.ar.core"
+            android:value="optional" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.files"

@@ -30,6 +30,8 @@ Popover mit Liste von Vorlagen:
 | US-Papier | 8,5 × 11 in | 300 |
 | Gesichtsmalerei (Phase 3) | Vorlage für AR-Gesichtsmalerei | 132 |
 
+> **Stand M3-TL-09:** Vorlage „Gesichtsmalerei" mit 2048 × 2048 px bei 132 DPI (quadratisch wie die Gesichtstextur), nutzbar mit dem Modus Gesicht im Referenz-Begleiter (Spec 08 §5, R01 §10).
+
 **Eigene Leinwand** (Ordner-Symbol mit `+`):
 - **Abmessungen:** Breite, Höhe, Einheit (px, mm, cm, in), DPI; zeigt „Max. Ebenen: N" live an (berechnet aus RAM-Budget, siehe §6)
 - **Farbprofil:** RGB (sRGB IEC61966-2.1, Display P3, Adobe RGB), CMYK (Generic CMYK, Coated FOGRA39 …) – CMYK wird intern als RGB mit Soft-Proof + CMYK-Export realisiert

@@ -11,7 +11,7 @@ enum class SizeUnit(val perInch: Float) {
 }
 
 /** Vorlage für eine neue Leinwand (Spec 01 §2). */
-enum class TemplateKind { Screen, Square, FourK, A4, Photo4x6, UsLetter }
+enum class TemplateKind { Screen, Square, FourK, A4, Photo4x6, UsLetter, FacePaint }
 
 data class CanvasTemplate(val kind: TemplateKind, val width: Int, val height: Int, val dpi: Int)
 
@@ -34,6 +34,8 @@ object CanvasTemplates {
         CanvasTemplate(TemplateKind.A4, toPixels(210f, SizeUnit.Mm, PRINT_DPI), toPixels(297f, SizeUnit.Mm, PRINT_DPI), PRINT_DPI),
         CanvasTemplate(TemplateKind.Photo4x6, toPixels(6f, SizeUnit.In, PRINT_DPI), toPixels(4f, SizeUnit.In, PRINT_DPI), PRINT_DPI),
         CanvasTemplate(TemplateKind.UsLetter, toPixels(8.5f, SizeUnit.In, PRINT_DPI), toPixels(11f, SizeUnit.In, PRINT_DPI), PRINT_DPI),
+        // Gesichtsmalerei (R01 §10): quadratisch wie die Gesichtstextur von ARCore.
+        CanvasTemplate(TemplateKind.FacePaint, 2048, 2048, SCREEN_DPI),
     )
 
     /** Maß in Pixel; bei px gilt der Wert selbst. */

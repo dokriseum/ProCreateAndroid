@@ -70,4 +70,6 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.activity.compose)
+    // Gesichtsmalerei (R01 §10): optional, nur wo „Google Play-Dienste für AR" installiert ist.
+    implementation(libs.google.arcore)
 }
