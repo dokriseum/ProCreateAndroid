@@ -919,7 +919,7 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Mehrlagig importiert (PSD, TIFF, PDF aus der Galerie): die Galerie hat das Dokument mit festen Ids angelegt
+     * Mehrlagig importiert (PSD, TIFF, PDF, .procreate aus der Galerie): die Galerie hat das Dokument mit festen Ids angelegt
      * ([LayeredDocument]); hier landen die Pixel in Ebenen und Masken, ohne Rückgängig-Schritt.
      */
     private fun placeLayered(uri: Uri, id: DocumentId) {
@@ -927,7 +927,10 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             val image = withContext(Dispatchers.IO) {
                 PendingImports.take(id) ?: runCatching {
-                    DocumentFiles.readLayered(contentResolver, uri, maxOf(doc.width, doc.height), MAX_IMPORT_PAGES) {
+                    DocumentFiles.readLayered(
+                        contentResolver, uri, maxOf(doc.width, doc.height), MAX_IMPORT_PAGES,
+                        backgroundName = getString(R.string.import_background_name),
+                    ) {
                         getString(R.string.import_page_name, it)
                     }
                 }.getOrNull()

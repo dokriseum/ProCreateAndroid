@@ -361,7 +361,10 @@ class GalleryActivity : ComponentActivity() {
 
     /** PSD/TIFF/PDF als Ebenen; passen sie nicht ins Ebenen-Limit, nur das fertige Bild. Blockiert. */
     private fun layeredFor(uri: Uri): LayeredImage {
-        val image = DocumentFiles.readLayered(contentResolver, uri, CanvasTemplates.MAX_SIDE, MainActivity.MAX_IMPORT_PAGES) {
+        val image = DocumentFiles.readLayered(
+            contentResolver, uri, CanvasTemplates.MAX_SIDE, MainActivity.MAX_IMPORT_PAGES,
+            backgroundName = getString(R.string.import_background_name),
+        ) {
             getString(R.string.import_page_name, it)
         }
         val needed = image.rasterCount + image.layers.count { it.mask != null }
@@ -428,7 +431,10 @@ class GalleryActivity : ComponentActivity() {
             try {
                 val pages = if (pdf) MAX_PAGE_ASSIST_PAGES else MainActivity.MAX_IMPORT_PAGES
                 val side = if (pdf) pdfSide(uri) else CanvasTemplates.MAX_SIDE
-                var image = DocumentFiles.readLayered(contentResolver, uri, side, pages, allPagesVisible = pdf) {
+                var image = DocumentFiles.readLayered(
+                    contentResolver, uri, side, pages, allPagesVisible = pdf,
+                    backgroundName = getString(R.string.import_background_name),
+                ) {
                     getString(R.string.import_page_name, it)
                 }
                 val needed = image.rasterCount + image.layers.count { it.mask != null }

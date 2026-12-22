@@ -138,8 +138,10 @@ object BrushArchive {
 
     // --- Lesen ---
 
-    /** @throws IOException wenn es keine lesbare Pinseldatei ist. */
+    /** Eigene Pinseldatei oder `.brush`/`.brushset`. @throws IOException wenn es keine lesbare Pinseldatei ist. */
     fun read(bytes: ByteArray): Contents {
+        // Interop: .brush / .brushset (Spec 09 §2).
+        if (ProcreateBrushes.looksLike(bytes)) return ProcreateBrushes.read(bytes)
         val entries = unzip(bytes)
         entries[SET_JSON]?.let { setJson ->
             val set = parse(setJson, SetFile.serializer())

@@ -2,6 +2,7 @@ package app.atelier.share
 
 import android.content.ContentResolver
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
@@ -13,14 +14,18 @@ import androidx.core.graphics.createBitmap
 import app.atelier.core.io.formats.ImageFileKind
 import app.atelier.core.io.formats.ImageLayer
 import app.atelier.core.io.formats.LayeredImage
+import app.atelier.core.io.formats.ProcreateDocument
 import app.atelier.core.io.formats.PsdCodec
+import app.atelier.core.io.formats.RgbaImage
 import app.atelier.core.io.formats.TiffCodec
 import app.atelier.core.io.formats.UnsupportedImageException
+import app.atelier.core.io.formats.ZipEntries
 import app.atelier.engine.CanvasImage
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
 /**
@@ -32,12 +37,45 @@ object DocumentFiles {
     /** Höchstens so viele Bytes werden für PSD/TIFF gelesen (größere Dateien gelten als zu groß). */
     private const val MAX_FILE_BYTES = 512L * 1024 * 1024
 
-    /** Dateiart einer Uri aus den ersten Bytes. */
+    /** So viele ZIP-Einträge werden beim Erkennen höchstens durchgesehen. */
+    private const val MAX_ZIP_SCAN = 200_000
+
+    /** Dateiart einer Uri aus den ersten Bytes; ein ZIP mit `Document.archive` ist eine `.procreate`-Datei. */
     fun kind(resolver: ContentResolver, uri: Uri): ImageFileKind {
         val head = ByteArray(8)
         val n = resolver.openInputStream(uri)?.use { it.read(head) } ?: return ImageFileKind.Other
-        return if (n < 4) ImageFileKind.Other else ImageFileKind.of(head)
+        if (n < 4) return ImageFileKind.Other
+        if (head[0] == 'P'.code.toByte() && head[1] == 'K'.code.toByte()) {
+            return if (zipHas(resolver, uri, ProcreateDocument.ARCHIVE)) ImageFileKind.Procreate else ImageFileKind.Other
+        }
+        return ImageFileKind.of(head)
     }
+
+    /** Enthält das ZIP einen Eintrag [name] (ohne den Inhalt zu behalten)? */
+    private fun zipHas(resolver: ContentResolver, uri: Uri, name: String): Boolean = runCatching {
+        resolver.openInputStream(uri)?.use { input ->
+            ZipInputStream(input).use { zip ->
+                var count = 0
+                while (count++ < MAX_ZIP_SCAN) {
+                    val e = zip.nextEntry ?: return@use false
+                    if (ZipEntries.normalize(e.name) == name) return@use true
+                }
+                false
+            }
+        } ?: false
+    }.getOrDefault(false)
+
+    /** Eintrag [name] eines ZIP. */
+    private fun zipEntry(resolver: ContentResolver, uri: Uri, name: String): ByteArray? =
+        resolver.openInputStream(uri)?.use { input ->
+            ZipInputStream(input).use { zip ->
+                while (true) {
+                    val e = zip.nextEntry ?: return@use null
+                    if (ZipEntries.normalize(e.name) == name) return@use zip.readBytes()
+                }
+                @Suppress("UNREACHABLE_CODE") null
+            }
+        }
 
     // ---------------------------------------------------------------- PDF schreiben
 
@@ -108,6 +146,9 @@ object DocumentFiles {
         ImageFileKind.Pdf -> withPdf(resolver, uri) { renderer ->
             renderer.openPage(0).use { pdfPixelSize(it.width, it.height) }
         }
+        ImageFileKind.Procreate -> ProcreateDocument.size(
+            zipEntry(resolver, uri, ProcreateDocument.ARCHIVE) ?: throw UnsupportedImageException("Keine Procreate-Datei"),
+        )
         ImageFileKind.Other -> throw UnsupportedImageException("Kein Ebenenformat")
     }
 
@@ -129,6 +170,7 @@ object DocumentFiles {
         maxSide: Int,
         maxPages: Int,
         allPagesVisible: Boolean = false,
+        backgroundName: String = "",
         pageName: (Int) -> String,
     ): LayeredImage {
         val image = when (kind(resolver, uri)) {
@@ -143,6 +185,7 @@ object DocumentFiles {
                 )
             }
             ImageFileKind.Pdf -> readPdf(resolver, uri, maxSide, maxPages, allPagesVisible, pageName)
+            ImageFileKind.Procreate -> ProcreateDocument.read(ZipEntries.read(readAll(resolver, uri)), ::decodePng, backgroundName)
             ImageFileKind.Other -> throw UnsupportedImageException("Kein Ebenenformat")
         }
         return fit(image, maxSide)
@@ -247,6 +290,17 @@ object DocumentFiles {
             }
             out.copyOf(read)
         } ?: throw IOException("Datei unlesbar")
+
+    /** PNG → premultiplied RGBA (Vorschaubild einer `.procreate`-Datei); null, wenn unlesbar. */
+    private fun decodePng(bytes: ByteArray): RgbaImage? {
+        val options = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
+        val argb = if (bitmap.config == Bitmap.Config.ARGB_8888) bitmap else bitmap.copy(Bitmap.Config.ARGB_8888, false)
+        val image = RgbaImage(argb.width, argb.height, pixelsOf(argb))
+        if (argb !== bitmap) argb.recycle()
+        bitmap.recycle()
+        return image
+    }
 
     private fun bitmapOf(image: CanvasImage): Bitmap =
         createBitmap(image.width, image.height).apply { copyPixelsFromBuffer(ByteBuffer.wrap(image.rgba)) }

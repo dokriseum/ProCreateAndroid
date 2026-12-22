@@ -68,7 +68,8 @@ class UnsupportedImageException(message: String) : IOException(message)
 
 /** Dateiart aus den ersten Bytes. */
 enum class ImageFileKind {
-    Psd, Tiff, Pdf, Other;
+    /** [Procreate] (ZIP mit `Document.archive`) erkennt nur der Leser des ZIP-Inhalts, nicht [of]. */
+    Psd, Tiff, Pdf, Procreate, Other;
 
     companion object {
         fun of(head: ByteArray): ImageFileKind = when {

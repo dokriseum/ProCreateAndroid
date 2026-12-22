@@ -1125,4 +1125,6 @@
     <string name="environment_sunset">Sunset</string>
     <string name="environment_night">Night</string>
     <string name="environment_neutral">Neutral</string>
+    <!-- Interop-Import (Spec 09 §2) -->
+    <string name="import_background_name">Background color</string>
 </resources>
