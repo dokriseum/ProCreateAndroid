@@ -113,6 +113,21 @@ interface CanvasActions {
 
     fun setTimelapseQuality(quality: TimelapseQuality) {}
 
+    /** 3D › Lichtstudio (Spec 08 §8). */
+    fun openLightStudio() {}
+
+    /** 3D › 3D-Ansicht an oder aus (aus: die flache Textur). */
+    fun setView3D(on: Boolean) {}
+
+    /** 3D › Mit dem Finger malen statt das Modell zu drehen. */
+    fun setFingerPainting3D(on: Boolean) {}
+
+    /** 3D › Ansicht zurücksetzen. */
+    fun resetView3D() {}
+
+    /** Teilen › 3D: Modell, Bild der Ansicht, Rundumansicht oder Textur; mit [save] über „Speichern unter". */
+    fun share3D(kind: app.atelier.model3d.Share3D, save: Boolean) {}
+
     /** Hilfe › Erweiterte Einstellungen (R01 §8.3). */
     fun advancedSettings() {}
 
@@ -123,7 +138,10 @@ interface CanvasActions {
 /** Stand des Zeitraffers für den Tab „Video". */
 data class TimelapseState(val frames: Int, val recording: Boolean, val quality: TimelapseQuality)
 
-private enum class ActionsTab { Add, Canvas, Share, Video, Prefs, Help }
+/** Stand einer 3D-Leinwand für den Tab „3D". */
+data class Model3DActionsState(val view3D: Boolean, val fingerPainting: Boolean)
+
+private enum class ActionsTab { Add, Canvas, ThreeD, Share, Video, Prefs, Help }
 
 /**
  * Aktionen-Menü (Schraubenschlüssel, Spec 02 §4): bisher die Tabs „Hinzufügen" (Datei/Foto einfügen) und „Teilen"
@@ -142,6 +160,7 @@ fun ActionsPanel(
     prefs: InterfaceSettings = InterfaceSettings(),
     pageAssist: Boolean = false,
     animationAssist: Boolean = false,
+    model3D: Model3DActionsState? = null,
 ) {
     var tab by rememberSaveable { mutableStateOf(ActionsTab.Add) }
     var format by rememberSaveable { mutableStateOf(ExportFormat.Png) }
@@ -159,8 +178,10 @@ fun ActionsPanel(
             modifier = Modifier.verticalScroll(rememberScrollState()).padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            ScrollableTabRow(selectedTabIndex = tab.ordinal, edgePadding = 0.dp) {
-                ActionsTab.entries.forEach { t ->
+            val tabs = ActionsTab.entries.filter { it != ActionsTab.ThreeD || model3D != null }
+            if (tab !in tabs) tab = ActionsTab.Add
+            ScrollableTabRow(selectedTabIndex = tabs.indexOf(tab), edgePadding = 0.dp) {
+                tabs.forEach { t ->
                     Tab(
                         selected = tab == t,
                         onClick = { tab = t },
@@ -171,6 +192,7 @@ fun ActionsPanel(
                                     when (t) {
                                         ActionsTab.Add -> R.string.actions_tab_add
                                         ActionsTab.Canvas -> R.string.actions_tab_canvas
+                                        ActionsTab.ThreeD -> R.string.actions_tab_3d
                                         ActionsTab.Share -> R.string.actions_tab_share
                                         ActionsTab.Video -> R.string.actions_tab_video
                                         ActionsTab.Prefs -> R.string.actions_tab_prefs
@@ -293,6 +315,20 @@ fun ActionsPanel(
                     PrefSwitch(stringResource(R.string.prefs_feedback_tones), "prefs-feedback-tones", prefs.feedbackTones) {
                         actions.updatePrefs(prefs.copy(feedbackTones = it))
                     }
+                }
+                ActionsTab.ThreeD -> if (model3D != null) {
+                    ActionRow(stringResource(R.string.actions_3d_light_studio), "actions-3d-light-studio", actions::openLightStudio)
+                    PrefSwitch(stringResource(R.string.actions_3d_view), "actions-3d-view", model3D.view3D, actions::setView3D)
+                    PrefSwitch(
+                        stringResource(R.string.actions_3d_finger), "actions-3d-finger", model3D.fingerPainting,
+                        actions::setFingerPainting3D,
+                    )
+                    ActionRow(stringResource(R.string.actions_3d_reset), "actions-3d-reset", actions::resetView3D)
+                    Text(
+                        stringResource(R.string.actions_3d_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
                 ActionsTab.Help -> {
                     ActionRow(stringResource(R.string.help_advanced), "help-advanced", actions::advancedSettings)
@@ -434,6 +470,32 @@ fun ActionsPanel(
                         }
                     }
                     ActionRow(stringResource(R.string.actions_animation_export), "actions-animation-export", actions::exportAnimation)
+                    if (model3D != null) {
+                        Text(
+                            stringResource(R.string.actions_3d_share),
+                            style = MaterialTheme.typography.labelLarge,
+                            modifier = Modifier.padding(top = 8.dp),
+                        )
+                        app.atelier.model3d.Share3D.entries.forEach { kind ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    stringResource(share3DLabel(kind)),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
+                                )
+                                TextButton(
+                                    onClick = { actions.share3D(kind, save = false) },
+                                    enabled = !busy,
+                                    modifier = Modifier.testTag("actions-3d-${kind.name}-share"),
+                                ) { Text(stringResource(R.string.actions_share)) }
+                                TextButton(
+                                    onClick = { actions.share3D(kind, save = true) },
+                                    enabled = !busy,
+                                    modifier = Modifier.testTag("actions-3d-${kind.name}-save"),
+                                ) { Text(stringResource(R.string.actions_save_short)) }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -459,6 +521,15 @@ private fun ActionRow(text: String, tag: String, onClick: () -> Unit) {
             .padding(vertical = 10.dp, horizontal = 4.dp)
             .testTag(tag),
     )
+}
+
+private fun share3DLabel(kind: app.atelier.model3d.Share3D): Int = when (kind) {
+    app.atelier.model3d.Share3D.Glb -> R.string.actions_3d_share_Glb
+    app.atelier.model3d.Share3D.Obj -> R.string.actions_3d_share_Obj
+    app.atelier.model3d.Share3D.Image -> R.string.actions_3d_share_Image
+    app.atelier.model3d.Share3D.TurntableGif -> R.string.actions_3d_share_TurntableGif
+    app.atelier.model3d.Share3D.TurntableVideo -> R.string.actions_3d_share_TurntableVideo
+    app.atelier.model3d.Share3D.Texture -> R.string.actions_3d_share_Texture
 }
 
 private fun pdfQualityLabel(q: PdfQuality): Int = when (q) {

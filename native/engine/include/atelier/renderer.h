@@ -15,6 +15,7 @@
 #include "atelier/input.h"
 #include "atelier/guides.h"
 #include "atelier/layer_stack.h"
+#include "atelier/model3d.h"
 #include "atelier/quickshape.h"
 #include "atelier/rhi/rhi.h"
 #include "atelier/stroke_filter.h"
@@ -257,6 +258,24 @@ public:
     bool strokeBufferIsFloat() const {
         return strokeTexture_ && strokeTexture_->desc().format == rhi::TextureFormat::RGBA16F;
     }
+
+    // --- 3D-Malen (Spec 08 §8) ---
+
+    /// Modell der 3D-Ansicht (nullptr entfernt es); seine UVs zeigen in die Leinwand (0..1, oben links).
+    void setModel(std::shared_ptr<const Model3D> model);
+    const std::shared_ptr<const Model3D>& model() const { return model_; }
+    /// Ansicht und Licht. Mit active zeigt der Bildschirm das Modell, und Eingaben malen über den Strahltest auf die
+    /// getroffene Stelle der Textur; ein laufender Strich endet.
+    void setScene(const Scene3D& scene);
+    const Scene3D& scene() const { return scene_; }
+    bool view3DActive() const { return scene_.active && model_ != nullptr; }
+    /// Bildpunkt einer Ansicht surface → Leinwandpixel über den Strahltest (nur der gewählte Teil zählt).
+    static std::optional<Model3D::Hit> pick3D(const Model3D& model, const Scene3D& scene, SurfaceSize surface,
+                                             float x, float y);
+    /// Bild der 3D-Ansicht mit scene in width × height, RGBA8 premultiplied, Zeile 0 oben; leer ohne Modell.
+    std::vector<uint8_t> readView3D(rhi::Device& device, const Scene3D& scene, int32_t width, int32_t height);
+    /// Gezeichnete Netz-Aufrufe seit Erzeugung (Tests).
+    size_t meshDrawCount() const { return meshDraws_; }
 
     // --- Diagnose und Tests ---
 
@@ -663,6 +682,32 @@ private:
     SurfaceSize lastSurface_;  ///< zuletzt gemeldete Oberflächengröße (für Punkte aus Dokument-Befehlen)
     bool lastFramePreserved_ = false;
     bool fullRedraw_ = true;
+
+    // 3D-Malen
+    /// Abbildung der Eingabe auf die Textur: Bildschirm → Leinwand über den Strahltest. Fehlschüsse und Sprünge über
+    /// UV-Nähte beenden den Strich (synthetisches Absetzen) und beginnen ihn danach neu.
+    void mapInput3D(const InputSample* samples, size_t count, SurfaceSize surface);
+    void updateAlbedo(rhi::Device& device);
+    void updateLights3D(rhi::Device& device, const Scene3D& scene);
+    /// Zeichnet das Modell mit scene ins aktuelle Ziel (mit Tiefe) der Größe size.
+    void drawModel(rhi::Device& device, const Scene3D& scene, SurfaceSize size);
+    void drawScene3D(rhi::Device& device, SurfaceSize size);
+    std::shared_ptr<const Model3D> model_;
+    Scene3D scene_;
+    std::unique_ptr<rhi::Mesh> mesh_;
+    std::unique_ptr<rhi::Texture> albedo_;    ///< fertiges Bild in Leinwandgröße (Textur des Modells)
+    std::unique_ptr<rhi::Texture> view3D_;    ///< 3D-Ansicht mit Tiefe in Oberflächengröße
+    std::unique_ptr<rhi::Texture> lights3D_;  ///< Lichttextur (rhi::kMeshLightTexels × 2)
+    size_t albedoStamp_ = SIZE_MAX;
+    std::vector<InputSample> mapped3D_;
+    struct Contact3D {
+        int32_t pointer = -1;
+        bool down = false;  ///< Strich läuft auf dem Modell
+        float x = 0.0f, y = 0.0f;
+    };
+    Contact3D contact3D_;
+    bool mapping3D_ = false;  ///< applyInput bekommt Leinwandpixel aus mapInput3D
+    size_t meshDraws_ = 0;
 };
 
 }  // namespace atelier

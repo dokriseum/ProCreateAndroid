@@ -60,6 +60,16 @@ private:
 };
 
 /// Protokolliert alle RHI-Aufrufe. Zeichenziele erscheinen als "target:surface" bzw. "target:<Index>".
+class FakeMesh final : public rhi::Mesh {
+public:
+    FakeMesh(size_t vertices, size_t indices) : vertices_(vertices), indices_(indices) {}
+    size_t vertexCount() const override { return vertices_; }
+    size_t indexCount() const override { return indices_; }
+
+private:
+    size_t vertices_, indices_;
+};
+
 class FakeDevice final : public rhi::Device {
 public:
     explicit FakeDevice(CallLog* log, bool beginSucceeds = true) : log_(log), beginSucceeds_(beginSucceeds) {
@@ -147,6 +157,16 @@ public:
                               options.clipReplacesAlpha, options.overlayKeepsAlpha, index(options.selection),
                               options.selectionBlend, options.tinted, {options.tint[0], options.tint[1], options.tint[2]}});
     }
+    std::unique_ptr<rhi::Mesh> createMesh(const rhi::MeshVertex*, size_t vertexCount, const uint32_t*,
+                                           size_t indexCount) override {
+        log_->add("createMesh");
+        if (vertexCount == 0 || indexCount == 0) return nullptr;
+        return std::make_unique<FakeMesh>(vertexCount, indexCount);
+    }
+    void drawMesh(const rhi::Mesh&, const rhi::MeshDraw& draw) override {
+        log_->add("mesh");
+        meshDraws.push_back({draw, target_});
+    }
     void endFrame() override {
         log_->add("end");
         target_ = "surface";
@@ -213,6 +233,11 @@ public:
         float tint[3] = {0.0f, 0.0f, 0.0f};
     };
     std::vector<Composite> composites;
+    struct MeshCall {
+        rhi::MeshDraw draw;
+        std::string target;
+    };
+    std::vector<MeshCall> meshDraws;  ///< ein Eintrag pro drawMesh-Aufruf
     struct DabCall {
         int shape;  ///< Texturindex, -1 = rund
         int grain;  ///< Texturindex, -1 = ohne

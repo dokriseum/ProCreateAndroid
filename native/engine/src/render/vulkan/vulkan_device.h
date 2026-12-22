@@ -57,6 +57,9 @@ public:
     void drawComposite(rhi::Rect destination, rhi::CompositeInput source, rhi::CompositeInput backdrop,
                        rhi::CompositeInput overlay, BlendMode mode, float opacity,
                        const rhi::CompositeOptions& options) override;
+    std::unique_ptr<rhi::Mesh> createMesh(const rhi::MeshVertex* vertices, size_t vertexCount, const uint32_t* indices,
+                                           size_t indexCount) override;
+    void drawMesh(const rhi::Mesh& mesh, const rhi::MeshDraw& draw) override;
     void endFrame() override;
     uint64_t lastFrameId() const override { return lastFrameId_; }
     rhi::PresentStatus queryPresentTime(uint64_t frameId, int64_t& presentNanos) override;
@@ -66,11 +69,13 @@ public:
 
     /// Von VulkanTexture: Objekte erst freigeben, wenn die GPU sie nicht mehr benutzt.
     void retire(VkImage image, VkDeviceMemory memory, VkImageView view, VkFramebuffer framebuffer);
+    /// Von VulkanMesh: Puffer erst freigeben, wenn die GPU ihn nicht mehr benutzt.
+    void retireBuffer(VkBuffer buffer, VkDeviceMemory memory);
 
 private:
     static constexpr size_t kSlots = 3;
 
-    enum class Program { Quad, Dab, Composite };
+    enum class Program { Quad, Dab, Composite, Mesh };
     /// Texturplätze im Deskriptorsatz (composite.glsl braucht sechs).
     static constexpr uint32_t kTextureSlots = 6;
     /// Mischfunktion der Pipeline (premultiplied).
@@ -94,6 +99,7 @@ private:
         VkDeviceMemory memory = VK_NULL_HANDLE;
         VkImageView view = VK_NULL_HANDLE;
         VkFramebuffer framebuffer = VK_NULL_HANDLE;
+        VkBuffer buffer = VK_NULL_HANDLE;
     };
     /// Eine Übergabe: Command Buffer mit allem, was bis zu ihrem Abschluss leben muss.
     struct Slot {
@@ -129,12 +135,14 @@ private:
     uint32_t memoryType(uint32_t typeBits, VkMemoryPropertyFlags wanted, VkMemoryPropertyFlags fallback) const;
     bool createBuffer(VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags wanted,
                       VkMemoryPropertyFlags fallback, VkBuffer& buffer, VkDeviceMemory& memory, void** mapped);
-    VkRenderPass renderPass(VkFormat format, VkImageLayout layout);
+    VkRenderPass renderPass(VkFormat format, VkImageLayout layout, bool depth = false);
     VkPipeline pipeline(Program program, Blend blend, VkFormat format);
     /// Alle Pipelines für ein Zielformat anlegen.
     void prewarm(VkFormat format);
     VkSampler sampler(bool linear, bool repeat, bool mipmaps);
     VkFramebuffer framebufferFor(VulkanTexture& texture);
+    /// Tiefenpuffer einer Zieltextur anlegen (TextureDesc::depth).
+    bool createDepth(VulkanTexture& texture);
     VkSampler samplerFor(const rhi::Texture& texture);
     VkFormat targetFormat() const;
 
@@ -166,8 +174,9 @@ private:
 
     VkDescriptorSetLayout setLayout_ = VK_NULL_HANDLE;
     VkPipelineLayout pipelineLayout_ = VK_NULL_HANDLE;
-    std::array<VkShaderModule, 6> modules_{};
-    std::map<std::pair<VkFormat, VkImageLayout>, VkRenderPass> renderPasses_;
+    std::array<VkShaderModule, 8> modules_{};
+    std::map<std::tuple<VkFormat, VkImageLayout, bool>, VkRenderPass> renderPasses_;
+    VkFormat depthFormat_ = VK_FORMAT_D16_UNORM;  ///< Tiefenpuffer der 3D-Ansicht
     std::map<std::tuple<Program, Blend, VkFormat>, VkPipeline> pipelines_;
     std::map<int, VkSampler> samplers_;
     VkBuffer corners_ = VK_NULL_HANDLE;

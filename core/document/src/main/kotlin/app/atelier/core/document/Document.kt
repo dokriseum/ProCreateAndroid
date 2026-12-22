@@ -76,6 +76,11 @@ data class Document(
      * [foregroundFrame]. Gehört zum Inhalt und damit zum Verlauf.
      */
     val foregroundFrameId: LayerId? = null,
+    /**
+     * 3D-Leinwand (Spec 08 §8): Lichtstudio, Kamera und Malen mit dem Finger; null = flache Leinwand. Das Netz liegt
+     * getrennt (model.bin). Gehört zur Ansicht, wird mit der Leinwand gespeichert.
+     */
+    val scene3D: Scene3DSettings? = null,
 ) {
     init {
         require(width > 0 && height > 0) { "Leinwandgröße muss positiv sein: ${width}x$height" }

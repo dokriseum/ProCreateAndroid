@@ -3,6 +3,10 @@ package app.atelier.core.io
 import app.atelier.core.document.AnimationSettings
 import app.atelier.core.document.Background
 import app.atelier.core.document.BlendMode
+import app.atelier.core.document.Camera3D
+import app.atelier.core.document.Environment3D
+import app.atelier.core.document.Light3D
+import app.atelier.core.document.Scene3DSettings
 import app.atelier.core.document.Document
 import app.atelier.core.document.DocumentId
 import app.atelier.core.document.DrawingGuide
@@ -65,6 +69,8 @@ data class CanvasManifest(
     val animation: ManifestAnimation? = null,
     /** Vordergrund-Frame; 0 = keiner. */
     val foregroundFrame: Long = 0,
+    /** 3D-Leinwand (Spec 08 §8): Szene des Lichtstudios; das Netz liegt in [CanvasStore.MODEL]. null = flach. */
+    val scene3D: ManifestScene3D? = null,
 ) {
     fun toDocument(): Document = Document(
         id = DocumentId(id),
@@ -81,6 +87,7 @@ data class CanvasManifest(
         animationAssist = animationAssist && !pageAssist,
         animation = animation?.toSettings() ?: AnimationSettings(),
         foregroundFrameId = foregroundFrame.takeIf { id -> id > 0L && layers.any { it.id == id } }?.let(::LayerId),
+        scene3D = scene3D?.toSettings(),
     )
 
     companion object {
@@ -173,6 +180,70 @@ data class ManifestAnimation(
         fun of(s: AnimationSettings) = ManifestAnimation(
             s.playback.name, s.fps, s.onionFrames, s.onionOpacity, s.blendPrimary, s.previousColor, s.nextColor,
         )
+    }
+}
+
+/** Szene einer 3D-Leinwand (Spec 08 §8); Umgebung als Name, Werte beim Laden begrenzt. */
+@Serializable
+data class ManifestScene3D(
+    val lights: List<ManifestLight3D> = Scene3DSettings.DEFAULT_LIGHTS.map(ManifestLight3D::of),
+    val environment: String = Environment3D.Studio.name,
+    val showEnvironment: Boolean = false,
+    val exposure: Float = 1f,
+    val yaw: Float = Camera3D().yaw,
+    val pitch: Float = Camera3D().pitch,
+    val zoom: Float = 1f,
+    val panX: Float = 0f,
+    val panY: Float = 0f,
+    val fingerPainting: Boolean = false,
+) {
+    fun toSettings() = Scene3DSettings(
+        lights = lights.take(Scene3DSettings.MAX_LIGHTS).map { it.toLight() },
+        environment = Environment3D.entries.firstOrNull { it.name == environment } ?: Environment3D.Studio,
+        showEnvironment = showEnvironment,
+        exposure = exposure.coerceIn(0f, Scene3DSettings.MAX_EXPOSURE),
+        camera = Camera3D(
+            yaw = yaw,
+            pitch = pitch.coerceIn(-Camera3D.MAX_PITCH, Camera3D.MAX_PITCH),
+            zoom = zoom.coerceIn(Camera3D.MIN_ZOOM, Camera3D.MAX_ZOOM),
+            panX = panX.coerceIn(-5f, 5f),
+            panY = panY.coerceIn(-5f, 5f),
+        ),
+        fingerPainting = fingerPainting,
+    )
+
+    companion object {
+        fun of(s: Scene3DSettings) = ManifestScene3D(
+            lights = s.lights.map(ManifestLight3D::of),
+            environment = s.environment.name,
+            showEnvironment = s.showEnvironment,
+            exposure = s.exposure,
+            yaw = s.camera.yaw,
+            pitch = s.camera.pitch,
+            zoom = s.camera.zoom,
+            panX = s.camera.panX,
+            panY = s.camera.panY,
+            fingerPainting = s.fingerPainting,
+        )
+    }
+}
+
+@Serializable
+data class ManifestLight3D(
+    val azimuth: Float = 0f,
+    val elevation: Float = 40f,
+    val color: Int = 0xFFFFFF,
+    val intensity: Float = 1f,
+) {
+    fun toLight() = Light3D(
+        azimuth = azimuth,
+        elevation = elevation.coerceIn(-90f, 90f),
+        color = color and 0xFFFFFF,
+        intensity = intensity.coerceIn(0f, Light3D.MAX_INTENSITY),
+    )
+
+    companion object {
+        fun of(l: Light3D) = ManifestLight3D(l.azimuth, l.elevation, l.color, l.intensity)
     }
 }
 

@@ -4,7 +4,7 @@
 # Ergebnis: Ziel atelier_shaders (Abhängigkeit) und ATELIER_SHADER_INCLUDE_DIR (Include-Pfad der Header).
 
 set(atelier_shader_dir ${CMAKE_CURRENT_LIST_DIR}/../shaders)
-set(atelier_shader_programs quad dab composite)
+set(atelier_shader_programs quad dab composite mesh)
 set(ATELIER_SHADER_INCLUDE_DIR ${CMAKE_CURRENT_BINARY_DIR}/generated)
 set(atelier_shader_out ${ATELIER_SHADER_INCLUDE_DIR}/shaders)
 file(MAKE_DIRECTORY ${atelier_shader_out})

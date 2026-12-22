@@ -1,6 +1,8 @@
 package app.atelier.core.io
 
 import app.atelier.core.document.AnimationSettings
+import app.atelier.core.document.Mesh3D
+import app.atelier.core.io.formats.ModelBinary
 import app.atelier.core.document.Document
 import app.atelier.core.document.DocumentId
 import app.atelier.core.document.DrawingGuide
@@ -206,6 +208,7 @@ class CanvasStore(private val root: File, private val appVersion: String = "") {
             animationAssist = document.animationAssist,
             animation = document.animation.takeIf { it != AnimationSettings() }?.let(ManifestAnimation::of),
             foregroundFrame = document.foregroundFrameId?.value ?: 0,
+            scene3D = document.scene3D?.let(ManifestScene3D::of),
         )
         if (thumbnail != null) writeAtomically(File(dir, THUMBNAIL), thumbnail)
         if (replaceAll) {
@@ -294,6 +297,20 @@ class CanvasStore(private val root: File, private val appVersion: String = "") {
      * Gespeicherte Auswahlen (Spec 06 §1): Masken in Leinwandgröße mit 1 Byte je Pixel, komprimiert unter
      * `selections/<n>.sel` in ihrer Reihenfolge. Überzählige ältere Dateien werden entfernt.
      */
+    /** Netz einer 3D-Leinwand ablegen (vor dem ersten [save], damit die Leinwand nie ohne Netz erscheint). */
+    fun saveModel(id: DocumentId, mesh: Mesh3D) {
+        val dir = directory(id)
+        dir.mkdirs()
+        writeAtomically(File(dir, MODEL), ModelBinary.write(mesh))
+    }
+
+    /** Netz der Leinwand; null ohne oder bei beschädigter Datei. */
+    fun loadModel(id: DocumentId): Mesh3D? {
+        val file = File(directory(id), MODEL)
+        if (!file.isFile) return null
+        return runCatching { ModelBinary.read(file.readBytes()) }.getOrNull()
+    }
+
     fun saveSelections(id: DocumentId, masks: List<ByteArray>) {
         val dir = File(directory(id), SELECTIONS)
         dir.mkdirs()
@@ -316,6 +333,8 @@ class CanvasStore(private val root: File, private val appVersion: String = "") {
 
     companion object {
         const val MANIFEST = "manifest.json"
+        /** Netz einer 3D-Leinwand (Spec 08 §8), siehe [app.atelier.core.io.formats.ModelBinary]. */
+        const val MODEL = "model.bin"
         const val SELECTIONS = "selections"
 
         private fun deflate(data: ByteArray): ByteArray {

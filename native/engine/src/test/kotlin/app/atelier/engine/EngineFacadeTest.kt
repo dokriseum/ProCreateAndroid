@@ -167,6 +167,17 @@ class EngineFacadeTest {
             layerRead = layer
             return imageReply
         }
+        var model: Triple<FloatArray, IntArray, Pair<IntArray, FloatArray>>? = null
+        var scene: FloatArray? = null
+        override fun setModel(handle: Long, vertices: FloatArray, indices: IntArray, ranges: IntArray, materials: FloatArray): Boolean {
+            model = Triple(vertices, indices, ranges to materials)
+            return true
+        }
+        override fun setScene(handle: Long, scene: FloatArray) {
+            this.scene = scene
+        }
+        override fun pick3D(handle: Long, x: Float, y: Float, anyPart: Boolean): FloatArray? =
+            if (x < 0f) null else floatArrayOf(0.25f, 0.5f, if (anyPart) 1f else 0f)
         override fun retainHistory(handle: Long, layers: LongArray, records: LongArray) {
             calls += "retain(${layers.joinToString()}|${records.joinToString()})"
         }
@@ -806,5 +817,45 @@ class EngineFacadeTest {
         // Ausgabe eines Frames: keine Zwiebelhaut, keine Mischung.
         val out = nativeEntries(doc.frameForOutput(LayerId(2)))
         assertTrue(out.all { it.flags and 192 == 0 && it.view == 0 })
+    }
+
+    @Test
+    fun `3D-Modell und Szene gehen im Layout des Kerns an den Kern`() {
+        val native = FakeNative()
+        val engine = EngineFacade(native)
+        val mesh = app.atelier.core.document.Mesh3D(
+            FloatArray(24) { it.toFloat() }, intArrayOf(0, 1, 2, 2, 1, 0),
+            listOf(
+                app.atelier.core.document.MeshPart("A", 0, 3, 0.1f, 0.2f),
+                app.atelier.core.document.MeshPart("B", 3, 3, 1f, 0.9f),
+            ),
+        )
+        assertTrue(engine.setModel(mesh))
+        val (v, i, rm) = native.model!!
+        assertEquals(24, v.size)
+        assertEquals(6, i.size)
+        assertEquals(listOf(0, 3, 3, 3), rm.first.toList())
+        assertEquals(listOf(0.1f, 0.2f, 1f, 0.9f), rm.second.toList())
+        val settings = app.atelier.core.document.Scene3DSettings(
+            lights = listOf(app.atelier.core.document.Light3D(azimuth = 90f, elevation = 0f, color = 0xFF0000, intensity = 2f)),
+            exposure = 1.5f,
+            showEnvironment = true,
+        )
+        engine.setScene(Scene3DState(active = true, settings = settings, selectedPart = 1, highlight = 0.5f))
+        val f = native.scene!!
+        assertEquals(Scene3DState.FLOATS, f.size)
+        assertEquals(1f, f[0])
+        assertEquals(1f, f[7], "ein Licht")
+        assertEquals(1.5f, f[17])
+        assertEquals(1f, f[18])
+        assertEquals(1f, f[20])
+        assertEquals(0.5f, f[21])
+        assertEquals(Math.PI.toFloat() / 2, f[22], 1e-5f)
+        assertEquals(listOf(1f, 0f, 0f, 2f), listOf(f[24], f[25], f[26], f[27]))
+        assertEquals(Pick3D(0.25f, 0.5f, 0), engine.pick3D(10f, 10f))
+        assertEquals(1, engine.pick3D(10f, 10f, anyPart = true)!!.part)
+        assertEquals(null, engine.pick3D(-1f, 0f))
+        assertTrue(engine.setModel(null))
+        assertEquals(0, native.model!!.first.size)
     }
 }

@@ -34,6 +34,10 @@ import app.atelier.BuildConfigInfo
 import app.atelier.MainActivity
 import app.atelier.R
 import app.atelier.core.document.Document
+import app.atelier.core.document.Scene3DSettings
+import app.atelier.core.io.formats.ModelImportException
+import app.atelier.core.io.formats.ModelPacker
+import app.atelier.model3d.Model3DImport
 import app.atelier.core.document.DocumentId
 import app.atelier.core.document.pages
 import app.atelier.core.document.selectPage
@@ -202,7 +206,8 @@ class GalleryActivity : ComponentActivity() {
     }
 
     private fun acceptsMime(mime: String): Boolean =
-        mime.startsWith("image/") || mime == "application/pdf" || mime in PSD_TYPES || mime == "application/octet-stream"
+        mime.startsWith("image/") || mime == "application/pdf" || mime in PSD_TYPES || mime == "application/octet-stream" ||
+            mime.startsWith("model/") || mime == "application/zip"
 
     /**
      * Mehrere Dateien als Leinwände, ohne sie zu öffnen ([OffscreenCanvas]); bei einer einzigen und [openSingle]
@@ -266,6 +271,7 @@ class GalleryActivity : ComponentActivity() {
 
     /** Eine Datei lesen, in einer Leinwand ohne Bildschirm zusammensetzen und speichern; null bei Fehlern. */
     private suspend fun importQuietly(uri: Uri): DocumentId? {
+        if (withContext(storeDispatcher) { Model3DImport.isModel(contentResolver, uri) }) return importModel(uri)
         val id = DocumentId.random()
         val prepared = withContext(storeDispatcher) {
             try {
@@ -313,6 +319,46 @@ class GalleryActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * 3D-Modell (Spec 08 §8) als neue quadratische Leinwand: die Texturen der Materialien nebeneinander auf einer
+     * Ebene, das Netz in model.bin, die Szene im Manifest. null bei Fehlern.
+     */
+    private suspend fun importModel(uri: Uri): DocumentId? {
+        val id = DocumentId.random()
+        val prepared = withContext(storeDispatcher) {
+            try {
+                val packed = ModelPacker.pack(Model3DImport.read(contentResolver, uri))
+                val side = Model3DImport.sideFor(packed)
+                val document = Document.create(id, side, side, getString(R.string.layer_default_name, 1))
+                    .copy(scene3D = Scene3DSettings())
+                Triple(document, packed.mesh, Model3DImport.bake(packed, side))
+            } catch (e: ModelImportException) {
+                null
+            } catch (e: IOException) {
+                null
+            } catch (e: IllegalArgumentException) {
+                null
+            } catch (e: SecurityException) {
+                null
+            } catch (e: OutOfMemoryError) {
+                null
+            }
+        } ?: return null
+        val (document, mesh, pixels) = prepared
+        val saved = OffscreenCanvas.compose(document, listOf(document.activeLayerId to pixels), MainActivity.THUMBNAIL_SIDE) ?: return null
+        val thumbnail = saved.thumbnail?.let { OffscreenCanvas.encodeThumbnail(it, MainActivity.THUMBNAIL_QUALITY) }
+        return withContext(storeDispatcher) {
+            runCatching {
+                store.saveModel(id, mesh)
+                store.save(
+                    document, ImageCodec.displayName(contentResolver, uri).orEmpty(), colors = null, tiles = saved.tiles,
+                    now = System.currentTimeMillis(), thumbnail = thumbnail, dpi = DEFAULT_IMPORT_DPI,
+                )
+                id
+            }.getOrNull()
+        }
+    }
+
     /** PSD/TIFF/PDF als Ebenen; passen sie nicht ins Ebenen-Limit, nur das fertige Bild. Blockiert. */
     private fun layeredFor(uri: Uri): LayeredImage {
         val image = DocumentFiles.readLayered(contentResolver, uri, CanvasTemplates.MAX_SIDE, MainActivity.MAX_IMPORT_PAGES) {
@@ -330,6 +376,12 @@ class GalleryActivity : ComponentActivity() {
      */
     private fun importImage(uri: Uri) {
         lifecycleScope.launch {
+            if (withContext(storeDispatcher) { Model3DImport.isModel(contentResolver, uri) }) {
+                val id = importModel(uri)
+                reload()
+                if (id != null) actions.open(id) else Toast.makeText(this@GalleryActivity, R.string.model3d_import_failed, Toast.LENGTH_SHORT).show()
+                return@launch
+            }
             val kind = withContext(storeDispatcher) { runCatching { DocumentFiles.kind(contentResolver, uri) }.getOrNull() }
             if (kind != null && kind != ImageFileKind.Other) {
                 importLayered(uri, kind)
@@ -609,4 +661,4 @@ class GalleryActivity : ComponentActivity() {
 /** Dateiauswahl beim Importieren: Bilder, PSD, PDF; PSD hat keinen einheitlichen MIME-Typ. */
 private val PSD_TYPES = setOf("image/vnd.adobe.photoshop", "application/x-photoshop", "application/photoshop", "application/psd")
 
-private val IMPORT_TYPES = arrayOf("image/*", "application/pdf") + PSD_TYPES + "application/octet-stream"
+private val IMPORT_TYPES = arrayOf("image/*", "application/pdf") + PSD_TYPES + "application/octet-stream" + "model/*" + "application/zip"

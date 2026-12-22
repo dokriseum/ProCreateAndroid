@@ -72,6 +72,8 @@ struct TextureDesc {
     bool renderTarget = false;  ///< kann mit Device::setRenderTarget als Zeichenziel dienen
     bool repeat = false;        ///< Quellausschnitte über die Textur hinaus wiederholen sie (z. B. Schachbrett)
     bool mipmaps = false;       ///< Verkleinerungsstufen erzeugen (Pinselformen und Körnung bei kleinen Dabs)
+    /// Nur mit renderTarget: eigener Tiefenpuffer für drawMesh; clear setzt ihn mit zurück (3D-Ansicht, Spec 08 §8).
+    bool depth = false;
 
     bool operator==(const TextureDesc&) const = default;
 };
@@ -180,6 +182,43 @@ struct CompositeOptions {
     float tint[3] = {0.0f, 0.0f, 0.0f};
 };
 
+/// Ecke eines 3D-Netzes (Spec 08 §8): Lage und Normale in Weltkoordinaten, UV mit Ursprung oben links.
+struct MeshVertex {
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+    float nx = 0.0f, ny = 1.0f, nz = 0.0f;
+    float u = 0.0f, v = 0.0f;
+};
+
+/// Netz auf der GPU (Ecken und Dreiecke als Indizes), angelegt mit Device::createMesh.
+class Mesh {
+public:
+    virtual ~Mesh() = default;
+    virtual size_t vertexCount() const = 0;
+    virtual size_t indexCount() const = 0;
+};
+
+/// Breite der Lichttextur von Device::drawMesh: Spalten 0–3 Lichter, 4–6 Umgebung.
+inline constexpr int32_t kMeshLightTexels = 8;
+
+/// Ein Aufruf von Device::drawMesh: Dreiecke [firstIndex, firstIndex + indexCount) mit Tiefentest, ersetzend.
+/// albedo ist die Farbtextur (premultiplied; transparente Stellen erscheinen hellgrau). lights ist eine RGBA8-Textur
+/// kMeshLightTexels × 2: Spalte i < lightCount Zeile 0 = Richtung zum Licht (·0,5 + 0,5), Zeile 1 = Farbe ·
+/// Intensität / 4; Spalten 4, 5, 6 Zeile 0 = Himmel, Horizont, Boden der Umgebung (/ 4). highlight 0..1 färbt blau
+/// (gewähltes Netz). Zeichenziel muss einen Tiefenpuffer haben (TextureDesc::depth), sonst geschieht nichts.
+struct MeshDraw {
+    float viewProjection[16] = {};  ///< spaltenweise, OpenGL-Konvention (Tiefe −1..1, y nach oben)
+    float camera[3] = {0.0f, 0.0f, 0.0f};
+    float exposure = 1.0f;
+    uint32_t firstIndex = 0;
+    uint32_t indexCount = 0;
+    float metallic = 0.0f;
+    float roughness = 0.5f;
+    float highlight = 0.0f;
+    int32_t lightCount = 0;
+    const Texture* albedo = nullptr;
+    const Texture* lights = nullptr;
+};
+
 /// Ergebnis von Device::queryPresentTime.
 enum class PresentStatus {
     Pending,      ///< noch nicht angezeigt oder Zeitstempel noch nicht bekannt
@@ -221,7 +260,7 @@ public:
     /// In Texturziele wird so gezeichnet, dass Pixelzeile 0 oben liegt – wie beim Hochladen.
     virtual void setRenderTarget(Texture* target) = 0;
 
-    /// Füllt das aktuelle Ziel vollständig (ohne Mischen). Farbe premultiplied.
+    /// Füllt das aktuelle Ziel vollständig (ohne Mischen). Farbe premultiplied; ein Tiefenpuffer wird mit geleert.
     virtual void clear(Color color) = 0;
     /// Bildet die destination folgender drawTexturedQuad-Aufrufe ab (Zoom, Drehung, Verschieben der Ansicht);
     /// nearest = Texturen ohne Glättung abtasten (Pixel sichtbar bei starkem Zoom). nullptr hebt beides auf,
@@ -267,6 +306,12 @@ public:
                        BlendMode mode, float opacity) {
         drawComposite(destination, source, backdrop, overlay, mode, opacity, CompositeOptions{});
     }
+
+    /// Legt ein Netz an; nullptr bei Fehler (z. B. leer oder kein Speicher).
+    virtual std::unique_ptr<Mesh> createMesh(const MeshVertex* vertices, size_t vertexCount, const uint32_t* indices,
+                                             size_t indexCount) = 0;
+    /// Zeichnet Dreiecke eines Netzes beleuchtet ins aktuelle Ziel (siehe MeshDraw).
+    virtual void drawMesh(const Mesh& mesh, const MeshDraw& draw) = 0;
 
     /// Präsentiert den Frame.
     virtual void endFrame() = 0;

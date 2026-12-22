@@ -234,6 +234,11 @@ void Renderer::release(rhi::Device* device) {
         }
     }
     checkerTexture_.reset();
+    mesh_.reset();
+    albedo_.reset();
+    view3D_.reset();
+    lights3D_.reset();
+    albedoStamp_ = SIZE_MAX;
     for (auto& [id, entry] : brushImages_) {
         entry.shape.reset();  // die Bilder bleiben auf der CPU
         entry.grain.reset();
@@ -470,8 +475,15 @@ void Renderer::appendDabs(size_t firstNewDab, OpType type) {
 }
 
 void Renderer::applyInput(const InputSample* samples, size_t count, SurfaceSize surface) {
+    if (view3DActive() && !mapping3D_) {
+        mapInput3D(samples, count, surface);
+        return;
+    }
     if (count > 0) lastInputMillis_ = nowMillis();
-    const CanvasLayout layout = layoutFor(surface);
+    // In der 3D-Ansicht liegen die Samples schon in Leinwandpixeln (mapInput3D).
+    const CanvasLayout layout = mapping3D_ ? CanvasLayout{{0.0f, 0.0f, static_cast<float>(canvasSize().width),
+                                                           static_cast<float>(canvasSize().height)}}
+                                           : layoutFor(surface);
     for (size_t i = 0; i < count; ++i) {
         const InputSample& s = samples[i];
         StrokePoint point = layout.toCanvas(s.x, s.y, s.pressure);
@@ -3751,6 +3763,16 @@ SurfaceSize Renderer::renderFrame(rhi::Device& device, SurfaceSize requested) {
         renderThumbnails(device);
     }
 
+    if (view3DActive()) {
+        drawScene3D(device, size);
+        dirtyCanvas_ = {};
+        lastDirty_ = {0.0f, 0.0f, static_cast<float>(size.width), static_cast<float>(size.height)};
+        lastFrameSize_ = size;
+        lastFramePreserved_ = false;  // zurück in 2D wird ganz neu gezeichnet
+        fullRedraw_ = true;
+        device.endFrame();
+        return size;
+    }
     const CanvasLayout layout = layoutFor(size);
     const rhi::Rect overlay = overlayBounds(layout);
     // Teilweise neu zeichnen nur, wenn der Puffer den vorigen, vollständig gezeichneten Frame noch enthält.
@@ -3775,6 +3797,257 @@ SurfaceSize Renderer::renderFrame(rhi::Device& device, SurfaceSize requested) {
     fullRedraw_ = false;
     device.endFrame();
     return size;
+}
+
+// --- 3D-Malen (Spec 08 §8) ----------------------------------------------------------
+
+namespace {
+
+/// Hintergrund der 3D-Ansicht ohne Umgebung.
+constexpr rhi::Color k3DBackground{0.11f, 0.11f, 0.12f, 1.0f};
+/// Sprung in Leinwandpixeln zwischen zwei Samples, ab dem eine UV-Naht angenommen wird (Anteil der langen Seite).
+constexpr float kSeamJump = 0.08f;
+
+uint8_t unorm(float v) { return static_cast<uint8_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); }
+
+}  // namespace
+
+void Renderer::setModel(std::shared_ptr<const Model3D> model) {
+    if (contact3D_.down) {
+        // Laufenden Strich auf dem alten Modell sauber beenden.
+        InputSample up{};
+        up.pointerId = contact3D_.pointer;
+        up.phase = InputPhase::Up;
+        up.x = contact3D_.x;
+        up.y = contact3D_.y;
+        up.pressure = 1.0f;
+        mapping3D_ = true;
+        applyInput(&up, 1, lastSurface_);
+        mapping3D_ = false;
+    }
+    contact3D_ = {};
+    model_ = std::move(model);
+    mesh_.reset();
+    fullRedraw_ = true;
+}
+
+void Renderer::setScene(const Scene3D& scene) {
+    if (scene.active != scene_.active && contact3D_.down) {
+        InputSample up{};
+        up.pointerId = contact3D_.pointer;
+        up.phase = InputPhase::Up;
+        up.x = contact3D_.x;
+        up.y = contact3D_.y;
+        up.pressure = 1.0f;
+        mapping3D_ = true;
+        applyInput(&up, 1, lastSurface_);
+        mapping3D_ = false;
+        contact3D_ = {};
+    }
+    if (scene.active && !scene_.active) hover_.visible = false;
+    scene_ = scene;
+    fullRedraw_ = true;
+}
+
+std::optional<Model3D::Hit> Renderer::pick3D(const Model3D& model, const Scene3D& scene, SurfaceSize surface, float x,
+                                             float y) {
+    if (surface.isEmpty()) return std::nullopt;
+    const auto w = static_cast<float>(surface.width);
+    const auto h = static_cast<float>(surface.height);
+    const Camera3D camera = Camera3D::of(scene, model, w, h);
+    return model.raycast(camera.eye, camera.rayThrough(x, y, w, h), scene.selectedPart);
+}
+
+void Renderer::mapInput3D(const InputSample* samples, size_t count, SurfaceSize surface) {
+    mapped3D_.clear();
+    const SurfaceSize canvas = canvasSize();
+    const float seam = kSeamJump * static_cast<float>(std::max(canvas.width, canvas.height));
+    for (size_t i = 0; i < count; ++i) {
+        InputSample s = samples[i];
+        if (s.phase == InputPhase::Hover || s.phase == InputPhase::HoverExit) continue;  // kein Cursor in 3D
+        if ((s.flags & InputFlags::Predicted) != 0) continue;  // keine Vorhersage auf dem Modell
+        if (s.phase == InputPhase::Down) {
+            if (contact3D_.down) continue;  // ein weiterer Kontakt malt nicht mit
+            contact3D_ = {s.pointerId, false, 0.0f, 0.0f};
+        } else if (s.pointerId != contact3D_.pointer) {
+            continue;
+        }
+        const bool ends = s.phase == InputPhase::Up || s.phase == InputPhase::Cancel;
+        std::optional<Model3D::Hit> hit;
+        if (!ends && s.phase != InputPhase::Down && s.phase != InputPhase::Move) {
+            // QuickShape und Ähnliches: die Leinwandlage stammt aus dem Strich, nicht aus dem Sample.
+            if (contact3D_.down) {
+                s.x = contact3D_.x;
+                s.y = contact3D_.y;
+                mapped3D_.push_back(s);
+            }
+            continue;
+        }
+        if (!ends) hit = pick3D(*model_, scene_, surface, s.x, s.y);
+        const float cx = hit ? hit->u * static_cast<float>(canvas.width) : contact3D_.x;
+        const float cy = hit ? hit->v * static_cast<float>(canvas.height) : contact3D_.y;
+        if (ends) {
+            if (contact3D_.down) {
+                s.x = contact3D_.x;
+                s.y = contact3D_.y;
+                mapped3D_.push_back(s);
+            }
+            contact3D_ = {};
+            continue;
+        }
+        const bool jump = contact3D_.down && hit && std::hypot(cx - contact3D_.x, cy - contact3D_.y) > seam;
+        if (contact3D_.down && (!hit || jump)) {
+            // Vom Modell herunter oder über eine Naht: Strich hier beenden.
+            InputSample up = s;
+            up.phase = InputPhase::Up;
+            up.x = contact3D_.x;
+            up.y = contact3D_.y;
+            mapped3D_.push_back(up);
+            contact3D_.down = false;
+        }
+        if (!hit) continue;
+        s.x = cx;
+        s.y = cy;
+        if (!contact3D_.down) s.phase = InputPhase::Down;
+        mapped3D_.push_back(s);
+        contact3D_.down = true;
+        contact3D_.x = cx;
+        contact3D_.y = cy;
+    }
+    mapping3D_ = true;
+    applyInput(mapped3D_.data(), mapped3D_.size(), surface);
+    mapping3D_ = false;
+}
+
+void Renderer::updateAlbedo(rhi::Device& device) {
+    const SurfaceSize canvas = canvasSize();
+    if (!albedo_) {
+        albedo_ = device.createTexture({canvas.width, canvas.height, rhi::TextureFormat::RGBA8,
+                                        rhi::TextureFilter::Linear, /* renderTarget = */ true},
+                                       nullptr);
+        albedoStamp_ = SIZE_MAX;
+        if (!albedo_) return;
+    }
+    // Neu aufbauen, sobald Tiles des fertigen Bilds neu zusammengesetzt oder freigegeben wurden.
+    const size_t stamp = finalTilesComposed_ * 1315423911u + final_.allocatedTiles().size();
+    if (stamp == albedoStamp_) return;
+    albedoStamp_ = stamp;
+    device.setRenderTarget(albedo_.get());
+    device.clear(kTransparent);
+    for (size_t tile = 0; tile < final_.tileCount(); ++tile) {
+        rhi::Texture* page = final_.has(tile) ? pageOf(cachePages_, final_.slot(tile)) : nullptr;
+        if (page == nullptr) continue;
+        device.drawTexturedQuad(*page, grid_.tileRect(tile), slotRegion(final_.slot(tile), tile));
+    }
+}
+
+void Renderer::updateLights3D(rhi::Device& device, const Scene3D& scene) {
+    if (!lights3D_) {
+        lights3D_ = device.createTexture({rhi::kMeshLightTexels, 2, rhi::TextureFormat::RGBA8,
+                                          rhi::TextureFilter::Nearest, /* renderTarget = */ false},
+                                         nullptr);
+        if (!lights3D_) return;
+    }
+    std::array<uint8_t, rhi::kMeshLightTexels * 2 * 4> texels{};
+    const auto put = [&](int x, int y, float r, float g, float b) {
+        uint8_t* p = texels.data() + (static_cast<size_t>(y) * rhi::kMeshLightTexels + static_cast<size_t>(x)) * 4;
+        p[0] = unorm(r);
+        p[1] = unorm(g);
+        p[2] = unorm(b);
+        p[3] = 255;
+    };
+    for (int i = 0; i < 4; ++i) {
+        const Light3D& light = scene.lights[static_cast<size_t>(i)];
+        const Vec3 d = light.direction();
+        put(i, 0, d.x * 0.5f + 0.5f, d.y * 0.5f + 0.5f, d.z * 0.5f + 0.5f);
+        const float k = light.intensity / 4.0f;
+        put(i, 1, light.color[0] * k, light.color[1] * k, light.color[2] * k);
+    }
+    put(4, 0, scene.sky[0] / 4.0f, scene.sky[1] / 4.0f, scene.sky[2] / 4.0f);
+    put(5, 0, scene.horizon[0] / 4.0f, scene.horizon[1] / 4.0f, scene.horizon[2] / 4.0f);
+    put(6, 0, scene.ground[0] / 4.0f, scene.ground[1] / 4.0f, scene.ground[2] / 4.0f);
+    device.writeRegion(*lights3D_, {0.0f, 0.0f, static_cast<float>(rhi::kMeshLightTexels), 2.0f}, texels.data());
+}
+
+void Renderer::drawModel(rhi::Device& device, const Scene3D& scene, SurfaceSize size) {
+    if (!model_) return;
+    if (!mesh_) {
+        mesh_ = device.createMesh(model_->vertices().data(), model_->vertices().size(), model_->indices().data(),
+                                  model_->indices().size());
+        if (!mesh_) return;
+    }
+    if (!albedo_ || !lights3D_) return;
+    const Camera3D camera =
+        Camera3D::of(scene, *model_, static_cast<float>(size.width), static_cast<float>(size.height));
+    rhi::MeshDraw draw;
+    std::copy(camera.viewProjection.begin(), camera.viewProjection.end(), draw.viewProjection);
+    draw.camera[0] = camera.eye.x;
+    draw.camera[1] = camera.eye.y;
+    draw.camera[2] = camera.eye.z;
+    draw.exposure = scene.exposure;
+    draw.lightCount = std::clamp(scene.lightCount, 0, 4);
+    draw.albedo = albedo_.get();
+    draw.lights = lights3D_.get();
+    const auto& parts = model_->parts();
+    for (size_t i = 0; i < parts.size(); ++i) {
+        draw.firstIndex = parts[i].firstIndex;
+        draw.indexCount = parts[i].indexCount;
+        draw.metallic = parts[i].metallic;
+        draw.roughness = parts[i].roughness;
+        draw.highlight = static_cast<int>(i) == scene.selectedPart ? scene.highlight * 0.6f : 0.0f;
+        device.drawMesh(*mesh_, draw);
+        ++meshDraws_;
+    }
+}
+
+void Renderer::drawScene3D(rhi::Device& device, SurfaceSize size) {
+    if (!view3D_ || view3D_->desc().width != size.width || view3D_->desc().height != size.height) {
+        rhi::TextureDesc desc{size.width, size.height, rhi::TextureFormat::RGBA8, rhi::TextureFilter::Nearest,
+                              /* renderTarget = */ true};
+        desc.depth = true;
+        view3D_ = device.createTexture(desc, nullptr);
+    }
+    updateAlbedo(device);
+    updateLights3D(device, scene_);
+    if (view3D_) {
+        device.setRenderTarget(view3D_.get());
+        const float* bg = scene_.horizon;
+        const float e = scene_.exposure;
+        device.clear(scene_.showEnvironment
+                         ? rhi::Color{std::min(bg[0] * e, 1.0f), std::min(bg[1] * e, 1.0f), std::min(bg[2] * e, 1.0f), 1.0f}
+                         : k3DBackground);
+        drawModel(device, scene_, size);
+    }
+    device.setRenderTarget(nullptr);
+    device.clear(k3DBackground);
+    if (view3D_) device.drawTexturedQuad(*view3D_, {0.0f, 0.0f, static_cast<float>(size.width), static_cast<float>(size.height)});
+}
+
+std::vector<uint8_t> Renderer::readView3D(rhi::Device& device, const Scene3D& scene, int32_t width, int32_t height) {
+    if (!model_ || width <= 0 || height <= 0) return {};
+    rhi::TextureDesc desc{width, height, rhi::TextureFormat::RGBA8, rhi::TextureFilter::Nearest,
+                          /* renderTarget = */ true};
+    desc.depth = true;
+    auto target = device.createTexture(desc, nullptr);
+    if (!target) return {};
+    updateAlbedo(device);
+    updateLights3D(device, scene);
+    device.setRenderTarget(target.get());
+    if (scene.transparent) {
+        device.clear(kTransparent);
+    } else if (scene.showEnvironment) {
+        const float e = scene.exposure;
+        device.clear({std::min(scene.horizon[0] * e, 1.0f), std::min(scene.horizon[1] * e, 1.0f),
+                      std::min(scene.horizon[2] * e, 1.0f), 1.0f});
+    } else {
+        device.clear(k3DBackground);
+    }
+    drawModel(device, scene, {width, height});
+    device.setRenderTarget(nullptr);
+    std::vector<uint8_t> pixels(static_cast<size_t>(width) * static_cast<size_t>(height) * 4);
+    if (!device.readTexture(*target, pixels.data())) return {};
+    if (scene_.active) updateLights3D(device, scene_);  // Anzeige behält ihr Licht
+    return pixels;
 }
 
 }  // namespace atelier

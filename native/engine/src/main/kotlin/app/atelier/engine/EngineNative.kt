@@ -60,6 +60,16 @@ internal interface EngineNative {
     /** Kopieren (Spec 02 §6): wie [readImage], aber die Pixel einer Ebene. */
     fun readLayer(handle: Long, layer: Long): Array<Any>? = null
 
+    /** 3D-Malen (Spec 08 §8): Netz (leere Ecken entfernen es); false bei ungültigen Daten. */
+    fun setModel(handle: Long, vertices: FloatArray, indices: IntArray, ranges: IntArray, materials: FloatArray): Boolean =
+        true
+    /** Szene im Layout von [Scene3DState.toFloats]. */
+    fun setScene(handle: Long, scene: FloatArray) {}
+    /** float[]{u, v, Teil} oder null bei Fehlschuss. */
+    fun pick3D(handle: Long, x: Float, y: Float, anyPart: Boolean): FloatArray? = null
+    /** Wie [readImage], aber das Bild der 3D-Ansicht. */
+    fun readView3D(handle: Long, scene: FloatArray, width: Int, height: Int): Array<Any>? = null
+
     /** Sichtbarkeit der Auswahlmaske 0..1 (Spec 02 §4). */
     fun setSelectionVisibility(handle: Long, visibility: Float) {}
     fun setSpeedDistance(handle: Long, pxPerSecond: Float) {}
@@ -190,6 +200,18 @@ internal object JniEngineNative : EngineNative {
     override fun readSelection(handle: Long): Array<Any>? = nativeReadSelection(handle)
 
     override fun readLayer(handle: Long, layer: Long): Array<Any>? = nativeReadLayer(handle, layer)
+    override fun setModel(handle: Long, vertices: FloatArray, indices: IntArray, ranges: IntArray, materials: FloatArray) =
+        nativeSetModel(handle, vertices, indices, ranges, materials)
+    override fun setScene(handle: Long, scene: FloatArray) = nativeSetScene(handle, scene)
+    override fun pick3D(handle: Long, x: Float, y: Float, anyPart: Boolean): FloatArray? = nativePick3D(handle, x, y, anyPart)
+    override fun readView3D(handle: Long, scene: FloatArray, width: Int, height: Int): Array<Any>? =
+        nativeReadView3D(handle, scene, width, height)
+    private external fun nativeSetModel(
+        handle: Long, vertices: FloatArray, indices: IntArray, ranges: IntArray, materials: FloatArray,
+    ): Boolean
+    private external fun nativeSetScene(handle: Long, scene: FloatArray)
+    private external fun nativePick3D(handle: Long, x: Float, y: Float, anyPart: Boolean): FloatArray?
+    private external fun nativeReadView3D(handle: Long, scene: FloatArray, width: Int, height: Int): Array<Any>?
     override fun setSelectionVisibility(handle: Long, visibility: Float) = nativeSetSelectionVisibility(handle, visibility)
     override fun setSpeedDistance(handle: Long, pxPerSecond: Float) = nativeSetSpeedDistance(handle, pxPerSecond)
     private external fun nativeSetSpeedDistance(handle: Long, pxPerSecond: Float)

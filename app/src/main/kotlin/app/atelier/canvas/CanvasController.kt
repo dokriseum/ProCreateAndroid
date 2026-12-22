@@ -31,6 +31,7 @@ import app.atelier.core.document.setAnimationAssist
 import app.atelier.core.document.duplicateFrame
 import app.atelier.core.document.canBeForeground
 import app.atelier.core.document.AnimationSettings
+import app.atelier.core.document.Scene3DSettings
 import app.atelier.layers.LayerActions
 
 /**
@@ -131,6 +132,12 @@ class CanvasController(
     fun setAnimationSettings(settings: AnimationSettings) {
         val next = document.setAnimationSettings(settings)
         if (next != document) show(next)
+    }
+
+    /** 3D-Szene (Spec 08 §8: Lichtstudio, Kamera); kein Rückgängig-Schritt (gehört zur Ansicht). */
+    fun setScene3D(scene: Scene3DSettings) {
+        if (document.scene3D == null || document.scene3D == scene) return
+        show(document.copy(scene3D = scene))
     }
 
     /** Haltedauer eines Frames; aufeinanderfolgende Änderungen am selben Frame sind ein Schritt. */
@@ -668,12 +675,13 @@ class CanvasController(
      * Daher bleibt der Zähler beim höchsten Stand.
      */
     private fun keepIdsUnique(target: Document): Document {
-        // Solo, Seiten- und Animationsassistent gehören zur Ansicht, nicht zum Verlauf.
+        // Solo, Seiten-, Animationsassistent und 3D-Szene gehören zur Ansicht, nicht zum Verlauf.
         val viewed = target.copy(
             soloLayerId = document.soloLayerId,
             pageAssist = document.pageAssist,
             animationAssist = document.animationAssist,
             animation = document.animation,
+            scene3D = document.scene3D,
         )
         return if (viewed.nextLayerId >= document.nextLayerId) viewed else viewed.copy(nextLayerId = document.nextLayerId)
     }

@@ -11,6 +11,7 @@ import app.atelier.core.document.DocumentRenderer
 import app.atelier.core.document.DrawingGuide
 import app.atelier.core.document.Interpolation
 import app.atelier.core.document.LayerId
+import app.atelier.core.document.Mesh3D
 import app.atelier.core.document.SelectionOp
 import app.atelier.core.document.TileBlob
 import app.atelier.core.document.TransformMesh
@@ -315,6 +316,46 @@ class EngineFacade internal constructor(
     fun setSelectionVisibility(visibility: Float) {
         checkUsable()
         native.setSelectionVisibility(handle, visibility.coerceIn(0f, 1f))
+    }
+
+    // ------------------------------------------------------------ 3D-Malen (Spec 08 §8)
+
+    /** Netz der 3D-Ansicht; null entfernt es. false bei ungültigen Daten. */
+    fun setModel(mesh: Mesh3D?): Boolean {
+        checkUsable()
+        if (mesh == null) return native.setModel(handle, FloatArray(0), IntArray(0), IntArray(0), FloatArray(0))
+        val ranges = IntArray(mesh.parts.size * 2)
+        val materials = FloatArray(mesh.parts.size * 2)
+        mesh.parts.forEachIndexed { i, p ->
+            ranges[i * 2] = p.firstIndex
+            ranges[i * 2 + 1] = p.indexCount
+            materials[i * 2] = p.metallic
+            materials[i * 2 + 1] = p.roughness
+        }
+        return native.setModel(handle, mesh.vertices, mesh.indices, ranges, materials)
+    }
+
+    /** Ansicht und Licht; mit [Scene3DState.active] zeigt der Bildschirm das Modell und Striche malen darauf. */
+    fun setScene(state: Scene3DState) {
+        checkUsable()
+        native.setScene(handle, state.toFloats())
+    }
+
+    /** Strahltest an einem Oberflächenpunkt mit der zuletzt gesetzten Szene; [anyPart] ignoriert die Teilwahl. */
+    fun pick3D(x: Float, y: Float, anyPart: Boolean = false): Pick3D? {
+        if (isClosed) return null
+        val r = native.pick3D(handle, x, y, anyPart) ?: return null
+        return Pick3D(r[0], r[1], r[2].toInt())
+    }
+
+    /** Bild der 3D-Ansicht mit [state] in [width] × [height] (RGBA8 premultiplied). Blockiert. */
+    fun readView3D(state: Scene3DState, width: Int, height: Int): CanvasImage? {
+        if (isClosed) return null
+        val result = native.readView3D(handle, state.toFloats(), width, height) ?: return null
+        val size = result[0] as IntArray
+        val rgba = result[1] as ByteArray
+        if (size[0] <= 0 || size[1] <= 0 || rgba.size != size[0] * size[1] * 4) return null
+        return CanvasImage(size[0], size[1], rgba)
     }
 
     fun readLayer(id: LayerId): CanvasImage? {

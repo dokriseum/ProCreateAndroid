@@ -44,6 +44,9 @@ public:
     void drawComposite(rhi::Rect destination, rhi::CompositeInput source, rhi::CompositeInput backdrop,
                        rhi::CompositeInput overlay, BlendMode mode, float opacity,
                        const rhi::CompositeOptions& options) override;
+    std::unique_ptr<rhi::Mesh> createMesh(const rhi::MeshVertex* vertices, size_t vertexCount, const uint32_t* indices,
+                                           size_t indexCount) override;
+    void drawMesh(const rhi::Mesh& mesh, const rhi::MeshDraw& draw) override;
     void endFrame() override;
     bool readTexture(const rhi::Texture& texture, void* out) override;
     bool readRegion(const rhi::Texture& texture, rhi::Rect region, void* out) override;
@@ -111,6 +114,13 @@ private:
     bool quadNearest_ = false;
     GLint compositeOverlayOpacity_ = -1;
     GLint compositeTint_ = -1;
+
+    // 3D-Netze (Spec 08 §8)
+    GLuint meshProgram_ = 0;
+    GLint meshViewProjection_ = -1;
+    GLint meshCamera_ = -1;
+    GLint meshMaterial_ = -1;
+    bool targetDepth_ = false;  ///< aktuelles Ziel hat einen Tiefenpuffer
 
     /// EGL_KHR_mutable_render_buffer: Front-Buffer angefordert bzw. vom Treiber tatsächlich aktiv.
     bool singleBufferRequested_ = false;

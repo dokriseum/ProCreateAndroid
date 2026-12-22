@@ -103,6 +103,14 @@ public:
     /// Zeichenhilfe (Spec 08 §1) für folgende Striche: Assistiertes Zeichnen und Symmetrie; die jüngste gilt.
     void setGuide(GuideParams guide);
 
+    /// 3D-Malen (Spec 08 §8): Modell der 3D-Ansicht; nullptr entfernt es. Baut den Strahltest-Baum auf dem
+    /// aufrufenden Thread.
+    void setModel(std::shared_ptr<const Model3D> model);
+    /// Ansicht und Licht der 3D-Ansicht; die jüngste gilt.
+    void setScene(const Scene3D& scene);
+    /// Strahltest an einem Bildschirmpunkt der aktuellen Oberfläche mit der zuletzt gesetzten Szene (ohne Warten).
+    std::optional<Model3D::Hit> pick3D(float x, float y, bool anyPart) const;
+
     /// Sichtbarkeit der Auswahlmaske 0..1 (Spec 02 §4); gilt ab dem nächsten Frame.
     void setSelectionVisibility(float visibility);
     void setSpeedDistance(float pxPerSecond);
@@ -163,6 +171,9 @@ public:
     std::optional<Image> readSelection(int timeoutMillis = 15000);
     /// Kopieren (Spec 02 §6): Pixel einer Ebene wie readImage; leere rgba ohne Gerät oder ohne diese Ebene.
     std::optional<Image> readLayer(int64_t layerId, int timeoutMillis = 15000);
+    /// Bild der 3D-Ansicht mit scene (RGBA8 premultiplied, Zeile 0 oben); blockiert wie readImage. Leere rgba ohne
+    /// Gerät oder Modell.
+    std::optional<Image> readView3D(const Scene3D& scene, int32_t width, int32_t height, int timeoutMillis = 15000);
     /// Zeitraffer (Spec 08 §7): fertiges Bild nach dem nächsten Frame aufnehmen, lange Kante höchstens maxSide
     /// (RGBA8 premultiplied, Zeile 0 oben). Asynchron und ohne Warten: Ergebnisse liegen in einer kleinen Schlange,
     /// bei Überlauf fällt das älteste weg. Mehrere Anforderungen vor dem nächsten Frame ergeben ein Bild.
@@ -245,6 +256,11 @@ private:
     bool brushPending_ = false;
     GuideParams guide_;
     bool guidePending_ = false;
+    std::shared_ptr<const Model3D> model_;  ///< unter mutex_
+    bool modelPending_ = false;
+    Scene3D scene_;
+    bool scenePending_ = false;
+    std::optional<std::pair<Scene3D, SurfaceSize>> view3DRequest_;  ///< readView3D statt readImage
     float selectionVisibility_ = 1.0f;
     float speedDistance_ = 0.0f;
     bool speedDistancePending_ = false;

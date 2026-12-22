@@ -150,6 +150,14 @@ import app.atelier.core.document.pages
 import app.atelier.pages.PageActions
 import app.atelier.pages.PageAssistBar
 import app.atelier.animation.AnimationActions
+import app.atelier.core.document.Camera3D
+import app.atelier.core.document.Mesh3D
+import app.atelier.core.document.Scene3DSettings
+import app.atelier.engine.Scene3DState
+import app.atelier.model3d.LightStudioPanel
+import app.atelier.model3d.Model3DExport
+import app.atelier.model3d.Orbit3D
+import app.atelier.model3d.Share3D
 import app.atelier.animation.AnimationAssistBar
 import app.atelier.animation.AnimationExportDialog
 import app.atelier.animation.AnimationExportOptions
@@ -610,7 +618,7 @@ class MainActivity : ComponentActivity() {
     }
     /** „Speichern unter" (SAF) je MIME-Typ: der Typ gehört zum Vertrag und muss vor dem Start feststehen. */
     private val createFile: Map<String, androidx.activity.result.ActivityResultLauncher<String>> =
-        (ExportFormat.entries.map { it.mimeType } + ZIP_MIME + AnimationFormat.entries.map { it.mimeType }).distinct().associateWith { mime ->
+        (ExportFormat.entries.map { it.mimeType } + ZIP_MIME + AnimationFormat.entries.map { it.mimeType } + Share3D.entries.map { it.mimeType }).distinct().associateWith { mime ->
             registerForActivityResult(ActivityResultContracts.CreateDocument(mime)) { writePendingSave(it) }
         }
 
@@ -646,6 +654,28 @@ class MainActivity : ComponentActivity() {
             actionsOpen = false
             animationExportOpen = true
         }
+
+        override fun openLightStudio() {
+            actionsOpen = false
+            lightStudioOpen = true
+        }
+
+        override fun setView3D(on: Boolean) {
+            view3D = on
+        }
+
+        override fun setFingerPainting3D(on: Boolean) {
+            val scene = controller.document.scene3D ?: return
+            controller.setScene3D(scene.copy(fingerPainting = on))
+        }
+
+        override fun resetView3D() {
+            val scene = controller.document.scene3D ?: return
+            camera3D = null
+            controller.setScene3D(scene.copy(camera = Camera3D()))
+        }
+
+        override fun share3D(kind: Share3D, save: Boolean) = this@MainActivity.share3D(kind, save)
 
         override fun cut() = copyPaste(CopyPasteAction.Cut)
 
@@ -1254,7 +1284,7 @@ class MainActivity : ComponentActivity() {
     private fun applyGestureSettings() {
         val input = inputListener ?: return
         val s = gestureSettings
-        input.fingerPainting = s.fingerPainting
+        input.fingerPainting = if (is3DShown) controller.document.scene3D?.fingerPainting == true else s.fingerPainting
         input.fingerOffWithStylus = s.fingerOffWithStylus
         input.palmMajorMm = s.palmRejection.majorMm
         input.strokeFlags = ::strokeFlags
@@ -1340,6 +1370,127 @@ class MainActivity : ComponentActivity() {
     private var animationJob: Job? = null
     private var animationSettingsOpen by mutableStateOf(false)
     private var animationExportOpen by mutableStateOf(false)
+
+    // ------------------------------------------------------------ 3D-Malen (Spec 08 §8)
+
+    /** Netz einer 3D-Leinwand; null = flache Leinwand (oder das Netz ließ sich nicht laden). */
+    private var mesh3D by mutableStateOf<Mesh3D?>(null)
+
+    /** 3D-Ansicht statt der flachen Textur. */
+    private var view3D by mutableStateOf(true)
+
+    /** Kamera während einer Geste; erst am Ende in die Szene der Leinwand (sonst ein Dokumentwechsel je Bewegung). */
+    private var camera3D by mutableStateOf<Camera3D?>(null)
+    private var selectedPart by mutableIntStateOf(-1)
+    private var partHighlight by mutableFloatStateOf(0f)
+    private var highlightJob: Job? = null
+    private var lightStudioOpen by mutableStateOf(false)
+
+    /** Ein Werkzeug hat auf die flache Textur umgeschaltet; danach wieder die 3D-Ansicht. */
+    private var view3DBeforeTool = false
+
+    /** Zeigt die Leinwand gerade das Modell (Eingaben malen über den Strahltest)? */
+    private val is3DShown: Boolean
+        get() = mesh3D != null && view3D && controller.document.scene3D != null
+
+    private fun scene3DState(scene: Scene3DSettings, camera: Camera3D = camera3D ?: scene.camera) = Scene3DState(
+        active = mesh3D != null && view3D,
+        settings = scene,
+        camera = camera,
+        selectedPart = selectedPart,
+        highlight = partHighlight,
+    )
+
+    private fun pushScene3D() {
+        if (engine.isClosed) return
+        val scene = controller.document.scene3D
+        engine.setScene(if (mesh3D == null || scene == null) Scene3DState(false, Scene3DSettings()) else scene3DState(scene))
+    }
+
+    /** Kamera während einer Geste ändern. */
+    private fun moveCamera3D(change: (Camera3D) -> Camera3D) {
+        val scene = controller.document.scene3D ?: return
+        camera3D = change(camera3D ?: scene.camera)
+    }
+
+    /** Geste zu Ende: Kamera in die Szene (wird mit der Leinwand gespeichert). */
+    private fun commitCamera3D() {
+        val scene = controller.document.scene3D ?: return
+        val camera = camera3D ?: return
+        controller.setScene3D(scene.copy(camera = camera))
+        camera3D = null
+    }
+
+    /** Tippen wählt den Teil unter dem Finger zum Malen (kurzes Blinken); erneutes Tippen oder daneben hebt es auf. */
+    private fun selectPartAt(x: Float, y: Float) {
+        val mesh = mesh3D ?: return
+        if (mesh.parts.size <= 1) return
+        val hit = engine.pick3D(x, y, anyPart = true)
+        if (hit == null || hit.part == selectedPart || hit.part !in mesh.parts.indices) {
+            if (selectedPart >= 0) {
+                selectedPart = -1
+                showNotice(getString(R.string.model3d_part_cleared))
+            }
+            return
+        }
+        selectedPart = hit.part
+        showNotice(getString(R.string.model3d_part_selected, mesh.parts[hit.part].name))
+        highlightJob?.cancel()
+        highlightJob = lifecycleScope.launch {
+            repeat(3) {
+                partHighlight = 1f
+                delay(HIGHLIGHT_BLINK_MS)
+                partHighlight = 0f
+                delay(HIGHLIGHT_BLINK_MS)
+            }
+        }
+    }
+
+    /**
+     * In der 3D-Ansicht: Bildschirmpunkt über den Strahltest auf den Punkt der flachen Ansicht, den der Kern für Pipette
+     * und Füllen erwartet; null daneben. Sonst unverändert.
+     */
+    private fun flatPoint(x: Float, y: Float): Offset? {
+        if (!is3DShown) return Offset(x, y)
+        val hit = engine.pick3D(x, y) ?: return null
+        val doc = controller.document
+        return canvasMapping()?.toScreen(Offset(hit.u * doc.width, hit.v * doc.height))
+    }
+
+    /** Teilen einer 3D-Leinwand (Spec 08 §8): Modell, Bild der Ansicht, Rundumansicht oder Textur. */
+    private fun share3D(kind: Share3D, save: Boolean) {
+        val mesh = mesh3D ?: return
+        val scene = controller.document.scene3D ?: return
+        if (exporting || engine.isClosed) return
+        val name = canvasName.ifBlank { getString(R.string.gallery_untitled) }
+        val state = scene3DState(scene).copy(active = true, selectedPart = -1, highlight = 0f)
+        val width = surfaceWidth.coerceAtLeast(1)
+        val height = surfaceHeight.coerceAtLeast(1)
+        when (kind) {
+            Share3D.Glb -> exportFile(kind.extension, kind.mimeType, save) { engine.readImage()?.let { Model3DExport.glb(mesh, it, name) } }
+            Share3D.Obj -> exportFile(kind.extension, kind.mimeType, save) { engine.readImage()?.let { Model3DExport.objZip(mesh, it, name) } }
+            Share3D.Texture -> exportFile(kind.extension, kind.mimeType, save) { engine.readImage()?.let(Model3DExport::png) }
+            Share3D.Image -> exportFile(kind.extension, kind.mimeType, save) {
+                engine.readView3D(state, width, height)?.let(Model3DExport::png)
+            }
+            Share3D.TurntableGif, Share3D.TurntableVideo -> {
+                exporting = true
+                showNotice(getString(R.string.model3d_exporting))
+                val (w, h) = Model3DExport.turntableSize(width, height)
+                lifecycleScope.launch {
+                    val bytes = withContext(Dispatchers.IO) {
+                        runCatching {
+                            Model3DExport.turntable(kind, w, h, state.camera.yaw, cacheDir) { yaw ->
+                                engine.readView3D(state.copy(camera = state.camera.copy(yaw = yaw)), w, h)
+                            }
+                        }.getOrNull()
+                    }
+                    exporting = false
+                    deliverExport(bytes, kind.extension, kind.mimeType, save)
+                }
+            }
+        }
+    }
 
     /** Animationsassistent an oder aus; beim Einschalten zeigt die Ansicht das ganze Bild. */
     private fun setAnimationAssist(on: Boolean) {
@@ -2174,11 +2325,26 @@ class MainActivity : ComponentActivity() {
     /** Fingergesten (Spec 02 §2–3): Ansicht ändern, Rückgängig/Wiederholen, Vollbild. */
     private val gestures = object : GestureListener {
         override fun onTransform(focusX: Float, focusY: Float, panX: Float, panY: Float, scale: Float, rotation: Float) {
+            if (is3DShown) {
+                // Malt der Finger, drehen zwei Finger das Modell; sonst verschieben sie. Zusammenziehen zoomt.
+                val h = surfaceHeight.toFloat()
+                if (controller.document.scene3D?.fingerPainting == true) {
+                    moveCamera3D { Orbit3D.transform(Orbit3D.orbit(it, panX, panY, h), 0f, 0f, scale, h) }
+                } else {
+                    moveCamera3D { Orbit3D.transform(it, panX, panY, scale, h) }
+                }
+                return
+            }
             val base = viewport ?: fittedViewport() ?: return
             showView(base.transformed(focusX, focusY, panX, panY, scale, rotation))
         }
 
         override fun onTransformEnd(fit: Boolean) {
+            if (is3DShown) {
+                if (fit) moveCamera3D(Orbit3D::fit)
+                commitCamera3D()
+                return
+            }
             if (fit) {
                 fitCanvas()
             } else {
@@ -2537,6 +2703,10 @@ class MainActivity : ComponentActivity() {
         savedSelections += canvasStore.loadSelections(initial.id, initial.width * initial.height)
         if (loaded != null) {
             engine.importTiles(loaded.tiles)
+            // 3D-Leinwand (Spec 08 §8): Netz dazu; fehlt es, bleibt die Leinwand flach.
+            if (loaded.document.scene3D != null) {
+                mesh3D = canvasStore.loadModel(loaded.document.id)?.takeIf { engine.setModel(it) }
+            }
             loaded.colors?.let { colors = it.toColorState() }
             loaded.guide?.let { guide = it }
             lastAssisted = initial.layer(initial.activeLayerId)?.assisted == true
@@ -2573,12 +2743,13 @@ class MainActivity : ComponentActivity() {
             brushImageMap ?: brushImages.await()
         }
         eyedropper = Eyedropper { x, y, layerOnly ->
-            if (engine.isClosed) 0L else engine.requestColorSample(x, y, layerOnly, EYEDROPPER_SAMPLE_SIZE)
+            val p = if (engine.isClosed) null else flatPoint(x, y)
+            if (p == null) 0L else engine.requestColorSample(p.x, p.y, layerOnly, EYEDROPPER_SAMPLE_SIZE)
         }
         tools = tools.copy(colorArgb = colors.primary.argb)
         colorDrop = ColorDrop(object : ColorDrop.Actions {
             override fun preview(x: Float, y: Float, threshold: Float) =
-                !engine.isClosed && controller.previewFill(x, y, colors.primary.argb, threshold)
+                !engine.isClosed && flatPoint(x, y)?.let { controller.previewFill(it.x, it.y, colors.primary.argb, threshold) } == true
             override fun commit() {
                 controller.commitFill()
                 updateColors(colors.used(colors.primary.argb))
@@ -2587,7 +2758,7 @@ class MainActivity : ComponentActivity() {
         })
         swatchDrop = ColorDrop(object : ColorDrop.Actions {
             override fun preview(x: Float, y: Float, threshold: Float) =
-                !engine.isClosed && controller.previewFill(x, y, swatchArgb, threshold)
+                !engine.isClosed && flatPoint(x, y)?.let { controller.previewFill(it.x, it.y, swatchArgb, threshold) } == true
             override fun commit() {
                 controller.commitFill()
                 updateColors(colors.used(swatchArgb))
@@ -2596,7 +2767,7 @@ class MainActivity : ComponentActivity() {
         })
         recolor = Recolor(object : Recolor.Actions {
             override fun preview(x: Float, y: Float, flood: Float) =
-                !engine.isClosed && controller.previewFill(x, y, colors.primary.argb, flood, recolor = true)
+                !engine.isClosed && flatPoint(x, y)?.let { controller.previewFill(it.x, it.y, colors.primary.argb, flood, recolor = true) } == true
             override fun commit() {
                 controller.commitFill()
                 updateColors(colors.used(colors.primary.argb))
@@ -2927,6 +3098,9 @@ class MainActivity : ComponentActivity() {
                                     prefs = prefs,
                                     pageAssist = document?.pageAssist == true,
                                     animationAssist = document?.animationAssist == true,
+                                    model3D = document?.scene3D?.takeIf { mesh3D != null }?.let {
+                                        app.atelier.canvas.Model3DActionsState(view3D, it.fingerPainting)
+                                    },
                                     modifier = Modifier.align(Alignment.TopStart).padding(top = BAR_HEIGHT + 8.dp, start = 72.dp),
                                 )
                             }
@@ -3110,6 +3284,32 @@ class MainActivity : ComponentActivity() {
                                 onCancel = { endGuideEdit(apply = false) },
                                 onDone = { endGuideEdit(apply = true) },
                                 modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 16.dp),
+                            )
+                        }
+                        // 3D-Malen (Spec 08 §8): Szene an den Kern; Werkzeuge mit Rahmen und Griffen arbeiten flach.
+                        val scene3D = guideDoc?.scene3D
+                        LaunchedEffect(scene3D, mesh3D, view3D, selectedPart, partHighlight, camera3D) {
+                            pushScene3D()
+                            applyGestureSettings()
+                        }
+                        val flatTool = adjustSettings != null || transformTool != null || cropTool != null || selecting ||
+                            textEditing != null || guideEditing
+                        LaunchedEffect(flatTool) {
+                            if (flatTool && is3DShown) {
+                                view3D = false
+                                view3DBeforeTool = true
+                                showNotice(getString(R.string.model3d_flat_for_tool))
+                            } else if (!flatTool && view3DBeforeTool) {
+                                view3D = true
+                                view3DBeforeTool = false
+                            }
+                        }
+                        if (lightStudioOpen && scene3D != null && mesh3D != null) {
+                            LightStudioPanel(
+                                scene = scene3D,
+                                onChange = controller::setScene3D,
+                                onDone = { lightStudioOpen = false },
+                                modifier = Modifier.align(Alignment.TopEnd).padding(top = BAR_HEIGHT + 8.dp, end = 72.dp),
                             )
                         }
                         // Andere Werkzeug-Modi beenden das Angebot (sie ändern die Ebene unabhängig davon).
@@ -3989,6 +4189,7 @@ class MainActivity : ComponentActivity() {
                 return true
             }
             if (picking) return pick(event)
+            if (is3DShown) orbitTouch(view, event)
             if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) holdView = null
             when (event.actionMasked) {
                 MotionEvent.ACTION_MOVE -> {
@@ -4014,6 +4215,56 @@ class MainActivity : ComponentActivity() {
                 calibrationOpen = true
             }
             return input.onTouch(view, event)
+        }
+
+        private var orbitPointer = -1
+        private var orbitStart = Offset.Zero
+        private var orbitLast = Offset.Zero
+        private var orbitDownTime = 0L
+        private var orbitMoved = false
+
+        /**
+         * 3D-Ansicht ohne Malen mit dem Finger (Spec 08 §8): ein Finger dreht das Modell, Tippen wählt einen Teil. Zwei
+         * Finger übernimmt die Gestenerkennung (Verschieben, Zoomen, Rückgängig); die Events gehen weiter an sie.
+         */
+        private fun orbitTouch(view: View, event: MotionEvent) {
+            if (controller.document.scene3D?.fingerPainting != false) return
+            val p = Offset(event.getX(0), event.getY(0))
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> if (event.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER) {
+                    orbitPointer = event.getPointerId(0)
+                    orbitStart = p
+                    orbitLast = p
+                    orbitDownTime = event.eventTime
+                    orbitMoved = false
+                } else {
+                    orbitPointer = -1
+                }
+                MotionEvent.ACTION_MOVE -> if (orbitPointer >= 0 && event.pointerCount == 1) {
+                    val slop = android.view.ViewConfiguration.get(view.context).scaledTouchSlop
+                    if (!orbitMoved && (p - orbitStart).getDistance() > slop) orbitMoved = true
+                    if (orbitMoved) {
+                        val d = p - orbitLast
+                        moveCamera3D { Orbit3D.orbit(it, d.x, d.y, surfaceHeight.toFloat()) }
+                    }
+                    orbitLast = p
+                }
+                MotionEvent.ACTION_POINTER_DOWN -> {
+                    if (orbitMoved) commitCamera3D()
+                    orbitPointer = -1
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (orbitPointer >= 0) {
+                        if (orbitMoved) commitCamera3D()
+                        else if (event.eventTime - orbitDownTime < TAP_SELECT_MS) selectPartAt(p.x, p.y)
+                    }
+                    orbitPointer = -1
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    if (orbitMoved) commitCamera3D()
+                    orbitPointer = -1
+                }
+            }
         }
 
         private fun pick(event: MotionEvent): Boolean {
@@ -4110,6 +4361,12 @@ class MainActivity : ComponentActivity() {
         const val MAX_IMPORT_PAGES = 50
 
         const val ZIP_MIME = "application/zip"
+
+        /** Blinken des gewählten Teils (3D-Malen). */
+        const val HIGHLIGHT_BLINK_MS = 160L
+
+        /** Kürzer gehalten gilt eine Berührung in der 3D-Ansicht als Tippen (Teil wählen). */
+        const val TAP_SELECT_MS = 350L
         /** Vorschaubild der Galerie: lange Kante in Pixeln (Spec 01 §7). */
         const val THUMBNAIL_SIDE = 512
 

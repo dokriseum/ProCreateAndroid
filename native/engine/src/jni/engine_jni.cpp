@@ -122,6 +122,45 @@ atelier::BrushParams brushFromJava(JNIEnv* env, jfloat diameter, jfloat opacity,
     return brush;
 }
 
+/// Szene der 3D-Ansicht aus float[] (Layout siehe EngineFacade.Scene3D.toFloats).
+constexpr jsize kSceneFloats = 22 + 4 * 6;
+
+atelier::Scene3D sceneFromJava(JNIEnv* env, jfloatArray values) {
+    atelier::Scene3D scene;
+    if (values == nullptr || env->GetArrayLength(values) != kSceneFloats) return scene;
+    float f[kSceneFloats];
+    env->GetFloatArrayRegion(values, 0, kSceneFloats, f);
+    scene.active = f[0] != 0.0f;
+    scene.yaw = f[1];
+    scene.pitch = f[2];
+    scene.zoom = f[3];
+    scene.panX = f[4];
+    scene.panY = f[5];
+    scene.fovY = f[6];
+    scene.lightCount = static_cast<int>(f[7]);
+    for (int k = 0; k < 3; ++k) {
+        scene.sky[k] = f[8 + k];
+        scene.horizon[k] = f[11 + k];
+        scene.ground[k] = f[14 + k];
+    }
+    scene.exposure = f[17];
+    scene.showEnvironment = f[18] != 0.0f;
+    scene.transparent = f[19] != 0.0f;
+    scene.selectedPart = static_cast<int>(f[20]);
+    scene.highlight = f[21];
+    for (size_t i = 0; i < 4; ++i) {
+        const float* l = f + 22 + i * 6;
+        atelier::Light3D& light = scene.lights[i];
+        light.azimuth = l[0];
+        light.elevation = l[1];
+        light.color[0] = l[2];
+        light.color[1] = l[3];
+        light.color[2] = l[4];
+        light.intensity = l[5];
+    }
+    return scene;
+}
+
 /// Vorschau-Kontext der Pinselbibliothek: eigenes Gerät ohne Fenster, nur auf dem erzeugenden Thread nutzbar.
 struct PreviewContext {
     std::unique_ptr<atelier::rhi::Device> device;
@@ -646,6 +685,67 @@ Java_app_atelier_engine_JniEngineNative_nativeReadImage(JNIEnv* env, jobject /* 
     env->SetObjectArrayElement(out, 0, size);
     env->SetObjectArrayElement(out, 1, rgba);
     return out;
+}
+
+// 3D-Malen (Spec 08 §8): Ecken je 8 float (Lage, Normale, UV), Dreiecks-Indizes, je Teil {erster Index, Anzahl}
+// und {Metallisch, Rauheit}. Leere Ecken entfernen das Modell. false bei ungültigen Daten.
+JNIEXPORT jboolean JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeSetModel(JNIEnv* env, jobject /* this */, jlong handle,
+                                                       jfloatArray vertices, jintArray indices, jintArray ranges,
+                                                       jfloatArray materials) {
+    if (vertices == nullptr || env->GetArrayLength(vertices) == 0) {
+        fromHandle(handle)->setModel(nullptr);
+        return JNI_TRUE;
+    }
+    const jsize floats = env->GetArrayLength(vertices);
+    if (indices == nullptr || floats % 8 != 0) return JNI_FALSE;
+    std::vector<atelier::rhi::MeshVertex> v(static_cast<size_t>(floats / 8));
+    env->GetFloatArrayRegion(vertices, 0, floats, reinterpret_cast<jfloat*>(v.data()));
+    std::vector<uint32_t> idx(static_cast<size_t>(env->GetArrayLength(indices)));
+    env->GetIntArrayRegion(indices, 0, static_cast<jsize>(idx.size()), reinterpret_cast<jint*>(idx.data()));
+    std::vector<atelier::Model3D::Part> parts;
+    if (ranges != nullptr && materials != nullptr) {
+        const jsize count = env->GetArrayLength(ranges) / 2;
+        if (env->GetArrayLength(materials) != count * 2) return JNI_FALSE;
+        std::vector<jint> r(static_cast<size_t>(count) * 2);
+        std::vector<jfloat> m(static_cast<size_t>(count) * 2);
+        env->GetIntArrayRegion(ranges, 0, count * 2, r.data());
+        env->GetFloatArrayRegion(materials, 0, count * 2, m.data());
+        for (jsize i = 0; i < count; ++i) {
+            if (r[i * 2] < 0 || r[i * 2 + 1] < 0) return JNI_FALSE;
+            parts.push_back({static_cast<uint32_t>(r[i * 2]), static_cast<uint32_t>(r[i * 2 + 1]), m[i * 2],
+                             m[i * 2 + 1]});
+        }
+    }
+    auto model = std::make_shared<atelier::Model3D>();
+    if (!model->assign(std::move(v), std::move(idx), std::move(parts))) return JNI_FALSE;
+    fromHandle(handle)->setModel(std::move(model));
+    return JNI_TRUE;
+}
+
+JNIEXPORT void JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeSetScene(JNIEnv* env, jobject /* this */, jlong handle,
+                                                       jfloatArray scene) {
+    fromHandle(handle)->setScene(sceneFromJava(env, scene));
+}
+
+// Strahltest an einem Oberflächenpunkt: float[]{u, v, Teil}; null bei Fehlschuss.
+JNIEXPORT jfloatArray JNICALL
+Java_app_atelier_engine_JniEngineNative_nativePick3D(JNIEnv* env, jobject /* this */, jlong handle, jfloat x, jfloat y,
+                                                     jboolean anyPart) {
+    const auto hit = fromHandle(handle)->pick3D(x, y, anyPart == JNI_TRUE);
+    if (!hit) return nullptr;
+    const jfloat v[3] = {hit->u, hit->v, static_cast<jfloat>(hit->part)};
+    jfloatArray out = env->NewFloatArray(3);
+    env->SetFloatArrayRegion(out, 0, 3, v);
+    return out;
+}
+
+// Bild der 3D-Ansicht: Object[]{int[]{Breite, Höhe}, byte[] RGBA (leer ohne Modell)}; null ohne Antwort.
+JNIEXPORT jobjectArray JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeReadView3D(JNIEnv* env, jobject /* this */, jlong handle,
+                                                         jfloatArray scene, jint width, jint height) {
+    return imageResult(env, fromHandle(handle)->readView3D(sceneFromJava(env, scene), width, height));
 }
 
 // ColorDrop (Spec 05 §3): Farbe als ARGB (deckend), Punkt in Oberflächenpixeln.

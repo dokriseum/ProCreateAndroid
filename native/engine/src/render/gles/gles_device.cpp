@@ -87,24 +87,46 @@ GLuint linkProgram(const char* source) {
 
 }  // namespace
 
-/// Textur; als Render-Target zusätzlich mit eigenem Framebuffer.
+/// Textur; als Render-Target zusätzlich mit eigenem Framebuffer (und auf Wunsch Tiefenpuffer).
 class GlesTexture final : public rhi::Texture {
 public:
-    GlesTexture(const rhi::TextureDesc& desc, GLuint id, GLuint framebuffer)
-        : desc_(desc), id_(id), framebuffer_(framebuffer) {}
+    GlesTexture(const rhi::TextureDesc& desc, GLuint id, GLuint framebuffer, GLuint depth)
+        : desc_(desc), id_(id), framebuffer_(framebuffer), depth_(depth) {}
     ~GlesTexture() override {
         if (framebuffer_ != 0) glDeleteFramebuffers(1, &framebuffer_);
+        if (depth_ != 0) glDeleteRenderbuffers(1, &depth_);
         glDeleteTextures(1, &id_);
     }
 
     const rhi::TextureDesc& desc() const override { return desc_; }
     GLuint id() const { return id_; }
     GLuint framebuffer() const { return framebuffer_; }
+    bool hasDepth() const { return depth_ != 0; }
 
 private:
     rhi::TextureDesc desc_;
     GLuint id_;
     GLuint framebuffer_;
+    GLuint depth_;
+};
+
+/// Netz: Vertex-Array mit Ecken- und Indexpuffer.
+class GlesMesh final : public rhi::Mesh {
+public:
+    GlesMesh(GLuint vao, GLuint vbo, GLuint ibo, size_t vertices, size_t indices)
+        : vao_(vao), vbo_(vbo), ibo_(ibo), vertices_(vertices), indices_(indices) {}
+    ~GlesMesh() override {
+        glDeleteVertexArrays(1, &vao_);
+        glDeleteBuffers(1, &vbo_);
+        glDeleteBuffers(1, &ibo_);
+    }
+    size_t vertexCount() const override { return vertices_; }
+    size_t indexCount() const override { return indices_; }
+    GLuint vao() const { return vao_; }
+
+private:
+    GLuint vao_, vbo_, ibo_;
+    size_t vertices_, indices_;
 };
 
 std::unique_ptr<GlesDevice> GlesDevice::createOffscreen() {
@@ -239,9 +261,17 @@ bool GlesDevice::initPipelines() {
     quadProgram_ = linkProgram(shaders::k_quad);
     dabProgram_ = linkProgram(shaders::k_dab);
     compositeProgram_ = linkProgram(shaders::k_composite);
-    if (quadProgram_ == 0 || dabProgram_ == 0 || compositeProgram_ == 0) {
+    meshProgram_ = linkProgram(shaders::k_mesh);
+    if (quadProgram_ == 0 || dabProgram_ == 0 || compositeProgram_ == 0 || meshProgram_ == 0) {
         return false;
     }
+    meshViewProjection_ = glGetUniformLocation(meshProgram_, "uViewProjection");
+    meshCamera_ = glGetUniformLocation(meshProgram_, "uCamera");
+    meshMaterial_ = glGetUniformLocation(meshProgram_, "uMaterial");
+    glUseProgram(meshProgram_);
+    glUniform1i(glGetUniformLocation(meshProgram_, "uAlbedo"), 0);
+    glUniform1i(glGetUniformLocation(meshProgram_, "uLights"), 1);
+    glUseProgram(0);
     compositeRect_ = glGetUniformLocation(compositeProgram_, "uRect");
     compositeViewport_ = glGetUniformLocation(compositeProgram_, "uViewport");
     compositeYSign_ = glGetUniformLocation(compositeProgram_, "uYSign");
@@ -333,6 +363,7 @@ GlesDevice::~GlesDevice() {
         glDeleteVertexArrays(1, &dabVertexArray_);
         glDeleteVertexArrays(1, &quadVertexArray_);
         glDeleteProgram(compositeProgram_);
+        glDeleteProgram(meshProgram_);
         glDeleteProgram(dabProgram_);
         glDeleteProgram(quadProgram_);
     }
@@ -374,20 +405,29 @@ std::unique_ptr<rhi::Texture> GlesDevice::createTexture(const rhi::TextureDesc& 
     glBindTexture(GL_TEXTURE_2D, 0);
 
     GLuint framebuffer = 0;
+    GLuint depth = 0;
     if (desc.renderTarget) {
         glGenFramebuffers(1, &framebuffer);
         glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, id, 0);
+        if (desc.depth) {
+            glGenRenderbuffers(1, &depth);
+            glBindRenderbuffer(GL_RENDERBUFFER, depth);
+            glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, desc.width, desc.height);
+            glBindRenderbuffer(GL_RENDERBUFFER, 0);
+            glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, depth);
+        }
         const GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         if (status != GL_FRAMEBUFFER_COMPLETE) {
             LOGE("Framebuffer unvollständig (0x%x) für %dx%d", status, desc.width, desc.height);
             glDeleteFramebuffers(1, &framebuffer);
+            if (depth != 0) glDeleteRenderbuffers(1, &depth);
             glDeleteTextures(1, &id);
             return nullptr;
         }
     }
-    return std::make_unique<GlesTexture>(desc, id, framebuffer);
+    return std::make_unique<GlesTexture>(desc, id, framebuffer, depth);
 }
 
 SurfaceSize GlesDevice::beginFrame(SurfaceSize requested) {
@@ -446,18 +486,88 @@ void GlesDevice::setRenderTarget(rhi::Texture* target) {
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         targetSize_ = frameSize_;
         targetYSign_ = -1.0f;
+        targetDepth_ = false;
     } else {
         const auto* texture = static_cast<GlesTexture*>(target);
         glBindFramebuffer(GL_FRAMEBUFFER, texture->framebuffer());
         targetSize_ = {texture->desc().width, texture->desc().height};
         targetYSign_ = 1.0f;
+        targetDepth_ = texture->hasDepth();
     }
     glViewport(0, 0, targetSize_.width, targetSize_.height);
 }
 
 void GlesDevice::clear(rhi::Color color) {
     glClearColor(color.r, color.g, color.b, color.a);
-    glClear(GL_COLOR_BUFFER_BIT);
+    if (targetDepth_) {
+        glDepthMask(GL_TRUE);
+        glClearDepthf(1.0f);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    } else {
+        glClear(GL_COLOR_BUFFER_BIT);
+    }
+}
+
+std::unique_ptr<rhi::Mesh> GlesDevice::createMesh(const rhi::MeshVertex* vertices, size_t vertexCount,
+                                                  const uint32_t* indices, size_t indexCount) {
+    if (vertexCount == 0 || indexCount == 0) return nullptr;
+    static_assert(sizeof(rhi::MeshVertex) == 8 * sizeof(float), "Eckenlayout des Netz-Shaders");
+    GLuint vao = 0, vbo = 0, ibo = 0;
+    glGenVertexArrays(1, &vao);
+    glBindVertexArray(vao);
+    glGenBuffers(1, &vbo);
+    glBindBuffer(GL_ARRAY_BUFFER, vbo);
+    glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(vertexCount * sizeof(rhi::MeshVertex)), vertices,
+                 GL_STATIC_DRAW);
+    glGenBuffers(1, &ibo);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ibo);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, static_cast<GLsizeiptr>(indexCount * sizeof(uint32_t)), indices,
+                 GL_STATIC_DRAW);
+    const GLsizei stride = sizeof(rhi::MeshVertex);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, nullptr);
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<const void*>(3 * sizeof(float)));
+    glEnableVertexAttribArray(2);
+    glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<const void*>(6 * sizeof(float)));
+    glBindVertexArray(0);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+    if (glGetError() != GL_NO_ERROR) {
+        glDeleteVertexArrays(1, &vao);
+        glDeleteBuffers(1, &vbo);
+        glDeleteBuffers(1, &ibo);
+        return nullptr;
+    }
+    return std::make_unique<GlesMesh>(vao, vbo, ibo, vertexCount, indexCount);
+}
+
+void GlesDevice::drawMesh(const rhi::Mesh& mesh, const rhi::MeshDraw& draw) {
+    if (!targetDepth_ || draw.albedo == nullptr || draw.lights == nullptr || draw.indexCount == 0) return;
+    const auto& m = static_cast<const GlesMesh&>(mesh);
+    if (draw.firstIndex + draw.indexCount > m.indexCount()) return;
+    glUseProgram(meshProgram_);
+    glUniformMatrix4fv(meshViewProjection_, 1, GL_FALSE, draw.viewProjection);
+    glUniform4f(meshCamera_, draw.camera[0], draw.camera[1], draw.camera[2], draw.exposure);
+    glUniform4f(meshMaterial_, draw.metallic, draw.roughness, draw.highlight, static_cast<float>(draw.lightCount));
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, static_cast<const GlesTexture*>(draw.albedo)->id());
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, static_cast<const GlesTexture*>(draw.lights)->id());
+    glDisable(GL_BLEND);
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LEQUAL);
+    glDepthMask(GL_TRUE);
+    glBindVertexArray(m.vao());
+    glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(draw.indexCount), GL_UNSIGNED_INT,
+                   reinterpret_cast<const void*>(static_cast<uintptr_t>(draw.firstIndex) * sizeof(uint32_t)));
+    glBindVertexArray(0);
+    glDisable(GL_DEPTH_TEST);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glActiveTexture(GL_TEXTURE0);
 }
 
 void GlesDevice::drawTexturedQuad(const rhi::Texture& texture, rhi::Rect destination, rhi::Rect source, float opacity) {

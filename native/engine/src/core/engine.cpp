@@ -212,6 +212,52 @@ void Engine::setGuide(GuideParams guide) {
     wake_.notify_all();
 }
 
+void Engine::setModel(std::shared_ptr<const Model3D> model) {
+    {
+        std::lock_guard lock(mutex_);
+        model_ = std::move(model);
+        modelPending_ = true;
+    }
+    wake_.notify_all();
+}
+
+void Engine::setScene(const Scene3D& scene) {
+    {
+        std::lock_guard lock(mutex_);
+        scene_ = scene;
+        scenePending_ = true;
+    }
+    wake_.notify_all();
+}
+
+std::optional<Model3D::Hit> Engine::pick3D(float x, float y, bool anyPart) const {
+    std::shared_ptr<const Model3D> model;
+    Scene3D scene;
+    SurfaceSize surface;
+    {
+        std::lock_guard lock(mutex_);
+        model = model_;
+        scene = scene_;
+        surface = size_;
+    }
+    if (!model) return std::nullopt;
+    if (anyPart) scene.selectedPart = -1;
+    return Renderer::pick3D(*model, scene, surface, x, y);
+}
+
+std::optional<Engine::Image> Engine::readView3D(const Scene3D& scene, int32_t width, int32_t height,
+                                                int timeoutMillis) {
+    if (width <= 0 || height <= 0) return std::nullopt;
+    {
+        std::lock_guard lock(mutex_);
+        view3DRequest_ = std::make_pair(scene, SurfaceSize{width, height});
+    }
+    auto result = readImage(timeoutMillis);
+    std::lock_guard lock(mutex_);
+    view3DRequest_.reset();
+    return result;
+}
+
 void Engine::setSpeedDistance(float pxPerSecond) {
     {
         std::lock_guard lock(mutex_);
@@ -433,7 +479,8 @@ void Engine::renderLoop() {
             if (quit_) return true;
             // Während eines Oberflächenwechsels nur die Freigabe bestätigen, nichts erzeugen.
             if (surfaceChanging_) return !deviceReleased_;
-            return !commands_.empty() || inputPending_ || brushPending_ || guidePending_ || viewPending_ || !brushImages_.empty() ||
+            return !commands_.empty() || inputPending_ || brushPending_ || guidePending_ || viewPending_ ||
+                   modelPending_ || scenePending_ || !brushImages_.empty() ||
                    recordStart_ || recordStop_ || exportRequest_.has_value() || imageRequest_ ||
                    (surface_ && (renderRequested_ || generation_ != deviceGeneration));
         };
@@ -497,9 +544,17 @@ void Engine::renderLoop() {
             const bool selection = imageSelection_;
             const bool transform = imageTransform_;
             const int64_t layer = imageLayer_;
+            const auto view3D = view3DRequest_;
             lock.unlock();
             Image result;
-            if (transform) {
+            if (view3D) {
+                if (device) result.rgba = renderer.readView3D(*device, view3D->first, view3D->second.width,
+                                                              view3D->second.height);
+                if (!result.rgba.empty()) {
+                    result.width = view3D->second.width;
+                    result.height = view3D->second.height;
+                }
+            } else if (transform) {
                 const rhi::Rect b = renderer.transformBounds();
                 const float v[4] = {b.x, b.y, b.width, b.height};
                 result.rgba.resize(sizeof(v));
@@ -563,6 +618,15 @@ void Engine::renderLoop() {
         if (guidePending_) {
             renderer.setGuide(guide_);
             guidePending_ = false;
+        }
+
+        if (modelPending_ || scenePending_) {
+            // Vor der Eingabe: Samples nach dem Wechsel in die 3D-Ansicht malen schon über den Strahltest.
+            if (modelPending_) renderer.setModel(model_);
+            if (scenePending_) renderer.setScene(scene_);
+            modelPending_ = false;
+            scenePending_ = false;
+            if (surface_) renderRequested_ = true;
         }
 
         if (brushPending_) {
