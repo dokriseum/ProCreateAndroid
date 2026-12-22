@@ -73,5 +73,7 @@ class CropModelTest {
         // 8 GB Gerät, largeMemoryClass 512 MB: Budget 409,6 MB, abzüglich 160 MB; 2048² · 4 · 1,1 ≈ 18,45 MB je Ebene.
         assertEquals(14, maxLayers(2048, 2048, 8L shl 30, 512))
         assertEquals(0, maxLayers(4096, 4096, 1L shl 30, 128))
+        // 16-Bit-Leinwand: doppelter Speicher je Ebene.
+        assertEquals(7, maxLayers(2048, 2048, 8L shl 30, 512, bytesPerPixel = 8))
     }
 }

@@ -265,6 +265,11 @@
     <string name="gallery_size_invalid">Jede Seite muss zwischen 1 und %1$d px liegen.</string>
     <string name="gallery_dpi">%1$d DPI</string>
     <string name="gallery_dpi_label">DPI</string>
+    <string name="gallery_profile">Farbprofil</string>
+    <string name="gallery_bit_depth">Farbtiefe</string>
+    <string name="profile_srgb">sRGB IEC61966-2.1</string>
+    <string name="profile_cmyk_coated">Generisches CMYK (gestrichen)</string>
+    <string name="profile_cmyk_uncoated">CMYK ungestrichen</string>
     <string name="gallery_width">Breite</string>
     <string name="gallery_height">Höhe</string>
     <string name="gallery_create">Anlegen</string>
@@ -846,6 +851,10 @@
     <string name="actions_quality_lossless">Qualität: 100 (verlustfrei)</string>
     <string name="actions_tiff_8">8 Bit</string>
     <string name="actions_tiff_16">16 Bit</string>
+    <string name="actions_tiff_cmyk">CMYK-Leinwand: TIFF wird in CMYK geschrieben, auf weißem Papier ohne Transparenz.</string>
+    <string name="actions_soft_proof">Druckvorschau (Soft-Proof)</string>
+    <string name="actions_color_info">Farbprofil: %1$s · %2$s</string>
+    <string name="actions_deep_unavailable">Dieses Gerät kann nicht in 16 Bit malen; die Leinwand läuft in 8 Bit.</string>
     <string name="actions_pdf_good">Gut</string>
     <string name="actions_pdf_better">Besser</string>
     <string name="actions_pdf_best">Beste</string>

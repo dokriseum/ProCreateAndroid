@@ -426,7 +426,8 @@ class MainActivity : ComponentActivity() {
     private fun layerLimit(width: Int, height: Int): Int {
         val am = getSystemService(ActivityManager::class.java)
         val info = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
-        return maxLayers(width, height, info.totalMem, am.largeMemoryClass)
+        val deep = if (::engine.isInitialized && !engine.isClosed) engine.deepColor else document?.deepColor == true
+        return maxLayers(width, height, info.totalMem, am.largeMemoryClass, if (deep) 8 else 4)
     }
 
     /**
@@ -656,6 +657,11 @@ class MainActivity : ComponentActivity() {
         override fun setPageAssist(on: Boolean) = this@MainActivity.setPageAssist(on)
 
         override fun setAnimationAssist(on: Boolean) = this@MainActivity.setAnimationAssist(on)
+
+        override fun setSoftProof(on: Boolean) {
+            softProof = on
+            applyColorProof(controller.document)
+        }
 
         override fun exportAnimation() {
             actionsOpen = false
@@ -2055,6 +2061,13 @@ class MainActivity : ComponentActivity() {
 
     // Referenzfenster (Spec 08 §5): Fenster, Live-Gesamtansicht, Referenzbild (bei der Leinwand gespeichert).
     private var referenceOpen by mutableStateOf(false)
+
+    /** Druckvorschau einer CMYK-Leinwand (Spec 05 §4); gilt für die Sitzung, Standard an. */
+    private var softProof by mutableStateOf(true)
+
+    private fun applyColorProof(doc: Document) {
+        engine.setColorProof(if (softProof) doc.colorProfile.proofModel else 0)
+    }
     private var referenceWindow by mutableStateOf(ReferenceWindowState())
     private var referencePreview by mutableStateOf<ImageBitmap?>(null)
     private var referenceImage by mutableStateOf<ImageBitmap?>(null)
@@ -2711,7 +2724,8 @@ class MainActivity : ComponentActivity() {
             }
         }
         val initial = loaded?.document ?: Document.create(DocumentId.random(), 2048, 2048, getString(R.string.layer_default_name, 1))
-        engine = EngineFacade(initial.width, initial.height)
+        engine = EngineFacade(initial.width, initial.height, initial.deepColor)
+        applyColorProof(initial)
         controller = CanvasController(
             initial,
             engine,
@@ -3156,6 +3170,14 @@ class MainActivity : ComponentActivity() {
                                     model3D = document?.scene3D?.takeIf { mesh3D != null }?.let {
                                         app.atelier.canvas.Model3DActionsState(view3D, it.fingerPainting)
                                     },
+                                    color = document?.let { doc ->
+                                        app.atelier.canvas.CanvasColorState(
+                                            profile = doc.colorProfile,
+                                            deepColor = engine.deepColor,
+                                            deepUnavailable = doc.deepColor && !engine.deepColor,
+                                            softProof = softProof,
+                                        )
+                                    } ?: app.atelier.canvas.CanvasColorState(),
                                     modifier = Modifier.align(Alignment.TopStart).padding(top = BAR_HEIGHT + 8.dp, start = 72.dp),
                                 )
                             }

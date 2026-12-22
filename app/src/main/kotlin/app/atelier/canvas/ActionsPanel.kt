@@ -37,6 +37,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import app.atelier.R
+import app.atelier.core.document.ColorProfile
 import app.atelier.core.io.settings.InterfaceSettings
 import app.atelier.core.io.timelapse.TimelapseQuality
 import app.atelier.share.ExportFormat
@@ -78,6 +79,9 @@ interface CanvasActions {
 
     /** Leinwand › Animationsassistent (Spec 08 §6). */
     fun setAnimationAssist(on: Boolean) {}
+
+    /** Leinwand › Druckvorschau einer CMYK-Leinwand (Spec 05 §4). */
+    fun setSoftProof(on: Boolean) {}
 
     /** Teilen › Animation: GIF, APNG, Video oder PNG je Frame (Spec 08 §6). */
     fun exportAnimation() {}
@@ -138,6 +142,16 @@ interface CanvasActions {
 /** Stand des Zeitraffers für den Tab „Video". */
 data class TimelapseState(val frames: Int, val recording: Boolean, val quality: TimelapseQuality)
 
+/** Farbprofil und Farbtiefe der Leinwand für den Tab „Leinwand" (Spec 01 §2, 05 §4). */
+data class CanvasColorState(
+    val profile: ColorProfile = ColorProfile.Srgb,
+    /** Ebenen tatsächlich in 16 Bit (die GPU kann es). */
+    val deepColor: Boolean = false,
+    /** 16 Bit gewünscht, aber die GPU kann es nicht: die Leinwand läuft in 8 Bit. */
+    val deepUnavailable: Boolean = false,
+    val softProof: Boolean = true,
+)
+
 /** Stand einer 3D-Leinwand für den Tab „3D". */
 data class Model3DActionsState(val view3D: Boolean, val fingerPainting: Boolean)
 
@@ -161,6 +175,7 @@ fun ActionsPanel(
     pageAssist: Boolean = false,
     animationAssist: Boolean = false,
     model3D: Model3DActionsState? = null,
+    color: CanvasColorState = CanvasColorState(),
 ) {
     var tab by rememberSaveable { mutableStateOf(ActionsTab.Add) }
     var format by rememberSaveable { mutableStateOf(ExportFormat.Png) }
@@ -262,6 +277,19 @@ fun ActionsPanel(
                         )
                     }
                     ActionRow(stringResource(R.string.actions_fullscreen), "actions-fullscreen", actions::fullscreen)
+                    if (color.profile.cmyk) {
+                        PrefSwitch(stringResource(R.string.actions_soft_proof), "actions-soft-proof", color.softProof, actions::setSoftProof)
+                    }
+                    Text(
+                        stringResource(
+                            R.string.actions_color_info,
+                            stringResource(app.atelier.gallery.profileLabel(color.profile)),
+                            stringResource(if (color.deepColor) R.string.actions_tiff_16 else R.string.actions_tiff_8),
+                        ) + if (color.deepUnavailable) "\n" + stringResource(R.string.actions_deep_unavailable) else "",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 4.dp).testTag("actions-color-info"),
+                    )
                 }
                 ActionsTab.Prefs -> {
                     PrefSwitch(stringResource(R.string.prefs_light), "prefs-light", prefs.lightInterface) {
@@ -406,13 +434,23 @@ fun ActionsPanel(
                                 modifier = Modifier.testTag("actions-quality"),
                             )
                         }
-                        ExportFormat.Tiff -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf(false, true).forEach { bits ->
-                                FilterChip(
-                                    selected = sixteenBit == bits,
-                                    onClick = { sixteenBit = bits },
-                                    label = { Text(stringResource(if (bits) R.string.actions_tiff_16 else R.string.actions_tiff_8)) },
-                                    modifier = Modifier.testTag("actions-tiff-${if (bits) 16 else 8}"),
+                        ExportFormat.Tiff, ExportFormat.Png -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf(false, true).forEach { bits ->
+                                    FilterChip(
+                                        selected = sixteenBit == bits,
+                                        onClick = { sixteenBit = bits },
+                                        label = { Text(stringResource(if (bits) R.string.actions_tiff_16 else R.string.actions_tiff_8)) },
+                                        modifier = Modifier.testTag("actions-tiff-${if (bits) 16 else 8}"),
+                                    )
+                                }
+                            }
+                            if (format == ExportFormat.Tiff && color.profile.cmyk) {
+                                Text(
+                                    stringResource(R.string.actions_tiff_cmyk),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.testTag("actions-tiff-cmyk"),
                                 )
                             }
                         }

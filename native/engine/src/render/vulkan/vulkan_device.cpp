@@ -2,6 +2,8 @@
 
 #include "shaders_spirv.h"
 
+#include "atelier/half.h"
+
 #include <android/log.h>
 
 #include <algorithm>
@@ -45,8 +47,9 @@ struct QuadParams {
     float mapY[3];
     float ySign;
     float viewport[2];
+    float proof;
 };
-static_assert(sizeof(QuadParams) == 88 && offsetof(QuadParams, viewport) == 80, "Layout wie quad.glsl");
+static_assert(sizeof(QuadParams) == 92 && offsetof(QuadParams, proof) == 88, "Layout wie quad.glsl");
 
 struct DabParams {
     float color[4];
@@ -1274,18 +1277,28 @@ void VulkanDevice::drawMesh(const rhi::Mesh& mesh, const rhi::MeshDraw& draw) {
     vkCmdDrawIndexed(slot().cmd, draw.indexCount, 1, draw.firstIndex, 0, 0);
 }
 
-void VulkanDevice::writeRegion(rhi::Texture& texture, rhi::Rect region, const void* pixels) {
-    auto& t = static_cast<VulkanTexture&>(texture);
+bool VulkanDevice::validRegion(const VulkanTexture& t, rhi::Rect region, bool read) const {
     const auto x = static_cast<int32_t>(region.x);
     const auto y = static_cast<int32_t>(region.y);
     const auto w = static_cast<int32_t>(region.width);
     const auto h = static_cast<int32_t>(region.height);
-    if (t.format() != kRgba8 || w <= 0 || h <= 0 || x < 0 || y < 0 || x + w > t.desc().width ||
-        y + h > t.desc().height) {
-        LOGE("writeRegion: ungültiger Bereich oder Format");
-        return;
+    if (read && !t.desc().renderTarget) {
+        LOGE("readRegion: Textur ist kein Render-Target");
+        return false;
     }
-    const VkDeviceSize bytes = static_cast<VkDeviceSize>(w) * static_cast<VkDeviceSize>(h) * 4;
+    if (w <= 0 || h <= 0 || x < 0 || y < 0 || x + w > t.desc().width || y + h > t.desc().height) {
+        LOGE("%s: Bereich außerhalb der Textur", read ? "readRegion" : "writeRegion");
+        return false;
+    }
+    return true;
+}
+
+void VulkanDevice::writeImage(VulkanTexture& t, rhi::Rect region, const void* pixels) {
+    if (!validRegion(t, region, false)) return;
+    const auto w = static_cast<int32_t>(region.width);
+    const auto h = static_cast<int32_t>(region.height);
+    const VkDeviceSize bytes = static_cast<VkDeviceSize>(w) * static_cast<VkDeviceSize>(h) *
+                               rhi::bytesPerPixel(t.desc().format);
     const Allocation staging = upload(bytes);
     if (staging.data == nullptr) return;
     std::memcpy(staging.data, pixels, static_cast<size_t>(bytes));
@@ -1293,19 +1306,33 @@ void VulkanDevice::writeRegion(rhi::Texture& texture, rhi::Rect region, const vo
     VkBufferImageCopy copy{};
     copy.bufferOffset = staging.offset;
     copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    copy.imageOffset = {x, y, 0};
+    copy.imageOffset = {static_cast<int32_t>(region.x), static_cast<int32_t>(region.y), 0};
     copy.imageExtent = {static_cast<uint32_t>(w), static_cast<uint32_t>(h), 1};
     vkCmdCopyBufferToImage(slot().cmd, staging.buffer, t.image(), VK_IMAGE_LAYOUT_GENERAL, 1, &copy);
     barrier();
 }
 
+void VulkanDevice::writeRegion(rhi::Texture& texture, rhi::Rect region, const void* pixels) {
+    auto& t = static_cast<VulkanTexture&>(texture);
+    if (t.format() == kRgba16f) {
+        const size_t channels = static_cast<size_t>(std::max(0.0f, region.width)) *
+                                static_cast<size_t>(std::max(0.0f, region.height)) * 4;
+        std::vector<uint16_t> half(channels);
+        unormToHalf(static_cast<const uint8_t*>(pixels), half.data(), channels);
+        writeImage(t, region, half.data());
+        return;
+    }
+    writeImage(t, region, pixels);
+}
+
+void VulkanDevice::writeRegionNative(rhi::Texture& texture, rhi::Rect region, const void* pixels) {
+    writeImage(static_cast<VulkanTexture&>(texture), region, pixels);
+}
+
 bool VulkanDevice::readImage(const VulkanTexture& texture, int32_t x, int32_t y, int32_t width, int32_t height,
                              void* out) {
-    if (texture.format() != kRgba8) {
-        LOGE("Zurücklesen nur für RGBA8");
-        return false;
-    }
-    const VkDeviceSize bytes = static_cast<VkDeviceSize>(width) * static_cast<VkDeviceSize>(height) * 4;
+    const VkDeviceSize bytes = static_cast<VkDeviceSize>(width) * static_cast<VkDeviceSize>(height) *
+                               rhi::bytesPerPixel(texture.desc().format);
     if (bytes > readbackSize_) {
         if (readback_ != VK_NULL_HANDLE) {
             vkDestroyBuffer(device_, readback_, nullptr);  // nur synchron benutzt: nichts mehr unterwegs
@@ -1353,28 +1380,31 @@ bool VulkanDevice::readImage(const VulkanTexture& texture, int32_t x, int32_t y,
 
 bool VulkanDevice::readRegion(const rhi::Texture& texture, rhi::Rect region, void* out) {
     const auto& t = static_cast<const VulkanTexture&>(texture);
-    if (!t.desc().renderTarget) {
-        LOGE("readRegion: Textur ist kein Render-Target");
-        return false;
-    }
+    if (!validRegion(t, region, true)) return false;
     const auto x = static_cast<int32_t>(region.x);
     const auto y = static_cast<int32_t>(region.y);
     const auto w = static_cast<int32_t>(region.width);
     const auto h = static_cast<int32_t>(region.height);
-    if (w <= 0 || h <= 0 || x < 0 || y < 0 || x + w > t.desc().width || y + h > t.desc().height) {
-        LOGE("readRegion: Bereich außerhalb der Textur");
-        return false;
+    if (t.format() == kRgba16f) {
+        const size_t channels = static_cast<size_t>(w) * static_cast<size_t>(h) * 4;
+        std::vector<uint16_t> half(channels);
+        if (!readImage(t, x, y, w, h, half.data())) return false;
+        halfToUnorm(half.data(), static_cast<uint8_t*>(out), channels);
+        return true;
     }
     return readImage(t, x, y, w, h, out);
 }
 
-bool VulkanDevice::readTexture(const rhi::Texture& texture, void* out) {
+bool VulkanDevice::readRegionNative(const rhi::Texture& texture, rhi::Rect region, void* out) {
     const auto& t = static_cast<const VulkanTexture&>(texture);
-    if (!t.desc().renderTarget) {
-        LOGE("readTexture: Textur ist kein Render-Target");
-        return false;
-    }
-    return readImage(t, 0, 0, t.desc().width, t.desc().height, out);
+    if (!validRegion(t, region, true)) return false;
+    return readImage(t, static_cast<int32_t>(region.x), static_cast<int32_t>(region.y),
+                     static_cast<int32_t>(region.width), static_cast<int32_t>(region.height), out);
+}
+
+bool VulkanDevice::readTexture(const rhi::Texture& texture, void* out) {
+    const auto& d = texture.desc();
+    return readRegion(texture, {0.0f, 0.0f, static_cast<float>(d.width), static_cast<float>(d.height)}, out);
 }
 
 // --- Frames ---
@@ -1692,6 +1722,7 @@ void VulkanDevice::drawTexturedQuad(const rhi::Texture& texture, rhi::Rect desti
     p.ySign = 1.0f;  // Vulkan zählt Zeilen in allen Zielen von oben
     p.viewport[0] = static_cast<float>(targetSize_.width);
     p.viewport[1] = static_cast<float>(targetSize_.height);
+    p.proof = static_cast<float>(colorProof_);
     const bool nearest = quadNearest_ && t.desc().filter != rhi::TextureFilter::Nearest;
     const VkSampler s = nearest ? sampler(false, t.desc().repeat, false) : samplerFor(t);
     bindDraw(Program::Quad, Blend::Over, &p, sizeof(p), {&t, nullptr, nullptr}, {s, VK_NULL_HANDLE, VK_NULL_HANDLE});

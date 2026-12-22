@@ -10,6 +10,14 @@ import java.nio.ByteBuffer
 internal interface EngineNative {
     fun version(): String
     fun create(width: Int, height: Int): Long
+    /** 16-Bit-Leinwand (Spec 01 §2): Ebenen als RGBA16F, sofern die GPU es kann. */
+    fun create(width: Int, height: Int, deepColor: Boolean): Long = create(width, height)
+    /** Liegen die Ebenen tatsächlich in 16 Bit? */
+    fun deepColor(handle: Long): Boolean = false
+    /** Druckvorschau (Spec 05 §4): 0 = aus, 1 = gestrichen, 2 = ungestrichen. */
+    fun setColorProof(handle: Long, model: Int) {}
+    /** Wie [readImage] im Speicherformat der Ebenen; int[]{Breite, Höhe, 1 = RGBA16F}. */
+    fun readImageNative(handle: Long): Array<Any>? = null
     fun destroy(handle: Long)
     fun attachSurface(handle: Long, surface: Surface): Boolean
     fun detachSurface(handle: Long)
@@ -158,7 +166,11 @@ internal object JniEngineNative : EngineNative {
     }
 
     override fun version(): String = nativeVersion()
-    override fun create(width: Int, height: Int): Long = nativeCreate(width, height)
+    override fun create(width: Int, height: Int): Long = nativeCreate(width, height, false)
+    override fun create(width: Int, height: Int, deepColor: Boolean): Long = nativeCreate(width, height, deepColor)
+    override fun deepColor(handle: Long): Boolean = nativeDeepColor(handle)
+    override fun setColorProof(handle: Long, model: Int) = nativeSetColorProof(handle, model)
+    override fun readImageNative(handle: Long): Array<Any>? = nativeReadImageNative(handle)
     override fun destroy(handle: Long) = nativeDestroy(handle)
     override fun attachSurface(handle: Long, surface: Surface): Boolean = nativeAttachSurface(handle, surface)
     override fun detachSurface(handle: Long) = nativeDetachSurface(handle)
@@ -280,7 +292,10 @@ internal object JniEngineNative : EngineNative {
         nativeSetLayers(handle, ids, visible, opacity, blendModes, locked, structure, activeId, backgroundArgb, backgroundVisible)
 
     private external fun nativeVersion(): String
-    private external fun nativeCreate(width: Int, height: Int): Long
+    private external fun nativeCreate(width: Int, height: Int, deepColor: Boolean): Long
+    private external fun nativeDeepColor(handle: Long): Boolean
+    private external fun nativeSetColorProof(handle: Long, model: Int)
+    private external fun nativeReadImageNative(handle: Long): Array<Any>?
     private external fun nativeDestroy(handle: Long)
     private external fun nativeAttachSurface(handle: Long, surface: Surface): Boolean
     private external fun nativeDetachSurface(handle: Long)

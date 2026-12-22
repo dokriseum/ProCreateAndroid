@@ -35,13 +35,29 @@ class EngineFacade internal constructor(
     /** Leinwandgröße in Pixeln; muss zum Dokument passen ([setDocument]). */
     val canvasWidth: Int = DEFAULT_CANVAS_SIZE,
     val canvasHeight: Int = DEFAULT_CANVAS_SIZE,
+    /** 16-Bit-Leinwand (Spec 01 §2): Ebenen als RGBA16F, wenn die GPU es kann ([deepColor]). */
+    deepColorWanted: Boolean = false,
 ) : AutoCloseable, DocumentRenderer {
 
-    constructor(canvasWidth: Int = DEFAULT_CANVAS_SIZE, canvasHeight: Int = DEFAULT_CANVAS_SIZE) :
-        this(JniEngineNative, canvasWidth, canvasHeight)
+    constructor(
+        canvasWidth: Int = DEFAULT_CANVAS_SIZE,
+        canvasHeight: Int = DEFAULT_CANVAS_SIZE,
+        deepColor: Boolean = false,
+    ) : this(JniEngineNative, canvasWidth, canvasHeight, deepColor)
 
     private val ownerThread: Thread = Thread.currentThread()
-    private var handle: Long = native.create(canvasWidth, canvasHeight)
+    private var handle: Long =
+        if (deepColorWanted) native.create(canvasWidth, canvasHeight, true) else native.create(canvasWidth, canvasHeight)
+
+    /** Liegen die Ebenen in 16 Bit? Bis zum ersten Gerät der Wunsch, danach das Ergebnis. */
+    val deepColor: Boolean
+        get() = !isClosed && native.deepColor(handle)
+
+    /** Druckvorschau einer CMYK-Leinwand (Spec 05 §4): 0 = aus, 1 = gestrichen, 2 = ungestrichen. */
+    fun setColorProof(model: Int) {
+        checkUsable()
+        native.setColorProof(handle, model)
+    }
 
     init {
         check(handle != 0L) { "Native-Engine konnte nicht erzeugt werden" }
@@ -298,6 +314,22 @@ class EngineFacade internal constructor(
         val rgba = result[1] as ByteArray
         if (size[0] <= 0 || size[1] <= 0 || rgba.size != size[0] * size[1] * 4) return null
         return CanvasImage(size[0], size[1], rgba)
+    }
+
+    /**
+     * Wie [readImage]; von einer 16-Bit-Leinwand mit dem Bild in voller Tiefe ([CanvasImage.half], 16-Bit-Export).
+     * Blockiert wie [readImage].
+     */
+    fun readImageDeep(): CanvasImage? {
+        if (isClosed) return null
+        if (!deepColor) return readImage()
+        val result = native.readImageNative(handle) ?: return null
+        val size = result[0] as IntArray
+        val pixels = result[1] as ByteArray
+        if (size.size < 3 || size[0] <= 0 || size[1] <= 0) return null
+        if (size[2] == 0) return if (pixels.size == size[0] * size[1] * 4) CanvasImage(size[0], size[1], pixels) else null
+        if (pixels.size != size[0] * size[1] * 8) return null
+        return CanvasImage(size[0], size[1], HalfFloat.toRgba8(pixels), pixels)
     }
 
     /**

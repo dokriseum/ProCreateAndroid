@@ -1,5 +1,7 @@
 #include "gles_device.h"
 
+#include "atelier/half.h"
+
 #include "shaders_gles.h"
 
 #include <EGL/eglext.h>
@@ -8,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <vector>
 
 #define LOG_TAG "AtelierGles"
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
@@ -297,6 +300,7 @@ bool GlesDevice::initPipelines() {
     quadSource_ = glGetUniformLocation(quadProgram_, "uSource");
     quadClamp_ = glGetUniformLocation(quadProgram_, "uClamp");
     quadOpacity_ = glGetUniformLocation(quadProgram_, "uOpacity");
+    quadProof_ = glGetUniformLocation(quadProgram_, "uProof");
     dabViewport_ = glGetUniformLocation(dabProgram_, "uViewport");
     dabYSign_ = glGetUniformLocation(dabProgram_, "uYSign");
     dabColor_ = glGetUniformLocation(dabProgram_, "uColor");
@@ -591,6 +595,7 @@ void GlesDevice::drawTexturedQuad(const rhi::Texture& texture, rhi::Rect destina
     glUniform3f(quadMapY_, m.b, m.d, m.ty);
     glUniform2f(quadViewport_, static_cast<float>(targetSize_.width), static_cast<float>(targetSize_.height));
     glUniform1f(quadYSign_, targetYSign_);
+    glUniform1f(quadProof_, static_cast<float>(colorProof_));
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, glTexture.id());
     glUniform1i(quadTexture_, 0);
@@ -742,8 +747,51 @@ void GlesDevice::endFrame() {
     lastFrameId_ = frameId;
 }
 
+bool GlesDevice::readHalf(const rhi::Texture& texture, rhi::Rect region, uint16_t* out) {
+    const auto& glTexture = static_cast<const GlesTexture&>(texture);
+    if (glTexture.framebuffer() == 0) {
+        LOGE("readRegion: Textur ist kein Render-Target");
+        return false;
+    }
+    GLint previous = 0;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previous);
+    glBindFramebuffer(GL_FRAMEBUFFER, glTexture.framebuffer());
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    const auto x = static_cast<GLint>(region.x);
+    const auto y = static_cast<GLint>(region.y);
+    const auto w = static_cast<GLsizei>(region.width);
+    const auto h = static_cast<GLsizei>(region.height);
+    const size_t channels = static_cast<size_t>(w) * static_cast<size_t>(h) * 4;
+    // Gleitkomma-Ziele liefern RGBA/FLOAT; manche Treiber nennen RGBA/HALF_FLOAT als eigenes Leseformat.
+    GLint readFormat = 0;
+    GLint readType = 0;
+    glGetIntegerv(GL_IMPLEMENTATION_COLOR_READ_FORMAT, &readFormat);
+    glGetIntegerv(GL_IMPLEMENTATION_COLOR_READ_TYPE, &readType);
+    if (readFormat == GL_RGBA && readType == GL_HALF_FLOAT) {
+        glReadPixels(x, y, w, h, GL_RGBA, GL_HALF_FLOAT, out);
+    } else {
+        std::vector<float> floats(channels);
+        glReadPixels(x, y, w, h, GL_RGBA, GL_FLOAT, floats.data());
+        for (size_t i = 0; i < channels; ++i) out[i] = floatToHalf(floats[i]);
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(previous));
+    const GLenum error = glGetError();
+    if (error != GL_NO_ERROR) {
+        LOGE("readRegion (RGBA16F) fehlgeschlagen: 0x%x", error);
+        return false;
+    }
+    return true;
+}
+
 bool GlesDevice::readRegion(const rhi::Texture& texture, rhi::Rect region, void* out) {
     const auto& glTexture = static_cast<const GlesTexture&>(texture);
+    if (glTexture.desc().format == rhi::TextureFormat::RGBA16F) {
+        const size_t channels = static_cast<size_t>(region.width) * static_cast<size_t>(region.height) * 4;
+        std::vector<uint16_t> half(channels);
+        if (!readHalf(texture, region, half.data())) return false;
+        halfToUnorm(half.data(), static_cast<uint8_t*>(out), channels);
+        return true;
+    }
     if (glTexture.framebuffer() == 0) {
         LOGE("readRegion: Textur ist kein Render-Target");
         return false;
@@ -766,6 +814,13 @@ bool GlesDevice::readRegion(const rhi::Texture& texture, rhi::Rect region, void*
 
 void GlesDevice::writeRegion(rhi::Texture& texture, rhi::Rect region, const void* pixels) {
     const auto& glTexture = static_cast<const GlesTexture&>(texture);
+    if (glTexture.desc().format == rhi::TextureFormat::RGBA16F) {
+        const size_t channels = static_cast<size_t>(region.width) * static_cast<size_t>(region.height) * 4;
+        std::vector<uint16_t> half(channels);
+        unormToHalf(static_cast<const uint8_t*>(pixels), half.data(), channels);
+        writeRegionNative(texture, region, half.data());
+        return;
+    }
     glBindTexture(GL_TEXTURE_2D, glTexture.id());
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     glTexSubImage2D(GL_TEXTURE_2D, 0, static_cast<GLint>(region.x), static_cast<GLint>(region.y),
@@ -774,24 +829,30 @@ void GlesDevice::writeRegion(rhi::Texture& texture, rhi::Rect region, const void
     glBindTexture(GL_TEXTURE_2D, 0);
 }
 
-bool GlesDevice::readTexture(const rhi::Texture& texture, void* out) {
+bool GlesDevice::readRegionNative(const rhi::Texture& texture, rhi::Rect region, void* out) {
+    if (texture.desc().format == rhi::TextureFormat::RGBA16F) {
+        return readHalf(texture, region, static_cast<uint16_t*>(out));
+    }
+    return readRegion(texture, region, out);
+}
+
+void GlesDevice::writeRegionNative(rhi::Texture& texture, rhi::Rect region, const void* pixels) {
     const auto& glTexture = static_cast<const GlesTexture&>(texture);
-    if (glTexture.framebuffer() == 0) {
-        LOGE("readTexture: Textur ist kein Render-Target");
-        return false;
+    if (glTexture.desc().format != rhi::TextureFormat::RGBA16F) {
+        writeRegion(texture, region, pixels);
+        return;
     }
-    GLint previous = 0;
-    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previous);
-    glBindFramebuffer(GL_FRAMEBUFFER, glTexture.framebuffer());
-    glPixelStorei(GL_PACK_ALIGNMENT, 1);
-    glReadPixels(0, 0, glTexture.desc().width, glTexture.desc().height, GL_RGBA, GL_UNSIGNED_BYTE, out);
-    glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(previous));
-    const GLenum error = glGetError();
-    if (error != GL_NO_ERROR) {
-        LOGE("readTexture fehlgeschlagen: 0x%x", error);
-        return false;
-    }
-    return true;
+    glBindTexture(GL_TEXTURE_2D, glTexture.id());
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, static_cast<GLint>(region.x), static_cast<GLint>(region.y),
+                    static_cast<GLsizei>(region.width), static_cast<GLsizei>(region.height), GL_RGBA, GL_HALF_FLOAT,
+                    pixels);
+    glBindTexture(GL_TEXTURE_2D, 0);
+}
+
+bool GlesDevice::readTexture(const rhi::Texture& texture, void* out) {
+    const auto& d = texture.desc();
+    return readRegion(texture, {0.0f, 0.0f, static_cast<float>(d.width), static_cast<float>(d.height)}, out);
 }
 
 }  // namespace atelier::gles

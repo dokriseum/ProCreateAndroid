@@ -4,6 +4,7 @@ import app.atelier.core.document.AnimationSettings
 import app.atelier.core.document.Background
 import app.atelier.core.document.BlendMode
 import app.atelier.core.document.Camera3D
+import app.atelier.core.document.ColorProfile
 import app.atelier.core.document.Environment3D
 import app.atelier.core.document.Light3D
 import app.atelier.core.document.Scene3DSettings
@@ -71,6 +72,10 @@ data class CanvasManifest(
     val foregroundFrame: Long = 0,
     /** 3D-Leinwand (Spec 08 §8): Szene des Lichtstudios; das Netz liegt in [CanvasStore.MODEL]. null = flach. */
     val scene3D: ManifestScene3D? = null,
+    /** Farbprofil (Spec 01 §2, [ColorProfile.code]); fehlt in älteren Dateien = sRGB. */
+    val colorProfile: String = ColorProfile.Srgb.code,
+    /** Bit je Kanal der Ebenen: 8 oder 16 (Tiles dann RGBA16F, siehe tile_codec.h). */
+    val bitDepth: Int = 8,
 ) {
     fun toDocument(): Document = Document(
         id = DocumentId(id),
@@ -88,6 +93,8 @@ data class CanvasManifest(
         animation = animation?.toSettings() ?: AnimationSettings(),
         foregroundFrameId = foregroundFrame.takeIf { id -> id > 0L && layers.any { it.id == id } }?.let(::LayerId),
         scene3D = scene3D?.toSettings(),
+        colorProfile = ColorProfile.of(colorProfile),
+        deepColor = bitDepth == 16,
     )
 
     companion object {

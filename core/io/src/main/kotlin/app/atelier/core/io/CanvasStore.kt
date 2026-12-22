@@ -209,6 +209,8 @@ class CanvasStore(private val root: File, private val appVersion: String = "") {
             animation = document.animation.takeIf { it != AnimationSettings() }?.let(ManifestAnimation::of),
             foregroundFrame = document.foregroundFrameId?.value ?: 0,
             scene3D = document.scene3D?.let(ManifestScene3D::of),
+            colorProfile = document.colorProfile.code,
+            bitDepth = if (document.deepColor) 16 else 8,
         )
         if (thumbnail != null) writeAtomically(File(dir, THUMBNAIL), thumbnail)
         if (replaceAll) {

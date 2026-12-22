@@ -50,7 +50,9 @@ using DeviceFactory = std::function<std::unique_ptr<rhi::Device>(RenderSurface&)
 /// Alle öffentlichen Methoden sind thread-sicher; pushInput darf nur von einem Thread aus aufgerufen werden.
 class Engine {
 public:
-    explicit Engine(DeviceFactory deviceFactory = nullptr, SurfaceSize canvasSize = kDefaultCanvasSize);
+    /// deepColor: 16-Bit-Leinwand (Renderer::Renderer).
+    explicit Engine(DeviceFactory deviceFactory = nullptr, SurfaceSize canvasSize = kDefaultCanvasSize,
+                    bool deepColor = false);
     ~Engine();
 
     Engine(const Engine&) = delete;
@@ -165,8 +167,16 @@ public:
         std::vector<uint8_t> rgba;
         int32_t width = 0;
         int32_t height = 0;
+        bool half = false;  ///< rgba ist RGBA16F (nur readImageNative)
     };
     std::optional<Image> readImage(int timeoutMillis = 15000);
+    /// Wie readImage, aber im Speicherformat der Ebenen (Renderer::readCanvasNative): half = true heißt RGBA16F,
+    /// 8 Byte je Pixel (16-Bit-Export).
+    std::optional<Image> readImageNative(int timeoutMillis = 15000);
+    /// Liegen die Ebenen in 16 Bit? Gewünscht beim Erzeugen; nach dem ersten Gerät das tatsächliche Ergebnis.
+    bool deepColor() const { return deepColor_.load(std::memory_order_relaxed); }
+    /// Druckvorschau (ColorProof); 0 = aus.
+    void setColorProof(int32_t model);
     /// Auswahl (Spec 06 §1) wie readImage, aber als Maske mit 1 Byte je Pixel; leere rgba = keine Auswahl.
     std::optional<Image> readSelection(int timeoutMillis = 15000);
     /// Kopieren (Spec 02 §6): Pixel einer Ebene wie readImage; leere rgba ohne Gerät oder ohne diese Ebene.
@@ -295,6 +305,9 @@ private:
     bool imageSelection_ = false;  ///< readSelection statt readImage
     bool imageTransform_ = false;  ///< readTransformBounds statt readImage
     int64_t imageLayer_ = 0;       ///< readLayer statt readImage (0 = keine)
+    bool imageNative_ = false;     ///< readImageNative statt readImage
+    int32_t colorProof_ = 0;
+    bool colorProofPending_ = false;
     bool imageDone_ = false;
     Image imageResult_;
     std::string recordResult_;
@@ -318,6 +331,7 @@ private:
     LatencyTracker latency_;
     std::atomic<bool> frontBufferActive_{false};
     std::atomic<int32_t> backend_{0};
+    std::atomic<bool> deepColor_{false};
     std::atomic<size_t> appliedLayers_{1};
     std::atomic<size_t> historyBytes_{0};
     mutable std::mutex eventMutex_;

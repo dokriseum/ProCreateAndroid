@@ -14,6 +14,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.atelier.core.document.ColorProfile
 import app.atelier.core.document.DocumentId
 import app.atelier.core.io.CanvasInfo
 import app.atelier.core.io.gallery.GalleryLayout
@@ -21,6 +22,8 @@ import app.atelier.core.io.gallery.GallerySort
 import app.atelier.core.io.gallery.GalleryStack
 import app.atelier.share.ExportOptions
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import androidx.compose.ui.test.performScrollTo
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -51,6 +54,9 @@ class GalleryScreenTest {
                 actions = object : GalleryActions {
                     override fun open(id: DocumentId) { calls += "open:${name(id)}" }
                     override fun create(width: Int, height: Int, dpi: Int) { calls += "create:${width}x${height}@$dpi" }
+                    override fun create(width: Int, height: Int, dpi: Int, profile: ColorProfile, deepColor: Boolean) {
+                        calls += "create:${width}x${height}@$dpi:${profile.code}:${if (deepColor) 16 else 8}"
+                    }
                     override fun rename(id: DocumentId, name: String) { calls += "rename:${name(id)}=$name" }
                     override fun duplicate(id: DocumentId) { calls += "duplicate:${name(id)}" }
                     override fun delete(id: DocumentId) { calls += "delete:${name(id)}" }
@@ -111,6 +117,19 @@ class GalleryScreenTest {
         compose.onNodeWithTag("gallery-custom-pixels").assertTextContains("300 × 50 px")
         compose.onNodeWithTag("gallery-custom-create").assertIsEnabled().performClick()
         assertEquals(listOf("create:2480x3508@300", "create:300x50@300"), calls)
+    }
+
+    @Test
+    fun farbprofilUndFarbtiefe() {
+        compose.onNodeWithTag("gallery-new").performClick()
+        compose.onNodeWithTag("gallery-custom").performClick()
+        compose.onNodeWithTag("gallery-width").performTextReplacement("800")
+        compose.onNodeWithTag("gallery-height").performTextReplacement("600")
+        compose.onNodeWithTag("gallery-profile-cmyk-coated").performScrollTo().performClick()
+        compose.onNodeWithTag("gallery-bits-16").performScrollTo().performClick()
+        compose.onNodeWithTag("gallery-custom-create").performClick()
+        assertEquals(1, calls.size)
+        assertTrue(calls[0], calls[0].endsWith(":cmyk-coated:16"))
     }
 
     @Test

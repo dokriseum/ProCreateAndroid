@@ -77,9 +77,17 @@ struct CanvasLayout {
 /// Alle Methoden nur auf dem Render-Thread.
 class Renderer {
 public:
-    explicit Renderer(SurfaceSize canvasSize = kDefaultCanvasSize);
+    /// deepColor: 16-Bit-Leinwand (Spec 01 §2) – Ebenen und Zwischenbilder als RGBA16F, sofern das Gerät
+    /// Halbfloat-Zeichenziele kann (sonst RGBA8, siehe deepColor()).
+    explicit Renderer(SurfaceSize canvasSize = kDefaultCanvasSize, bool deepColor = false);
 
     SurfaceSize canvasSize() const { return grid_.canvasSize(); }
+
+    /// Liegen die Ebenen in 16 Bit? Vor dem ersten init der Wunsch, danach das Ergebnis.
+    bool deepColor() const { return pageFormat_ == rhi::TextureFormat::RGBA16F; }
+    /// Druckvorschau einer CMYK-Leinwand (ColorProof, atelier/color_proof.h); 0 = aus.
+    void setColorProof(int32_t model);
+    int32_t colorProof() const { return colorProof_; }
 
     /// Mindestabstand der Leinwand zum Oberflächenrand in Pixeln.
     static constexpr float kCanvasMargin = 24.0f;
@@ -204,6 +212,9 @@ public:
     /// Wie readCanvas, aber mit der Sichtbarkeit von view. Weicht sie von der Anzeige ab, wird einmal mit ihr und
     /// danach wieder wie angezeigt zusammengesetzt.
     std::vector<uint8_t> readCanvas(rhi::Device& device, CanvasView view);
+    /// Wie readCanvas(view), aber im Speicherformat der Ebenen: auf einer 16-Bit-Leinwand RGBA16F (8 Byte je Pixel,
+    /// Halbfloat), sonst RGBA8 (16-Bit-Export, Spec 09 §2).
+    std::vector<uint8_t> readCanvasNative(rhi::Device& device, CanvasView view);
     /// Kopieren (Spec 02 §6): Pixel einer Ebene in Leinwandgröße, RGBA8 premultiplied, Zeile 0 oben; leer, wenn es
     /// die Ebene nicht gibt.
     std::vector<uint8_t> readLayer(rhi::Device& device, int64_t layerId);
@@ -306,6 +317,16 @@ private:
     };
     using Pages = std::vector<std::unique_ptr<rhi::Texture>>;
     using Flags = std::vector<bool>;
+
+    rhi::TextureDesc pageDesc() const;
+    rhi::TextureDesc scratchDesc() const;
+    size_t pixelBytes() const { return rhi::bytesPerPixel(pageFormat_); }
+    size_t pageBytes() const;
+    /// Tile-Ausschnitt im Speicherformat lesen bzw. schreiben (RGBA8 oder RGBA16F).
+    bool readNative(rhi::Device& device, const rhi::Texture& page, rhi::Rect region, std::vector<uint8_t>& out);
+    void writeNative(rhi::Device& device, rhi::Texture& page, rhi::Rect region, const std::vector<uint8_t>& pixels);
+    std::vector<uint8_t> readCanvasImpl(rhi::Device& device, bool native);
+    std::vector<uint8_t> readCanvasNativeOr8(rhi::Device& device, CanvasView view, bool native);
 
     bool needsDevice(const DocumentCommand& command) const;
     void execute(const DocumentCommand& command, rhi::Device* device);
@@ -670,6 +691,10 @@ private:
     Pages layerPages_;
     Pages cachePages_;
     std::vector<std::vector<uint8_t>> savedPages_;  ///< Ebenen-Atlasseiten zwischen release und init
+    rhi::TextureFormat savedFormat_ = rhi::TextureFormat::RGBA8;  ///< Format von savedPages_
+    rhi::TextureFormat pageFormat_ = rhi::TextureFormat::RGBA8;   ///< Format der Ebenen- und Zwischenseiten
+    bool formatChosen_ = false;  ///< pageFormat_ beim ersten init festgelegt
+    int32_t colorProof_ = 0;
     std::vector<size_t> pagesToClear_;              ///< Seiten, deren Inhalt verloren ging (beim nächsten Frame leeren)
     bool strokeVisible_ = false;  ///< Strich-Puffer hat Inhalt des laufenden Strichs
 

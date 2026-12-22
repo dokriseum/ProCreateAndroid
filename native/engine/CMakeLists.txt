@@ -104,6 +104,7 @@ if(ATELIER_BUILD_TESTS)
         tests/modulation_test.cpp
         tests/flood_fill_test.cpp
         tests/tile_codec_test.cpp
+        tests/half_test.cpp
         tests/canvas_resize_test.cpp
         tests/adjust_test.cpp
         tests/quickshape_test.cpp
@@ -134,6 +135,7 @@ if(ATELIER_BUILD_TESTS)
             tests/gpu_color_test.cpp
             tests/gpu_fill_test.cpp
             tests/gpu_save_test.cpp
+            tests/gpu_deep_color_test.cpp
             tests/gpu_erase_smudge_test.cpp
             tests/gpu_golden_test.cpp
             tests/gpu_layers_test.cpp

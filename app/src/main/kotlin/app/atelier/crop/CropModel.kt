@@ -160,12 +160,12 @@ data class CropModel(
 
 /**
  * Ebenen-Limit (Spec 01 §6): wie viele Ebenen eine Leinwand dieser Größe im Speicherbudget hat.
- * maxLayers = ⌊(Budget − Grundbedarf) / (Breite · Höhe · 4 · 1,1)⌋, Budget = min(0,45 · Gerätespeicher,
- * 0,8 · largeMemoryClass).
+ * maxLayers = ⌊(Budget − Grundbedarf) / (Breite · Höhe · Bytes je Pixel · 1,1)⌋, Budget = min(0,45 · Gerätespeicher,
+ * 0,8 · largeMemoryClass); Bytes je Pixel 4 (RGBA8) oder 8 (16-Bit-Leinwand, RGBA16F).
  */
-fun maxLayers(width: Int, height: Int, totalRamBytes: Long, largeMemoryClassMb: Int): Int {
+fun maxLayers(width: Int, height: Int, totalRamBytes: Long, largeMemoryClassMb: Int, bytesPerPixel: Int = 4): Int {
     val budget = minOf(0.45 * totalRamBytes, 0.8 * largeMemoryClassMb * 1024.0 * 1024.0)
-    val perLayer = width.toDouble() * height * 4.0 * 1.1
+    val perLayer = width.toDouble() * height * bytesPerPixel * 1.1
     return max(0, floor((budget - BASE_OVERHEAD_BYTES) / perLayer).toInt())
 }
 

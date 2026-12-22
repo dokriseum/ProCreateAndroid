@@ -23,6 +23,7 @@ struct TileSnapshot {
     size_t tile = 0;
     bool empty = true;          ///< Tile war nicht belegt (vollständig transparent)
     std::vector<uint8_t> data;  ///< LZ4-komprimiertes RGBA8 des genutzten Tile-Ausschnitts (im Arbeitsspeicher)
+    bool half = false;          ///< data ist RGBA16F (zurückgelesen von einer 16-Bit-Leinwand)
     int32_t gpuPage = -1;       ///< Platz im Undo-Atlas, solange die Kopie noch auf der GPU liegt
     int32_t gpuIndex = 0;
 

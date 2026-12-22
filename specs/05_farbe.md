@@ -73,6 +73,8 @@ Unten Tabs:
 - Farbwerte im UI immer im Leinwandprofil
 - „Farbprofil ändern" nachträglich via Aktionen > Leinwand > Leinwandinformationen (mit Konvertierung)
 
+> **Stand M3-RD-03:** Profile beim Erstellen (Eigene Leinwand): sRGB, „Generisches CMYK (gestrichen)" und „CMYK ungestrichen", dazu 8 oder 16 Bit; beides steht im Manifest (`colorProfile`, `bitDepth`, ältere Dateien sRGB/8 Bit). CMYK-Leinwände malen in RGB, die Druckvorschau (Soft-Proof, Aktionen › Leinwand, Standard an, gilt für die Sitzung) rechnet beim Zusammensetzen im Shader jede Farbe über ein eigenes Druckmodell um: Separation im Yule-Nielsen-Raum (Faktor 1,8 gestrichen, 2,4 ungestrichen), Schwarz aus dem Grauanteil, so dass Grau tonwertrichtig bleibt, Rest je Kanal als C, M, Y, Gesamtfarbauftrag höchstens 300 % bzw. 260 %; Druck über eine Neugebauer-Mischung der acht Volltöne mit Schwarz als Filter. Dieselben Formeln stehen in C++ (`color_proof.h`), GLSL (`quad.glsl`) und Kotlin (`CmykModel`, für den Export); Tests prüfen Shader gegen Modell (± 2/255) und bekannte Werte auf beiden Seiten. Aktionen › Leinwand zeigt Profil und Farbtiefe. **Grenzen:** kein ICC-Profil, kein FOGRA39 – das Modell ist eine Näherung für typische Offsetfarben; Display P3 und Adobe RGB, die Anzeige im Display-Farbraum und „Farbprofil ändern" sind offen.
+
 ## 5. Akzeptanzkriterien
 - [ ] Alle 5 Tabs vollständig, Werte synchron
 - [ ] Palette aus Foto erzeugt in < 1 s

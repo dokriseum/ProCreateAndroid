@@ -9,6 +9,9 @@ import android.graphics.Rect
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.core.graphics.createBitmap
+import app.atelier.core.io.formats.CmykModel
+import app.atelier.core.io.formats.Png16Encoder
+import app.atelier.core.io.formats.TiffCodec
 import app.atelier.engine.CanvasImage
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -32,14 +35,16 @@ enum class PdfQuality(val scale: Float) {
 }
 
 /**
- * Einstellungen eines Exports: [quality] 0–100 für JPEG und WebP (WebP 100 = verlustfrei), [sixteenBit] für TIFF,
- * [pdfQuality] für PDF.
+ * Einstellungen eines Exports: [quality] 0–100 für JPEG und WebP (WebP 100 = verlustfrei), [sixteenBit] für TIFF und
+ * PNG, [pdfQuality] für PDF. [printModel] (Druckmodell einer CMYK-Leinwand, ColorProfile.proofModel) setzt der Export
+ * selbst: TIFF wird dann CMYK.
  */
 data class ExportOptions(
     val format: ExportFormat,
     val quality: Int = DEFAULT_QUALITY,
     val sixteenBit: Boolean = false,
     val pdfQuality: PdfQuality = PdfQuality.Best,
+    val printModel: Int = 0,
 ) {
     companion object {
         const val DEFAULT_QUALITY = 90
@@ -138,7 +143,20 @@ object ImageCodec {
     /** Wie oben für alle Bildformate; PSD und PDF übernimmt [DocumentFiles]. */
     fun encode(image: CanvasImage, options: ExportOptions, dpi: Int): ByteArray {
         if (options.format == ExportFormat.Tiff) {
-            return app.atelier.core.io.formats.TiffCodec.write(image.width, image.height, image.rgba, options.sixteenBit, dpi)
+            val model = CmykModel.of(options.printModel)
+            val half = image.half
+            return when {
+                model != null -> TiffCodec.writeCmyk(
+                    image.width, image.height, image.rgba, half, model, options.sixteenBit, dpi,
+                )
+                options.sixteenBit && half != null -> TiffCodec.writeHalf(image.width, image.height, half, dpi)
+                else -> TiffCodec.write(image.width, image.height, image.rgba, options.sixteenBit, dpi)
+            }
+        }
+        if (options.format == ExportFormat.Png && options.sixteenBit) {
+            val half = image.half
+            return if (half != null) Png16Encoder.encodeHalf(image.width, image.height, half, dpi)
+            else Png16Encoder.encode(image.width, image.height, image.rgba, dpi)
         }
         val quality = options.quality
         val bitmap = createBitmap(image.width, image.height)

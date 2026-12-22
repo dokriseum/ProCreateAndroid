@@ -30,7 +30,7 @@ object OffscreenCanvas {
     private suspend fun <T> withEngine(document: Document, block: (EngineFacade) -> T): T? = withContext(dispatcher) {
         val texture = SurfaceTexture(false).apply { setDefaultBufferSize(SURFACE_SIDE, SURFACE_SIDE) }
         val surface = Surface(texture)
-        val engine = runCatching { EngineFacade(document.width, document.height) }.getOrNull()
+        val engine = runCatching { EngineFacade(document.width, document.height, document.deepColor) }.getOrNull()
         try {
             if (engine == null || !engine.attachSurface(surface)) return@withContext null
             engine.resize(SURFACE_SIDE, SURFACE_SIDE)

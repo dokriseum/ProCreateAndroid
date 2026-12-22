@@ -18,7 +18,11 @@ object CanvasExporter {
         when (options.format) {
             ExportFormat.Psd -> psd(engine, doc, backgroundName)?.let(PsdCodec::write)
             ExportFormat.Pdf -> engine.readImage()?.let { DocumentFiles.writePdf(listOf(it), dpi, options.pdfQuality) }
-            else -> engine.readImage()?.let { ImageCodec.encode(it, options, dpi) }
+            else -> {
+                // 16-Bit-Leinwand: für 16-Bit-Dateien das Bild in voller Tiefe; CMYK-Leinwand: TIFF in CMYK.
+                val image = if (doc.deepColor && options.sixteenBit) engine.readImageDeep() else engine.readImage()
+                image?.let { ImageCodec.encode(it, options.copy(printModel = doc.colorProfile.proofModel), dpi) }
+            }
         }
 
     /**

@@ -7,6 +7,7 @@ import app.atelier.core.document.setAnimationAssist
 import app.atelier.core.document.PlaybackMode
 import app.atelier.core.document.AnimationSettings
 import app.atelier.core.document.BlendMode
+import app.atelier.core.document.ColorProfile
 import app.atelier.core.document.Document
 import app.atelier.core.document.DocumentId
 import app.atelier.core.document.DrawingGuide
@@ -256,5 +257,25 @@ class CanvasStoreTest {
         val doc = document().addTextLayer(content, "Text")
         store.save(doc, "Skizze", colors, emptyList(), now = 1000)
         assertEquals(doc, store.load(doc.id).document)
+    }
+
+    @Test
+    fun `Farbprofil und Farbtiefe ueberstehen Speichern und Laden, aeltere Dateien sind sRGB in 8 Bit`() {
+        val doc = Document.create(DocumentId.random(), 600, 300, "Ebene 1", ColorProfile.CmykUncoated, deepColor = true)
+        store.create(doc, "Druck", dpi = 300, now = 1000)
+        val loaded = store.load(doc.id).document
+        assertEquals(ColorProfile.CmykUncoated, loaded.colorProfile)
+        assertTrue(loaded.deepColor)
+        val manifest = File(store.directory(doc.id), "manifest.json").readText().filterNot { it.isWhitespace() }
+        assertTrue("\"colorProfile\":\"cmyk-uncoated\"" in manifest && "\"bitDepth\":16" in manifest, manifest)
+
+        val plain = document()
+        store.save(plain, "", colors, emptyList(), now = 1000)
+        val text = File(store.directory(plain.id), "manifest.json").readText()
+        assertFalse("colorProfile" in text || "bitDepth" in text) { "Standardwerte werden nicht geschrieben" }
+        val again = store.load(plain.id).document
+        assertEquals(ColorProfile.Srgb, again.colorProfile)
+        assertFalse(again.deepColor)
+        assertEquals(ColorProfile.Srgb, ColorProfile.of("unbekannt"))
     }
 }

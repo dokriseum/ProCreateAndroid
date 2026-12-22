@@ -81,6 +81,10 @@ data class Document(
      * getrennt (model.bin). Gehört zur Ansicht, wird mit der Leinwand gespeichert.
      */
     val scene3D: Scene3DSettings? = null,
+    /** Farbprofil (Spec 01 §2), beim Erstellen festgelegt. */
+    val colorProfile: ColorProfile = ColorProfile.Srgb,
+    /** 16-Bit-Leinwand (Spec 01 §2): Ebenen in RGBA16F; beim Erstellen festgelegt. */
+    val deepColor: Boolean = false,
 ) {
     init {
         require(width > 0 && height > 0) { "Leinwandgröße muss positiv sein: ${width}x$height" }
@@ -515,9 +519,16 @@ data class Document(
 
     companion object {
         /** Neue Leinwand wie im Referenzprodukt: eine leere Ebene auf weißem Hintergrund. */
-        fun create(id: DocumentId, width: Int, height: Int, firstLayerName: String): Document {
+        fun create(
+            id: DocumentId,
+            width: Int,
+            height: Int,
+            firstLayerName: String,
+            colorProfile: ColorProfile = ColorProfile.Srgb,
+            deepColor: Boolean = false,
+        ): Document {
             val first = Layer(LayerId(1), firstLayerName)
-            return Document(id, width, height, listOf(first), first.id)
+            return Document(id, width, height, listOf(first), first.id, colorProfile = colorProfile, deepColor = deepColor)
         }
 
         private fun isInsideIn(layers: List<Layer>, id: LayerId, ancestor: LayerId): Boolean {

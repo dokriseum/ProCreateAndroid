@@ -32,10 +32,11 @@ inline bool anyInk(const std::vector<uint8_t>& rgba) {
 /// Renderer mit 512²-Leinwand (2×2 Tiles) auf einem Offscreen-Gerät.
 struct GpuRenderer {
     std::unique_ptr<rhi::Device> device = createGpuTestDevice();
-    Renderer renderer{SurfaceSize{512, 512}};
+    Renderer renderer;
     std::vector<uint64_t> strokes;
 
-    GpuRenderer() {
+    /// deep: 16-Bit-Leinwand (RGBA16F-Ebenen, sofern das Gerät es kann).
+    explicit GpuRenderer(bool deep = false) : renderer(SurfaceSize{512, 512}, deep) {
         if (!device) return;
         renderer.setStrokeSink([this](uint64_t record, int64_t) { strokes.push_back(record); });
         renderer.init(*device);

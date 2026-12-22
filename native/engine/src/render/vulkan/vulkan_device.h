@@ -65,6 +65,9 @@ public:
     rhi::PresentStatus queryPresentTime(uint64_t frameId, int64_t& presentNanos) override;
     bool readRegion(const rhi::Texture& texture, rhi::Rect region, void* out) override;
     void writeRegion(rhi::Texture& texture, rhi::Rect region, const void* pixels) override;
+    bool readRegionNative(const rhi::Texture& texture, rhi::Rect region, void* out) override;
+    void writeRegionNative(rhi::Texture& texture, rhi::Rect region, const void* pixels) override;
+    void setColorProof(int32_t model) override { colorProof_ = model; }
     bool readTexture(const rhi::Texture& texture, void* out) override;
 
     /// Von VulkanTexture: Objekte erst freigeben, wenn die GPU sie nicht mehr benutzt.
@@ -158,7 +161,12 @@ private:
     /// Übergibt den laufenden Command Buffer. waitForCompletion: danach auf die GPU warten (Zurücklesen).
     bool submit(VkSemaphore signal, bool waitForCompletion);
     VkSemaphore takeSemaphore();
+    /// Ausschnitt im Speicherformat der Textur (RGBA8 oder RGBA16F) nach out.
     bool readImage(const VulkanTexture& texture, int32_t x, int32_t y, int32_t width, int32_t height, void* out);
+    /// Ausschnitt prüfen; false (mit Meldung) außerhalb der Textur oder ohne Render-Target.
+    bool validRegion(const VulkanTexture& texture, rhi::Rect region, bool read) const;
+    /// Pixel im Speicherformat ersetzend schreiben.
+    void writeImage(VulkanTexture& texture, rhi::Rect region, const void* pixels);
 
     VkInstance instance_ = VK_NULL_HANDLE;
     VkPhysicalDevice physical_ = VK_NULL_HANDLE;
@@ -225,6 +233,7 @@ private:
     std::optional<VkRect2D> scissor_;
     rhi::Transform2D quadTransform_;
     bool quadNearest_ = false;
+    int32_t colorProof_ = 0;
 };
 
 }  // namespace atelier::vulkan

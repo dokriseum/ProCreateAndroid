@@ -11,11 +11,13 @@ class TiffPage(val width: Int, val height: Int, val pixels: ByteArray)
  * TIFF (Spec 09 §2–3), eigener Codec für Baseline-TIFF.
  *
  * Schreiben: eine Seite RGBA mit geradem Alpha (ExtraSamples = 2), 8 oder 16 Bit je Kanal, Deflate-komprimiert in
- * Streifen zu 64 Zeilen, Auflösung in DPI. 16 Bit erweitert die 8-Bit-Werte der Leinwand (v · 257).
+ * Streifen zu 64 Zeilen, Auflösung in DPI. 16 Bit erweitert die 8-Bit-Werte der Leinwand (v · 257) oder nimmt die
+ * volle Tiefe einer 16-Bit-Leinwand ([writeHalf]). CMYK-Leinwände: [writeCmyk] (Photometric 5, ohne Alpha).
  *
  * Lesen: alle Seiten (IFD-Kette), Graustufen, RGB, Palette, mit oder ohne Alpha (assoziiert oder nicht), 8 oder
  * 16 Bit (16 auf 8 gekürzt), Streifen oder Kacheln, ohne Kompression, PackBits, LZW oder Deflate, horizontale
- * Vorhersage bei 8 Bit. Andere Varianten (CMYK, JPEG im TIFF, getrennte Ebenen) werden abgelehnt.
+ * Vorhersage bei 8 Bit, CMYK über das Druckmodell der App ([CmykModel.Coated]). Andere Varianten (JPEG im TIFF,
+ * getrennte Ebenen, Farbauszüge ohne CMYK) werden abgelehnt.
  */
 object TiffCodec {
 
@@ -23,33 +25,102 @@ object TiffCodec {
 
     // ---------------------------------------------------------------- Schreiben
 
-    /** [premultiplied] RGBA8 → TIFF. */
+    /** [premultiplied] RGBA8 → TIFF RGBA (16 Bit: v · 257). */
     fun write(width: Int, height: Int, premultiplied: ByteArray, sixteenBit: Boolean, dpi: Int): ByteArray {
         val straight = Alpha.straighten(premultiplied)
-        val bytesPerSample = if (sixteenBit) 2 else 1
-        val rowBytes = width * 4 * bytesPerSample
+        return writeRgba(width, height, if (sixteenBit) 16 else 8, dpi) { i -> (straight[i].toInt() and 0xFF) * 257 }
+    }
+
+    /**
+     * 16-Bit-Leinwand (Spec 01 §2): [half] RGBA16F premultiplied (8 Byte je Pixel, Halbfloat little endian) → TIFF RGBA
+     * mit 16 Bit je Kanal in voller Tiefe.
+     */
+    fun writeHalf(width: Int, height: Int, half: ByteArray, dpi: Int): ByteArray {
+        val straight = Straight.ofHalf(half)
+        return writeRgba(width, height, 16, dpi) { i -> straight.unorm16(i) }
+    }
+
+    /**
+     * CMYK-Leinwand (Spec 09 §2): das Bild auf weißem Papier (ohne Transparenz) mit [model] separiert, TIFF CMYK
+     * (Photometric 5, InkSet 1) mit 8 oder 16 Bit. Quelle [premultiplied] RGBA8 oder, wenn gesetzt, [half] RGBA16F.
+     */
+    fun writeCmyk(
+        width: Int,
+        height: Int,
+        premultiplied: ByteArray,
+        half: ByteArray?,
+        model: CmykModel,
+        sixteenBit: Boolean,
+        dpi: Int,
+    ): ByteArray {
+        val bits = if (sixteenBit) 16 else 8
+        val cmyk = FloatArray(4)
+        return writeImage(width, height, samples = 4, bits = bits, photometric = 5, alpha = false, dpi = dpi) { y, row ->
+            for (x in 0 until width) {
+                val p = y * width + x
+                if (half != null) {
+                    // Auf Weiß: premultiplied + (1 − a)
+                    val a = HalfBytes.channel(half, p * 4 + 3).coerceIn(0f, 1f)
+                    fun flat(c: Int) = (HalfBytes.channel(half, p * 4 + c) + 1f - a).coerceIn(0f, 1f)
+                    model.separateYn(model.yn(flat(0)), model.yn(flat(1)), model.yn(flat(2)), cmyk)
+                } else {
+                    val a = premultiplied[p * 4 + 3].toInt() and 0xFF
+                    fun flat(c: Int) = ((premultiplied[p * 4 + c].toInt() and 0xFF) + 255 - a).coerceAtMost(255)
+                    model.separateYn(model.yn8[flat(0)], model.yn8[flat(1)], model.yn8[flat(2)], cmyk)
+                }
+                for (c in 0 until 4) {
+                    val v = cmyk[c]
+                    if (sixteenBit) row.put16(x * 4 + c, Math.round(v * 65535f)) else row[x * 4 + c] = Math.round(v * 255f).toByte()
+                }
+            }
+        }
+    }
+
+    /** RGBA mit geradem Alpha; [sample] liefert Kanal i (Pixel · 4 + Kanal) als 0…65535. */
+    private fun writeRgba(width: Int, height: Int, bits: Int, dpi: Int, sample: (Int) -> Int): ByteArray =
+        writeImage(width, height, samples = 4, bits = bits, photometric = 2, alpha = true, dpi = dpi) { y, row ->
+            val base = y * width * 4
+            for (i in 0 until width * 4) {
+                val v = sample(base + i)
+                if (bits == 16) row.put16(i, v) else row[i] = ((v + 128) / 257).toByte()
+            }
+        }
+
+    private fun ByteArray.put16(sample: Int, v: Int) {
+        this[sample * 2] = v.toByte()  // Little-Endian
+        this[sample * 2 + 1] = (v shr 8).toByte()
+    }
+
+    /** Baseline-TIFF mit einer Seite in Deflate-Streifen; [fillRow] schreibt Zeile y (Rohdaten) nach row. */
+    private fun writeImage(
+        width: Int,
+        height: Int,
+        samples: Int,
+        bits: Int,
+        photometric: Int,
+        alpha: Boolean,
+        dpi: Int,
+        fillRow: (Int, ByteArray) -> Unit,
+    ): ByteArray {
+        val rowBytes = width * samples * (bits / 8)
         val strips = ArrayList<ByteArray>()
+        val row = ByteArray(rowBytes)
         var y = 0
         while (y < height) {
             val rows = minOf(ROWS_PER_STRIP, height - y)
             val raw = ByteArray(rows * rowBytes)
-            for (r in 0 until rows) for (x in 0 until width * 4) {
-                val v = straight[((y + r) * width) * 4 + x]
-                if (sixteenBit) {
-                    raw[r * rowBytes + x * 2] = v  // Little-Endian: v · 257 = (v, v)
-                    raw[r * rowBytes + x * 2 + 1] = v
-                } else {
-                    raw[r * rowBytes + x] = v
-                }
+            for (r in 0 until rows) {
+                fillRow(y + r, row)
+                System.arraycopy(row, 0, raw, r * rowBytes, rowBytes)
             }
             strips += deflate(raw)
             y += rows
         }
-        val entries = 13
+        val entries = 13  // zuletzt ExtraSamples (RGBA) bzw. InkSet (CMYK)
         val ifdSize = 2 + entries * 12 + 4
         val headerSize = 8
         var cursor = headerSize + ifdSize
-        val bitsOffset = cursor; cursor += 8
+        val bitsOffset = cursor; cursor += 2 * samples
         val resolutionOffset = cursor; cursor += 16
         val offsetsOffset = cursor; cursor += 4 * strips.size
         val countsOffset = cursor; cursor += 4 * strips.size
@@ -62,22 +133,21 @@ object TiffCodec {
             w.u16(tag); w.u16(type); w.u32(count)
             if (type == 3 && count == 1) { w.u16(value); w.u16(0) } else w.u32(value)
         }
-        val bits = if (sixteenBit) 16 else 8
         entry(256, 4, 1, width)                 // ImageWidth
         entry(257, 4, 1, height)                // ImageLength
-        entry(258, 3, 4, bitsOffset)            // BitsPerSample
+        entry(258, 3, samples, bitsOffset)      // BitsPerSample
         entry(259, 3, 1, 8)                     // Compression: Deflate
-        entry(262, 3, 1, 2)                     // RGB
+        entry(262, 3, 1, photometric)           // 2 = RGB, 5 = Separated (CMYK)
         entry(273, 4, strips.size, if (strips.size == 1) dataOffset else offsetsOffset)  // StripOffsets
-        entry(277, 3, 1, 4)                     // SamplesPerPixel
+        entry(277, 3, 1, samples)               // SamplesPerPixel
         entry(278, 4, 1, ROWS_PER_STRIP)        // RowsPerStrip
         entry(279, 4, strips.size, if (strips.size == 1) strips[0].size else countsOffset)  // StripByteCounts
         entry(282, 5, 1, resolutionOffset)      // XResolution
         entry(283, 5, 1, resolutionOffset + 8)  // YResolution
         entry(296, 3, 1, 2)                     // Zoll
-        entry(338, 3, 1, 2)                     // ExtraSamples: gerades Alpha
+        if (alpha) entry(338, 3, 1, 2) else entry(332, 3, 1, 1)  // ExtraSamples: gerades Alpha / InkSet: CMYK
         w.u32(0)
-        repeat(4) { w.u16(bits) }
+        repeat(samples) { w.u16(bits) }
         repeat(2) { w.u32(dpi.coerceAtLeast(1)); w.u32(1) }
         var offset = dataOffset
         for (s in strips) { w.u32(offset); offset += s.size }
@@ -183,7 +253,10 @@ object TiffCodec {
         val extra = t[338]?.firstOrNull()?.toInt() ?: 0
         if (bits != 8 && bits != 16) throw UnsupportedImageException("Bittiefe $bits")
         if (planar != 1) throw UnsupportedImageException("Getrennte Ebenen")
-        if (photometric !in listOf(0, 1, 2, 3)) throw UnsupportedImageException("Farbmodell $photometric")
+        if (photometric !in listOf(0, 1, 2, 3, 5)) throw UnsupportedImageException("Farbmodell $photometric")
+        if (photometric == 5 && (samples < 4 || (t[332]?.first()?.toInt() ?: 1) != 1)) {
+            throw UnsupportedImageException("Farbauszüge ohne CMYK")
+        }
         if (compression !in listOf(1, 5, 8, 32946, 32773)) throw UnsupportedImageException("Kompression $compression")
         val bps = bits / 8
         val pixelBytes = samples * bps
@@ -225,7 +298,7 @@ object TiffCodec {
             return if (bps == 1) raw[p].toInt() and 0xFF
             else (if (little) raw[p + 1] else raw[p]).toInt() and 0xFF
         }
-        val colorSamples = when (photometric) { 2 -> 3; else -> 1 }
+        val colorSamples = when (photometric) { 2 -> 3; 5 -> 4; else -> 1 }
         val hasAlpha = samples > colorSamples
         val associated = extra == 1
         for (i in 0 until width * height) {
@@ -237,6 +310,11 @@ object TiffCodec {
                     out[o] = g.toByte(); out[o + 1] = g.toByte(); out[o + 2] = g.toByte()
                 }
                 2 -> for (c in 0..2) out[o + c] = sample(i, c).toByte()
+                5 -> {
+                    // Ohne eingebettetes Profil mit dem Druckmodell der App (wie die Druckvorschau).
+                    val rgb = CmykModel.Coated.print(sample(i, 0) / 255f, sample(i, 1) / 255f, sample(i, 2) / 255f, sample(i, 3) / 255f)
+                    for (c in 0..2) out[o + c] = Math.round(rgb[c].coerceIn(0f, 1f) * 255f).toByte()
+                }
                 3 -> {
                     val idx = if (bps == 1) raw[i * pixelBytes].toInt() and 0xFF else sample(i, 0)
                     val pal = palette ?: throw UnsupportedImageException("Palette fehlt")

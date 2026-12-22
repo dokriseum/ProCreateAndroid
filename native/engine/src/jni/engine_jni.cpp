@@ -191,9 +191,23 @@ Java_app_atelier_engine_JniEngineNative_nativeVersion(JNIEnv* env, jobject /* th
 
 JNIEXPORT jlong JNICALL
 Java_app_atelier_engine_JniEngineNative_nativeCreate(JNIEnv* /* env */, jobject /* this */, jint width,
-                                                     jint height) {
+                                                     jint height, jboolean deepColor) {
     if (width <= 0 || height <= 0) return 0;
-    return reinterpret_cast<jlong>(new atelier::Engine(&createDevice, atelier::SurfaceSize{width, height}));
+    return reinterpret_cast<jlong>(
+        new atelier::Engine(&createDevice, atelier::SurfaceSize{width, height}, deepColor == JNI_TRUE));
+}
+
+// 16-Bit-Leinwand (Spec 01 §2): liegen die Ebenen tatsächlich in RGBA16F?
+JNIEXPORT jboolean JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeDeepColor(JNIEnv* /* env */, jobject /* this */, jlong handle) {
+    return fromHandle(handle)->deepColor() ? JNI_TRUE : JNI_FALSE;
+}
+
+// Druckvorschau einer CMYK-Leinwand (Spec 05 §4); 0 = aus.
+JNIEXPORT void JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeSetColorProof(JNIEnv* /* env */, jobject /* this */, jlong handle,
+                                                            jint model) {
+    fromHandle(handle)->setColorProof(model);
 }
 
 JNIEXPORT void JNICALL
@@ -667,6 +681,31 @@ Java_app_atelier_engine_JniEngineNative_nativeReadSelection(JNIEnv* env, jobject
 JNIEXPORT jobjectArray JNICALL
 Java_app_atelier_engine_JniEngineNative_nativeReadLayer(JNIEnv* env, jobject /* this */, jlong handle, jlong layer) {
     return imageResult(env, fromHandle(handle)->readLayer(layer));
+}
+
+namespace {
+
+jobjectArray imageArray(JNIEnv* env, const std::optional<atelier::Engine::Image>& image) {
+    if (!image) return nullptr;
+    jintArray size = env->NewIntArray(3);
+    const jint dims[3] = {image->width, image->height, image->half ? 1 : 0};
+    env->SetIntArrayRegion(size, 0, 3, dims);
+    jbyteArray rgba = env->NewByteArray(static_cast<jsize>(image->rgba.size()));
+    if (rgba == nullptr) return nullptr;  // zu groß für den Java-Heap
+    env->SetByteArrayRegion(rgba, 0, static_cast<jsize>(image->rgba.size()),
+                            reinterpret_cast<const jbyte*>(image->rgba.data()));
+    jobjectArray out = env->NewObjectArray(2, env->FindClass("java/lang/Object"), nullptr);
+    env->SetObjectArrayElement(out, 0, size);
+    env->SetObjectArrayElement(out, 1, rgba);
+    return out;
+}
+
+}  // namespace
+
+// 16-Bit-Export: wie nativeReadImage, int[]{Breite, Höhe, 1 = RGBA16F (8 Byte je Pixel) / 0 = RGBA8}.
+JNIEXPORT jobjectArray JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeReadImageNative(JNIEnv* env, jobject /* this */, jlong handle) {
+    return imageArray(env, fromHandle(handle)->readImageNative());
 }
 
 // Teilen (Spec 09 §3): Object[]{int[]{Breite, Höhe}, byte[] RGBA}; null ohne Antwort.

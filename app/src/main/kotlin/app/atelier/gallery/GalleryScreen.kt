@@ -34,6 +34,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -79,6 +81,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import app.atelier.R
+import app.atelier.core.document.ColorProfile
 import app.atelier.core.document.DocumentId
 import app.atelier.core.io.CanvasInfo
 import app.atelier.core.io.gallery.GalleryItem
@@ -95,6 +98,8 @@ import kotlin.math.roundToInt
 interface GalleryActions {
     fun open(id: DocumentId)
     fun create(width: Int, height: Int, dpi: Int)
+    /** Eigene Leinwand mit Farbprofil und Farbtiefe (Spec 01 §2). */
+    fun create(width: Int, height: Int, dpi: Int, profile: ColorProfile, deepColor: Boolean) = create(width, height, dpi)
     fun rename(id: DocumentId, name: String)
     fun duplicate(id: DocumentId)
     fun delete(id: DocumentId)
@@ -508,9 +513,9 @@ fun GalleryScreen(
     }
     if (customOpen) {
         CustomCanvasDialog(
-            onCreate = { w, h, dpi ->
+            onCreate = { w, h, dpi, profile, deep ->
                 customOpen = false
-                actions.create(w, h, dpi)
+                if (profile == ColorProfile.Srgb && !deep) actions.create(w, h, dpi) else actions.create(w, h, dpi, profile, deep)
             },
             onDismiss = { customOpen = false },
         )
@@ -924,10 +929,13 @@ private fun NameDialog(initial: String, onConfirm: (String) -> Unit, onDismiss: 
     )
 }
 
-/** „Eigene Leinwand" (Spec 01 §2): Breite, Höhe, Einheit und DPI, Pixelmaße live. */
+/** „Eigene Leinwand" (Spec 01 §2): Breite, Höhe, Einheit und DPI, Pixelmaße live; Farbprofil und Farbtiefe. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CustomCanvasDialog(onCreate: (Int, Int, Int) -> Unit, onDismiss: () -> Unit) {
+private fun CustomCanvasDialog(onCreate: (Int, Int, Int, ColorProfile, Boolean) -> Unit, onDismiss: () -> Unit) {
     var unit by remember { mutableStateOf(SizeUnit.Px) }
+    var profile by remember { mutableStateOf(ColorProfile.Srgb) }
+    var deep by remember { mutableStateOf(false) }
     var widthText by remember { mutableStateOf("2048") }
     var heightText by remember { mutableStateOf("2048") }
     var dpiText by remember { mutableStateOf(CanvasTemplates.SCREEN_DPI.toString()) }
@@ -939,7 +947,7 @@ private fun CustomCanvasDialog(onCreate: (Int, Int, Int) -> Unit, onDismiss: () 
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.gallery_custom)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     for (u in SizeUnit.entries) {
                         val selected = u == unit
@@ -966,6 +974,28 @@ private fun CustomCanvasDialog(onCreate: (Int, Int, Int) -> Unit, onDismiss: () 
                     NumberField(R.string.gallery_height, heightText, { heightText = it }, "gallery-height", Modifier.weight(1f))
                 }
                 NumberField(R.string.gallery_dpi_label, dpiText, { dpiText = it }, "gallery-dpi", Modifier.width(140.dp))
+                Text(stringResource(R.string.gallery_profile), style = MaterialTheme.typography.labelLarge)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (p in ColorProfile.entries) {
+                        FilterChip(
+                            selected = profile == p,
+                            onClick = { profile = p },
+                            label = { Text(stringResource(profileLabel(p))) },
+                            modifier = Modifier.testTag("gallery-profile-${p.code}"),
+                        )
+                    }
+                }
+                Text(stringResource(R.string.gallery_bit_depth), style = MaterialTheme.typography.labelLarge)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (bits in listOf(false, true)) {
+                        FilterChip(
+                            selected = deep == bits,
+                            onClick = { deep = bits },
+                            label = { Text(stringResource(if (bits) R.string.actions_tiff_16 else R.string.actions_tiff_8)) },
+                            modifier = Modifier.testTag("gallery-bits-${if (bits) 16 else 8}"),
+                        )
+                    }
+                }
                 Text(
                     if (valid) {
                         stringResource(R.string.gallery_size, width!!, height!!)
@@ -980,13 +1010,20 @@ private fun CustomCanvasDialog(onCreate: (Int, Int, Int) -> Unit, onDismiss: () 
         },
         confirmButton = {
             TextButton(
-                onClick = { onCreate(width!!, height!!, dpi!!) },
+                onClick = { onCreate(width!!, height!!, dpi!!, profile, deep) },
                 enabled = valid,
                 modifier = Modifier.testTag("gallery-custom-create"),
             ) { Text(stringResource(R.string.gallery_create)) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.gallery_cancel)) } },
     )
+}
+
+/** Name eines Farbprofils in Auswahl und Leinwandinformationen. */
+fun profileLabel(profile: ColorProfile): Int = when (profile) {
+    ColorProfile.Srgb -> R.string.profile_srgb
+    ColorProfile.CmykCoated -> R.string.profile_cmyk_coated
+    ColorProfile.CmykUncoated -> R.string.profile_cmyk_uncoated
 }
 
 private fun format(v: Float): String = if (v == v.toInt().toFloat()) v.toInt().toString() else "%.2f".format(v).trimEnd('0').trimEnd('.', ',')

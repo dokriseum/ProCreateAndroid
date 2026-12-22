@@ -33,6 +33,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import app.atelier.BuildConfigInfo
 import app.atelier.MainActivity
 import app.atelier.R
+import app.atelier.core.document.ColorProfile
 import app.atelier.core.document.Document
 import app.atelier.core.document.Scene3DSettings
 import app.atelier.core.io.formats.ModelImportException
@@ -570,12 +571,16 @@ class GalleryActivity : ComponentActivity() {
             startActivity(Intent(this@GalleryActivity, MainActivity::class.java).putExtra(MainActivity.EXTRA_CANVAS_ID, id.value))
         }
 
-        override fun create(width: Int, height: Int, dpi: Int) {
+        override fun create(width: Int, height: Int, dpi: Int) = create(width, height, dpi, ColorProfile.Srgb, false)
+
+        override fun create(width: Int, height: Int, dpi: Int, profile: ColorProfile, deepColor: Boolean) {
             lifecycleScope.launch {
                 val id = DocumentId.random()
                 val ok = withContext(storeDispatcher) {
                     runCatching {
-                        val document = Document.create(id, width, height, getString(R.string.layer_default_name, 1))
+                        val document = Document.create(
+                            id, width, height, getString(R.string.layer_default_name, 1), profile, deepColor,
+                        )
                         store.create(document, "", dpi, System.currentTimeMillis())
                     }.isSuccess
                 }

@@ -267,6 +267,11 @@
     <string name="gallery_size_invalid">Each side must be between 1 and %1$d px.</string>
     <string name="gallery_dpi">%1$d DPI</string>
     <string name="gallery_dpi_label">DPI</string>
+    <string name="gallery_profile">Colour profile</string>
+    <string name="gallery_bit_depth">Colour depth</string>
+    <string name="profile_srgb">sRGB IEC61966-2.1</string>
+    <string name="profile_cmyk_coated">Generic CMYK (coated)</string>
+    <string name="profile_cmyk_uncoated">CMYK uncoated</string>
     <string name="gallery_width">Width</string>
     <string name="gallery_height">Height</string>
     <string name="gallery_create">Create</string>
@@ -848,6 +853,10 @@
     <string name="actions_quality_lossless">Quality: 100 (lossless)</string>
     <string name="actions_tiff_8">8 bit</string>
     <string name="actions_tiff_16">16 bit</string>
+    <string name="actions_tiff_cmyk">CMYK canvas: TIFF is written in CMYK, on white paper without transparency.</string>
+    <string name="actions_soft_proof">Print preview (soft proof)</string>
+    <string name="actions_color_info">Colour profile: %1$s · %2$s</string>
+    <string name="actions_deep_unavailable">This device can\'t paint in 16 bit; the canvas runs in 8 bit.</string>
     <string name="actions_pdf_good">Good</string>
     <string name="actions_pdf_better">Better</string>
     <string name="actions_pdf_best">Best</string>

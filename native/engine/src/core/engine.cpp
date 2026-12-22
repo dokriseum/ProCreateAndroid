@@ -33,8 +33,9 @@ struct FrameTrace {
 
 namespace atelier {
 
-Engine::Engine(DeviceFactory deviceFactory, SurfaceSize canvasSize)
+Engine::Engine(DeviceFactory deviceFactory, SurfaceSize canvasSize, bool deepColor)
     : deviceFactory_(std::move(deviceFactory)), canvasSize_(canvasSize) {
+    deepColor_.store(deepColor, std::memory_order_relaxed);
     if (deviceFactory_) {
         renderThread_ = std::thread(&Engine::renderLoop, this);
     }
@@ -267,6 +268,27 @@ void Engine::setSpeedDistance(float pxPerSecond) {
     wake_.notify_all();
 }
 
+void Engine::setColorProof(int32_t model) {
+    {
+        std::lock_guard lock(mutex_);
+        colorProof_ = model;
+        colorProofPending_ = true;
+        renderRequested_ = true;
+    }
+    wake_.notify_all();
+}
+
+std::optional<Engine::Image> Engine::readImageNative(int timeoutMillis) {
+    {
+        std::lock_guard lock(mutex_);
+        imageNative_ = true;
+    }
+    auto result = readImage(timeoutMillis);
+    std::lock_guard lock(mutex_);
+    imageNative_ = false;
+    return result;
+}
+
 void Engine::setSelectionVisibility(float visibility) {
     {
         std::lock_guard lock(mutex_);
@@ -441,7 +463,7 @@ int64_t monotonicNanos() {
 
 void Engine::renderLoop() {
     std::unique_ptr<rhi::Device> device;
-    Renderer renderer(canvasSize_);
+    Renderer renderer(canvasSize_, deepColor_.load(std::memory_order_relaxed));
     renderer.setThumbnailSink([this](int64_t id, const uint8_t* rgba, int32_t width, int32_t height) {
         std::lock_guard lock(thumbnailMutex_);
         Thumbnail& t = thumbnails_[id];
@@ -544,6 +566,7 @@ void Engine::renderLoop() {
             const bool selection = imageSelection_;
             const bool transform = imageTransform_;
             const int64_t layer = imageLayer_;
+            const bool native = imageNative_;
             const auto view3D = view3DRequest_;
             lock.unlock();
             Image result;
@@ -570,7 +593,9 @@ void Engine::renderLoop() {
                     result.height = renderer.canvasSize().height;
                 }
             } else if (device) {
-                result.rgba = renderer.readCanvas(*device, Renderer::CanvasView::Document);
+                result.half = native && renderer.deepColor();
+                result.rgba = native ? renderer.readCanvasNative(*device, Renderer::CanvasView::Document)
+                                     : renderer.readCanvas(*device, Renderer::CanvasView::Document);
                 result.width = renderer.canvasSize().width;
                 result.height = renderer.canvasSize().height;
             }
@@ -610,6 +635,10 @@ void Engine::renderLoop() {
             speedDistancePending_ = false;
         }
 
+        if (colorProofPending_) {
+            renderer.setColorProof(colorProof_);
+            colorProofPending_ = false;
+        }
         if (selectionVisibilityPending_) {
             renderer.setSelectionVisibility(selectionVisibility_);
             selectionVisibilityPending_ = false;
@@ -675,6 +704,7 @@ void Engine::renderLoop() {
             if (device) {
                 backend_.store(static_cast<int32_t>(device->backend()), std::memory_order_relaxed);
                 renderer.init(*device);
+                deepColor_.store(renderer.deepColor(), std::memory_order_relaxed);
             }
         }
 

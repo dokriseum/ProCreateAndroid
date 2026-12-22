@@ -59,6 +59,9 @@ enum class TextureFormat {
     RGBA16F,  ///< 16-Bit-Gleitkomma pro Kanal, premultiplied; als Zeichenziel nicht überall verfügbar
 };
 
+/// Bytes je Pixel im Speicherformat (readRegionNative/writeRegionNative).
+inline constexpr size_t bytesPerPixel(TextureFormat format) { return format == TextureFormat::RGBA16F ? 8 : 4; }
+
 enum class TextureFilter {
     Nearest,
     Linear,
@@ -325,9 +328,24 @@ public:
     virtual PresentStatus queryPresentTime(uint64_t frameId, int64_t& presentNanos) = 0;
 
     /// Liest einen Ausschnitt einer Render-Target-Textur als RGBA8 (Zeile 0 oben, ohne Padding). false bei Fehler.
+    /// RGBA16F-Texturen werden dabei auf 8 Bit gerundet.
     virtual bool readRegion(const Texture& texture, Rect region, void* out) = 0;
-    /// Schreibt RGBA8-Pixel (premultiplied, Zeile 0 oben) ersetzend in einen Ausschnitt der Textur.
+    /// Schreibt RGBA8-Pixel (premultiplied, Zeile 0 oben) ersetzend in einen Ausschnitt der Textur (auch RGBA16F).
     virtual void writeRegion(Texture& texture, Rect region, const void* pixels) = 0;
+
+    /// Wie readRegion, aber im Speicherformat der Textur (bytesPerPixel): RGBA16F als Halbfloat ohne Rundung auf
+    /// 8 Bit (16-Bit-Leinwand: Speichern, Rückgängig, Export). Ohne eigene Umsetzung nur für RGBA8.
+    virtual bool readRegionNative(const Texture& texture, Rect region, void* out) {
+        return texture.desc().format == TextureFormat::RGBA8 && readRegion(texture, region, out);
+    }
+    /// Gegenstück zu readRegionNative.
+    virtual void writeRegionNative(Texture& texture, Rect region, const void* pixels) {
+        if (texture.desc().format == TextureFormat::RGBA8) writeRegion(texture, region, pixels);
+    }
+
+    /// Druckvorschau (Soft-Proof, Spec 05 §4) für folgende drawTexturedQuad: 0 = aus, sonst ein ColorProof-Modell
+    /// (atelier/color_proof.h). Gilt bis zum nächsten Aufruf; ohne eigene Umsetzung ohne Wirkung.
+    virtual void setColorProof(int32_t /*model*/) {}
 
     /// Liest eine Render-Target-Textur als RGBA8 zurück (Zeile 0 oben, ohne Padding), z. B. zur Sicherung
     /// vor einem Gerätewechsel. Auch außerhalb eines Frames erlaubt. false bei Fehler.

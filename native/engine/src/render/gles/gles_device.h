@@ -51,6 +51,9 @@ public:
     bool readTexture(const rhi::Texture& texture, void* out) override;
     bool readRegion(const rhi::Texture& texture, rhi::Rect region, void* out) override;
     void writeRegion(rhi::Texture& texture, rhi::Rect region, const void* pixels) override;
+    bool readRegionNative(const rhi::Texture& texture, rhi::Rect region, void* out) override;
+    void writeRegionNative(rhi::Texture& texture, rhi::Rect region, const void* pixels) override;
+    void setColorProof(int32_t model) override { colorProof_ = model; }
     uint64_t lastFrameId() const override { return lastFrameId_; }
     rhi::PresentStatus queryPresentTime(uint64_t frameId, int64_t& presentNanos) override;
 
@@ -72,6 +75,8 @@ private:
     GLint quadRect_ = -1;
     GLint quadViewport_ = -1;
     GLint quadYSign_ = -1;
+    GLint quadProof_ = -1;
+    int32_t colorProof_ = 0;
     GLint quadTexture_ = -1;
     GLint quadSource_ = -1;
     GLint quadClamp_ = -1;
@@ -98,6 +103,9 @@ private:
     GLint dabSmudgeSize_ = -1;
     GLint dabGrade_ = -1;
     bool halfFloatTargets_ = false;  ///< RGBA16F als Zeichenziel (Strich-Puffer der Rendering-Modi)
+
+    /// Ausschnitt eines Zeichenziels als Halbfloat (8 Byte je Pixel) lesen; nur RGBA16F.
+    bool readHalf(const rhi::Texture& texture, rhi::Rect region, uint16_t* out);
 
     // Zusammensetzen mit Füllmethode
     GLuint compositeProgram_ = 0;
