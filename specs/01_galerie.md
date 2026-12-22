@@ -94,4 +94,6 @@ Anzeige nach Leinwand-Erstellung im Ebenen-Panel („Verfügbare Ebenen").
 - [x] PDF-Import: Seite = Ebene, öffnet im Seitenassistenten (Spec 08 §11), weiße Seiten werden transparent
 - [ ] Drag-&-Drop-Export mit einstellbarem Standardformat
 - [ ] Zeitraffer-Einstellungen bei Leinwanderstellung: Auflösung, Qualität, HEVC-Schalter (transparenter Zeitraffer nur mit sRGB + HEVC)
-- [ ] Startbildschirm-Widget mit zuletzt bearbeitetem Werk (Glance)
+- [x] Startbildschirm-Widget mit zuletzt bearbeitetem Werk (Glance)
+
+> **Stand M3-UI-07:** Widget „Zuletzt bearbeitet" (Glance, ab 2 × 2, größenveränderbar): Vorschaubild und Name der zuletzt geänderten Leinwand, ohne Leinwand „Noch kein Kunstwerk". Tippen startet die Galerie mit der Leinwand, die sich gleich öffnet; Zurück führt in die Galerie. Neu gezeichnet wird beim Verlassen der Leinwand (nach dem letzten Speichern) und der Galerie, nur wenn ein Widget existiert. Hover-Vorschau: schwebt ein Stift oder eine Maus 350 ms über einer Kachel, spielt sie ab – Animationen (Animationsassistent) als Bildfolge mit Haltedauer und Takt (höchstens 48 Bilder, 320 px), 3D-Leinwände als Drehteller (36 Bilder, eine Umdrehung), sonst den Zeitraffer (MP4-Stücke nacheinander, ohne Ton); Bilder rechnet eine Engine ohne Bildschirm, ohne die Leinwand zu öffnen; die letzten drei bleiben im Speicher. Nicht beim Auswählen, Ziehen oder offenen Wischmenü. Noch offen in der Zeile „Vorschau": Vollbildvorschau per Pinch, Pfeile, Blättern, Doppeltipp.

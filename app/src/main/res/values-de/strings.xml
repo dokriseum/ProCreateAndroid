@@ -288,6 +288,9 @@
     <string name="template_photo">Foto 4 × 6</string>
     <string name="template_letter">US-Papier</string>
     <string name="template_face_paint">Gesichtsmalerei</string>
+    <string name="widget_name">Zuletzt bearbeitet</string>
+    <string name="widget_description">Zeigt das zuletzt bearbeitete Kunstwerk; Tippen öffnet es.</string>
+    <string name="widget_empty">Noch kein Kunstwerk</string>
     <string name="face_install">ARCore installieren</string>
     <string name="face_unsupported">AR-Gesichtsmalerei ist auf diesem Gerät nicht verfügbar – nur Kamera.</string>
     <string name="face_checking">AR-Unterstützung wird geprüft …</string>

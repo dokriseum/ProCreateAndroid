@@ -202,6 +202,8 @@ Regeln: Mehrere Auslöser pro Funktion erlaubt, ein Auslöser nur für eine Funk
 ### 8.4 Widget
 - Startbildschirm-Widget zeigt das zuletzt bearbeitete Kunstwerk; Tippen öffnet es direkt. → Android: Glance-App-Widget.
 
+> **Stand M3-UI-07:** Umgesetzt als Glance-Widget „Zuletzt bearbeitet" (Spec 01 Ergänzungen).
+
 ## 9. Galerie
 
 ### 9.1 Erstellen
@@ -215,6 +217,8 @@ Regeln: Mehrere Auslöser pro Funktion erlaubt, ein Auslöser nur für eine Funk
 ### 9.2 Vorschau
 - Pinch auf Kachel = Vollbildvorschau, Pinch zu = schließen; Tippen = Navigationspfeile; Tippen auf linken/rechten Rand = blättern; Wischen = blättern; Doppeltipp = Leinwand öffnen.
 - **Hover-Vorschau:** Stift über Kachel spielt den **Zeitraffer**, bei Animationen die **Animation**, bei 3D ein **Drehteller** ab.
+
+> **Stand M3-UI-07:** Hover-Vorschau umgesetzt (auch mit Maus), Einzelheiten in Spec 01 Ergänzungen; die Vollbildvorschau fehlt noch.
 - Vorschau aus Auswahlmodus = nur ausgewählte Werke.
 
 ### 9.3 Organisieren

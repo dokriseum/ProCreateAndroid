@@ -290,6 +290,9 @@
     <string name="template_photo">4 × 6 photo</string>
     <string name="template_letter">US Letter</string>
     <string name="template_face_paint">Face paint</string>
+    <string name="widget_name">Recent artwork</string>
+    <string name="widget_description">Shows the artwork you edited last; tap to open it.</string>
+    <string name="widget_empty">No artwork yet</string>
     <string name="face_install">Install ARCore</string>
     <string name="face_unsupported">AR face painting isn\'t available on this device – camera only.</string>
     <string name="face_checking">Checking AR support …</string>

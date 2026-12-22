@@ -29,6 +29,9 @@ class LoadedCanvas(
     val guide: DrawingGuide? = null,
 )
 
+/** Was die Hover-Vorschau der Galerie abspielt (Spec 01 Ergänzungen): Animation, Drehteller oder Zeitraffer. */
+enum class CanvasMotion { None, Animation, Model3D }
+
 /** Kachel der Galerie (Spec 01): Name, Maße, Zeiten und das Vorschaubild, falls es schon eins gibt. */
 data class CanvasInfo(
     val id: DocumentId,
@@ -39,6 +42,7 @@ data class CanvasInfo(
     val created: Long = 0,
     val dpi: Int = CanvasManifest.DEFAULT_DPI,
     val thumbnail: File? = null,
+    val motion: CanvasMotion = CanvasMotion.None,
 )
 
 /** Grund, warum eine Leinwand nicht geladen werden kann. */
@@ -73,6 +77,11 @@ class CanvasStore(private val root: File, private val appVersion: String = "") {
                     created = manifest.created,
                     dpi = manifest.dpi,
                     thumbnail = File(dir, THUMBNAIL).takeIf { it.isFile },
+                    motion = when {
+                        manifest.scene3D != null && File(dir, MODEL).isFile -> CanvasMotion.Model3D
+                        manifest.animationAssist && !manifest.pageAssist -> CanvasMotion.Animation
+                        else -> CanvasMotion.None
+                    },
                 )
             }.getOrNull()
         }.sortedByDescending { it.modified }

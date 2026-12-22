@@ -26,6 +26,22 @@ class TimelapseStoreTest {
     }
 
     @Test
+    fun stueckeNurLesenOhneAufraeumen() {
+        val store = TimelapseStore(File(root, "tl"))
+        assertTrue(store.segmentFiles().isEmpty(), "ohne meta.json nichts")
+        val meta = TimelapseMeta(width = 16, height = 16, segments = listOf(
+            TimelapseSegment("segment_0001.mp4", 300), TimelapseSegment("segment_0002.mp4", 12), TimelapseSegment("segment_0003.mp4", 5),
+        ))
+        store.save(meta)
+        File(store.dir, "segment_0001.mp4").writeBytes(ByteArray(8))
+        File(store.dir, "segment_0002.mp4").writeBytes(ByteArray(8))
+        // Läuft gerade in einem anderen Fenster: noch nicht in meta.json, darf nicht verschwinden.
+        File(store.dir, "segment_0004.mp4").writeBytes(ByteArray(8))
+        assertEquals(listOf("segment_0001.mp4", "segment_0002.mp4"), store.segmentFiles().map { it.name })
+        assertTrue(File(store.dir, "segment_0004.mp4").isFile)
+    }
+
+    @Test
     fun kuerzungWaehltGleichmaessigMitErstemUndLetztem() {
         assertEquals((0 until 10).toList(), TimelapseStore.sampleIndices(10))
         val picked = TimelapseStore.sampleIndices(9000)

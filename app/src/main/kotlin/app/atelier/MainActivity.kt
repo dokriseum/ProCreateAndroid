@@ -4626,6 +4626,8 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         projectCanvas.stop()
+        // Startbildschirm-Widget: nach dem letzten Speichern das neue Vorschaubild zeigen.
+        app.atelier.widget.RecentArtworkWidget.refresh(applicationContext, saveJob)
         // Das laufende Zeitraffer-Stück abschließen: wird die App beendet, bleibt es sonst unbrauchbar.
         timelapse?.let { rec -> lifecycleScope.launch { rec.flush() } }
         // Beim Verlassen nichts Ungespeichertes zurücklassen (kleine Datei, einmaliges Schreiben).

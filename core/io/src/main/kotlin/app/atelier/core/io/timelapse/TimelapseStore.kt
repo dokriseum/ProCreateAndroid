@@ -86,6 +86,17 @@ class TimelapseStore(val dir: File) {
 
     fun file(segment: TimelapseSegment) = File(dir, segment.file)
 
+    /**
+     * Fertige Stücke in Reihenfolge, nur lesend (Hover-Vorschau der Galerie): anders als [load] räumt das nichts auf,
+     * denn die Leinwand kann gleichzeitig in einem anderen Fenster aufnehmen.
+     */
+    fun segmentFiles(): List<File> {
+        val meta = runCatching {
+            if (metaFile.isFile) json.decodeFromString<TimelapseMeta>(metaFile.readText()) else null
+        }.getOrNull() ?: return emptyList()
+        return meta.segments.filter { it.frames > 0 }.map { File(dir, it.file) }.filter { it.isFile && it.length() > 0 }
+    }
+
     companion object {
         const val META = "meta.json"
         const val PREFIX = "segment_"

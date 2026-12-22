@@ -12,6 +12,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.onAllNodesWithTag
+import app.atelier.share.HoverFrame
 import androidx.compose.ui.test.swipeLeft
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.atelier.core.document.ColorProfile
@@ -68,8 +71,29 @@ class GalleryScreenTest {
                     }
                 },
                 layout = layout,
+                hoverMedia = { info ->
+                    calls += "hover:${name(info.id)}"
+                    if (info.id == a) HoverMedia.Frames(listOf(HoverFrame(frame, 80), HoverFrame(frame, 80))) else null
+                },
             )
         }
+    }
+
+    private val frame = android.graphics.Bitmap.createBitmap(8, 8, android.graphics.Bitmap.Config.ARGB_8888)
+
+    /** Hover-Vorschau (Spec 01 Ergänzungen): Schweben mit Stift oder Maus spielt ab, Wegbewegen beendet. */
+    @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
+    @Test
+    fun hoverVorschauSpieltUndEndet() {
+        compose.onNodeWithTag("gallery-open-${a.value}").performMouseInput { moveTo(center) }
+        compose.waitUntil(3000) { compose.onAllNodesWithTag("gallery-hover-${a.value}").fetchSemanticsNodes().isNotEmpty() }
+        assertTrue(calls.contains("hover:a"))
+        compose.onNodeWithTag("gallery-open-${a.value}").performMouseInput { moveTo(androidx.compose.ui.geometry.Offset(-200f, -200f)) }
+        compose.waitUntil(3000) { compose.onAllNodesWithTag("gallery-hover-${a.value}").fetchSemanticsNodes().isEmpty() }
+        // Ohne Medien bleibt das Vorschaubild.
+        compose.onNodeWithTag("gallery-open-${b.value}").performMouseInput { moveTo(center) }
+        compose.waitUntil(3000) { calls.contains("hover:b") }
+        compose.onNodeWithTag("gallery-hover-${b.value}").assertDoesNotExist()
     }
 
     private fun name(id: DocumentId) = if (id == a) "a" else "b"

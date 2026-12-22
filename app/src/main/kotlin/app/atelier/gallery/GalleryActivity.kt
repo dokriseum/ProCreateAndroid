@@ -44,6 +44,8 @@ import app.atelier.core.document.pages
 import app.atelier.core.document.selectPage
 import app.atelier.core.document.setPageAssist
 import app.atelier.core.io.CanvasInfo
+import app.atelier.core.io.CanvasMotion
+import app.atelier.core.io.timelapse.TimelapseStore
 import app.atelier.core.io.CanvasStore
 import app.atelier.core.io.formats.ImageFileKind
 import app.atelier.core.io.formats.ImageLayer
@@ -136,6 +138,7 @@ class GalleryActivity : ComponentActivity() {
                             templates = templates,
                             actions = actions,
                             layout = layout,
+                            hoverMedia = ::hoverMedia,
                             modifier = Modifier.fillMaxSize().dragAndDropTarget(
                                 shouldStartDragAndDrop = { event -> event.mimeTypes().any(::acceptsMime) },
                                 target = dropTarget,
@@ -156,7 +159,10 @@ class GalleryActivity : ComponentActivity() {
             }
         }
         // Teilen-Ziel (Spec 01 §5): geteilte Bilder und Dateien werden neue Leinwände.
-        if (savedInstanceState == null) importShared(intent)
+        if (savedInstanceState == null) {
+            importShared(intent)
+            openRequested(intent)
+        }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 while (true) {
@@ -170,6 +176,48 @@ class GalleryActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         importShared(intent)
+        openRequested(intent)
+    }
+
+    /** Vom Startbildschirm-Widget: die Leinwand gleich öffnen, die Galerie bleibt darunter (Zurück). */
+    private fun openRequested(intent: Intent) {
+        val id = intent.getStringExtra(EXTRA_OPEN_CANVAS)?.let { runCatching { DocumentId(it) }.getOrNull() } ?: return
+        intent.removeExtra(EXTRA_OPEN_CANVAS)
+        lifecycleScope.launch {
+            if (withContext(storeDispatcher) { store.exists(id) }) actions.open(id) else showError()
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // Umbenannt, gelöscht oder dupliziert: das Widget zeigt wieder das zuletzt bearbeitete Werk.
+        app.atelier.widget.RecentArtworkWidget.refresh(applicationContext)
+    }
+
+    // Hover-Vorschau (Spec 01 Ergänzungen): zuletzt geladene Medien je Leinwand und Stand, wenige im Speicher.
+    private val hoverCache = object : android.util.LruCache<String, HoverMedia>(HOVER_CACHE) {}
+
+    /** Animation, 3D-Drehteller oder Zeitraffer der Leinwand; null, wenn es nichts abzuspielen gibt. */
+    private suspend fun hoverMedia(info: CanvasInfo): HoverMedia? {
+        val key = "${info.id.value}@${info.modified}"
+        hoverCache.get(key)?.let { return it }
+        val media: HoverMedia? = when (info.motion) {
+            CanvasMotion.Animation, CanvasMotion.Model3D -> {
+                val loaded = withContext(storeDispatcher) { runCatching { store.load(info.id) }.getOrNull() } ?: return null
+                val frames = if (info.motion == CanvasMotion.Animation) {
+                    OffscreenCanvas.animationFrames(loaded.document, loaded.tiles, HOVER_SIDE, HOVER_MAX_FRAMES)
+                } else {
+                    val mesh = withContext(storeDispatcher) { store.loadModel(info.id) } ?: return null
+                    OffscreenCanvas.turntableFrames(loaded.document, loaded.tiles, mesh, HOVER_SIDE, HOVER_TURNTABLE_FRAMES)
+                }
+                frames?.let { HoverMedia.Frames(it) }
+            }
+            CanvasMotion.None -> withContext(storeDispatcher) {
+                TimelapseStore(File(store.directory(info.id), MainActivity.TIMELAPSE_DIR)).segmentFiles()
+            }.takeIf { it.isNotEmpty() }?.let { HoverMedia.Video(it) }
+        }
+        if (media != null) hoverCache.put(key, media)
+        return media
     }
 
     /** Eine Datei öffnet als Leinwand, mehrere werden still nacheinander angelegt. */
@@ -652,20 +700,29 @@ class GalleryActivity : ComponentActivity() {
 
     private fun showError() = Toast.makeText(this, R.string.gallery_error, Toast.LENGTH_SHORT).show()
 
-    private companion object {
-        const val REFRESH_MS = 2000L
+    companion object {
+        /** Leinwand, die gleich geöffnet wird (Startbildschirm-Widget). */
+        const val EXTRA_OPEN_CANVAS = "app.atelier.OPEN_CANVAS"
+
+        private const val REFRESH_MS = 2000L
+
+        /** Hover-Vorschau: lange Kante der Bilder, höchstens so viele Frames, Bilder des Drehtellers, Einträge im Speicher. */
+        private const val HOVER_SIDE = 320
+        private const val HOVER_MAX_FRAMES = 48
+        private const val HOVER_TURNTABLE_FRAMES = 36
+        private const val HOVER_CACHE = 3
 
         /** Seiten eines PDFs im Seitenassistenten (Spec 08 §11). */
-        const val MAX_PAGE_ASSIST_PAGES = 200
+        private const val MAX_PAGE_ASSIST_PAGES = 200
 
         /** Kleinste lange Kante, auf die viele PDF-Seiten verkleinert werden. */
-        const val MIN_PAGE_SIDE = 512
+        private const val MIN_PAGE_SIDE = 512
 
         /** Anordnung der Galerie neben den Leinwänden, nicht in ihrem Verzeichnis. */
-        const val LAYOUT_FILE = "galerie.json"
+        private const val LAYOUT_FILE = "galerie.json"
 
         /** Bildschirm-Auflösung wie bei den Vorlagen (Spec 01 §2); Bilddateien tragen meist keine verlässliche. */
-        const val DEFAULT_IMPORT_DPI = 132
+        private const val DEFAULT_IMPORT_DPI = 132
     }
 }
 

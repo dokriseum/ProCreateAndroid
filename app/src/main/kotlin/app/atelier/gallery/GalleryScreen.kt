@@ -150,6 +150,8 @@ fun GalleryScreen(
     actions: GalleryActions,
     modifier: Modifier = Modifier,
     layout: GalleryLayout = GalleryLayout(),
+    /** Hover-Vorschau (Spec 01 Ergänzungen): Animation, Drehteller oder Zeitraffer; null = nur das Vorschaubild. */
+    hoverMedia: suspend (CanvasInfo) -> HoverMedia? = { null },
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     var sortOpen by remember { mutableStateOf(false) }
@@ -395,6 +397,7 @@ fun GalleryScreen(
                                 info = item.info,
                                 name = item.info.name.ifBlank { untitled },
                                 thumbnail = thumbnail(item.info),
+                                hoverMedia = hoverMedia,
                                 state = state,
                                 gestures = dragCallbacks,
                                 onTap = onTap,
@@ -698,6 +701,7 @@ private fun CanvasTile(
     info: CanvasInfo,
     name: String,
     thumbnail: ImageBitmap?,
+    hoverMedia: suspend (CanvasInfo) -> HoverMedia?,
     state: TileState,
     gestures: TileGestures,
     onTap: () -> Unit,
@@ -707,6 +711,17 @@ private fun CanvasTile(
     onDuplicate: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    // Hover-Vorschau: nach kurzem Verweilen laden und abspielen; nicht beim Auswählen oder Ziehen.
+    var hovering by remember { mutableStateOf(false) }
+    var media by remember { mutableStateOf<HoverMedia?>(null) }
+    val active = hovering && !state.selecting && !state.dragging && !state.revealed
+    val currentMedia by rememberUpdatedState(hoverMedia)
+    LaunchedEffect(active, info.id, info.modified) {
+        media = null
+        if (!active) return@LaunchedEffect
+        delay(HOVER_DELAY_MS)
+        media = currentMedia(info)
+    }
     TileFrame(
         key = info.id.value,
         name = name,
@@ -719,8 +734,11 @@ private fun CanvasTile(
         onShare = onShare,
         onDuplicate = onDuplicate,
         onDelete = onDelete,
+        modifier = Modifier.hoverTracking { hovering = it },
     ) {
-        Preview(info, thumbnail)
+        Preview(info, thumbnail) {
+            media?.let { HoverPlayer(it, Modifier.testTag("gallery-hover-${info.id.value}")) }
+        }
     }
 }
 
@@ -771,7 +789,7 @@ private fun StackTile(
 }
 
 @Composable
-private fun Preview(info: CanvasInfo, thumbnail: ImageBitmap?) {
+private fun Preview(info: CanvasInfo, thumbnail: ImageBitmap?, overlay: @Composable () -> Unit = {}) {
     val ratio = if (info.width > 0 && info.height > 0) info.width.toFloat() / info.height else 1f
     Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
         Surface(
@@ -783,6 +801,7 @@ private fun Preview(info: CanvasInfo, thumbnail: ImageBitmap?) {
             if (thumbnail != null) {
                 Image(thumbnail, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
             }
+            overlay()
         }
     }
 }
@@ -800,6 +819,7 @@ private fun TileFrame(
     onShare: () -> Unit,
     onDuplicate: () -> Unit,
     onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
     preview: @Composable () -> Unit,
 ) {
     val swipePx = with(LocalDensity.current) { SwipeThreshold.toPx() }
@@ -821,6 +841,7 @@ private fun TileFrame(
                         swipe = 0f
                     },
                 )
+                .then(modifier)
                 .semantics { role = Role.Button; contentDescription = "$name, $subtitle"; onClick { onTap(); true } }
                 .testTag("gallery-open-$key"),
             contentAlignment = Alignment.Center,

@@ -72,4 +72,6 @@ dependencies {
     implementation(libs.androidx.activity.compose)
     // Gesichtsmalerei (R01 §10): optional, nur wo „Google Play-Dienste für AR" installiert ist.
     implementation(libs.google.arcore)
+    // Startbildschirm-Widget (Spec 01 Ergänzungen).
+    implementation(libs.androidx.glance.appwidget)
 }

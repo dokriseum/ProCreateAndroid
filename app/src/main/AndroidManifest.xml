@@ -47,6 +47,19 @@
             android:windowSoftInputMode="adjustResize">
             <layout android:minWidth="480dp" android:minHeight="400dp" />
         </activity>
+        <!-- Startbildschirm-Widget: zuletzt bearbeitetes Kunstwerk (Spec 01 Ergänzungen). -->
+        <receiver
+            android:name=".widget.RecentArtworkReceiver"
+            android:exported="true"
+            android:label="@string/widget_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/recent_artwork_widget" />
+        </receiver>
+
         <!-- Gesichtsmalerei: ARCore optional, die App läuft ohne (R01 §10). -->
         <meta-data
             android:name="com.google.ar.core"
