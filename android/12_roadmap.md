@@ -93,17 +93,22 @@ Bereiche: `SET` Setup · `IN` Eingabe · `RD` Rendering · `BR` Pinsel · `LY` E
 
 ## M4 – Ausbau (nach M3)
 
-Reihenfolge nach Nutzen und Aufwand: zuerst Stufe A, dann B, dann C. Größe: S = Tage, M = ein bis zwei Wochen, L = mehrere Wochen (geschätzt, nicht gemessen). Die offenen Reste aus M1–M3 (Farbprofile per ICC, Kontrastmodus, große Systemschrift, Gerätetests) haben Vorrang vor Stufe B. Details kommen vor Beginn eines Pakets in die genannte Spec.
+Reihenfolge nach Nutzen und Aufwand: zuerst Stufe A (von oben nach unten), dann B, dann C. Größe: S = Tage, M = ein bis zwei Wochen, L = mehrere Wochen (geschätzt, nicht gemessen). Die offenen Reste aus M1–M3 (Farbprofile per ICC, Kontrastmodus, große Systemschrift, Gerätetests) haben Vorrang vor Stufe B. Das Verhalten steht in `specs/13_ausbau.md`; beim Umsetzen wandert es in die genannte Spec.
 
-### Stufe A – kleine Pakete am vorhandenen Bestand
+### Stufe A – Stabilität auf Android und kleine Pakete
 
 | ID | Aufgabe | Fertig, wenn | Größe | Spec |
 |---|---|---|---|---|
+| M4-RD-01 | GPU-Verlust und Speicherdruck: Gerät neu anlegen und letzten Stand laden, ruhende Ebenen auslagern, `onTrimMemory`, lernendes Speicherbudget | Erzwungener Verlust beschädigt keinen Stand; 40 Ebenen bei 4096 × 4096 auf 4 GB RAM | L | 10, 13 §1.1 |
+| M4-RD-02 | Malen auf schwacher Hardware: Takt nach der Frame-Timeline, Arbeitslimit je Bild für schwere Pinsel, Pipelines zwischen Starts behalten | Bericht je Startpinsel bei 100, 500 und 1000 px, kein Stillstand beim Absetzen | M | 10, 13 §1.3 |
+| M4-IN-01 | Stifte und Finger: Strichbeginn bei Druck 0, abgebrochene Berührungen, simulierter Fingerdruck, Versatz, Seitentasten, Hinweis auf den Drei-Finger-Screenshot | Aufgezeichnete Eingaben von mindestens vier Herstellern als Test | M | 02, 13 §2.1 |
+| M4-UI-06 | Malfläche frei halten: automatisches Vollbild, Panels offen lassen, Kameraausschnitt, Zurück-Geste von innen nach außen, Größe der Oberfläche | Kein Bedienelement unter Ausschnitt oder Systemleisten (Test in Hoch- und Querformat) | M | 02 §1.4, 13 §8.1 |
+| M4-IO-03 | Import und Export: Fortschritt und Abbrechen, In Galerie sichern, Mehrfachimport, Fuzz-Test je Leser, große Pinselbibliotheken | Abbrechen hinterlässt keine Dateien; 3000 Pinsel öffnen in unter 1 s | M | 09, 13 §1.5 |
 | M4-BR-01 | Lasso-Füllung: ein Strich füllt die umfahrene Fläche mit der aktuellen Farbe. Schalter im QuickMenu für alle Pinsel, dazu eine Eigenschaft im Pinselstudio | Vorschau folgt dem Strich, Auswahl und Alpha-Sperre begrenzen, Radierer nimmt die Fläche weg, ein Rückgängig-Schritt | S | 03 |
 | M4-CL-01 | ColorDrop-Grenzen: wahlweise alle sichtbaren Ebenen als Füllgrenze, Lückenschluss in Linien (0–32 px) | Eine Skizze mit 8 px Lücke läuft nicht aus; Vorschau weiter ≥ 30 fps | M | 05 §3 |
 | M4-UI-01 | Ansichtshilfen nur für den Bildschirm: Werteansicht in Graustufen, Durchpausen (übrige Ebenen abgedunkelt), Drehung zurücksetzen und sperren, Glättung bei starkem Zoom als Option (Standard bleibt: Pixel sichtbar) | Export, Pipette, Vorschaubild und Zeitraffer bleiben unverändert | S | 02 §2 |
 | M4-LY-01 | Ebenenkomfort: Farbmarkierung (8 Farben) an Ebene und Gruppe, gemeinsame Deckkraft bei Mehrfachauswahl, Einfügen in eine Maske, Pipette nur aus der aktiven Ebene | Markierung steht im Manifest und übersteht Duplizieren; jede Änderung ist ein Rückgängig-Schritt | S | 04 |
-| M4-TL-01 | Radialsymmetrie mit 2–32 Sektoren, Spiegeln je Sektor wählbar | Alte Leinwände behalten 8 Sektoren; Golden-Test für 5 und 12 | S | 08 §1 |
+| M4-TL-01 | Radialsymmetrie mit 2–32 Sektoren, mit Spiegelung nur gerade Zahlen | Alte Leinwände behalten 8 Sektoren; Golden-Test für 5 und 12 | S | 08 §1 |
 | M4-FX-01 | Weitere Anpassungen: Tontrennung, Schwarz-Weiß, Farbtemperatur, Dynamik, Kontur um den Ebeneninhalt, Linien aus Scan freistellen (Papier wird transparent), Verpixeln | Ebene und Aufmalen, 8 und 16 Bit, Golden-Test je Filter | M | 07 |
 | M4-IO-01 | Datensicherheit: letzter guter Stand je Leinwand, aus der Galerie wiederherstellbar; volles Gerät meldet sich, die Leinwand bleibt offen und der alte Stand ganz; lokales Fehlerprotokoll, das nur auf Wunsch geteilt wird | Tests mit vollem Speicher und Abbruch während des Speicherns; das Protokoll enthält keine Bilder oder Dateinamen | M | 09, 10 §6 |
 
@@ -112,10 +117,16 @@ Reihenfolge nach Nutzen und Aufwand: zuerst Stufe A, dann B, dann C. Größe: S 
 | ID | Aufgabe | Fertig, wenn | Größe | Spec |
 |---|---|---|---|---|
 | M4-LY-02 | Filterebenen: eine Ebene ohne eigene Pixel, die alles darunter durch eine Anpassung zeigt; Werte jederzeit änderbar, mit Maske, Deckkraft und Füllmethode. Start mit Farbton/Sättigung/Helligkeit, Kurven, Farbbalance, Verlaufsumsetzung | Bild gleich der fest angewendeten Anpassung (±1/255); PSD-Export rechnet sie ein; Malen darunter hält das Latenzbudget | L | 04, 07 |
+| M4-TL-06 | Text je Zeichenbereich: Schrift, Größe, Farbe; dazu Kerning, Grundlinie, Schnitte, vertikaler Text, rechts nach links | Alte Textebenen sehen gleich aus; Bearbeiten nach dem Speichern erhält jeden Bereich | L | 08 §4, 13 §7.4 |
+| M4-FX-02 | Verflüssigen mit einzelnen Rückgängig-Schritten, Pinselkreis, Schwung und Symmetrie | Nach dem Verlassen ein gemeinsamer Schritt, erneutes Rückgängig stellt das Original her | M | 06 §3, 13 §6.2 |
+| M4-SEL-01 | Transformieren mit Zahleneingabe und frei teilbarem Netz; Inhalt außerhalb der Leinwand bleibt erhalten; Freihand schließt von selbst | Ebene hinaus- und zurückschieben ist pixelgleich | M | 06, 13 §6.1 |
+| M4-IO-04 | Rückgängig über Sitzungen hinweg | Nach Prozessende zehn Schritte zurück und vor, pixelgleich | M | 09, 13 §1.4 |
+| M4-BR-05 | Pinselstudio: Form- und Körnungseditor, Texturen in voller Auflösung, Cursor in echter Pinselform | Stempel mit 1000 px ohne sichtbare Pixelstufen (Golden-Test) | M | 03, 13 §3.3 |
+| M4-TL-07 | 3D-Malen: Metallisch und Rauheit malen, USDZ, Teile ausblenden und sperren, GLB-Export, Drehvideo | Kanäle einzeln exportierbar, erneuter Import des GLB sieht gleich aus | L | 08 §8, 13 §7.5 |
 | M4-BR-02 | Papier je Leinwand: gemeinsame Körnung für alle Pinsel, sichtbar unter dem Bild in wählbarer Farbe; eigene Texturen und eigenes Foto | Pinsel können sich ausnehmen; Export mit und ohne Papier | M | 03 |
 | M4-BR-03 | Pinselimport aus weiteren Programmen: GIMP (`.gbr`, `.gih`), Krita (`.kpp`, `.bundle`), Clip Studio Paint (`.sut`). Spitze, Abstand und Dynamik, soweit abbildbar | Leser nach öffentlicher Beschreibung selbst geschrieben, Fuzz-Test, Hinweis auf nicht übernommene Werte. `.sut` erst nach juristischer Prüfung | M | 09 |
-| M4-BR-04 | Pinselkomfort: Zufallswerte im Pinselstudio, Vorschaustriche in der aktuellen Farbe, simulierter Druck für Finger aus der Geschwindigkeit, Versatz zwischen Stiftspitze und Strich | Alles abschaltbar, Standard aus; Zufallswerte per Abbrechen zurück | S | 03 |
-| M4-CL-02 | Farbmodelle im Farbpanel: HSL und OKLab-Helligkeit neben HSB; Dreieck statt Quadrat in Klassisch | Umschalten ändert die gewählte Farbe nicht; Umrechnung mit Unit-Tests | S | 05 |
+| M4-BR-04 | Pinselkomfort: Zufallswerte im Pinselstudio und Vorschaustriche in der aktuellen Farbe | Alles abschaltbar, Standard aus; Zufallswerte per Abbrechen zurück | S | 03 |
+| M4-CL-02 | Farbmodelle im Farbpanel: HSL und OKLCh neben HSB; Dreieck statt Quadrat in Klassisch | Umschalten ändert die gewählte Farbe nicht; Umrechnung mit Unit-Tests | S | 05 |
 | M4-TL-02 | QuickShape-Kurven: Striche mit mehreren Biegungen werden zu Kurven mit ziehbaren Punkten, Tippen macht aus einem Punkt eine Ecke | Linie, Bogen und Polylinie werden weiter erkannt (vorhandene Tests unverändert grün) | M | 08 §2 |
 | M4-TL-03 | Referenzen: mehrere Referenzfenster je Leinwand; Bilder frei neben und über der Leinwand ablegen (verschieben, drehen, zuschneiden, Deckkraft) | Lage bleibt je Leinwand gespeichert; nichts davon landet im Export | M | 08 §5 |
 | M4-TL-04 | Zwischenbilder in der Animation: ein Frame zwischen zwei Frames, verschoben und überblendet | Ein Rückgängig-Schritt; mehrfach anwendbar | M | 08 §6 |

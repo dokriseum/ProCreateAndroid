@@ -1,0 +1,234 @@
+# 13 – Ausbau (M4): Anforderungen
+
+Diese Spec beschreibt, was nach M3 dazukommt. Die Pakete stehen in `android/12_roadmap.md`, hier steht das Verhalten. Richtschnur bleibt die Bedienung aus `referenz/`, umgesetzt für Android: Stifte vieler Hersteller, Finger, Tastatur, sehr unterschiedliche GPUs und wenig Arbeitsspeicher.
+
+- **Lücke:** Stand der Prüfung am 2026-12-23 gegen Specs und Quelltext, nicht auf einem Gerät.
+- **Zahlen** sind Startwerte und dürfen nach Messung auf Geräten geändert werden.
+- Alles, was nur die Anzeige ändert, lässt Export, Pipette, Vorschaubild und Zeitraffer unberührt.
+- Jede Änderung am Dokument ist ein Rückgängig-Schritt. Neue Funktionen stehen anfangs auf „aus", wenn sie gewohntes Verhalten ändern.
+
+## 1. Stabilität auf Android
+
+### 1.1 GPU-Verlust und Speicherdruck (M4-RD-01)
+**Lücke:** Der Kern behandelt weder den Verlust des GPU-Geräts noch `onTrimMemory`. Die Auslagerung von Ebenen ist in der Architektur §4.4 als offen vermerkt.
+
+- Geht das GPU-Gerät verloren, legt die App es neu an und lädt den letzten gespeicherten Stand. Ein Banner sagt, was fehlt. Aus einem verlorenen Gerät wird nie gespeichert, sonst überschreibt ein leeres Bild den guten Stand.
+- Ebenen, an denen gerade nicht gearbeitet wird, wandern bei Bedarf komprimiert in den Arbeitsspeicher und danach auf den Speicher des Geräts. Die aktive Ebene bleibt immer auf der GPU.
+- Lehnt die GPU eine Textur ab, werden zuerst Ebenen ausgelagert und der Aufruf wiederholt. Erst danach kommt eine Meldung.
+- Wurde die App im Vordergrund wegen Speichermangel beendet, startet sie mit kleinerem Budget. Nach mehreren sauberen Sitzungen steigt es wieder.
+- Bei `onTrimMemory` gibt die App zuerst Vorschaubilder und Caches frei, dann ruhende Ebenen, zuletzt alte Undo-Tiles (auf den Gerätespeicher).
+- **Abnahme:** Test mit erzwungenem Geräteverlust während Strich, Speichern und Export: der gespeicherte Stand bleibt lesbar. 40 Ebenen bei 4096 × 4096 lassen sich auf einem Gerät mit 4 GB RAM öffnen und bemalen.
+
+### 1.2 Datensicherheit (M4-IO-01)
+**Lücke:** Es gibt nur den aktuellen Stand; volles Gerät wird nicht gesondert gemeldet.
+
+- Je Leinwand bleibt ein früherer Stand: der beim Öffnen vorgefundene und der vor Zuschneiden, Skalieren oder Glätten. Der neuere ersetzt den älteren. In der Galerie unter „Früheren Stand wiederherstellen", und auch das Wiederherstellen lässt sich zurücknehmen.
+- Unveränderte Tiles teilen sich beide Stände, damit der Platzbedarf klein bleibt.
+- Ist das Gerät voll, bleibt die Leinwand offen, der letzte Stand ganz und der Zeitraffer pausiert. Die Meldung kommt einmal und erst wieder, wenn ein Speichern gelungen ist.
+- „Galerie prüfen" in der Hilfe sucht Leinwände mit fehlendem oder unlesbarem Manifest und stellt her, was sich lesen lässt.
+- Ein lokales Protokoll hält App-Version, Gerät, GPU, Leinwandgröße, Pinselname, langsame Bilder und die letzten Aktionen fest. Keine Bilder, keine Titel. Es verlässt das Gerät nur, wenn jemand es selbst teilt.
+- **Abnahme:** Schreibtest mit künstlich vollem Speicher an jeder Stelle des Speicherns; danach ist genau ein vollständiger Stand vorhanden.
+
+### 1.3 Flüssiges Malen auf schwacher Hardware (M4-RD-02)
+**Lücke:** Kein Takt nach dem Bildwechsel des Systems, kein Arbeitslimit für schwere Pinsel.
+
+- Ab Android 13 richtet sich der Zeichenstart nach der Frame-Timeline des Systems, damit sich keine Bilder stauen. Ältere Versionen behalten den heutigen Weg.
+- Große oder nasse Pinsel dürfen je Bild nur so viel Arbeit auslösen, wie die GPU zuletzt geschafft hat. Der Rest folgt in den nächsten Bildern; das fertige Ergebnis ist dasselbe.
+- Beim Absetzen friert nichts ein: der Reststrich wird weiter aufgetragen, der nächste Strich darf schon beginnen.
+- Kompilierte Pipelines bleiben zwischen Starts erhalten (Vulkan). Stürzt der Treiber daran ab, wird die Datei beim nächsten Start verworfen.
+- Bei hoher Gerätetemperatur oder im Energiesparmodus sinkt die Bildrate der Vorschau, nicht die Zahl der Eingabepunkte.
+- **Abnahme:** Messung je Startpinsel bei 100, 500 und 1000 px; langsamstes Bild und Zeit nach dem Absetzen stehen im Bericht des Performance-Gates.
+
+### 1.4 Rückgängig über Sitzungen hinweg (M4-IO-04)
+**Lücke:** Spec 09 speichert den Verlauf in Version 1 nicht.
+
+- Nach dem erneuten Öffnen sind die letzten Schritte weiter rückgängig zu machen, begrenzt auf 50 Schritte oder 200 MB je Leinwand.
+- Der Verlauf bleibt auf dem Gerät und fehlt in geteilten Dateien. Passt er nicht zum gespeicherten Bild, wird er verworfen.
+- **Abnahme:** Prozess beenden, öffnen, zehn Schritte zurück und vor: pixelgleich.
+
+### 1.5 Import und Export ohne Sackgasse (M4-IO-03)
+**Lücke:** Exporte lassen sich nicht abbrechen; „In Galerie sichern" gibt es nicht als eigene Aktion.
+
+- Alles über 0,5 s zeigt eine Karte mit Fortschritt und „Abbrechen". Abbrechen wirkt spätestens beim nächsten Bild oder der nächsten Ebene, halbfertige Dateien verschwinden.
+- „In Galerie sichern" legt PNG, JPEG, GIF und MP4 über MediaStore ab, ohne Speicherberechtigung.
+- Bilder, Pinsel und Paletten lassen sich in einem Zug mehrfach auswählen. Eine kaputte Datei hält die übrigen nicht auf; am Ende steht, welche fehlt und warum.
+- Abgeschnittene oder veränderte Dateien führen in keinem Leser zum Absturz (Fuzz-Test je Format). Größen werden vor dem Reservieren von Speicher geprüft.
+- PSD: CMYK-Dateien lesen und Textebenen als Text übernehmen, soweit die Schrift da ist, sonst als Raster mit Hinweis.
+- Pinselbibliotheken mit 3000 Pinseln öffnen in unter 1 s; Vorschauen entstehen erst beim Scrollen.
+
+## 2. Eingabe und Gesten
+
+### 2.1 Stifte und Finger (M4-IN-01)
+**Lücke:** Start ohne Druck, simulierter Druck und Schutz vor dem Screenshot-Griff fehlen.
+
+- Manche Stifte melden die Berührung schon knapp über dem Glas mit Druck 0. Hat ein Stift einmal Druck gemeldet, beginnt der Strich erst, wenn Druck da ist. Stifte ganz ohne Drucksensor malen mit vollem Druck.
+- Fehlt das Abheben oder bricht das System die Berührung ab, endet der Strich sauber und das Protokoll vermerkt es.
+- **Druck für Finger** (Option): langsam = kräftig, schnell = leicht, Einfluss einstellbar, mit Ein- und Auslauf. Danach gelten die Druckeinstellungen des Pinsels.
+- **Versatz** zwischen Spitze und Strich in X und Y, je Stift gespeichert.
+- Fängt das System Drei-Finger-Gesten für Bildschirmfotos ab, erklärt ein Hinweis, wo man das abschaltet, und öffnet auf Wunsch die Systemeinstellung.
+- Stift und Finger wirken gleichzeitig: □ halten und malen, während des Strichs mit einem Finger die Form perfekt machen, beim Schweben mit der anderen Hand Größe (Spreizen) und Deckkraft (Ziehen) ändern.
+- Seitentasten: beide Tasten frei belegbar, auch mit Rückgängig, vorherigem Pinsel und Radieren, solange gedrückt.
+- **Abnahme:** Aufgezeichnete Eingaben von mindestens vier Herstellern laufen als Test mit.
+
+### 2.2 Ansicht (M4-UI-01)
+- **Werteansicht:** Leinwand in Helligkeitsstufen nach Leuchtdichte, Kontrast einstellbar.
+- **Durchpausen:** alle Ebenen außer der aktiven treten zurück (Regler, Start 70 %). Bei aktiver Animation ist es aus, dort übernimmt die Zwiebelhaut.
+- **Drehung:** „Aufrecht" dreht um die Bildschirmmitte zurück. Schalter: Zwei-Finger-Geste dreht nicht mit, schnelles Zusammenziehen passt nicht ein.
+- **Glättung** auch über 400 % als Schalter. **Ansicht spiegeln** über Tastenkürzel, ohne die Leinwand zu ändern.
+- Erreichbar über Aktionen › Leinwand, QuickMenu und Kürzel.
+
+### 2.3 Tastatur und Schnellring (M4-UI-02)
+- Jede Aktion der Kürzelliste neu belegbar; doppelte Belegung wird sofort gezeigt und lässt sich tauschen. Einzeln und insgesamt zurücksetzen. Systemkürzel sind gesperrt.
+- Zusätzlich belegbar: Zoom, Drehen in Schritten, Verschieben. Taste halten und mit dem Stift ziehen verschiebt, dreht oder zoomt.
+- **Schnellring:** öffnet an der Stiftspitze, innen die letzten Farben, außen die letzten Pinsel. Tippen übernimmt und schließt, daneben tippen schließt nur.
+
+## 3. Pinsel
+
+### 3.1 Lasso-Füllung (M4-BR-01)
+- Der Weg des Strichs wird geglättet wie beim Pinsel und mit einer Geraden geschlossen. Innenflächen zählen nach der Umlaufregel „ungleich null", also füllt auch eine Acht beide Hälften. Mehrfaches Umfahren wird nicht dunkler.
+- Es gelten Farbe, Deckkraft, Füllmethode, Auswahl, Alpha-Sperre und Papier. Mit dem Radierer verschwindet die umfahrene Fläche. Symmetrie füllt jede Kopie.
+- Anzeige wahlweise als wachsende Fläche oder als Linie, die beim Absetzen gefüllt wird.
+- Kein QuickShape währenddessen, nicht auf 3D-Modellen, nicht beim Wischen.
+- **Abnahme:** Kosten je Bild hängen vom Zuwachs ab, nicht von der ganzen Fläche; schrittweise und in einem Zug gefüllt ergibt dasselbe Bild.
+
+### 3.2 Papier (M4-BR-02)
+- Je Leinwand wählbar: Textur aus der Bibliothek oder eigenes Foto, Größe, Stärke (wie viel Farbe die Vertiefungen abweisen), Zahnung (wie hart der Übergang ist), Farbe und Sichtbarkeit unter dem Bild.
+- Wirkt zusätzlich zur Körnung des Pinsels und liegt fest auf der Leinwand. Wischen nimmt kein Papier an.
+- Was gemalt ist, bleibt, auch wenn das Papier später wechselt. Bei ausgeblendetem Hintergrund ist kein Papier zu sehen.
+- Ein eigenes Foto wird zu einer nahtlosen Kachel in Graustufen, Tonwerte gespreizt.
+
+### 3.3 Studio und Bibliothek (M4-BR-04, M4-BR-05)
+- **Zufall:** ein Tipp würfelt die Einstellungen in Grenzen, in denen der Pinsel noch sichtbar malt. Abbrechen stellt alles wieder her.
+- **Vorschau** der Bibliothek wahlweise in der aktuellen Farbe, ohne die Striche neu zu rechnen.
+- **Form- und Körnungseditor:** drehen, spiegeln, umkehren, nahtlos kacheln, Bild aus dem Studio exportieren.
+- **Texturen in voller Auflösung:** Stempel über 512 px greifen auf große Bilder zurück, damit nichts pixelig wird.
+- **Cursor** zeigt wahlweise den Umriss der echten Pinselform samt Drehung statt eines Kreises.
+
+### 3.4 Import (M4-BR-03)
+- GIMP und Krita: Spitze (auch mehrere Bilder je Pinsel), Abstand, Druck, Drehung, Streuung und Textur. Clip Studio Paint erst nach juristischer Prüfung.
+- Nach dem Import zeigt eine Liste je Pinsel, was übernommen, angenähert oder weggelassen ist.
+
+## 4. Farbe und Füllen
+
+### 4.1 ColorDrop (M4-CL-01)
+- Grenze wählbar: aktive Ebene, Referenz-Ebene oder alles Sichtbare. Gefüllt wird immer die aktive Ebene.
+- **Lückenschluss** 0–32 px: die Füllung breitet sich nur dort aus, wo der Abstand zur nächsten Linie größer als die halbe Lücke ist, und wächst danach bis an die Linien heran. Ein Pixel unter der Linienkante wird mitgefüllt, damit kein heller Saum bleibt.
+- Mit Symmetrie füllt ein Tropfen auch die gespiegelten Stellen (Option).
+- Große Flächen rechnen im Hintergrund mit Abbrechen; die Füllung breitet sich sichtbar vom Tropfen her aus.
+
+### 4.2 Farbpanel (M4-CL-02)
+- Modelle HSB, HSL und OKLCh für Scheibe, Klassisch und Werte. Umschalten ändert die Farbe nicht.
+- Klassisch wahlweise als Dreieck, auf Wunsch mit Farbton als Ring.
+- Tipp auf ein Reglerende ändert um eine Einheit. Neben der aktuellen Farbe steht die Farbe vom Öffnen des Panels, antippen holt sie zurück.
+
+## 5. Ebenen
+
+### 5.1 Komfort (M4-LY-01)
+- Farbmarkierung als Punkt neben dem Namen, acht Farben, auch für Gruppen. Der Farbname steht für TalkBack bereit.
+- Deckkraft bei Mehrfachauswahl gilt für alle ausgewählten Ebenen als ein Schritt.
+- Ist eine Maske aktiv, landet Eingefügtes als Helligkeit in der Maske. Ziel und Ergebnis nennt ein Banner.
+- Pipette wahlweise nur aus der aktiven Ebene. Eine geschlossene Gruppe zeigt ein Bild ihres Inhalts.
+- Beim Ziehen zeigt eine Lücke das Ziel, die Liste scrollt am Rand mit.
+
+### 5.2 Filterebenen (M4-LY-02)
+- Eine Filterebene hat Werte statt Pixel und wirkt auf alles darunter, in einer Gruppe nur auf deren Inhalt, als Clipping-Ebene nur auf die Basis.
+- Werte stehen im Manifest. Antippen öffnet dasselbe Panel wie die Anpassung, Abbrechen stellt die alten Werte her.
+- Kennt eine ältere App-Version den Filter nicht, bleibt die Ebene samt Werten erhalten und wirkungslos.
+- „Rasterisieren" legt eine Ebene mit dem sichtbaren Ergebnis an.
+
+### 5.3 Vektorebenen (M4-LY-03, Entwurf)
+- Gemalt wird mit jedem Pinsel. Gespeichert werden Eingabepunkte, Pinselstand, Farbe, Größe und Seed; das Bild entsteht daraus neu und bleibt beim Vergrößern scharf.
+- Radierer wählbar: Bereich verdecken, Strich teilen, ganzen Strich löschen.
+- Auswahl nimmt Striche ganz oder schon bei Berührung. Verschieben, umfärben, Pinsel tauschen, Dicke ändern, Reihenfolge ändern.
+- ColorDrop legt eine Fläche hinter die Striche oder färbt den getroffenen Strich um. SVG-Export mit Umrissen und Flächen.
+- Vor dem Bau messen: Neuzeichnen bei 2000 Strichen und Dateigröße.
+
+## 6. Auswahl, Transformieren, Anpassen
+
+### 6.1 Auswahl und Transformieren (M4-SEL-01)
+**Lücke:** Zahleneingabe und erweitertes Netz sind in Spec 06 offen; Inhalt außerhalb der Leinwand geht verloren.
+
+- Breite, Höhe, Winkel und Position als Zahl, Seitenverhältnis sperrbar.
+- Was beim Verschieben über den Rand gerät, bleibt mit der Ebene erhalten und lässt sich zurückholen (Schalter in den Einstellungen). Zuschneiden der Leinwand entfernt es.
+- Freihand schließt sich beim Absetzen nahe am Start von selbst; der Schließpunkt bleibt für Polygonzüge.
+- Netz mit frei wählbarer Teilung, Hilfslinien an anderem Inhalt.
+
+### 6.2 Anpassungen (M4-FX-01, M4-FX-02)
+- Neue Filter nach Nutzen: Tontrennung, Schwarz-Weiß, Farbtemperatur, Dynamik, Kontur, Linien freistellen, Verpixeln. Danach Prägen, Fischauge, Kaleidoskop und Vignette, jeweils mit eigenem Golden-Test.
+- **Verflüssigen:** jeder Strich, „Anpassen" und „Zurücksetzen" einzeln rückgängig; nach dem Verlassen ein gemeinsamer Schritt. Pinselkreis sichtbar, Schwung einstellbar, folgt auf Wunsch der Symmetrie.
+- **Mehrere Ebenen:** eine Anpassung auf Auswahl oder Gruppe in einem Schritt. Das weicht von Spec 04 („Anpassungen nicht bei Mehrfachauswahl") ab, siehe Offene Fragen.
+
+## 7. Hilfswerkzeuge
+
+### 7.1 Formen und Symmetrie (M4-TL-01, M4-TL-02)
+- Radial 2–32 Sektoren; mit Spiegelung nur gerade Zahlen. Die Zahl steht bei der Leinwand.
+- **Kurven:** ein gehaltener Strich mit mehreren Biegungen wird zu einer glatten Kurve mit wenigen Punkten. Ecken im Strich bleiben Ecken, ein geschlossener Weg wird eine geschlossene Kurve. Griffe laufen gekoppelt, Tippen wechselt zwischen glatt, frei und Ecke.
+- Die erkannte Form bleibt in der Leiste wählbar, etwa Kurve, Polylinie oder Ellipse.
+
+### 7.2 Referenzen (M4-TL-03)
+- Bis zu vier Fenster, jedes mit eigenem Zoom, Leinwand oder Bild. Auf kleinen Bildschirmen zu einem schmalen Reiter einklappbar.
+- Ablagefläche rund um die Leinwand für Bilder: verschieben, skalieren, drehen, zuschneiden, Deckkraft, sperren. Pipette liest daraus, Export nicht.
+
+### 7.3 Animation (M4-TL-04, M4-TL-05)
+- Zwischenbild: Inhalt gleitet und wächst vom einen Frame zum nächsten und blendet über; erneut anwenden verdichtet weiter.
+- Frame und Ebene deutlich trennen: „Ebene im Frame hinzufügen" bildet bei Bedarf eine Gruppe.
+- Tonspur: eine Audiodatei, Wellenform, Startversatz, Lautstärke, Ausgabe im MP4.
+
+### 7.4 Text (M4-TL-06)
+**Lücke:** Schnitt, Farbe und Größe gelten für die ganze Textebene.
+
+- Schrift, Größe, Farbe und Auszeichnung je Zeichenbereich; ohne Markierung gilt die Wahl für das nächste Zeichen.
+- Kerning zwischen zwei Zeichen, Grundlinie, Schnitte von dünn bis fett, vertikaler Text, Schreibrichtung rechts nach links.
+- Handschrifteingabe von Android im Textfeld. Fehlt eine Schrift beim Öffnen, bleibt das gespeicherte Bild sichtbar, bis jemand den Text ändert.
+
+### 7.5 3D-Malen (M4-TL-07)
+**Lücke:** Spec 08 §8 nennt Metallisch/Rauheit malen, „Durch Netz malen" und USDZ als offen.
+
+- Metallisch und Rauheit als eigene Malkanäle, einzeln oder zusammen mit der Farbe.
+- USDZ und USDC lesen, einzelne Teile ausblenden und sperren, Bemalung als 2D-Textur ansehen und einzeln ausgeben, Modell als GLB teilen.
+- Drehvideo mit Dauer, Richtung (Kreis oder Schwingen) und Sanftheit.
+
+## 8. Oberfläche
+
+### 8.1 Malfläche frei halten (M4-UI-06)
+**Lücke:** Automatisches Vollbild ist in Spec 02 §1.4 offen.
+
+- **Automatisches Vollbild:** Leisten treten während des Strichs zurück, wenn sie die Leinwand verdecken, und kommen nach einstellbarer Pause wieder (Start 0,7 s). Von Hand ausgeblendete Leisten bleiben weg.
+- **Panels offen lassen:** Malen neben einem offenen Panel schließt es nicht (Schalter).
+- Kameraausschnitt, Statusleiste und Navigationsleiste verdecken keine Bedienelemente; der Schalter „Rand frei halten" gilt für Leinwand und Leisten.
+- Zurück-Geste schließt immer das Innerste zuerst: Farbwähler im Panel, Panel, Werkzeug, erst dann die Leinwand.
+- Farbe um die Leinwand herum und Größe der Oberfläche (80–130 %) einstellbar; Rückgängig-Hinweise abschaltbar, Fehlermeldungen nie.
+
+### 8.2 Bewegliche Panels (M4-UI-05)
+- Ebenen, Pinsel und Farbe zuerst, dann der Rest. Am Griff herausziehen, an Kanten und aneinander einrasten, einklappen, schließen.
+- Angedockte Panels machen der Leinwand Platz, ohne dass das Bild springt.
+- Lage getrennt für Hoch- und Querformat und als Anteil des Fensters, damit geteilter Bildschirm und Foldables passen. Bis zu zehn benannte Anordnungen, „Zurücksetzen" immer erreichbar.
+- Jede Verschiebung geht auch ohne Ziehen (Menü mit Positionen), wegen TalkBack und Einzelfinger-Bedienung.
+
+### 8.3 Smartphone (M4-UI-04)
+- Unter 600 dp Breite: Werkzeuge in Daumennähe, Panels als Blatt von unten, während des Strichs tritt alles zurück. Dieselben Funktionen wie auf dem Tablet, keine zweite App.
+- Wechsel von selbst nach Fenstergröße, in den Einstellungen festlegbar. Eine Leinwand sieht in beiden Oberflächen gleich aus.
+
+### 8.4 Sprachen (M4-UI-03)
+- Sprache je App über die Systemeinstellung (Android 13), darunter in der App. Rechts-nach-links spiegelt Leisten und Panels, nie die Leinwand.
+- Namen von Leinwänden, Ebenen und Pinseln, die jemand selbst vergeben hat, werden nicht übersetzt.
+
+### 8.5 Ablageordner (M4-IO-02)
+- Geschrieben wird nach einer Ruhepause (Start 10 s) und beim Verlassen, nie mitten im Strich, erst unter Zwischennamen, dann umbenannt.
+- Umbenennen der Leinwand benennt die Datei mit um. Gelöscht wird im Ordner nichts.
+- Ist der Ordner weg oder die Freigabe entzogen, kommt eine Meldung, die App arbeitet normal weiter.
+
+## 9. Erweiterungen (M4-SET-01, Entwurf)
+- Anfang mit Filtern als Datei: Beschreibung mit Reglern und ein geprüftes Programm. Kein Netz, keine Dateien, festes Zeit- und Speicherlimit.
+- Neue Erweiterungen starten ausgeschaltet. Hängt oder stürzt eine ab, schaltet die App sie aus und nennt den Grund.
+- Ausschalten hinterlässt keine kaputten Leinwände: Pixel bleiben, eigene Daten werden aufgehoben.
+
+## 10. Zurückgestellt
+- Desktop- und iPad-Fassung: Atelier bleibt bei Android.
+- Pinselbibliotheken, die Standardpinsel anderer Programme nachbilden. Eigene Pinsel entstehen selbst.
+- Strichgeräusche, Clipart-Sammlung, Online-Pinseltausch: erst wenn der Bedarf belegt ist.
+
+## Offene Fragen
+- [ ] (2026-12-23) Anpassungen auf mehrere Ebenen (§6.2) widersprechen Spec 04. Annahme bis zur Entscheidung: gesperrt lassen, nur Gruppen über Filterebenen.
+- [ ] (2026-12-23) Reicht 4 GB RAM als Untergrenze für M4-RD-01, oder soll die App dort die Leinwandgröße begrenzen?
+- [ ] (2026-12-23) Kommt die Smartphone-Oberfläche vor oder nach den beweglichen Panels?

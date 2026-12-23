@@ -57,6 +57,7 @@ Für einen Emulator eignet sich ein Tablet-Profil mit x86_64-Image (API 36) und 
 | [specs/08_hilfswerkzeuge.md](specs/08_hilfswerkzeuge.md) | Zeichenhilfen, QuickShape, StreamLine, Text, Referenz, Animation, Zeitraffer, 3D |
 | [specs/09_dateiformate.md](specs/09_dateiformate.md) | Eigenes Projektformat, Import/Export-Formate |
 | [specs/10_performance_qualitaet.md](specs/10_performance_qualitaet.md) | Latenz-, Speicher- und Qualitätsanforderungen, Tests |
+| [specs/13_ausbau.md](specs/13_ausbau.md) | Anforderungen für den Ausbau nach M3 (M4) |
 | [android/11_architektur.md](android/11_architektur.md) | Technisches Konzept: Module, Rendering (Vulkan/GLES), Datenmodell |
 | [android/12_roadmap.md](android/12_roadmap.md) | Meilensteine MVP → 1.0 → Feature-Parität, Aufgabenpakete |
 | [referenz/R01_oberflaeche_galerie_aktionen.md](referenz/R01_oberflaeche_galerie_aktionen.md) | Detailreferenz Original: Oberfläche, Gesten, Stift, Tastatur, QuickMenu, Aktionen, Galerie, Zeitraffer |
