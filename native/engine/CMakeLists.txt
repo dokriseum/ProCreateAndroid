@@ -38,6 +38,8 @@ add_library(atelier_core STATIC
     src/core/tiles.cpp
     src/core/undo.cpp
     src/core/engine.cpp
+    src/core/frame_budget.cpp
+    src/core/pipeline_store.cpp
     src/core/json.cpp
     src/core/recording.cpp
     src/core/renderer.cpp
@@ -75,6 +77,7 @@ if(ANDROID)
     add_library(atelier_engine SHARED
         src/jni/engine_jni.cpp
         src/jni/android_window_surface.cpp
+        src/jni/frame_timeline.cpp
         ${atelier_render_sources}
     )
     target_include_directories(atelier_engine PRIVATE src ${ATELIER_SHADER_INCLUDE_DIR})
@@ -115,6 +118,8 @@ if(ATELIER_BUILD_TESTS)
         tests/stroke_filter_test.cpp
         tests/recording_test.cpp
         tests/engine_test.cpp
+        tests/frame_budget_test.cpp
+        tests/pipeline_store_test.cpp
         tests/latency_test.cpp
         tests/renderer_test.cpp
         tests/spsc_ring_buffer_test.cpp
@@ -147,6 +152,8 @@ if(ATELIER_BUILD_TESTS)
             tests/gpu_adjust_test.cpp
             tests/gpu_preview_test.cpp
             tests/gpu_undo_test.cpp
+            tests/gpu_work_limit_test.cpp
+            tests/gpu_pipeline_store_test.cpp
             tests/gpu_quickshape_test.cpp
             tests/gpu_mesh_test.cpp
             tests/gpu_guides_test.cpp

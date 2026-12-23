@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -105,7 +106,18 @@ public:
 
     /// Zeichnet ausstehende Dabs und einen Frame im tatsächlichen Pufferformat; gibt dessen Größe zurück,
     /// leer = kein Frame (ausstehende Dabs bleiben dann für den nächsten erhalten).
-    SurfaceSize renderFrame(rhi::Device& device, SurfaceSize requested);
+    ///
+    /// workLimit (Spec 13 §1.3): so viel Stricharbeit darf dieser Frame höchstens auslösen, in den Einheiten von
+    /// FrameBudget. Was nicht mehr hineinpasst, folgt in den nächsten Frames (workPending); das fertige Bild ist
+    /// dasselbe. Ein Schritt geht immer, damit es weitergeht.
+    SurfaceSize renderFrame(rhi::Device& device, SurfaceSize requested, double workLimit = kUnlimitedWork);
+    static constexpr double kUnlimitedWork = std::numeric_limits<double>::infinity();
+    /// Wartet noch Stricharbeit auf die GPU?
+    bool workPending() const { return !ops_.empty(); }
+    /// Stricharbeit des letzten Frames.
+    double lastWork() const { return lastWork_; }
+    /// Arbeitet alle wartenden Striche sofort ab (vor Lesen, Speichern und Dokument-Befehlen).
+    void finishWork(rhi::Device& device);
 
     /// Leinwand eingepasst und zentriert auf einer Oberfläche der Größe surface.
     CanvasLayout layoutFor(SurfaceSize surface) const;
@@ -427,7 +439,7 @@ private:
     void placeImage(rhi::Device& device, int64_t layer, const std::vector<uint8_t>& canvasPixels);
     /// Merkt ein Tile einer Ebene zum Speichern vor.
     void markUnsaved(int64_t layer, size_t tile) { unsaved_[layer].insert(tile); }
-    void retainHistory(const std::vector<int64_t>& layers, const std::vector<uint64_t>& records);
+    void retainHistory(const std::vector<int64_t>& layers, const std::vector<uint64_t>& records, uint64_t knownStroke);
     /// Ebene per Id, auch unter den entfernten; nullptr ohne Treffer. index = layerCount() bei entfernten.
     TileLayer* findLayer(int64_t id, size_t& index);
     TileSnapshot snapshotTile(rhi::Device& device, TileLayer& layer, size_t tile);
@@ -450,7 +462,17 @@ private:
     void pickUp(rhi::Device& device, const TileLayer& layer, const rhi::Rect& source);
     /// Radieren mit Strich-Puffer: nimmt den Tiles der aktiven Ebene die Deckung des Puffers.
     void commitErase(rhi::Device& device);
-    void executeOps(rhi::Device& device);
+    /// Arbeitet wartende Schritte ab, bis limit erreicht ist (mindestens einen); liefert die ausgelöste Arbeit.
+    double executeOps(rhi::Device& device, double limit = kUnlimitedWork);
+    void executeStep(rhi::Device& device, const Op& op);
+    /// Geschätzte Arbeit eines Dabs mit dem gezeichneten Pinsel bzw. eines Schritts ohne Dabs.
+    double dabCost(const rhi::DabInstance& dab, const BrushParams& brush, bool shaped) const;
+    static bool shapedDabs(const Op& op, const BrushParams& brush);
+    double stepCost(const Op& op) const;
+    /// Entfernt wartende Schritte des offenen (nicht abgesetzten) Strichs: er wird verworfen oder neu gezeichnet.
+    void dropOpenOps();
+    /// Muss vor diesem Befehl alles gezeichnet sein, was vorher eingegeben wurde?
+    static bool needsFinishedWork(const DocumentCommand& command);
     void commitStroke(rhi::Device& device);
     void cancelStroke();
     /// Pixel-Eintrag eines übernommenen Strichs anlegen (oder replaceRecord_ ersetzen) und melden.
@@ -602,7 +624,8 @@ private:
     bool shapeDirty_ = false;
     uint64_t replaceRecord_ = 0;  ///< beim Übernehmen: diesen Eintrag ersetzen
     std::vector<rhi::DabInstance> dabs_;
-    std::vector<Op> ops_;
+    std::vector<Op> ops_;  ///< wartende Schritte, älteste zuerst; ihre Bereiche zeigen in dabs_
+    double lastWork_ = 0.0;
     std::vector<rhi::DabInstance> predictionDabs_;
     std::vector<rhi::DabInstance> screenDabs_;  ///< wiederverwendeter Zwischenspeicher
     uint64_t strokeSeed_ = 0;

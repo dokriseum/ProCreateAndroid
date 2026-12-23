@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
@@ -15,6 +16,7 @@
 #include <thread>
 
 #include "atelier/brush.h"
+#include "atelier/frame_budget.h"
 #include "atelier/input.h"
 #include "atelier/latency.h"
 #include "atelier/recording.h"
@@ -23,6 +25,7 @@
 #include "atelier/rhi/rhi.h"
 #include "atelier/spsc_ring_buffer.h"
 #include "atelier/types.h"
+#include "atelier/vsync.h"
 
 namespace atelier {
 
@@ -88,6 +91,28 @@ public:
     size_t pushInput(const InputSample* samples, size_t count);
 
     InputStats inputStats() const;
+
+    /// Takt der Anzeige (Spec 13 §1.3): damit beginnt höchstens ein Frame je Bild der Anzeige, und keiner, solange die
+    /// GPU noch an zweien arbeitet. Das erste Bild nach einer Pause wartet nicht. Im Front-Buffer-Betrieb gibt es keine
+    /// Warteschlange, dort zählt nur die Latenz: ohne Takt. Vor dem ersten attachSurface aufrufen.
+    using VsyncFactory = std::function<std::unique_ptr<VsyncSource>(VsyncSource::Tick)>;
+    void setVsync(const VsyncFactory& factory);
+    /// Bildrate der Vorschau begrenzen (Wärme, Energiesparen); 0 = ohne Grenze. Eingabe wird weiter vollständig und
+    /// sofort verarbeitet.
+    void setPreviewRate(int32_t framesPerSecond);
+
+    /// Zeichnet alles bisher Eingegebene fertig; danach liegen alle abgesetzten Striche als Ereignis bereit
+    /// (takeStrokeEvents). Kehrt sofort zurück, wenn nichts wartet oder es kein Gerät gibt; false nach der Zeitgrenze.
+    bool finishStrokes(int timeoutMillis = 3000);
+
+    /// Messung für das Performance-Gate (Spec 10 §2), seit dem letzten Abruf.
+    struct StrokeStats {
+        int64_t frames = 0;
+        double slowestFrameMs = 0.0;  ///< Render-Thread oder GPU, je nachdem was länger dauerte
+        double settleMs = 0.0;        ///< längste Zeit vom Absetzen bis zum fertig übernommenen Strich
+        bool pending = false;         ///< es wartet noch Eingabe oder Stricharbeit
+    };
+    StrokeStats takeStrokeStats();
 
     /// Übergibt den Ebenenstapel des Dokuments an den Render-Thread (asynchron, der jeweils jüngste gilt).
     /// Wird vor danach eintreffender Eingabe angewendet: ein Strich nach dem Ebenenwechsel landet auf der neuen.
@@ -351,6 +376,7 @@ private:
     LatencyTracker latency_;
     std::mutex diagnosticsMutex_;
     Diagnostics diagnostics_;
+    StrokeStats strokeStats_;  ///< unter diagnosticsMutex_
     std::atomic<bool> frontBufferActive_{false};
     std::atomic<int32_t> backend_{0};
     std::atomic<bool> deepColor_{false};
@@ -371,7 +397,25 @@ private:
     std::optional<Renderer::Pressure> pressure_;       ///< ebenso
     bool exportOk_ = false;
 
+    using Clock = std::chrono::steady_clock;
+    /// Bis dahin beginnt kein Frame (Takt der Anzeige, begrenzte Bildrate). Erwartet gesperrten Mutex.
+    Clock::time_point heldUntilLocked() const;
+    /// Nächsten Frame erst beim nächsten Bild der Anzeige beginnen. Erwartet gesperrten Mutex.
+    void waitForVsyncLocked();
+    bool strokesOpen_ = false;    ///< Eingabe oder Stricharbeit wartet womöglich noch
+    bool finishRequest_ = false;  ///< finishStrokes
+    bool finishDone_ = false;
+    bool vsyncWaiting_ = false;
+    Clock::time_point vsyncDeadline_{};  ///< kommt bis dahin kein Tick (Bildschirm aus), geht es ohne weiter
+    int64_t vsyncNanos_ = 0;
+    int64_t previewNanos_ = 0;
+    Clock::time_point nextFrameAt_{};
+    uint64_t knownStroke_ = 0;  ///< jüngster abgeholter Strich (unter eventMutex_)
+    int64_t upNanos_ = 0;       ///< nur Render-Thread: ältestes Absetzen, dessen Strich noch nicht fertig ist
+
     std::thread renderThread_;
+    /// Zuletzt: wird zuerst zerstört, danach kommt kein Tick mehr.
+    std::unique_ptr<VsyncSource> vsync_;
 };
 
 }  // namespace atelier

@@ -5,7 +5,10 @@
 #include <GLES3/gl3.h>
 #include <android/native_window.h>
 
+#include <array>
+#include <deque>
 #include <memory>
+#include <utility>
 
 #include "atelier/rhi/rhi.h"
 
@@ -49,6 +52,8 @@ public:
                                            size_t indexCount) override;
     void drawMesh(const rhi::Mesh& mesh, const rhi::MeshDraw& draw) override;
     void endFrame() override;
+    bool takeFrameTime(uint64_t& frame, int64_t& nanos) override;
+    int framesInFlight() override;
     bool readTexture(const rhi::Texture& texture, void* out) override;
     bool readRegion(const rhi::Texture& texture, rhi::Rect region, void* out) override;
     void writeRegion(rhi::Texture& texture, rhi::Rect region, const void* pixels) override;
@@ -70,6 +75,18 @@ private:
     bool initEgl(ANativeWindow* window);  ///< ohne Fenster: Pbuffer-Oberfläche
     bool initPipelines();
     void initFrameTimestamps();
+    void initFrameTimers();
+
+    // GPU-Zeit je Frame (GL_EXT_disjoint_timer_query) und Fences der übergebenen Frames.
+    struct Timer {
+        GLuint query = 0;
+        uint64_t frame = 0;  ///< 0 = frei
+    };
+    std::array<Timer, 4> timers_{};
+    bool timersReady_ = false;
+    bool timing_ = false;        ///< im laufenden Frame läuft eine Messung
+    uint64_t frameNumber_ = 0;   ///< beendete Frames
+    std::deque<GLsync> fences_;  ///< übergebene Frames, älteste zuerst
 
     EGLDisplay display_ = EGL_NO_DISPLAY;
     EGLContext context_ = EGL_NO_CONTEXT;

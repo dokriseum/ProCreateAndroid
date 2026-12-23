@@ -156,17 +156,78 @@ size_t Engine::pushInput(const InputSample* samples, size_t count) {
         inputDropped_.fetch_add(count - accepted, std::memory_order_relaxed);
     }
     if (accepted > 0) {
+        const bool draws = std::any_of(samples, samples + accepted, [](const InputSample& s) {
+            return s.phase != InputPhase::Hover && s.phase != InputPhase::HoverExit;
+        });
         {
             // Kurz sperren, sonst kann das Wecken zwischen Prüfung und Einschlafen des Render-Threads verloren gehen.
             std::lock_guard lock(mutex_);
             inputPending_ = true;
+            strokesOpen_ = strokesOpen_ || draws;
         }
         wake_.notify_all();
     }
     return accepted;
 }
 
+void Engine::setVsync(const VsyncFactory& factory) {
+    vsync_ = factory([this](int64_t intervalNanos) {
+        {
+            std::lock_guard lock(mutex_);
+            vsyncWaiting_ = false;
+            if (intervalNanos > 0) vsyncNanos_ = intervalNanos;
+        }
+        wake_.notify_all();
+    });
+}
+
+void Engine::setPreviewRate(int32_t framesPerSecond) {
+    std::lock_guard lock(mutex_);
+    previewNanos_ = framesPerSecond > 0 ? 1'000'000'000 / framesPerSecond : 0;
+    if (previewNanos_ == 0) nextFrameAt_ = {};
+    wake_.notify_all();
+}
+
+Engine::Clock::time_point Engine::heldUntilLocked() const {
+    return vsyncWaiting_ ? std::max(nextFrameAt_, vsyncDeadline_) : nextFrameAt_;
+}
+
+void Engine::waitForVsyncLocked() {
+    vsyncWaiting_ = true;
+    vsyncDeadline_ = Clock::now() + std::chrono::milliseconds(100);
+    vsync_->request();
+}
+
+bool Engine::finishStrokes(int timeoutMillis) {
+    std::unique_lock lock(mutex_);
+    if (!renderThread_.joinable() || !strokesOpen_ || !surface_) return true;
+    finishRequest_ = true;
+    finishDone_ = false;
+    wake_.notify_all();
+    if (!wake_.wait_for(lock, std::chrono::milliseconds(timeoutMillis), [this] { return finishDone_ || quit_; })) {
+        finishRequest_ = false;
+        return false;
+    }
+    return finishDone_;
+}
+
+Engine::StrokeStats Engine::takeStrokeStats() {
+    bool pending = false;
+    {
+        std::lock_guard lock(mutex_);
+        pending = strokesOpen_;
+    }
+    std::lock_guard lock(diagnosticsMutex_);
+    StrokeStats result = std::exchange(strokeStats_, StrokeStats{});
+    result.pending = pending;
+    return result;
+}
+
 void Engine::submit(DocumentCommand command) {
+    if (command.type == DocumentCommand::Type::RetainHistory) {
+        std::lock_guard lock(eventMutex_);
+        command.knownStroke = knownStroke_;
+    }
     {
         std::lock_guard lock(mutex_);
         // Vorschauen beim Ziehen (ColorDrop-Schwellwert, Anpassungs-Regler, Transformieren): nur die jüngste zählt.
@@ -428,6 +489,7 @@ std::vector<Engine::StrokeEvent> Engine::takeStrokeEvents(size_t maxCount) {
     const size_t count = std::min(maxCount, strokeEvents_.size());
     std::vector<StrokeEvent> events(strokeEvents_.begin(), strokeEvents_.begin() + static_cast<std::ptrdiff_t>(count));
     strokeEvents_.erase(strokeEvents_.begin(), strokeEvents_.begin() + static_cast<std::ptrdiff_t>(count));
+    if (!events.empty()) knownStroke_ = events.back().record;
     return events;
 }
 
@@ -455,6 +517,16 @@ InputStats Engine::inputStats() const {
     return {inputReceived_.load(std::memory_order_relaxed), inputDropped_.load(std::memory_order_relaxed)};
 }
 
+namespace {
+
+/// CLOCK_MONOTONIC in ns: dieselbe Zeitbasis wie MotionEvent und EGL-Frame-Zeitstempel.
+int64_t monotonicNanos() {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+
+}  // namespace
+
 int64_t Engine::drainInput(Renderer& renderer, SurfaceSize surface) {
     InputSample batch[256];
     size_t n = 0;
@@ -464,6 +536,7 @@ int64_t Engine::drainInput(Renderer& renderer, SurfaceSize surface) {
         recorder_.samples(batch, n, surface);
         inputReceived_.fetch_add(n, std::memory_order_relaxed);
         for (size_t i = 0; i < n; ++i) {
+            if (batch[i].phase == InputPhase::Up && upNanos_ == 0) upNanos_ = monotonicNanos();
             if ((batch[i].flags & InputFlags::Predicted) == 0) {
                 newest = std::max(newest, batch[i].timestampNanos);
             }
@@ -479,12 +552,8 @@ constexpr std::chrono::milliseconds kSpillPoll{100};
 constexpr size_t kSpillTilesPerStep = 4;
 /// So oft wird ein ausgefallenes Gerät ohne Verlust ersetzt.
 constexpr int kMaxDeviceRestarts = 3;
-
-/// CLOCK_MONOTONIC in ns: dieselbe Zeitbasis wie MotionEvent und EGL-Frame-Zeitstempel.
-int64_t monotonicNanos() {
-    return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
-        .count();
-}
+/// Eines zeichnet die GPU, eines wartet: mehr hieße nur mehr Verzögerung.
+constexpr int kMaxFramesInFlight = 2;
 
 }  // namespace
 
@@ -510,6 +579,12 @@ void Engine::renderLoop() {
     uint64_t deviceGeneration = 0;
     int mismatchedFrames = 0;
     int64_t frameInputNanos = 0;  // jüngstes Sample, das der nächste Frame zeigt
+
+    // Arbeitslimit je Bild: Arbeit der übergebenen Frames, bis ihre GPU-Zeit vorliegt.
+    FrameBudget budget;
+    std::deque<std::pair<uint64_t, double>> submitted;
+    uint64_t deviceFrames = 0;
+    bool gpuTimed = false;
 
     // GPU-Arbeit: ein Fehler beendet die Sitzung (sessionLoss), statt mit halbem Inhalt weiterzumachen.
     bool failed = false;
@@ -538,6 +613,9 @@ void Engine::renderLoop() {
             }
         }
         device.reset();
+        submitted.clear();
+        deviceFrames = 0;
+        gpuTimed = false;
         deviceGeneration = 0;
         latency_.dropPending();
         frontBufferActive_.store(false, std::memory_order_relaxed);
@@ -555,13 +633,22 @@ void Engine::renderLoop() {
             if (surfaceChanging_) return !deviceReleased_;
             return memoryBudget_ || pressure_ || !commands_.empty() || inputPending_ || brushPending_ || guidePending_ || viewPending_ ||
                    modelPending_ || scenePending_ || !brushImages_.empty() ||
-                   recordStart_ || recordStop_ || exportRequest_.has_value() || imageRequest_ ||
-                   (surface_ && (renderRequested_ || generation_ != deviceGeneration));
+                   recordStart_ || recordStop_ || exportRequest_.has_value() || imageRequest_ || finishRequest_ ||
+                   (surface_ && ((renderRequested_ && Clock::now() >= heldUntilLocked()) || generation_ != deviceGeneration));
         };
-        if (device && renderer.hasGpuSnapshots()) {
+        const bool spills = device && renderer.hasGpuSnapshots();
+        // Nicht während eines Oberflächenwechsels: der meldet sich selbst, bis dahin schläft die Schleife.
+        const bool held = surface_ && renderRequested_ && !surfaceChanging_;
+        // Kommt der Bildwunsch erst während des Wartens, muss die Schleife neu bemessen, wie lange er warten soll.
+        const auto requested = [&] { return ready() || (!held && surface_ && !surfaceChanging_ && renderRequested_); };
+        if (spills || held) {
             // Undo-Kopien zurücklesen, sobald der Stift ruht – nie während eines Strichs.
-            if (!wake_.wait_for(lock, kSpillPoll, ready)) {
-                if (renderer.idleForSpill()) {
+            auto until = Clock::now() + kSpillPoll;
+            if (held) until = std::min(until, heldUntilLocked());
+            // Der Tick (oder eine andere Bildrate) kann die Wartezeit verkürzen: dann neu bemessen.
+            const auto wake = [&] { return requested() || (held && heldUntilLocked() < until); };
+            if (!wake_.wait_until(lock, until, wake)) {
+                if (spills && !held && renderer.idleForSpill()) {
                     lock.unlock();
                     guarded([&] { renderer.spillSnapshots(*device, kSpillTilesPerStep); });
                     historyBytes_.store(renderer.historyBytes(), std::memory_order_relaxed);
@@ -570,7 +657,7 @@ void Engine::renderLoop() {
                 continue;
             }
         } else {
-            wake_.wait(lock, ready);
+            wake_.wait(lock, requested);
         }
 
         if (quit_ || surfaceChanging_) {
@@ -609,6 +696,17 @@ void Engine::renderLoop() {
             recorder_.start(renderer);
             wake_.notify_all();
         }
+        if (finishRequest_ && settled) {
+            lock.unlock();
+            if (device) guarded([&] { renderer.finishWork(*device); });
+            lock.lock();
+            finishRequest_ = false;
+            finishDone_ = true;
+            if (!inputPending_ && !renderer.workPending()) strokesOpen_ = false;
+            if (surface_) renderRequested_ = true;  // zeigen, was eben fertig wurde
+            wake_.notify_all();
+            continue;
+        }
         if (exportRequest_ && settled) {
             // Speichern: ohne Gerät aus den gesicherten Seiten (Renderer::exportTiles).
             const std::vector<int64_t> full = std::move(*exportRequest_);
@@ -643,6 +741,7 @@ void Engine::renderLoop() {
             lock.unlock();
             Image result;
             guarded([&] {
+                if (device) renderer.finishWork(*device);  // das Bild soll jeden abgesetzten Strich enthalten
                 if (view3D) {
                     if (device) result.rgba = renderer.readView3D(*device, view3D->first, view3D->second.width,
                                                                   view3D->second.height);
@@ -697,7 +796,8 @@ void Engine::renderLoop() {
         }
 
         if (!brushImages_.empty()) {
-            // Vor dem Pinsel, der sie benutzt.
+            // Vor dem Pinsel, der sie benutzt; wartende Striche malen noch mit den alten Bildern.
+            if (device) guarded([&] { renderer.finishWork(*device); });
             for (auto& [id, image] : brushImages_) {
                 recorder_.image(id, image);
                 renderer.defineBrushImage(id, std::move(image));
@@ -790,10 +890,27 @@ void Engine::renderLoop() {
             }
         }
 
+        // Andere Arbeit kann die Schleife vor der Zeit wecken: das Bild wartet trotzdem.
+        if (device && Clock::now() < heldUntilLocked()) {
+            renderRequested_ = true;
+            continue;
+        }
+        const bool paced = vsync_ && device && !device->frameContentsPreserved();
+        if (paced && device->framesInFlight() >= kMaxFramesInFlight) {
+            // Die GPU hängt zurück: ein weiteres Bild käme nur in die Warteschlange und wäre bei der Anzeige alt.
+            waitForVsyncLocked();
+            renderRequested_ = true;
+            continue;
+        }
+
         const SurfaceSize size = size_;
         renderRequested_ = false;
 
         if (device) {
+            // Etwas früher freigeben, damit der Takt der Anzeige nicht knapp verpasst wird.
+            nextFrameAt_ = previewNanos_ > 0 ? Clock::now() + std::chrono::nanoseconds(previewNanos_ - 2'000'000)
+                                             : Clock::time_point{};
+            if (paced) waitForVsyncLocked();
             const FrameTrace frameTrace;
             const std::optional<SampleRequest> sample = std::exchange(sampleRequest_, std::nullopt);
             const int32_t capture = std::exchange(captureSide_, 0);
@@ -802,12 +919,32 @@ void Engine::renderLoop() {
             lock.unlock();
             SurfaceSize drawn;
             const int64_t frameStart = monotonicNanos();
-            guarded([&] { drawn = renderer.renderFrame(*device, size); });
+            // Die Pipette will das fertige Bild sehen.
+            const double limit = sample ? Renderer::kUnlimitedWork : budget.limit();
+            guarded([&] { drawn = renderer.renderFrame(*device, size, limit); });
             if (broken()) {
                 lock.lock();
                 continue;
             }
             const int64_t frameNanos = monotonicNanos() - frameStart;
+            int64_t slowestNanos = frameNanos;
+            if (!drawn.isEmpty()) {
+                submitted.emplace_back(++deviceFrames, renderer.lastWork());
+                if (submitted.size() > 16) submitted.pop_front();
+                uint64_t number = 0;
+                int64_t gpuNanos = 0;
+                while (device->takeFrameTime(number, gpuNanos)) {
+                    gpuTimed = true;
+                    slowestNanos = std::max(slowestNanos, gpuNanos);
+                    while (!submitted.empty() && submitted.front().first < number) submitted.pop_front();
+                    if (submitted.empty() || submitted.front().first != number) continue;
+                    budget.add(submitted.front().second, gpuNanos);
+                    submitted.pop_front();
+                }
+                // Ohne Zeitmessung der GPU: bei Überlast blockiert die Übergabe, also zählt die Dauer hier.
+                if (!gpuTimed && deviceFrames > 8) budget.add(renderer.lastWork(), frameNanos);
+            }
+            const bool more = renderer.workPending();
             if (sample) {
                 // Pipette nach dem Frame: das fertige Bild ist dann zusammengesetzt.
                 const rhi::Transform2D toCanvas = renderer.layoutFor(size).inverse();
@@ -822,7 +959,12 @@ void Engine::renderLoop() {
                 std::lock_guard sampleLock(sampleMutex_);
                 sampleResult_ = result;
             }
-            if (capture > 0) {
+            if (capture > 0 && more) {
+                // Erst aufnehmen, wenn der Strich ganz im Bild ist.
+                lock.lock();
+                captureSide_ = std::max(captureSide_, capture);
+                lock.unlock();
+            } else if (capture > 0) {
                 // Zeitraffer: aus dem Dokument, nicht vom Bildschirm – keine Oberfläche erscheint im Video.
                 Image image;
                 guarded([&] {
@@ -848,6 +990,12 @@ void Engine::renderLoop() {
                 ++diagnostics_.frames;
                 if (frameNanos > kSlowFrameNanos) ++diagnostics_.slowFrames;
                 diagnostics_.slowestMs = std::max(diagnostics_.slowestMs, static_cast<double>(frameNanos) / 1e6);
+                ++strokeStats_.frames;
+                strokeStats_.slowestFrameMs = std::max(strokeStats_.slowestFrameMs, static_cast<double>(slowestNanos) / 1e6);
+                if (!more && upNanos_ != 0) {
+                    strokeStats_.settleMs = std::max(strokeStats_.settleMs, static_cast<double>(monotonicNanos() - upNanos_) / 1e6);
+                    upNanos_ = 0;
+                }
             }
             if (!drawn.isEmpty()) {
                 latency_.frameSubmitted(device->lastFrameId(), frameInputNanos, monotonicNanos());
@@ -868,6 +1016,9 @@ void Engine::renderLoop() {
             }
             // Offene Vorschaubilder in den folgenden Frames nachholen; ein Frame ohne Änderung zeichnet nichts neu.
             if (!drawn.isEmpty() && renderer.thumbnailsPending()) renderRequested_ = true;
+            // Stricharbeit über dem Limit: weiter im nächsten Bild.
+            if (!drawn.isEmpty() && more) renderRequested_ = true;
+            if (!drawn.isEmpty() && !more && !inputPending_) strokesOpen_ = false;
         }
     }
 }

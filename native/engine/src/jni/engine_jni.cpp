@@ -13,9 +13,11 @@
 #include <vector>
 
 #include "android_window_surface.h"
+#include "frame_timeline.h"
 #include "atelier/canvas_resize.h"
 #include "atelier/brush_preview.h"
 #include "atelier/engine.h"
+#include "atelier/pipeline_store.h"
 #include "atelier/version.h"
 #include "render/device_factory.h"
 
@@ -193,8 +195,36 @@ JNIEXPORT jlong JNICALL
 Java_app_atelier_engine_JniEngineNative_nativeCreate(JNIEnv* /* env */, jobject /* this */, jint width,
                                                      jint height, jboolean deepColor) {
     if (width <= 0 || height <= 0) return 0;
-    return reinterpret_cast<jlong>(
-        new atelier::Engine(&createDevice, atelier::SurfaceSize{width, height}, deepColor == JNI_TRUE));
+    auto engine = std::make_unique<atelier::Engine>(&createDevice, atelier::SurfaceSize{width, height}, deepColor == JNI_TRUE);
+    engine->setVsync(&atelier::android::createFrameTimeline);
+    return reinterpret_cast<jlong>(engine.release());
+}
+
+// Ordner für kompilierte Pipelines; gilt für alle Engines des Prozesses.
+JNIEXPORT void JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeSetPipelineDirectory(JNIEnv* env, jobject /* this */, jstring directory) {
+    const char* chars = env->GetStringUTFChars(directory, nullptr);
+    if (chars == nullptr) return;
+    atelier::pipelineStore().setDirectory(chars);
+    env->ReleaseStringUTFChars(directory, chars);
+}
+
+JNIEXPORT void JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeSetPreviewRate(JNIEnv* /* env */, jobject /* this */, jlong handle, jint fps) {
+    fromHandle(handle)->setPreviewRate(fps);
+}
+
+JNIEXPORT jboolean JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeFinishStrokes(JNIEnv* /* env */, jobject /* this */, jlong handle) {
+    return fromHandle(handle)->finishStrokes() ? JNI_TRUE : JNI_FALSE;
+}
+
+// out: Bilder, langsamstes Bild in ms, längste Zeit nach dem Absetzen in ms, 1 = es wartet noch Arbeit.
+JNIEXPORT void JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeTakeStrokeStats(JNIEnv* env, jobject /* this */, jlong handle, jdoubleArray out) {
+    const atelier::Engine::StrokeStats s = fromHandle(handle)->takeStrokeStats();
+    const jdouble values[4] = {static_cast<jdouble>(s.frames), s.slowestFrameMs, s.settleMs, s.pending ? 1.0 : 0.0};
+    if (out != nullptr && env->GetArrayLength(out) >= 4) env->SetDoubleArrayRegion(out, 0, 4, values);
 }
 
 // 16-Bit-Leinwand (Spec 01 §2): liegen die Ebenen tatsächlich in RGBA16F?

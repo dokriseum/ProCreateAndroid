@@ -70,6 +70,8 @@ Dünne Abstraktion mit zwei Backends:
 - Compose-UI liegt als Overlay darüber (normales View-Hierarchie-Fenster)
 
 ### 4.3 Frame-Ablauf
+> **Seit M4-RD-02:** Der Renderer trägt je Bild nur so viele Dabs auf, wie `FrameBudget` erlaubt; der Rest bleibt in der Warteschlange und folgt in den nächsten Bildern. Ebenen-Befehle, Speichern und Bildlesen zeichnen erst alles Wartende fertig. Ab Android 13 beginnt ein Bild mit dem Takt der Frame-Timeline (Spec 13 §1.3).
+
 1. Eingabe-Samples aus Ringbuffer holen, Prediction anhängen
 2. Dabs für neuen Pfadabschnitt erzeugen → Instanced Draw in Strich-Puffer
 3. Front-Buffer: nur Dirty-Rect aktualisieren

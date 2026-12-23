@@ -58,6 +58,12 @@ class CanvasController(
     private val onHistoryChange: () -> Unit = {},
     /** Ein Schritt kam hinzu (undone = null) bzw. wurde zurückgenommen oder wiederholt; für das lokale Protokoll. */
     private val onStep: (HistoryLabel, undone: Boolean?) -> Unit = { _, _ -> },
+    /**
+     * Bringt jeden schon abgesetzten Strich fertig und meldet ihn über [onStrokeCommitted]. Große Striche zeichnet der
+     * Kern über mehrere Bilder (Spec 13 §1.3); vor jedem anderen Schritt muss er in der Historie stehen, sonst nähme
+     * Rückgängig den falschen Schritt zurück.
+     */
+    private val settle: () -> Unit = {},
     capacity: Int = History.DEFAULT_CAPACITY,
 ) : LayerActions {
     var document: Document = initial
@@ -65,6 +71,11 @@ class CanvasController(
 
     private val history = History(capacity)
     private var nextRecord = FIRST_DOCUMENT_RECORD
+
+    private fun newRecord(): Long {
+        settle()
+        return nextRecord++
+    }
 
     val canUndo: Boolean get() = history.canUndo
     val canRedo: Boolean get() = history.canRedo
@@ -239,7 +250,7 @@ class CanvasController(
     /** Leeren einer Ebene oder Maske ([id] darf die Id einer Maske sein). */
     override fun clear(id: LayerId): Boolean {
         if (isLocked(id) || document.layer(id)?.isGroup == true) return false
-        val record = nextRecord++
+        val record = newRecord()
         renderer.clearLayerPixels(id, record)
         push(DocumentStep(HistoryLabel.ClearLayer, document, document, record))
         return true
@@ -279,7 +290,7 @@ class CanvasController(
     fun commitFill() {
         if (!fillActive) return
         fillActive = false
-        val record = nextRecord++
+        val record = newRecord()
         renderer.fillCommit(record)
         push(DocumentStep(if (fillRecolor) HistoryLabel.Recolor else HistoryLabel.Fill, document, document, record))
     }
@@ -312,7 +323,7 @@ class CanvasController(
         val group = document.layer(id) ?: return false
         if (!group.isGroup || isLocked(id) || document.children(id).isEmpty()) return false
         val result = document.flattenGroup(id)
-        val record = nextRecord++
+        val record = newRecord()
         renderer.mergeLayerPixels(result.sources, result.target, record)
         change(HistoryLabel.Flatten, result.document, record = record)
         return true
@@ -383,7 +394,7 @@ class CanvasController(
     override fun applyMask(id: LayerId): Boolean {
         val layer = document.layer(id) ?: return false
         if (layer.mask == null || layer.locked) return false
-        val record = nextRecord++
+        val record = newRecord()
         renderer.applyMaskPixels(id, record)
         change(HistoryLabel.ApplyMask, document.deleteMask(id), record = record)
         return true
@@ -421,7 +432,7 @@ class CanvasController(
             is SelectionOp.FromLayer -> document.selectionActive || !op.subtract
             else -> true
         }
-        val record = nextRecord++
+        val record = newRecord()
         selectionRecord = record
         renderer.select(op, record)
         change(HistoryLabel.Selection, document.copy(selectionActive = active), record = record)
@@ -495,7 +506,7 @@ class CanvasController(
             renderer.adjustCancel()
             return
         }
-        val record = nextRecord++
+        val record = newRecord()
         renderer.adjustCommit(record)
         push(DocumentStep(HistoryLabel.Adjustment, document, document, record))
     }
@@ -541,7 +552,7 @@ class CanvasController(
             renderer.transformCancel()
             return
         }
-        val record = nextRecord++
+        val record = newRecord()
         renderer.transformCommit(record)
         push(DocumentStep(HistoryLabel.Transform, document, document, record))
     }
@@ -559,7 +570,7 @@ class CanvasController(
     private fun pixelStep(id: LayerId, label: HistoryLabel, apply: (Long) -> Unit): Boolean {
         val layer = document.layer(id) ?: document.maskOwner(id) ?: return false
         if (layer.isGroup || document.isLockedEffectively(layer.id)) return false
-        val record = nextRecord++
+        val record = newRecord()
         apply(record)
         push(DocumentStep(label, document, document, record))
         return true
@@ -580,7 +591,7 @@ class CanvasController(
         if (result.sources.any { isLocked(it) }) return false
         // Zusammengesetzt wird, wie angezeigt: Solo darf dabei keine Ebene verschlucken.
         if (document.soloLayer != null) show(document.setSolo(null))
-        val record = nextRecord++
+        val record = newRecord()
         renderer.mergeLayerPixels(result.sources, result.target, record)
         change(HistoryLabel.MergeLayers, result.document.setSolo(null), record = record)
         return true
@@ -608,6 +619,7 @@ class CanvasController(
 
     /** Nimmt den jüngsten Schritt (bzw. Modus-Block) zurück; liefert ihn für den Banner, null ohne Schritt. */
     fun undo(): HistoryStep? {
+        settle()
         val group = history.undoGroup
         var step = undoOne() ?: return null
         while (blocks(group) && history.undoGroup == group) step = undoOne() ?: break
@@ -615,6 +627,7 @@ class CanvasController(
     }
 
     fun redo(): HistoryStep? {
+        settle()
         val group = history.redoGroup
         var step = redoOne() ?: return null
         while (blocks(group) && history.redoGroup == group) step = redoOne() ?: break
@@ -696,6 +709,7 @@ class CanvasController(
 
     private fun change(label: HistoryLabel, next: Document, record: Long? = null, coalesceKey: Any? = null) {
         if (next == document && record == null) return
+        if (record == null) settle()  // sonst schon mit newRecord
         val before = document
         show(next)
         push(DocumentStep(label, before, next, record, coalesceKey))

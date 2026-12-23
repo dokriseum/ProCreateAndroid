@@ -146,6 +146,9 @@ struct DocumentCommand {
     /// Pixel-Eintrag, unter dem MergeLayers/ClearLayer den vorigen Inhalt sichern (0 = nicht sichern).
     uint64_t record = 0;
     std::vector<uint64_t> records;  ///< nur RetainHistory
+    /// Nur RetainHistory: jüngster Strich, von dem die Historie beim Absenden wissen konnte. Spätere bleiben erhalten,
+    /// auch wenn sie in records fehlen (sie sind vielleicht schon übernommen, aber noch nicht gemeldet).
+    uint64_t knownStroke = UINT64_MAX;
     float x = 0.0f;          ///< nur FillPreview: Oberflächenpunkt
     float y = 0.0f;
     float threshold = 0.0f;  ///< nur FillPreview: 0..1

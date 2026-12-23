@@ -59,3 +59,12 @@ data class LatencyStats(
 
 /** GPU-Name und Bilder seit dem letzten Abruf; langsam = über 50 ms auf dem Render-Thread. */
 data class EngineDiagnostics(val gpu: String, val frames: Long, val slowFrames: Long, val slowestMs: Double)
+
+/** Strichmessung seit dem letzten Abruf: langsamstes Bild und längste Zeit vom Absetzen bis zum fertigen Strich. */
+data class StrokeStats(
+    val frames: Long,
+    val slowestFrameMs: Double,
+    val settleMs: Double,
+    /** Es wartet noch Eingabe oder Stricharbeit. */
+    val pending: Boolean,
+)

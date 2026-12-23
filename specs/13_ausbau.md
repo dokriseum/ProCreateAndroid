@@ -44,6 +44,15 @@ Diese Spec beschreibt, was nach M3 dazukommt. Die Pakete stehen in `android/12_r
 - Bei hoher Gerätetemperatur oder im Energiesparmodus sinkt die Bildrate der Vorschau, nicht die Zahl der Eingabepunkte.
 - **Abnahme:** Messung je Startpinsel bei 100, 500 und 1000 px; langsamstes Bild und Zeit nach dem Absetzen stehen im Bericht des Performance-Gates.
 
+> **Stand M4-RD-02:** Der Takt kommt ab Android 13 von `AChoreographer_postVsyncCallback` auf einem eigenen Thread; höchstens zwei Bilder liegen gleichzeitig bei der GPU. Im Front-Buffer-Betrieb und auf älteren Versionen bleibt es beim bisherigen Weg. Kommt 100 ms kein Tick, zeichnet der Kern trotzdem.
+> **Arbeitslimit:** `FrameBudget` schätzt aus den gemessenen GPU-Zeiten (Vulkan-Zeitstempel, GLES mit `GL_EXT_disjoint_timer_query`, sonst Dauer auf dem Render-Thread) Grundlast und Kosten je Arbeitseinheit. Aufgeteilt wird erst, wenn ein Bild über 33 ms kostet; mindestens ein Dab kommt immer dran. Kürzere Ziele machten es in der Messung schlechter, weil jede Portion das Zusammensetzen noch einmal kostet.
+> **Ergebnis:** pixelgleich mit dem Zeichnen in einem Zug für alle Glaze-Modi, Dual Brush, Nassmischung, Wischen und Radieren; in den beiden Mischungs-Modi weicht der Software-Renderer an einzelnen Pixeln um eine von 255 Stufen ab, auch ohne Aufteilung über Bilder. Mit Alpha-Sperre oder weicher Auswahl hängt direktes Malen wie bisher davon ab, welche Dabs in dasselbe Bild fallen.
+> **Rückgängig und andere Schritte** zeichnen einen offenen Strich erst fertig (höchstens 3 s) und warten so lange; Weitermalen wartet nicht.
+> **Pipelines:** `pipelines.bin` im Code-Cache der App, gültig für genau eine GPU, einen Treiberstand und unsere Shader. Die Merkdatei `pipelines.inuse` liegt daneben, bis das erste Bild übergeben ist; findet der nächste Start sie vor, wird die Ablage gelöscht.
+> **Bildrate der Vorschau:** 60 bei mäßiger, 30 bei starker Erwärmung oder im Energiesparmodus.
+> **Rechnermessung** mit Software-Vulkan (alles auf der CPU, Leinwand 2048², Strich 0,4 s, Median aus drei Läufen; langsamstes Bild / fertig nach dem Absetzen, vorher → jetzt): Wischen 500 px 119 / 70 → 37 / 239 ms, Wischen 1000 px 282 / 163 → 44 / 1254 ms, nass 1000 px 110 / 256 → 112 / 1247 ms, nass 500 px 41 / 56 → 86 / 86 ms, normal 1000 px 55 / 73 → 95 / 111 ms, bis 100 px kaum ein Unterschied. Beim Wischen ruckelt also nichts mehr, dafür läuft der Rest länger nach; bei nassen und sehr großen normalen Pinseln ist auf der CPU kein Gewinn zu sehen.
+> **Offen:** Der Bericht je Startpinsel (`./gradlew :benchmark:perfGate`, Tabelle in `benchmark/build/reports/perf/startpinsel.md`) ist gebaut, aber noch auf keinem Gerät gelaufen; die Grenzen in `budgets.json` sind bis dahin Annahmen. Ebenso ungeprüft auf Geräten: Takt, GLES-Zeitmessung, Verhalten bei Wärme.
+
 ### 1.4 Rückgängig über Sitzungen hinweg (M4-IO-04)
 **Lücke:** Spec 09 speichert den Verlauf in Version 1 nicht.
 

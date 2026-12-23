@@ -6,6 +6,7 @@ import app.atelier.core.document.DocumentId
 import app.atelier.core.document.DocumentRenderer
 import app.atelier.core.document.HistoryLabel
 import app.atelier.core.document.LayerId
+import app.atelier.core.document.StrokeStep
 import app.atelier.core.document.currentPage
 import app.atelier.core.document.pages
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -21,6 +22,9 @@ class CanvasControllerTest {
         val calls = mutableListOf<String>()
         var retainedLayers: Set<LayerId> = emptySet()
         var retainedRecords: Set<Long> = emptySet()
+
+        /** Was der Kern irgendwann freigeben durfte. */
+        val dropped = mutableListOf<String>()
         override fun setDocument(document: Document) {
             calls += "doc(" + document.layers.joinToString(",") { it.id.value.toString() } + ")"
         }
@@ -80,6 +84,7 @@ class CanvasControllerTest {
             calls += "place($id,${canvasPixels.size})"
         }
         override fun retainHistory(layers: Set<LayerId>, records: Set<Long>) {
+            dropped += (retainedLayers - layers).map { "Ebene ${it.value}" } + (retainedRecords - records).map { "Eintrag $it" }
             retainedLayers = layers
             retainedRecords = records
         }
@@ -612,5 +617,52 @@ class CanvasControllerTest {
         c.setPrivate(c.document.activeLayerId, false)
         assertFalse(c.document.activeLayer.isPrivate)
         assertEquals(HistoryLabel.Private, c.undo()!!.label)
+    }
+
+    // --- Striche, die der Kern noch fertig zeichnet (Spec 13 §1.3) ---
+
+    /** Controller, dessen Kern beim Abwarten die Striche aus [waiting] meldet. */
+    private fun settling(waiting: ArrayDeque<Long>): CanvasController {
+        lateinit var c: CanvasController
+        c = CanvasController(
+            Document.create(DocumentId.random(), 2048, 2048, "Ebene 1"),
+            renderer,
+            layerName = { "Ebene $it" },
+            settle = { while (waiting.isNotEmpty()) c.onStrokeCommitted(waiting.removeFirst(), LayerId(1)) },
+        )
+        return c
+    }
+
+    @Test
+    fun `Rueckgaengig direkt nach dem Absetzen nimmt den eben gezogenen Strich zurueck`() {
+        val waiting = ArrayDeque<Long>()
+        val c = settling(waiting)
+        c.onStrokeCommitted(1, LayerId(1))
+        waiting += 2L
+        renderer.calls.clear()
+        c.undo()
+        assertEquals(listOf("swap(s2)"), renderer.calls)
+        c.undo()
+        assertEquals("swap(s1)", renderer.calls.last())
+        waiting += 3L
+        assertEquals(null, c.redo(), "ein neuer Strich beendet das Wiederholen")
+    }
+
+    @Test
+    fun `offene Striche stehen vor dem naechsten Schritt in der Historie, ohne dass etwas verloren geht`() {
+        val waiting = ArrayDeque<Long>()
+        val c = settling(waiting)
+        waiting += 1L
+        assertTrue(c.clear(LayerId(1)))
+        waiting += 2L
+        c.addLayer()
+        waiting += 3L
+        assertTrue(c.delete(LayerId(1)))
+        // Alles, was die Historie erreicht, bleibt durchgehend im Kern: auch die gelöschte Ebene und jeder Pixel-Eintrag.
+        assertEquals(emptyList<String>(), renderer.dropped)
+        assertTrue(LayerId(1) in renderer.retainedLayers)
+        assertEquals(setOf(1L, 2L, 3L, CanvasController.FIRST_DOCUMENT_RECORD), renderer.retainedRecords)
+        val undone = generateSequence { c.undo() }.map { if (it is StrokeStep) "s${it.record}" else it.label.name }.toList()
+        assertEquals(listOf("DeleteLayer", "s3", "AddLayer", "s2", "ClearLayer", "s1"), undone)
     }
 }

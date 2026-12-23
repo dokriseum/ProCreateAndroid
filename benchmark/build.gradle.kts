@@ -37,6 +37,44 @@ dependencies {
     implementation(libs.androidx.test.uiautomator)
 }
 
+// Als Objekt, damit die Aufgabe nicht das Skript selbst festhält (Configuration Cache).
+object StrokeReport {
+    /** Strichmessung je Startpinsel als Tabelle nach [report]; liefert Überschreitungen der Grenzen. */
+    fun write(source: File?, budget: Map<String, Any>, report: File): List<String> {
+        if (source == null) return listOf("startpinsel: Messergebnis fehlt")
+        @Suppress("UNCHECKED_CAST")
+        val data = JsonSlurper().parse(source) as Map<String, Any>
+        @Suppress("UNCHECKED_CAST")
+        val strokes = data["strokes"] as List<Map<String, Any>>
+        fun Map<String, Any>.ms(key: String) = (getValue(key) as Number).toDouble()
+        fun bound(metric: String, kind: String) = ((budget.getValue(metric) as Map<*, *>)[kind] as Number).toDouble()
+        val failures = mutableListOf<String>()
+        val rows = strokes.map { s ->
+            val label = "${s["name"]} ${s["diameter"]} px"
+            val marks = listOf("slowestFrameMs" to "Bild", "settleMs" to "Absetzen").mapNotNull { (metric, name) ->
+                val value = s.ms(metric)
+                when {
+                    value > bound(metric, "limit") -> "$name über der Grenze".also { failures += "$label: $metric %.1f > %.1f".format(value, bound(metric, "limit")) }
+                    value > bound(metric, "target") -> "$name über dem Ziel"
+                    else -> null
+                }
+            } + listOfNotNull("nicht fertig geworden".takeIf { s["timedOut"] == true }?.also { failures += "$label: $it" })
+            "| ${s["name"]} | ${s["diameter"]} | ${s["frames"]} | %.1f | %.1f | ${marks.joinToString().ifEmpty { "ok" }} |".format(s.ms("slowestFrameMs"), s.ms("settleMs"))
+        }
+        for ((diameter, group) in strokes.groupBy { it["diameter"] }) {
+            println("startpinsel %5s px  langsamstes Bild %8.1f ms  nach dem Absetzen %8.1f ms".format(diameter, group.maxOf { it.ms("slowestFrameMs") }, group.maxOf { it.ms("settleMs") }))
+        }
+        report.parentFile.mkdirs()
+        report.writeText(
+            "# Startpinsel bei 100, 500 und 1000 px\n\nGPU: ${data["gpu"]} (${data["backend"]})\n\n" +
+                "| Pinsel | px | Bilder | langsamstes Bild (ms) | fertig nach dem Absetzen (ms) | Urteil |\n|---|---|---|---|---|---|\n" +
+                rows.joinToString("\n", postfix = "\n"),
+        )
+        println("Bericht: $report")
+        return failures
+    }
+}
+
 val budgetFile = layout.projectDirectory.file("budgets.json")
 val resultDir = layout.buildDirectory.dir("outputs/connected_android_test_additional_output")
 tasks.register("perfGate") {
@@ -46,6 +84,7 @@ tasks.register("perfGate") {
     val budgets = budgetFile
     val results = resultDir
     val reportOnly = onEmulator
+    val strokeReport = layout.buildDirectory.file("reports/perf/startpinsel.md")
     doLast {
         @Suppress("UNCHECKED_CAST")
         val limits = JsonSlurper().parse(budgets.asFile) as Map<String, Map<String, Any>>
@@ -79,6 +118,11 @@ tasks.register("perfGate") {
                 if (value > limit) failures += "$name: %.1f > %.1f ($metric $stat)".format(value, limit)
             }
         }
+        failures += StrokeReport.write(
+            results.get().asFile.walkTopDown().filter { it.name == "startpinsel.json" }.maxByOrNull { it.lastModified() },
+            limits.getValue("startpinsel"),
+            strokeReport.get().asFile,
+        )
         if (failures.isNotEmpty()) {
             val message = "Performance-Budget überschritten:\n" + failures.joinToString("\n")
             if (reportOnly) println("$message\n(Emulator: nur gemeldet, kein Abbruch)") else throw GradleException(message)

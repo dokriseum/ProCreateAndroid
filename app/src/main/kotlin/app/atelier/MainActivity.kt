@@ -243,6 +243,7 @@ import app.atelier.debug.LatencyOverlay
 import app.atelier.engine.EngineFacade
 import app.atelier.engine.SessionLoss
 import app.atelier.canvas.EngineMemory
+import app.atelier.canvas.PreviewPace
 import app.atelier.engine.EngineInputListener
 import app.atelier.engine.EngineSurfaceCallback
 import app.atelier.layers.LayerOpacityBar
@@ -1304,6 +1305,8 @@ class MainActivity : ComponentActivity() {
             ActivityLog.add("Langsame Bilder: ${d.slowFrames} von ${d.frames}, längstes ${d.slowestMs.roundToInt()} ms, Pinsel $loggedBrush")
         }
     }
+
+    private lateinit var previewPace: PreviewPace
 
     private var loggedBrush = ""
 
@@ -2879,6 +2882,13 @@ class MainActivity : ComponentActivity() {
         tools = tools.select(tool)
     }
 
+    /** Holt fertige Striche ab: je einer ein Rückgängig-Schritt. */
+    private fun drainStrokes() = engine.drainStrokeEvents { record, layer ->
+        controller.onStrokeCommitted(record, layer)
+        // Verlauf: Farben, mit denen gemalt wurde (Spec 05 §1).
+        if (tools.tool == Tool.Paint) updateColors(colors.used(colors.primary.argb))
+    }
+
     private fun undo() {
         endTextEdit(apply = true)
         finishAdjust(apply = true)
@@ -2948,6 +2958,7 @@ class MainActivity : ComponentActivity() {
         val initial = loaded?.document ?: Document.create(DocumentId.random(), 2048, 2048, getString(R.string.layer_default_name, 1))
         engine = EngineFacade(initial.width, initial.height, initial.deepColor)
         EngineMemory.get(this).applyTo(engine)
+        previewPace = PreviewPace(this) { if (!engine.isClosed) engine.setPreviewRate(it) }
         applyColorProof(initial)
         controller = CanvasController(
             initial,
@@ -2967,6 +2978,12 @@ class MainActivity : ComponentActivity() {
                 persistence.markChanged()
             },
             onStep = ActivityLog::step,
+            settle = {
+                if (!engine.isClosed) {
+                    engine.finishStrokes()
+                    drainStrokes()
+                }
+            },
         )
         document = controller.document
         canvasName = loaded?.name.orEmpty()
@@ -3170,11 +3187,7 @@ class MainActivity : ComponentActivity() {
                                             showNotice(getString(R.string.quickshape_none))
                                         },
                                     )
-                                    engine.drainStrokeEvents { record, layer ->
-                                        controller.onStrokeCommitted(record, layer)
-                                        // Verlauf: Farben, mit denen gemalt wurde (Spec 05 §1).
-                                        if (tools.tool == Tool.Paint) updateColors(colors.used(colors.primary.argb))
-                                    }
+                                    drainStrokes()
                                     if (shape != null) {
                                         if (shape.record != shapeOffer?.record) shapeEditing = false
                                         shapeOffer = shape
@@ -4931,11 +4944,13 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         projectCanvas.start()
+        if (::previewPace.isInitialized) previewPace.start()
     }
 
     override fun onStop() {
         super.onStop()
         projectCanvas.stop()
+        if (::previewPace.isInitialized) previewPace.stop()
         // Startbildschirm-Widget: nach dem letzten Speichern das neue Vorschaubild zeigen.
         app.atelier.widget.RecentArtworkWidget.refresh(applicationContext, saveJob)
         // Das laufende Zeitraffer-Stück abschließen: wird die App beendet, bleibt es sonst unbrauchbar.

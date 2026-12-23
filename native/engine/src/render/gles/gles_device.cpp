@@ -29,6 +29,10 @@ constexpr const char* kFragmentPrefix = "#version 300 es\n#define FRAGMENT 1\n";
 #define EGL_MUTABLE_RENDER_BUFFER_BIT_KHR 0x1000
 #endif
 
+// GL_EXT_disjoint_timer_query; die Abfragen selbst sind Kern von GLES 3.0.
+constexpr GLenum kTimeElapsed = 0x88BF;
+constexpr GLenum kGpuDisjoint = 0x8FBB;
+
 bool hasExtension(const char* extensions, const char* name) {
     if (extensions == nullptr) return false;
     const size_t length = std::strlen(name);
@@ -298,7 +302,47 @@ rhi::PresentStatus GlesDevice::queryPresentTime(uint64_t frameId, int64_t& prese
     return rhi::PresentStatus::Available;
 }
 
+void GlesDevice::initFrameTimers() {
+    if (!hasExtension(reinterpret_cast<const char*>(glGetString(GL_EXTENSIONS)), "GL_EXT_disjoint_timer_query")) return;
+    for (Timer& t : timers_) glGenQueries(1, &t.query);
+    GLint disjoint = 0;
+    glGetIntegerv(kGpuDisjoint, &disjoint);  // Abfragen setzt zurück
+    timersReady_ = glGetError() == GL_NO_ERROR;
+}
+
+bool GlesDevice::takeFrameTime(uint64_t& frame, int64_t& nanos) {
+    if (!timersReady_ || lost_) return false;
+    while (true) {
+        Timer* oldest = nullptr;
+        for (Timer& t : timers_) {
+            if (t.frame != 0 && (oldest == nullptr || t.frame < oldest->frame)) oldest = &t;
+        }
+        if (oldest == nullptr) return false;
+        GLuint available = GL_FALSE;
+        glGetQueryObjectuiv(oldest->query, GL_QUERY_RESULT_AVAILABLE, &available);
+        if (available == GL_FALSE) return false;
+        GLuint value = 0;  // 32 Bit reichen für gut vier Sekunden
+        glGetQueryObjectuiv(oldest->query, GL_QUERY_RESULT, &value);
+        frame = std::exchange(oldest->frame, 0);
+        nanos = static_cast<int64_t>(value);
+        GLint disjoint = 0;
+        glGetIntegerv(kGpuDisjoint, &disjoint);
+        if (disjoint == 0) return true;  // sonst wechselte zwischendurch der Takt der GPU: der Wert taugt nicht
+    }
+}
+
+int GlesDevice::framesInFlight() {
+    while (!fences_.empty()) {
+        const GLenum state = glClientWaitSync(fences_.front(), 0, 0);
+        if (state == GL_TIMEOUT_EXPIRED) break;
+        glDeleteSync(fences_.front());
+        fences_.pop_front();
+    }
+    return static_cast<int>(fences_.size());
+}
+
 bool GlesDevice::initPipelines() {
+    initFrameTimers();
     const auto* glExtensions = reinterpret_cast<const char*>(glGetString(GL_EXTENSIONS));
     halfFloatTargets_ = hasExtension(glExtensions, "GL_EXT_color_buffer_half_float") ||
                         hasExtension(glExtensions, "GL_EXT_color_buffer_float");
@@ -403,6 +447,10 @@ GlesDevice::~GlesDevice() {
         return;
     }
     if (context_ != EGL_NO_CONTEXT && eglGetCurrentContext() == context_) {
+        for (GLsync fence : fences_) glDeleteSync(fence);
+        for (const Timer& t : timers_) {
+            if (t.query != 0) glDeleteQueries(1, &t.query);
+        }
         glDeleteBuffers(1, &dabInstances_);
         glDeleteBuffers(1, &quadCorners_);
         glDeleteVertexArrays(1, &dabVertexArray_);
@@ -512,6 +560,16 @@ SurfaceSize GlesDevice::beginFrame(SurfaceSize requested) {
             LOGI("Front-Buffer %s", active ? "aktiv" : "inaktiv");
         }
         singleBuffer_ = active;
+    }
+
+    if (timersReady_ && !timing_) {
+        for (Timer& t : timers_) {
+            if (t.frame != 0) continue;
+            glBeginQuery(kTimeElapsed, t.query);
+            t.frame = frameNumber_ + 1;
+            timing_ = true;
+            break;
+        }
     }
 
     setRenderTarget(nullptr);
@@ -788,6 +846,13 @@ void GlesDevice::endFrame() {
     }
     inFrame_ = false;
     setRenderTarget(nullptr);
+    ++frameNumber_;
+    if (std::exchange(timing_, false)) glEndQuery(kTimeElapsed);
+    if (framesInFlight() >= 8) {  // das Fenster wartet ohnehin; nicht endlos sammeln
+        glDeleteSync(fences_.front());
+        fences_.pop_front();
+    }
+    if (GLsync fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0)) fences_.push_back(fence);
     // Die Kennung gilt für den Frame, den das folgende eglSwapBuffers übergibt.
     EGLuint64KHR frameId = 0;
     if (getNextFrameId_ == nullptr || getNextFrameId_(display_, surface_, &frameId) != EGL_TRUE) {

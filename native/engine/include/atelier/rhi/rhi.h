@@ -261,6 +261,13 @@ public:
     /// liefert nichts Brauchbares mehr; es hilft nur ein neues Gerät.
     virtual bool lost() const { return false; }
 
+    /// Gemessene GPU-Zeit eines fertigen Frames (Spec 13 §1.3): frame zählt die endFrame-Aufrufe ab 1. Kommt mit
+    /// Verzögerung, älteste zuerst, je Frame höchstens einmal; false, wenn nichts (mehr) vorliegt.
+    virtual bool takeFrameTime(uint64_t& /* frame */, int64_t& /* nanos */) { return false; }
+
+    /// Übergebene Frames, mit denen die GPU noch nicht fertig ist. 0 auch, wenn das Gerät es nicht weiß.
+    virtual int framesInFlight() { return 0; }
+
     /// `pixels`: width × height Pixel im angegebenen Format, Zeilen ohne Padding; nullptr = uninitialisiert.
     virtual std::unique_ptr<Texture> createTexture(const TextureDesc& desc, const void* pixels) = 0;
 

@@ -144,6 +144,13 @@ internal interface EngineNative {
     fun takeDiagnostics(handle: Long, out: DoubleArray): String
     fun setMemoryBudget(handle: Long, gpuBytes: Long, storeBytes: Long, directory: String)
     fun trimMemory(handle: Long, critical: Boolean)
+    /** Gilt für den Prozess, vor dem ersten Gerät setzen. */
+    fun setPipelineDirectory(directory: String)
+    /** 0 = ohne Grenze. */
+    fun setPreviewRate(handle: Long, framesPerSecond: Int)
+    fun finishStrokes(handle: Long): Boolean
+    /** out: Bilder, langsamstes Bild in ms, längste Zeit nach dem Absetzen in ms, 1 = es wartet noch Arbeit. */
+    fun takeStrokeStats(handle: Long, out: DoubleArray)
 
     /** Neueres Vorschaubild nach buffer (RGBA8), Breite/Höhe nach size; Rückgabe Version, 0 = keins/kein neueres. */
     fun thumbnail(handle: Long, layer: Long, knownVersion: Long, buffer: ByteBuffer, size: IntArray): Long
@@ -288,6 +295,10 @@ internal object JniEngineNative : EngineNative {
     override fun setMemoryBudget(handle: Long, gpuBytes: Long, storeBytes: Long, directory: String) =
         nativeSetMemoryBudget(handle, gpuBytes, storeBytes, directory)
     override fun trimMemory(handle: Long, critical: Boolean) = nativeTrimMemory(handle, critical)
+    override fun setPipelineDirectory(directory: String) = nativeSetPipelineDirectory(directory)
+    override fun setPreviewRate(handle: Long, framesPerSecond: Int) = nativeSetPreviewRate(handle, framesPerSecond)
+    override fun finishStrokes(handle: Long): Boolean = nativeFinishStrokes(handle)
+    override fun takeStrokeStats(handle: Long, out: DoubleArray) = nativeTakeStrokeStats(handle, out)
     override fun thumbnail(handle: Long, layer: Long, knownVersion: Long, buffer: ByteBuffer, size: IntArray): Long =
         nativeThumbnail(handle, layer, knownVersion, buffer, size)
     override fun setLayers(
@@ -394,6 +405,10 @@ internal object JniEngineNative : EngineNative {
     private external fun nativeTakeDiagnostics(handle: Long, out: DoubleArray): String
     private external fun nativeSetMemoryBudget(handle: Long, gpuBytes: Long, storeBytes: Long, directory: String)
     private external fun nativeTrimMemory(handle: Long, critical: Boolean)
+    private external fun nativeSetPipelineDirectory(directory: String)
+    private external fun nativeSetPreviewRate(handle: Long, framesPerSecond: Int)
+    private external fun nativeFinishStrokes(handle: Long): Boolean
+    private external fun nativeTakeStrokeStats(handle: Long, out: DoubleArray)
     private external fun nativeThumbnail(
         handle: Long,
         layer: Long,

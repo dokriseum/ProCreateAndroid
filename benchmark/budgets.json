@@ -4,5 +4,9 @@
   "leinwandOeffnen4k20Ebenen": { "metric": "timeToInitialDisplayMs", "stat": "median", "target": 600, "limit": 1200 },
   "malen": { "metric": "atelier.frameAverageMs", "stat": "median", "target": 8.3, "limit": 16.7 },
   "verschiebenUndZoomen": { "metric": "atelier.frameAverageMs", "stat": "median", "target": 8.3, "limit": 16.7 },
-  "rueckgaengig": { "metric": "atelier.undoMaxMs", "stat": "median", "target": 50, "limit": 100 }
+  "rueckgaengig": { "metric": "atelier.undoMaxMs", "stat": "median", "target": 50, "limit": 100 },
+  "startpinsel": {
+    "slowestFrameMs": { "target": 33, "limit": 100 },
+    "settleMs": { "target": 250, "limit": 1000 }
+  }
 }
