@@ -113,6 +113,17 @@ public:
     /// So viele Atlasseiten (2048²) lassen sich noch anlegen; darüber meldet das Gerät keinen Speicher.
     int pagesLeft = INT_MAX;
     bool frameContentsPreserved() const override { return preserveContents; }
+    /// Gemeldete GPU-Zeit je Frame in ns; 0 = das Gerät misst nicht.
+    std::atomic<int64_t>* frameNanos = nullptr;
+    /// Übergebene, noch nicht fertige Frames.
+    std::atomic<int>* inFlight = nullptr;
+    bool takeFrameTime(uint64_t& frame, int64_t& nanos) override {
+        if (frameNanos == nullptr || timedFrames_ == endedFrames_) return false;
+        frame = ++timedFrames_;
+        nanos = frameNanos->load();
+        return true;
+    }
+    int framesInFlight() override { return inFlight != nullptr ? inFlight->load() : 0; }
     void setScissor(const rhi::Rect* rect) override {
         log_->add(rect ? "scissor" : "scissor:off");
         if (rect && target_ == "surface") scissors.push_back(*rect);  // nur Bildschirm-Ausschnitte
@@ -181,6 +192,7 @@ public:
     }
     void endFrame() override {
         log_->add("end");
+        ++endedFrames_;
         target_ = "surface";
         lastFrameId_ = presentTimestamps ? ++frameCounter_ : 0;
     }
@@ -287,6 +299,8 @@ private:
     CallLog* log_;
     bool beginSucceeds_;
     std::string target_ = "surface";
+    uint64_t endedFrames_ = 0;
+    uint64_t timedFrames_ = 0;
     uint64_t frameCounter_ = 0;
     uint64_t lastFrameId_ = 0;
 };

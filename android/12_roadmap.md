@@ -100,7 +100,7 @@ Reihenfolge nach Nutzen und Aufwand: zuerst Stufe A (von oben nach unten), dann 
 | ID | Aufgabe | Fertig, wenn | Größe | Spec |
 |---|---|---|---|---|
 | M4-RD-01 ✅ | GPU-Verlust und Speicherdruck: Gerät neu anlegen und letzten Stand laden, ruhende Ebenen auslagern, `onTrimMemory`, lernendes Speicherbudget | Erzwungener Verlust beschädigt keinen Stand; 40 Ebenen bei 4096 × 4096 auf 4 GB RAM | L | 10, 13 §1.1 |
-| M4-RD-02 | Malen auf schwacher Hardware: Takt nach der Frame-Timeline, Arbeitslimit je Bild für schwere Pinsel, Pipelines zwischen Starts behalten | Bericht je Startpinsel bei 100, 500 und 1000 px, kein Stillstand beim Absetzen | M | 10, 13 §1.3 |
+| M4-RD-02 ✅ | Malen auf schwacher Hardware: Takt nach der Frame-Timeline, Arbeitslimit je Bild für schwere Pinsel, Pipelines zwischen Starts behalten, Bildrate der Vorschau nach Wärme und Energiesparmodus. Offen: Lauf des Berichts auf echten Geräten | Bericht je Startpinsel bei 100, 500 und 1000 px, kein Stillstand beim Absetzen | M | 10, 13 §1.3 |
 | M4-IN-01 | Stifte und Finger: Strichbeginn bei Druck 0, abgebrochene Berührungen, simulierter Fingerdruck, Versatz, Seitentasten, Hinweis auf den Drei-Finger-Screenshot | Aufgezeichnete Eingaben von mindestens vier Herstellern als Test | M | 02, 13 §2.1 |
 | M4-UI-06 | Malfläche frei halten: automatisches Vollbild, Panels offen lassen, Kameraausschnitt, Zurück-Geste von innen nach außen, Größe der Oberfläche | Kein Bedienelement unter Ausschnitt oder Systemleisten (Test in Hoch- und Querformat) | M | 02 §1.4, 13 §8.1 |
 | M4-IO-03 | Import und Export: Fortschritt und Abbrechen, In Galerie sichern, Mehrfachimport, Fuzz-Test je Leser, große Pinselbibliotheken | Abbrechen hinterlässt keine Dateien; 3000 Pinsel öffnen in unter 1 s | M | 09, 13 §1.5 |

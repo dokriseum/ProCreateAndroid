@@ -709,6 +709,29 @@ class EngineFacade internal constructor(
         return LatencyStats.fromArray(latencyBuffer)
     }
 
+    /** Bildrate der Vorschau begrenzen (Wärme, Energiesparen); 0 = ohne Grenze. Alle Eingabepunkte zählen weiter. */
+    fun setPreviewRate(framesPerSecond: Int) {
+        require(framesPerSecond >= 0) { "Bildrate darf nicht negativ sein" }
+        if (!isClosed) native.setPreviewRate(handle, framesPerSecond)
+    }
+
+    /**
+     * Zeichnet alles bisher Eingegebene fertig, sodass [drainStrokeEvents] jeden abgesetzten Strich kennt. Wartet nur,
+     * wenn etwas offen ist: vor Schritten, die auf dem fertigen Bild aufbauen (Rückgängig, Pixel-Befehle).
+     */
+    fun finishStrokes(): Boolean {
+        checkUsable()
+        return native.finishStrokes(handle)
+    }
+
+    /** Messung für das Performance-Gate (Spec 10 §2); zählt danach neu. */
+    fun takeStrokeStats(): StrokeStats {
+        checkUsable()
+        val v = DoubleArray(4)
+        native.takeStrokeStats(handle, v)
+        return StrokeStats(frames = v[0].toLong(), slowestFrameMs = v[1], settleMs = v[2], pending = v[3] != 0.0)
+    }
+
     /** Für das lokale Protokoll (Spec 13 §1.2); zählt danach neu. */
     fun takeDiagnostics(): EngineDiagnostics {
         checkUsable()
@@ -764,6 +787,9 @@ class EngineFacade internal constructor(
 
         /** Versionsstring des Native-Kerns. */
         fun engineVersion(): String = JniEngineNative.version()
+
+        /** Ordner für übersetzte Vulkan-Pipelines; gilt für alle Engines, vor der ersten aufrufen. */
+        fun setPipelineDirectory(directory: File) = JniEngineNative.setPipelineDirectory(directory.absolutePath)
     }
 }
 

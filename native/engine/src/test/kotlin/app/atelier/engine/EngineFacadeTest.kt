@@ -257,6 +257,19 @@ class EngineFacadeTest {
         override fun trimMemory(handle: Long, critical: Boolean) {
             memoryCalls += "trim $critical"
         }
+        override fun setPipelineDirectory(directory: String) {
+            calls += "pipelines"
+        }
+        override fun setPreviewRate(handle: Long, framesPerSecond: Int) {
+            calls += "previewRate($framesPerSecond)"
+        }
+        override fun finishStrokes(handle: Long): Boolean {
+            calls += "finishStrokes"
+            return true
+        }
+        override fun takeStrokeStats(handle: Long, out: DoubleArray) {
+            doubleArrayOf(12.0, 21.5, 180.0, 1.0).copyInto(out)
+        }
         var thumbnailVersion = 0L
         override fun thumbnail(handle: Long, layer: Long, knownVersion: Long, buffer: ByteBuffer, size: IntArray): Long {
             calls += "thumbnail($layer)"
@@ -901,5 +914,19 @@ class EngineFacadeTest {
         assertEquals(null, engine.pick3D(-1f, 0f))
         assertTrue(engine.setModel(null))
         assertEquals(0, native.model!!.first.size)
+    }
+
+    @Test
+    fun `Strichmessung, Fertigzeichnen und Bildrate gehen an den Kern`() {
+        val native = FakeNative()
+        val facade = EngineFacade(native)
+        assertEquals(StrokeStats(frames = 12, slowestFrameMs = 21.5, settleMs = 180.0, pending = true), facade.takeStrokeStats())
+        assertTrue(facade.finishStrokes())
+        facade.setPreviewRate(30)
+        assertEquals(listOf("finishStrokes", "previewRate(30)"), native.calls.takeLast(2))
+        assertThrows<IllegalArgumentException> { facade.setPreviewRate(-1) }
+        facade.close()
+        facade.setPreviewRate(60)  // nach dem Schließen ohne Wirkung
+        assertTrue("previewRate(60)" !in native.calls)
     }
 }

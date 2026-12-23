@@ -6,10 +6,13 @@
 
 #include <array>
 #include <cstdint>
+#include <deque>
 #include <map>
 #include <memory>
 #include <optional>
+#include <string>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 #include "atelier/rhi/rhi.h"
@@ -67,6 +70,8 @@ public:
     void endFrame() override;
     uint64_t lastFrameId() const override { return lastFrameId_; }
     rhi::PresentStatus queryPresentTime(uint64_t frameId, int64_t& presentNanos) override;
+    bool takeFrameTime(uint64_t& frame, int64_t& nanos) override;
+    int framesInFlight() override;
     bool readRegion(const rhi::Texture& texture, rhi::Rect region, void* out) override;
     void writeRegion(rhi::Texture& texture, rhi::Rect region, const void* pixels) override;
     bool readRegionNative(const rhi::Texture& texture, rhi::Rect region, void* out) override;
@@ -114,6 +119,9 @@ private:
         VkCommandBuffer cmd = VK_NULL_HANDLE;
         VkFence fence = VK_NULL_HANDLE;
         bool submitted = false;
+        uint64_t frame = 0;      ///< Frame, zu dem diese Übergabe gehört; 0 = Arbeit zwischen Frames (Speichern)
+        bool endsFrame = false;  ///< letzte Übergabe ihres Frames
+        bool timed = false;      ///< Zeitstempel noch nicht abgeholt
         std::vector<VkDescriptorPool> descriptorPools;
         size_t descriptorPoolInUse = 0;
         std::vector<Chunk> chunks;
@@ -186,6 +194,14 @@ private:
 
     VkDescriptorSetLayout setLayout_ = VK_NULL_HANDLE;
     VkPipelineLayout pipelineLayout_ = VK_NULL_HANDLE;
+    // Kompilierte Pipelines zwischen Starts (atelier/pipeline_store.h).
+    void openPipelineCache();
+    void savePipelineCache();
+    void pipelinesProven();
+    VkPipelineCache pipelineCache_ = VK_NULL_HANDLE;
+    std::string pipelineKey_;
+    bool pipelinesUnproven_ = false;  ///< geladene Daten, mit denen noch kein Frame gelang
+    bool pipelinesChanged_ = false;   ///< seit dem letzten Ablegen kamen Pipelines dazu
     std::array<VkShaderModule, 8> modules_{};
     std::map<std::tuple<VkFormat, VkImageLayout, bool>, VkRenderPass> renderPasses_;
     VkFormat depthFormat_ = VK_FORMAT_D16_UNORM;  ///< Tiefenpuffer der 3D-Ansicht
@@ -196,6 +212,16 @@ private:
     std::unique_ptr<VulkanTexture> dummy_;  ///< 1×1 transparent für nicht belegte Texturplätze
 
     std::array<Slot, kSlots> slots_{};
+    // GPU-Zeit je Frame: Zeitstempel am Anfang und Ende jeder Übergabe.
+    void collectTime(size_t index);
+    VkQueryPool timestamps_ = VK_NULL_HANDLE;
+    double timestampPeriod_ = 0.0;
+    uint64_t timestampMask_ = 0;
+    uint64_t lastEnd_ = 0;       ///< Ende der vorigen Übergabe (Zeitstempel)
+    uint64_t frameNumber_ = 0;   ///< beendete Frames
+    bool endingFrame_ = false;   ///< die laufende Übergabe kommt aus endFrame
+    int64_t frameNanos_ = 0;     ///< bisher summierte Übergaben des Frames, der gerade gemessen wird
+    std::deque<std::pair<uint64_t, int64_t>> frameTimes_;
     size_t current_ = 0;
     bool recording_ = false;
     std::vector<VkSemaphore> freeSemaphores_;

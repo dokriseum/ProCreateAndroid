@@ -3,6 +3,8 @@
 #include "shaders_spirv.h"
 
 #include "atelier/half.h"
+#include "atelier/pipeline_store.h"
+#include "atelier/version.h"
 
 #include <android/log.h>
 
@@ -37,6 +39,17 @@ constexpr VkFormatFeatureFlags kRgba8Features =
 constexpr VkFormatFeatureFlags kRgba16fFeatures =
     VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT |
     VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
+
+const std::pair<const uint32_t*, size_t> kShaderCode[8] = {
+    {shaders::k_quad_vert, sizeof(shaders::k_quad_vert)},
+    {shaders::k_quad_frag, sizeof(shaders::k_quad_frag)},
+    {shaders::k_dab_vert, sizeof(shaders::k_dab_vert)},
+    {shaders::k_dab_frag, sizeof(shaders::k_dab_frag)},
+    {shaders::k_composite_vert, sizeof(shaders::k_composite_vert)},
+    {shaders::k_composite_frag, sizeof(shaders::k_composite_frag)},
+    {shaders::k_mesh_vert, sizeof(shaders::k_mesh_vert)},
+    {shaders::k_mesh_frag, sizeof(shaders::k_mesh_frag)},
+};
 
 // Spiegel der Parameterblöcke in shaders/*.glsl (std430). Änderungen nur paarweise.
 struct QuadParams {
@@ -430,20 +443,10 @@ bool VulkanDevice::initResources() {
     layoutInfo.pPushConstantRanges = &range;
     if (vkCreatePipelineLayout(device_, &layoutInfo, nullptr, &pipelineLayout_) != VK_SUCCESS) return false;
 
-    const std::pair<const uint32_t*, size_t> code[8] = {
-        {shaders::k_quad_vert, sizeof(shaders::k_quad_vert)},
-        {shaders::k_quad_frag, sizeof(shaders::k_quad_frag)},
-        {shaders::k_dab_vert, sizeof(shaders::k_dab_vert)},
-        {shaders::k_dab_frag, sizeof(shaders::k_dab_frag)},
-        {shaders::k_composite_vert, sizeof(shaders::k_composite_vert)},
-        {shaders::k_composite_frag, sizeof(shaders::k_composite_frag)},
-        {shaders::k_mesh_vert, sizeof(shaders::k_mesh_vert)},
-        {shaders::k_mesh_frag, sizeof(shaders::k_mesh_frag)},
-    };
     for (size_t i = 0; i < 8; ++i) {
         VkShaderModuleCreateInfo info{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
-        info.codeSize = code[i].second;
-        info.pCode = code[i].first;
+        info.codeSize = kShaderCode[i].second;
+        info.pCode = kShaderCode[i].first;
         if (vkCreateShaderModule(device_, &info, nullptr, &modules_[i]) != VK_SUCCESS) {
             LOGE("Shader-Modul %zu konnte nicht angelegt werden", i);
             return false;
@@ -480,9 +483,28 @@ bool VulkanDevice::initResources() {
                        ? VK_FORMAT_D32_SFLOAT
                        : VK_FORMAT_D16_UNORM;
 
+    // Zeitstempel für das Arbeitslimit je Bild; ohne sie zählt die Zeit auf dem Render-Thread.
+    uint32_t families = 0;
+    vkGetPhysicalDeviceQueueFamilyProperties(physical_, &families, nullptr);
+    std::vector<VkQueueFamilyProperties> family(families);
+    vkGetPhysicalDeviceQueueFamilyProperties(physical_, &families, family.data());
+    VkPhysicalDeviceProperties props{};
+    vkGetPhysicalDeviceProperties(physical_, &props);
+    const uint32_t bits = queueFamily_ < families ? family[queueFamily_].timestampValidBits : 0;
+    if (bits > 0 && props.limits.timestampPeriod > 0.0f) {
+        VkQueryPoolCreateInfo queryInfo{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+        queryInfo.queryType = VK_QUERY_TYPE_TIMESTAMP;
+        queryInfo.queryCount = static_cast<uint32_t>(2 * kSlots);
+        if (vkCreateQueryPool(device_, &queryInfo, nullptr, &timestamps_) != VK_SUCCESS) timestamps_ = VK_NULL_HANDLE;
+        timestampPeriod_ = static_cast<double>(props.limits.timestampPeriod);
+        timestampMask_ = bits >= 64 ? UINT64_MAX : (uint64_t{1} << bits) - 1;
+    }
+
+    openPipelineCache();
     // Pipelines vorab anlegen: sonst kostet der erste Strich das Übersetzen der Shader im Treiber.
     prewarm(kRgba8);
     if (halfFloatTargets_) prewarm(kRgba16f);
+    savePipelineCache();
 
     const uint8_t transparent[4] = {0, 0, 0, 0};
     auto dummy = createTexture({1, 1, rhi::TextureFormat::RGBA8, rhi::TextureFilter::Nearest}, transparent);
@@ -500,6 +522,10 @@ VulkanDevice::~VulkanDevice() {
     if (device_ != VK_NULL_HANDLE) {
         vkDeviceWaitIdle(device_);
         destroying_ = true;
+        if (!lost_) savePipelineCache();
+        pipelinesProven();
+        if (pipelineCache_ != VK_NULL_HANDLE) vkDestroyPipelineCache(device_, pipelineCache_, nullptr);
+        if (timestamps_ != VK_NULL_HANDLE) vkDestroyQueryPool(device_, timestamps_, nullptr);
         dummy_.reset();
         offscreenSurface_.reset();
         for (Slot& s : slots_) {
@@ -884,11 +910,52 @@ VkPipeline VulkanDevice::pipeline(Program program, Blend blend, VkFormat format)
     info.layout = pipelineLayout_;
     // Render-Passes gleichen Formats sind kompatibel, unabhängig vom Layout.
     info.renderPass = renderPass(format, VK_IMAGE_LAYOUT_GENERAL, mesh);
-    if (vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &info, nullptr, &pipeline) != VK_SUCCESS) {
+    if (vkCreateGraphicsPipelines(device_, pipelineCache_, 1, &info, nullptr, &pipeline) != VK_SUCCESS) {
         LOGE("Pipeline %d/%d für Format %d nicht möglich", static_cast<int>(program), static_cast<int>(blend), format);
         pipeline = VK_NULL_HANDLE;
     }
+    pipelinesChanged_ = true;
     return pipeline;
+}
+
+void VulkanDevice::openPipelineCache() {
+    VkPhysicalDeviceProperties props{};
+    vkGetPhysicalDeviceProperties(physical_, &props);
+    // Alles, wovon übersetzte Pipelines abhängen: GPU, Treiberstand und unsere Shader.
+    pipelineKey_ = std::string(props.deviceName) + '|' + std::to_string(props.vendorID) + '|' +
+                   std::to_string(props.deviceID) + '|' + std::to_string(props.driverVersion) + '|' +
+                   std::to_string(props.apiVersion) + '|' + std::string(engineVersion()) + '|';
+    pipelineKey_.append(reinterpret_cast<const char*>(props.pipelineCacheUUID), VK_UUID_SIZE);
+    for (const auto& [code, size] : kShaderCode) {
+        pipelineKey_.append(reinterpret_cast<const char*>(code), size);
+    }
+    const std::vector<uint8_t> data = pipelineStore().load(pipelineKey_);
+    pipelinesUnproven_ = !data.empty();
+    VkPipelineCacheCreateInfo info{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
+    info.initialDataSize = data.size();
+    info.pInitialData = data.empty() ? nullptr : data.data();
+    if (vkCreatePipelineCache(device_, &info, nullptr, &pipelineCache_) != VK_SUCCESS) {
+        pipelineCache_ = VK_NULL_HANDLE;  // geht auch ohne, nur langsamer
+        pipelinesProven();
+    }
+    LOGI("Pipeline-Ablage: %zu Bytes geladen", data.size());
+}
+
+void VulkanDevice::savePipelineCache() {
+    if (pipelineCache_ == VK_NULL_HANDLE || !pipelinesChanged_) return;
+    pipelinesChanged_ = false;
+    size_t size = 0;
+    if (vkGetPipelineCacheData(device_, pipelineCache_, &size, nullptr) != VK_SUCCESS || size == 0) return;
+    std::vector<uint8_t> data(size);
+    if (vkGetPipelineCacheData(device_, pipelineCache_, &size, data.data()) != VK_SUCCESS) return;
+    data.resize(size);
+    pipelineStore().save(pipelineKey_, data);
+}
+
+void VulkanDevice::pipelinesProven() {
+    if (!pipelinesUnproven_) return;
+    pipelinesUnproven_ = false;
+    pipelineStore().proven();
 }
 
 void VulkanDevice::prewarm(VkFormat format) {
@@ -965,6 +1032,7 @@ void VulkanDevice::ensureRecording() {
     Slot& s = slot();
     if (s.submitted) {
         markLost("Warten auf die GPU", vkWaitForFences(device_, 1, &s.fence, VK_TRUE, UINT64_MAX));
+        collectTime(current_);
         vkResetFences(device_, 1, &s.fence);
         s.submitted = false;
     }
@@ -1000,6 +1068,11 @@ void VulkanDevice::ensureRecording() {
     begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     vkBeginCommandBuffer(s.cmd, &begin);
     recording_ = true;
+    if (timestamps_ != VK_NULL_HANDLE) {
+        const auto first = static_cast<uint32_t>(2 * current_);
+        vkCmdResetQueryPool(s.cmd, timestamps_, first, 2);
+        vkCmdWriteTimestamp(s.cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, timestamps_, first);
+    }
     barrier();  // nach allen früheren Übergaben: deren Fence signalisiert damit auch für diese
 }
 
@@ -1026,6 +1099,12 @@ bool VulkanDevice::submit(VkSemaphore signal, bool waitForCompletion) {
     endPass();
     const size_t index = current_;
     Slot& s = slots_[index];
+    if (timestamps_ != VK_NULL_HANDLE) {
+        vkCmdWriteTimestamp(s.cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, timestamps_, static_cast<uint32_t>(2 * index + 1));
+    }
+    s.frame = inFrame_ || endingFrame_ ? frameNumber_ + 1 : 0;
+    s.endsFrame = endingFrame_;
+    s.timed = timestamps_ != VK_NULL_HANDLE;
     vkEndCommandBuffer(s.cmd);
     VkSubmitInfo info{VK_STRUCTURE_TYPE_SUBMIT_INFO};
     const VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
@@ -1501,7 +1580,19 @@ void VulkanDevice::endFrame() {
     inFrame_ = false;
     setRenderTarget(nullptr);
     surfaceTarget_ = {};
+    // Zählt jeden beendeten Frame, auch wenn die Übergabe scheitert (rhi::Device::takeFrameTime).
+    const struct Ending {
+        VulkanDevice& device;
+        explicit Ending(VulkanDevice& d) : device(d) { device.endingFrame_ = true; }
+        ~Ending() {
+            device.endingFrame_ = false;
+            ++device.frameNumber_;
+            // Der erste Frame ist übergeben: die geladenen Pipelines taugen. Später übersetzte gleich mit ablegen.
+            device.pipelinesProven();
+        }
+    } ending(*this);
     if (surface_ == VK_NULL_HANDLE) {
+        ensureRecording();
         submit(VK_NULL_HANDLE, false);
         lastFrameId_ = 0;
         return;
@@ -1550,6 +1641,53 @@ void VulkanDevice::endFrame() {
     const bool presented = result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR;
     contentValid_ = presented;
     lastFrameId_ = presented && displayTiming_ ? time.presentID : 0;
+}
+
+void VulkanDevice::collectTime(size_t index) {
+    Slot& s = slots_[index];
+    if (!s.timed) return;
+    s.timed = false;
+    uint64_t stamps[2] = {0, 0};
+    if (vkGetQueryPoolResults(device_, timestamps_, static_cast<uint32_t>(2 * index), 2, sizeof(stamps), stamps,
+                              sizeof(uint64_t), VK_QUERY_RESULT_64_BIT) != VK_SUCCESS) {
+        return;
+    }
+    // Der Anfang wird schon gestempelt, während die vorige Übergabe noch läuft: erst ab deren Ende zählen.
+    const uint64_t end = stamps[1] & timestampMask_;
+    uint64_t begin = stamps[0] & timestampMask_;
+    if (lastEnd_ > begin && lastEnd_ <= end) begin = lastEnd_;
+    lastEnd_ = end;
+    if (s.frame != 0 && end >= begin) frameNanos_ += static_cast<int64_t>(static_cast<double>(end - begin) * timestampPeriod_);
+    if (!s.endsFrame) return;
+    if (frameTimes_.size() >= 16) frameTimes_.pop_front();
+    frameTimes_.emplace_back(s.frame, frameNanos_);
+    frameNanos_ = 0;
+}
+
+bool VulkanDevice::takeFrameTime(uint64_t& frame, int64_t& nanos) {
+    if (!lost_) {
+        // In der Reihenfolge der Übergabe: current_ ist der älteste Platz.
+        for (size_t i = 0; i < kSlots; ++i) {
+            const size_t index = (current_ + i) % kSlots;
+            const Slot& s = slots_[index];
+            if (!s.submitted || !s.timed) continue;
+            if (vkGetFenceStatus(device_, s.fence) != VK_SUCCESS) break;
+            collectTime(index);
+        }
+    }
+    if (frameTimes_.empty()) return false;
+    std::tie(frame, nanos) = frameTimes_.front();
+    frameTimes_.pop_front();
+    return true;
+}
+
+int VulkanDevice::framesInFlight() {
+    if (lost_) return 0;
+    int count = 0;
+    for (const Slot& s : slots_) {
+        if (s.submitted && s.endsFrame && vkGetFenceStatus(device_, s.fence) == VK_NOT_READY) ++count;
+    }
+    return count;
 }
 
 rhi::PresentStatus VulkanDevice::queryPresentTime(uint64_t frameId, int64_t& presentNanos) {

@@ -8,12 +8,15 @@ import androidx.benchmark.macro.StartupTimingMetric
 import androidx.benchmark.macro.TraceSectionMetric
 import androidx.benchmark.macro.junit4.MacrobenchmarkRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.Direction
+import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
 import java.util.regex.Pattern
 
 /**
@@ -106,6 +109,27 @@ class AtelierBenchmarks {
         }
     }
 
+    /**
+     * Jeder Startpinsel bei 100, 500 und 1000 px (Spec 13 §1.3): langsamstes Bild und Zeit nach dem Absetzen. Die App
+     * misst selbst; hier wird das Ergebnis nur abgeholt, `perfGate` prüft es und schreibt den Bericht.
+     */
+    @Test
+    fun startpinsel() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val device = UiDevice.getInstance(instrumentation)
+        val file = "/sdcard/Android/data/$PACKAGE/files/$STROKE_FILE"
+        device.executeShellCommand("rm -f $file")
+        device.executeShellCommand("am start -W -S -n $PACKAGE/.StrokeProbeActivity")
+        check(device.wait(Until.hasObject(By.text("bereit")), STROKES_TIMEOUT_MS)) { "Strichmessung wurde nicht fertig" }
+        val result = device.executeShellCommand("cat $file")
+        check(result.startsWith("{")) { "Kein Messergebnis: ${result.take(200)}" }
+        val directory = requireNotNull(InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")) {
+            "Ausgabeordner fehlt (über Gradle starten)"
+        }
+        File(directory).apply { mkdirs() }.resolve(STROKE_FILE).writeText(result)
+        device.pressHome()
+    }
+
     private fun frameMetric() = TraceSectionMetric(TRACE_FRAME, TraceSectionMetric.Mode.Average)
 
     private fun canvasIntent() = Intent().setClassName(PACKAGE, "$PACKAGE.MainActivity").putExtra(EXTRA_CANVAS_ID, CANVAS_ID)
@@ -138,6 +162,8 @@ class AtelierBenchmarks {
         const val UNDO_STEPS = 5
         const val FIXTURE_TIMEOUT_MS = 180_000L
         const val UI_TIMEOUT_MS = 10_000L
+        const val STROKE_FILE = "startpinsel.json"
+        const val STROKES_TIMEOUT_MS = 1_800_000L
         val CANVAS: Pattern = Pattern.compile("Canvas|Leinwand")
         val UNDO: Pattern = Pattern.compile("Undo|Rückgängig")
     }

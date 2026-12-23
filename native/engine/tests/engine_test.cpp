@@ -599,3 +599,192 @@ TEST(EngineLoss, OhneGpuSpeicherEndetDieSitzung) {
     ASSERT_TRUE(waitUntil([&] { return engine.sessionLoss() == atelier::Engine::SessionLoss::OutOfMemory; }));
     EXPECT_FALSE(engine.exportTiles({1}, 0, 2000).has_value());
 }
+
+// --- Flüssiges Malen auf schwacher Hardware (Spec 13 §1.3) ---
+
+namespace {
+
+using atelier::InputPhase;
+using atelier::InputSample;
+
+/// Takt von Hand.
+class ManualVsync : public atelier::VsyncSource {
+public:
+    explicit ManualVsync(Tick tick) : tick_(std::move(tick)) {}
+    void request() override { requested.store(true); }
+    void fire(int64_t interval = 16'666'667) {
+        if (requested.exchange(false)) tick_(interval);
+    }
+    std::atomic<bool> requested{false};
+
+private:
+    Tick tick_;
+};
+
+/// Engine mit Attrappe, deren GPU-Zeit und Rückstand sich steuern lassen.
+struct PacedEngine {
+    CallLog log;
+    std::atomic<int64_t> gpuNanos{1'000'000};
+    std::atomic<int> inFlight{0};
+    atelier::Engine engine{[this](atelier::RenderSurface&) {
+        auto device = std::make_unique<FakeDevice>(&log);
+        device->frameNanos = &gpuNanos;
+        device->inFlight = &inFlight;
+        return device;
+    }, atelier::SurfaceSize{512, 512}};
+    ManualVsync* vsync = nullptr;
+
+    void withVsync() {
+        engine.setVsync([this](atelier::VsyncSource::Tick tick) {
+            auto source = std::make_unique<ManualVsync>(std::move(tick));
+            vsync = source.get();
+            return source;
+        });
+    }
+    void start() {
+        engine.attachSurface(std::make_unique<LoggingSurface>(&log));
+        ASSERT_TRUE(waitUntil([&] { return engine.framesRendered() > 0; }));
+        ASSERT_TRUE(settled());
+    }
+    /// Kein neues Bild mehr seit 20 ms (Vorschaubilder der Ebenen sind nachgeholt).
+    bool settled() {
+        return waitUntil([&] {
+            if (vsync != nullptr) vsync->fire();
+            const uint64_t before = engine.framesRendered();
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            return engine.framesRendered() == before;
+        });
+    }
+    void stroke(float y, int points = 40) {
+        std::vector<InputSample> samples;
+        for (int i = 0; i <= points; ++i) {
+            InputSample s{};
+            s.phase = i == 0 ? InputPhase::Down : i == points ? InputPhase::Up : InputPhase::Move;
+            s.x = 120.0f + 400.0f * static_cast<float>(i) / static_cast<float>(points);
+            s.y = y;
+            s.pressure = 1.0f;
+            s.timestampNanos = 1'000'000 * (i + 1);
+            samples.push_back(s);
+        }
+        ASSERT_EQ(engine.pushInput(samples.data(), samples.size()), samples.size());
+    }
+    void bigBrush() {
+        atelier::BrushParams b;
+        b.maxDiameter = 300.0f;
+        b.spacing = 0.02f;
+        engine.setBrush(b);
+    }
+};
+
+}  // namespace
+
+TEST(EnginePacing, LangsameGpuVerteiltDenStrichAufMehrereBilder) {
+    PacedEngine p;
+    p.gpuNanos = 400'000'000;
+    p.start();
+    p.bigBrush();
+    p.stroke(200);
+    ASSERT_TRUE(waitUntil([&] { return !p.engine.takeStrokeEvents().empty(); }));
+    ASSERT_TRUE(p.settled());
+    const uint64_t before = p.engine.framesRendered();
+    p.engine.takeStrokeStats();
+    p.stroke(300);
+    p.stroke(400);  // der nächste Strich wartet nicht auf das Ende des vorigen
+    size_t events = 0;
+    ASSERT_TRUE(waitUntil([&] { return (events += p.engine.takeStrokeEvents().size()) == 2; }));
+    EXPECT_GT(p.engine.framesRendered() - before, 10u);
+    ASSERT_TRUE(waitUntil([&] { return !p.engine.takeStrokeStats().pending; }));
+    EXPECT_EQ(p.engine.inputStats().dropped, 0u);
+}
+
+TEST(EnginePacing, FertigzeichnenLiefertJedenAbgesetztenStrich) {
+    PacedEngine p;
+    p.gpuNanos = 400'000'000;
+    p.start();
+    EXPECT_TRUE(p.engine.finishStrokes());  // nichts offen
+    p.bigBrush();
+    for (int round = 0; round < 5; ++round) {
+        p.stroke(200);
+        p.stroke(300);
+        EXPECT_TRUE(p.engine.finishStrokes());
+        EXPECT_EQ(p.engine.takeStrokeEvents().size(), 2u) << round;
+    }
+    Engine idle;
+    EXPECT_TRUE(idle.finishStrokes());
+}
+
+TEST(EnginePacing, HoechstensEinBildJeTakt) {
+    PacedEngine p;
+    p.withVsync();
+    p.start();
+    p.vsync->fire();
+    const uint64_t before = p.engine.framesRendered();
+    p.engine.requestRender();
+    ASSERT_TRUE(waitUntil([&] { return p.engine.framesRendered() == before + 1; }));  // nach einer Pause sofort
+    ASSERT_TRUE(waitUntil([&] { return p.vsync->requested.load(); }));
+    p.engine.requestRender();
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    EXPECT_EQ(p.engine.framesRendered(), before + 1);
+    p.vsync->fire();
+    EXPECT_TRUE(waitUntil([&] { return p.engine.framesRendered() == before + 2; }));
+}
+
+TEST(EnginePacing, OhneTaktGehtEsNachKurzerZeitWeiter) {
+    // Bildschirm aus: es kommt kein Tick mehr. Das Bild darf trotzdem nicht für immer ausbleiben.
+    PacedEngine p;
+    p.withVsync();
+    p.start();
+    p.vsync->fire();
+    const uint64_t before = p.engine.framesRendered();
+    for (int i = 0; i < 3; ++i) {
+        p.engine.requestRender();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    EXPECT_TRUE(waitUntil([&] { return p.engine.framesRendered() >= before + 2; }));
+}
+
+TEST(EnginePacing, KeinBildSolangeDieGpuZurueckhaengt) {
+    PacedEngine p;
+    p.withVsync();
+    p.start();
+    p.vsync->fire();
+    const uint64_t before = p.engine.framesRendered();
+    p.inFlight = 2;
+    p.engine.requestRender();
+    for (int i = 0; i < 5; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        p.vsync->fire();
+    }
+    EXPECT_EQ(p.engine.framesRendered(), before);
+    p.inFlight = 1;
+    EXPECT_TRUE(waitUntil([&] {
+        p.vsync->fire();
+        return p.engine.framesRendered() > before;
+    }));
+}
+
+TEST(EnginePacing, GebremsteVorschauVerliertKeineEingabe) {
+    PacedEngine p;
+    p.start();
+    p.engine.setPreviewRate(20);
+    const uint64_t before = p.engine.framesRendered();
+    const uint64_t received = p.engine.inputStats().received;
+    const auto begin = std::chrono::steady_clock::now();
+    InputSample s{};
+    s.pressure = 1.0f;
+    s.y = 200.0f;
+    for (int i = 0; i < 100; ++i) {
+        s.phase = i == 0 ? InputPhase::Down : i == 99 ? InputPhase::Up : InputPhase::Move;
+        s.x = 120.0f + 4.0f * static_cast<float>(i);
+        s.timestampNanos = 1'000'000 * (i + 1);
+        ASSERT_EQ(p.engine.pushInput(&s, 1), 1u);
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    // Die Punkte sind sofort verarbeitet, nicht erst mit dem nächsten Bild.
+    EXPECT_TRUE(waitUntil([&] { return p.engine.inputStats().received == received + 100; }));
+    ASSERT_TRUE(waitUntil([&] { return !p.engine.takeStrokeEvents().empty(); }));
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count();
+    EXPECT_LE(static_cast<double>(p.engine.framesRendered() - before), seconds * 21.0 + 2.0);
+    p.engine.setPreviewRate(0);
+    EXPECT_TRUE(p.settled());
+}

@@ -19,6 +19,8 @@
 | Kaltstart bis Galerie | ≤ 800 ms | ≤ 1500 ms |
 | Leinwand öffnen (4K, 20 Ebenen) | ≤ 600 ms | ≤ 1200 ms |
 | Undo/Redo | ≤ 50 ms | ≤ 100 ms |
+| Langsamstes Bild je Startpinsel (100, 500, 1000 px) | ≤ 33 ms | ≤ 100 ms |
+| Absetzen bis fertiger Strich, je Startpinsel | ≤ 250 ms | ≤ 1000 ms |
 | Max. Leinwand | 16384 × 16384 (wenige Ebenen) | 8192 × 8192 |
 | Undo-Tiefe | 250 Schritte (konfigurierbar, RAM/Disk-Spill) | 100 |
 | Speichern (Autosave) UI-Blockade | 0 ms (asynchron) | 0 ms |
@@ -28,6 +30,8 @@
 
 > **Stand M2-QA-02:** Performance-Gate mit Macrobenchmark (Modul `benchmark/`) gegen den Build-Typ `benchmark` der App (wie release, Debug-Schlüssel, profilierbar). Gemessen: Kaltstart bis Galerie und Leinwand öffnen (Zeit bis zur ersten Anzeige; die Leinwand ist eine eigene Messleinwand 3840 × 2160 mit 20 bemalten Ebenen, die die App im Build-Typ benchmark selbst anlegt), Malen und Verschieben/Zoomen (mittlere Dauer je Engine-Frame über die Spur `atelier.frame`, inklusive Übergabe an die Anzeige; der Kern zeichnet auf eigener Oberfläche, Frame-Metriken der Compose-Oberfläche sagen darüber nichts), Rückgängig (Spur `atelier.undo` um den Aufruf auf dem Main-Thread; das Nachzeichnen danach gehört zur Frame-Messung). Ziel (High-End) und Grenze (Mittelklasse) stehen in `benchmark/budgets.json`; `./gradlew :benchmark:perfGate` bricht über der Grenze ab. Die CI hat kein Gerät und prüft dort die APK-Größe (`:app:apkSizeGate`: Release-APK mit allen ABIs ≤ 60 MB, die Download-Größe aus dem App-Bundle ist kleiner). Nicht gemessen: Stift-zu-Pixel-Latenz (Latenz-Overlay bzw. Kamera), maximale Leinwand, Undo-Tiefe. Werte vom Emulator sind nicht maßgeblich (dort nur Bericht).
 
+> **Stand M4-RD-02:** Das Gate malt zusätzlich mit jedem Startpinsel bei 100, 500 und 1000 px und schreibt langsamstes Bild und Zeit nach dem Absetzen als Tabelle nach `benchmark/build/reports/perf/startpinsel.md`. Die beiden Grenzen oben sind vorläufig, bis Werte von Referenzgeräten vorliegen.
+
 ## 3. Techniken (verbindlich)
 - **Front-Buffer-Rendering** für den aktuellen Strich (Umsetzung: nativ über `EGL_KHR_mutable_render_buffer` bzw. `VK_KHR_shared_presentable_image`, siehe Architektur §4.2)
 - **Motion Prediction**: `androidx.input:input-motionprediction`
@@ -35,6 +39,7 @@
 - Tile-basiertes Ebenenmodell (256²), Dirty-Rect-Rendering, Komposit-Cache „unter aktiver Ebene" und „über aktiver Ebene"
 - Undo-Tiles komprimiert (LZ4) und bei Speicherdruck auf Disk ausgelagert (`onTrimMemory`)
   > **Stand M4-RD-01:** Bei `onTrimMemory` verlassen ruhende Ebenen die GPU, bei hoher Stufe auch den Arbeitsspeicher. Undo-Tiles sind komprimiert, liegen aber noch nicht auf dem Gerätespeicher.
+- Arbeitslimit je Bild aus gemessener GPU-Zeit, Takt nach der Frame-Timeline, übersetzte Pipelines zwischen Starts (Spec 13 §1.3)
 - Kein GC-Druck im Malpfad: Objekt-Pools, keine Allokationen pro Event in Kotlin; Hot Path in C++
 - Hintergrund-Threads: Encoding (Zeitraffer), Speichern, Vorschau-Generierung – mit niedriger Priorität
 

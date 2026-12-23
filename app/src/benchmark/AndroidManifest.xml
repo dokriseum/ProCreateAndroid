@@ -12,5 +12,8 @@
         <activity
             android:name=".BenchmarkFixtureActivity"
             android:exported="true" />
+        <activity
+            android:name=".StrokeProbeActivity"
+            android:exported="true" />
     </application>
 </manifest>
