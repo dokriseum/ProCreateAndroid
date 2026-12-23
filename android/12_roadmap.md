@@ -91,6 +91,50 @@ Bereiche: `SET` Setup · `IN` Eingabe · `RD` Rendering · `BR` Pinsel · `LY` E
 | M3-UI-07 | ✅ Startbildschirm-Widget, Hover-Vorschau in der Galerie: Glance-Widget „Zuletzt bearbeitet" mit Vorschaubild und Name, Tippen öffnet die Leinwand (Galerie darunter), aktualisiert beim Verlassen von Leinwand und Galerie; Stift oder Maus über einer Kachel spielt nach kurzem Verweilen die Animation, bei 3D einen Drehteller (beides ohne Öffnen gerechnet) oder sonst den Zeitraffer ab | 01 Ergänzungen |
 | M3-UI-08 ✅ | QuickMenu-Restaktionen: letzten Strich nachträglich per QuickShape umwandeln (auch über □ und Stift-Seitentasten in der Gestensteuerung, zweites Auslösen = perfekte Form, derselbe Rückgängig-Schritt), Nächster/Vorheriger Frame, Zwiebelhaut an/aus, Ebenendeckkraft als Regler über der Leinwand. Behoben: zwei Striche in einem Bild konnten die Form dem falschen Strich zuordnen; bearbeitete Formen waren nach einem Autosave nicht zum Speichern vorgemerkt. Offen: Prüfung der Bedienung auf einem Gerät | 02 §5, 08 §2 |
 
+## M4 – Ausbau (nach M3)
+
+Reihenfolge nach Nutzen und Aufwand: zuerst Stufe A, dann B, dann C. Größe: S = Tage, M = ein bis zwei Wochen, L = mehrere Wochen (geschätzt, nicht gemessen). Die offenen Reste aus M1–M3 (Farbprofile per ICC, Kontrastmodus, große Systemschrift, Gerätetests) haben Vorrang vor Stufe B. Details kommen vor Beginn eines Pakets in die genannte Spec.
+
+### Stufe A – kleine Pakete am vorhandenen Bestand
+
+| ID | Aufgabe | Fertig, wenn | Größe | Spec |
+|---|---|---|---|---|
+| M4-BR-01 | Lasso-Füllung: ein Strich füllt die umfahrene Fläche mit der aktuellen Farbe. Schalter im QuickMenu für alle Pinsel, dazu eine Eigenschaft im Pinselstudio | Vorschau folgt dem Strich, Auswahl und Alpha-Sperre begrenzen, Radierer nimmt die Fläche weg, ein Rückgängig-Schritt | S | 03 |
+| M4-CL-01 | ColorDrop-Grenzen: wahlweise alle sichtbaren Ebenen als Füllgrenze, Lückenschluss in Linien (0–32 px) | Eine Skizze mit 8 px Lücke läuft nicht aus; Vorschau weiter ≥ 30 fps | M | 05 §3 |
+| M4-UI-01 | Ansichtshilfen nur für den Bildschirm: Werteansicht in Graustufen, Durchpausen (übrige Ebenen abgedunkelt), Drehung zurücksetzen und sperren, Glättung bei starkem Zoom als Option (Standard bleibt: Pixel sichtbar) | Export, Pipette, Vorschaubild und Zeitraffer bleiben unverändert | S | 02 §2 |
+| M4-LY-01 | Ebenenkomfort: Farbmarkierung (8 Farben) an Ebene und Gruppe, gemeinsame Deckkraft bei Mehrfachauswahl, Einfügen in eine Maske, Pipette nur aus der aktiven Ebene | Markierung steht im Manifest und übersteht Duplizieren; jede Änderung ist ein Rückgängig-Schritt | S | 04 |
+| M4-TL-01 | Radialsymmetrie mit 2–32 Sektoren, Spiegeln je Sektor wählbar | Alte Leinwände behalten 8 Sektoren; Golden-Test für 5 und 12 | S | 08 §1 |
+| M4-FX-01 | Weitere Anpassungen: Tontrennung, Schwarz-Weiß, Farbtemperatur, Dynamik, Kontur um den Ebeneninhalt, Linien aus Scan freistellen (Papier wird transparent), Verpixeln | Ebene und Aufmalen, 8 und 16 Bit, Golden-Test je Filter | M | 07 |
+| M4-IO-01 | Datensicherheit: letzter guter Stand je Leinwand, aus der Galerie wiederherstellbar; volles Gerät meldet sich, die Leinwand bleibt offen und der alte Stand ganz; lokales Fehlerprotokoll, das nur auf Wunsch geteilt wird | Tests mit vollem Speicher und Abbruch während des Speicherns; das Protokoll enthält keine Bilder oder Dateinamen | M | 09, 10 §6 |
+
+### Stufe B – neue Funktionen
+
+| ID | Aufgabe | Fertig, wenn | Größe | Spec |
+|---|---|---|---|---|
+| M4-LY-02 | Filterebenen: eine Ebene ohne eigene Pixel, die alles darunter durch eine Anpassung zeigt; Werte jederzeit änderbar, mit Maske, Deckkraft und Füllmethode. Start mit Farbton/Sättigung/Helligkeit, Kurven, Farbbalance, Verlaufsumsetzung | Bild gleich der fest angewendeten Anpassung (±1/255); PSD-Export rechnet sie ein; Malen darunter hält das Latenzbudget | L | 04, 07 |
+| M4-BR-02 | Papier je Leinwand: gemeinsame Körnung für alle Pinsel, sichtbar unter dem Bild in wählbarer Farbe; eigene Texturen und eigenes Foto | Pinsel können sich ausnehmen; Export mit und ohne Papier | M | 03 |
+| M4-BR-03 | Pinselimport aus weiteren Programmen: GIMP (`.gbr`, `.gih`), Krita (`.kpp`, `.bundle`), Clip Studio Paint (`.sut`). Spitze, Abstand und Dynamik, soweit abbildbar | Leser nach öffentlicher Beschreibung selbst geschrieben, Fuzz-Test, Hinweis auf nicht übernommene Werte. `.sut` erst nach juristischer Prüfung | M | 09 |
+| M4-BR-04 | Pinselkomfort: Zufallswerte im Pinselstudio, Vorschaustriche in der aktuellen Farbe, simulierter Druck für Finger aus der Geschwindigkeit, Versatz zwischen Stiftspitze und Strich | Alles abschaltbar, Standard aus; Zufallswerte per Abbrechen zurück | S | 03 |
+| M4-CL-02 | Farbmodelle im Farbpanel: HSL und OKLab-Helligkeit neben HSB; Dreieck statt Quadrat in Klassisch | Umschalten ändert die gewählte Farbe nicht; Umrechnung mit Unit-Tests | S | 05 |
+| M4-TL-02 | QuickShape-Kurven: Striche mit mehreren Biegungen werden zu Kurven mit ziehbaren Punkten, Tippen macht aus einem Punkt eine Ecke | Linie, Bogen und Polylinie werden weiter erkannt (vorhandene Tests unverändert grün) | M | 08 §2 |
+| M4-TL-03 | Referenzen: mehrere Referenzfenster je Leinwand; Bilder frei neben und über der Leinwand ablegen (verschieben, drehen, zuschneiden, Deckkraft) | Lage bleibt je Leinwand gespeichert; nichts davon landet im Export | M | 08 §5 |
+| M4-TL-04 | Zwischenbilder in der Animation: ein Frame zwischen zwei Frames, verschoben und überblendet | Ein Rückgängig-Schritt; mehrfach anwendbar | M | 08 §6 |
+| M4-UI-02 | Eingabe: Tastaturkürzel frei belegen, Ring mit letzten Farben und Pinseln an der Stiftspitze (Seitentaste) | Doppelbelegung wird gemeldet, Zurücksetzen auf Standard | M | 02 |
+| M4-IO-02 | Ablageordner: Leinwände nach dem Speichern zusätzlich als Datei in einen gewählten Ordner schreiben (SAF, z. B. für Sync-Programme), Änderungen von dort einlesen | Fremde Dateien werden nie überschrieben; beidseitig geändert = beide Fassungen behalten | M | 09 |
+| M4-UI-03 | Weitere Sprachen: ES, FR, JA, KO, ZH, PT-BR | Lint ohne fehlende Texte, Prüfung durch Muttersprachler | M | 10 §5 |
+
+### Stufe C – große Vorhaben, vorher entscheiden
+
+| ID | Aufgabe | Zu klären | Größe | Spec |
+|---|---|---|---|---|
+| M4-UI-04 | Kompakte Oberfläche für Smartphones: eine Leiste unten, Panels als Blätter von unten, Umschalten in den Einstellungen | Mindestbreite, Ebenen-Limit auf Geräten mit wenig Speicher | L | 02 |
+| M4-UI-05 | Bewegliche Oberfläche: Panels abreißen, andocken, einklappen; Leisten verschieben; Anordnungen unter eigenem Namen speichern | Zusammenspiel mit TalkBack und M4-UI-04 | L | 02 |
+| M4-LY-03 | Vektorebenen: Striche bleiben als Striche erhalten und lassen sich verschieben, umfärben, teilen; Radierer schneidet Striche | Dateiformat, Kosten beim Neuzeichnen, Grenze der Strichzahl | L | 04, 09 |
+| M4-SET-01 | Erweiterungen in einer Sandbox ohne Netz- und Dateizugriff, einzeln schaltbar; Beginn mit Filtern | Sicherheitsmodell, stabile Schnittstelle, Regeln der Stores | L | 11 |
+| M4-TL-05 | Tonspur in der Animation: Audiodatei mit Wellenform in der Zeitleiste, im MP4-Export enthalten | Zeitgenauigkeit der Wiedergabe, Formate | M | 08 §6 |
+
+**Herkunft von Inhalten:** Pinsel, Texturen, Symbole und Texte für M4 entstehen selbst oder stammen aus Quellen mit passender Lizenz (`CONTRIBUTING.md` §1). Wird für ein Paket fremder Code übernommen, stehen Lizenz und Urheber im selben Commit in `THIRD_PARTY.md`.
+
 ## Grobe Aufwandsschätzung (1 erfahrenes Team à 3–4 Entwickler:innen)
 
 | Meilenstein | Dauer |
