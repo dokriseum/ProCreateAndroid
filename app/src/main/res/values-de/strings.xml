@@ -1040,6 +1040,13 @@
     <string name="actions_page_assist">Seitenassistent</string>
     <string name="quick_action_next_page">Nächste Seite</string>
     <string name="quick_action_previous_page">Vorherige Seite</string>
+    <string name="quick_action_quickshape_stroke">Letzten Strich in Form umwandeln</string>
+    <string name="quick_action_next_frame">Nächster Frame</string>
+    <string name="quick_action_previous_frame">Vorheriger Frame</string>
+    <string name="quick_action_onion_skin">Zwiebelhaut</string>
+    <string name="quick_action_layer_opacity">Ebenendeckkraft</string>
+    <string name="frame_first">Das ist der erste Frame</string>
+    <string name="quickshape_none">Der letzte Strich lässt sich nicht in eine Form umwandeln</string>
     <string name="page_add">+</string>
     <string name="page_duplicate">Duplizieren</string>
     <string name="page_delete">Löschen</string>

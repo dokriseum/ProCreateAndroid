@@ -107,7 +107,7 @@ internal interface EngineNative {
     /** Übernommene Striche als Paare (Pixel-Eintrag, Ebene) nach out; Rückgabe: Anzahl der Paare. */
     fun takeStrokeEvents(handle: Long, out: LongArray): Int
 
-    /** QuickShape: jüngste Form nach out = [Typ, perfekt möglich, Anzahl Griffe, x0, y0, …]; Rückgabe Eintrag, 0 = keine. */
+    /** QuickShape: jüngste Form nach out = [Typ, perfekt möglich, Anzahl Griffe, x0, y0, …]; Rückgabe Eintrag, 0 = keine, -1 = nicht erkannt. */
     fun takeShape(handle: Long, out: FloatArray): Long
 
     /** Zeitraffer: Aufnahme nach dem nächsten Frame anfordern (lange Kante höchstens [maxSide]). */
@@ -133,7 +133,7 @@ internal interface EngineNative {
         rotational: Boolean,
     )
 
-    /** QuickShape bearbeiten: op 0 Griff [index] nach (x, y), 1 skalieren mit [amount], 2 perfekt. */
+    /** QuickShape bearbeiten: op 0 Griff [index] nach (x, y), 1 skalieren mit [amount], 2 perfekt, 3 letzten Strich umwandeln. */
     fun shapeEdit(handle: Long, record: Long, op: Int, index: Int, x: Float, y: Float, amount: Float)
     fun historyBytes(handle: Long): Long
 

@@ -108,4 +108,18 @@ class AnimationTest {
         assertThrows<IllegalArgumentException> { AnimationSettings(onionOpacity = 1.5f) }
         assertThrows<IllegalArgumentException> { Layer(LayerId(1), "x", hold = 121) }
     }
+
+    @Test
+    fun `Zwiebelhaut aus und wieder an behaelt die Einstellungen`() {
+        val s = AnimationSettings(onionFrames = 5, onionOpacity = 0.3f)
+        val off = s.withOnionSkin(false)
+        assertFalse(off.showsOnionSkin)
+        assertEquals(s, off.withOnionSkin(true, frames = 5))
+        assertEquals(s, s.withOnionSkin(true), "schon an: unverändert")
+        // Steht nur die Deckkraft auf null, bringt Einschalten eine sichtbare zurück.
+        val hidden = s.copy(onionOpacity = 0f)
+        assertFalse(hidden.showsOnionSkin)
+        assertEquals(5, hidden.withOnionSkin(true).onionFrames)
+        assertTrue(hidden.withOnionSkin(true).showsOnionSkin)
+    }
 }

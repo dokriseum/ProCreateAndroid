@@ -328,5 +328,10 @@ fun quickActionLabel(action: QuickAction): String = stringResource(
         QuickAction.ProjectCanvas -> R.string.prefs_project_canvas
         QuickAction.NextPage -> R.string.quick_action_next_page
         QuickAction.PreviousPage -> R.string.quick_action_previous_page
+        QuickAction.QuickShapeStroke -> R.string.quick_action_quickshape_stroke
+        QuickAction.NextFrame -> R.string.quick_action_next_frame
+        QuickAction.PreviousFrame -> R.string.quick_action_previous_frame
+        QuickAction.OnionSkin -> R.string.quick_action_onion_skin
+        QuickAction.LayerOpacity -> R.string.quick_action_layer_opacity
     },
 )

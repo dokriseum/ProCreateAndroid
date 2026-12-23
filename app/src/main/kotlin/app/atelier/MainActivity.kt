@@ -106,6 +106,7 @@ import app.atelier.adjust.AdjustPanel
 import app.atelier.adjust.AdjustSettings
 import app.atelier.canvas.toCanvasColors
 import app.atelier.core.document.AdjustmentKind
+import app.atelier.core.document.AnimationSettings
 import app.atelier.crop.CropModel
 import app.atelier.crop.CropOverlay
 import app.atelier.crop.CropPanel
@@ -234,6 +235,7 @@ import app.atelier.debug.LatencyOverlay
 import app.atelier.engine.EngineFacade
 import app.atelier.engine.EngineInputListener
 import app.atelier.engine.EngineSurfaceCallback
+import app.atelier.layers.LayerOpacityBar
 import app.atelier.layers.LayerPanel
 import app.atelier.layers.CarryBar
 import app.atelier.layers.LayerCarry
@@ -1231,6 +1233,7 @@ class MainActivity : ComponentActivity() {
     private var quickMenuGlide = false
     private var quickMenuHighlight by mutableStateOf<Int?>(null)
     private var copyMenuOpen by mutableStateOf(false)
+    private var layerOpacityOpen by mutableStateOf(false)
     private var clipboardPixels: ByteArray? = null
     private var clipboardSize = 0 to 0
     private var clipboardUri: Uri? = null
@@ -1556,6 +1559,35 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Nächster Frame (auf dem letzten: neuer Frame); schaltet den Animationsassistenten bei Bedarf ein. */
+    private fun nextFrame() {
+        stopAnimation()
+        setAnimationAssist(true)
+        controller.nextPage()
+    }
+
+    private fun previousFrame() {
+        stopAnimation()
+        setAnimationAssist(true)
+        if (!controller.previousPage()) {
+            notPossible()
+            showNotice(getString(R.string.frame_first))
+        }
+    }
+
+    /** Frames je Richtung vor dem Ausschalten der Zwiebelhaut, damit Einschalten sie zurückbringt. */
+    private var lastOnionFrames = AnimationSettings.DEFAULT_ONION_FRAMES
+
+    /** Zwiebelhaut an oder aus; ohne Animationsassistent wird er mit Zwiebelhaut eingeschaltet. */
+    private fun toggleOnionSkin() {
+        val settings = controller.document.animation
+        val on = !controller.document.animationAssist || !settings.showsOnionSkin
+        if (settings.onionFrames > 0) lastOnionFrames = settings.onionFrames
+        setAnimationAssist(true)
+        controller.setAnimationSettings(settings.withOnionSkin(on, lastOnionFrames))
+        showToggle(R.string.quick_action_onion_skin, on)
+    }
+
     private fun stopAnimation() {
         animationJob?.cancel()
     }
@@ -1647,6 +1679,7 @@ class MainActivity : ComponentActivity() {
         pressureOpen = false
         advancedOpen = false
         shortcutsOpen = false
+        layerOpacityOpen = false
     }
 
     /** QuickMenu an einem Oberflächenpunkt öffnen; [glide]: der Finger liegt noch und wählt beim Loslassen. */
@@ -1786,6 +1819,7 @@ class MainActivity : ComponentActivity() {
             GestureFunction.QuickMenu -> openQuickMenu(surfaceWidth / 2f, surfaceHeight / 2f, glide = false)
             GestureFunction.Fullscreen -> fullscreen = true
             GestureFunction.CopyPaste -> openCopyMenu()
+            GestureFunction.QuickShape -> shapeLastStroke()
             else -> Unit
         }
     }
@@ -1943,6 +1977,11 @@ class MainActivity : ComponentActivity() {
             QuickAction.AnimationAssist -> setAnimationAssist(controller.document.animationAssist.not())
             QuickAction.NextPage -> nextPage()
             QuickAction.PreviousPage -> previousPage()
+            QuickAction.QuickShapeStroke -> shapeLastStroke()
+            QuickAction.NextFrame -> nextFrame()
+            QuickAction.PreviousFrame -> previousFrame()
+            QuickAction.OnionSkin -> toggleOnionSkin()
+            QuickAction.LayerOpacity -> openOnly { layerOpacityOpen = true }
         }
     }
 
@@ -2398,6 +2437,20 @@ class MainActivity : ComponentActivity() {
     private var shapeOffer by mutableStateOf<QuickShapeInfo?>(null)
     private var shapeOfferVersion = 0
     private var shapeEditing by mutableStateOf(false)
+
+    /**
+     * QuickShape auf den letzten Strich (Spec 08 §2): umwandeln; ist die Form schon angeboten, ihre perfekte Fassung.
+     * In anderen Werkzeug-Modi gehört die Ebene gerade diesen.
+     */
+    private fun shapeLastStroke() {
+        val offer = shapeOffer
+        when {
+            engine.isClosed -> Unit
+            selecting || adjustSettings != null || transformTool != null || cropTool != null -> notPossible()
+            offer == null -> engine.shapeLastStroke()
+            offer.canPerfect -> engine.perfectShape(offer.record)
+        }
+    }
 
     private fun dismissShape() {
         shapeOffer = null
@@ -2952,7 +3005,12 @@ class MainActivity : ComponentActivity() {
                             while (true) {
                                 if (!engine.isClosed) {
                                     // Vor den Strichen abholen: der Strich zur Form ist dann sicher schon dabei.
-                                    val shape = engine.takeShape()
+                                    val shape = engine.takeShape(
+                                        onUnrecognized = {
+                                            tone(ok = false)
+                                            showNotice(getString(R.string.quickshape_none))
+                                        },
+                                    )
                                     engine.drainStrokeEvents { record, layer ->
                                         controller.onStrokeCommitted(record, layer)
                                         // Verlauf: Farben, mit denen gemalt wurde (Spec 05 §1).
@@ -2962,6 +3020,9 @@ class MainActivity : ComponentActivity() {
                                         if (shape.record != shapeOffer?.record) shapeEditing = false
                                         shapeOffer = shape
                                         shapeOfferVersion = historyVersion
+                                        // Umwandeln und Bearbeiten ändern Pixel ohne Rückgängig-Schritt: trotzdem speichern.
+                                        persistence.markChanged()
+                                        requestReferencePreview()
                                     }
                                     engine.takeColorSample()?.let(eyedropper::onSample)
                                     if (referenceOpen || projectCanvas.active) {
@@ -3535,6 +3596,16 @@ class MainActivity : ComponentActivity() {
                                     )
                                 },
                             )
+                        }
+                        if (layerOpacityOpen) {
+                            document?.activeLayer?.let { active ->
+                                LayerOpacityBar(
+                                    layer = active,
+                                    onOpacity = { controller.setOpacity(active.id, it) },
+                                    onDone = { layerOpacityOpen = false },
+                                    modifier = Modifier.align(Alignment.TopCenter).padding(top = BAR_HEIGHT + 12.dp),
+                                )
+                            }
                         }
                         if (copyMenuOpen) {
                             CopyPasteMenu(
@@ -4217,6 +4288,10 @@ class MainActivity : ComponentActivity() {
             return true
         }
 
+        /** Offene Panels schließt die nächste Berührung der Leinwand, ohne zu malen. */
+        private fun panelOpen() = layersOpen || libraryOpen || colorOpen || actionsOpen || copyMenuOpen || gestureSettingsOpen ||
+            pressureOpen || layerOpacityOpen || layerPick != null
+
         private fun handle(view: View, event: MotionEvent): Boolean {
             if (quickMenuAt != null && quickMenuGlide) return glide(event)
             if (layerPicking) return layerPickTouch(event)
@@ -4234,11 +4309,19 @@ class MainActivity : ComponentActivity() {
                 }
                 return true
             }
+            // QuickShape über Stifttaste oder □ + Berühren: wirkt auf den letzten Strich, die Berührung selbst malt nicht.
+            if (event.actionMasked == MotionEvent.ACTION_DOWN && !panelOpen() &&
+                downTrigger(isStylus(event.getToolType(0)), event.buttonState)?.let(gestureSettings::functionFor) == GestureFunction.QuickShape
+            ) {
+                shapeLastStroke()
+                shapeTouchFinished = true
+                return true
+            }
             // Weitermalen verwirft das Angebot „Form bearbeiten".
             if (event.actionMasked == MotionEvent.ACTION_DOWN && shapeOffer != null) dismissShape()
             if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-                closingPanel = layersOpen || libraryOpen || colorOpen || actionsOpen || copyMenuOpen || gestureSettingsOpen ||
-                    pressureOpen || layerPick != null
+                closingPanel = panelOpen()
+                layerOpacityOpen = false
                 layerPick = null
                 pressureOpen = false
                 actionsOpen = false

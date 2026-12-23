@@ -910,11 +910,13 @@ Java_app_atelier_engine_JniEngineNative_nativeTakeStrokeEvents(JNIEnv* env, jobj
 }
 
 // QuickShape (Spec 08 §2): jüngste Form nach out = [Typ, perfekt möglich (0/1), Anzahl Griffe, x0, y0, x1, y1, …]
-// in Leinwandpixeln. Rückgabe: ihr Pixel-Eintrag, 0 ohne neue Form. Griffe, die nicht passen, fallen weg.
+// in Leinwandpixeln. Rückgabe: ihr Pixel-Eintrag, 0 ohne neue Form,
+// -1, wenn der letzte Strich keine Form ergab. Griffe, die nicht passen, fallen weg.
 JNIEXPORT jlong JNICALL
 Java_app_atelier_engine_JniEngineNative_nativeTakeShape(JNIEnv* env, jobject /* this */, jlong handle, jfloatArray out) {
     atelier::Renderer::ShapeEvent event;
     if (!fromHandle(handle)->takeShapeEvent(event)) return 0;
+    if (event.type == atelier::ShapeType::None) return -1;
     const size_t capacity = static_cast<size_t>(env->GetArrayLength(out));
     if (capacity < 3) return 0;
     const size_t count = std::min(event.handles.size(), (capacity - 3) / 2);
@@ -1018,12 +1020,13 @@ Java_app_atelier_engine_JniEngineNative_nativeSetGuide(JNIEnv* env, jobject /* t
     fromHandle(handle)->setGuide(std::move(guide));
 }
 
-// Form bearbeiten (DocumentCommand::ShapeEdit): op 0 Griff nach (x, y), 1 skalieren mit amount, 2 perfekt.
+// Form bearbeiten (DocumentCommand::ShapeEdit): op 0 Griff nach (x, y), 1 skalieren mit amount, 2 perfekt,
+// 3 letzten Strich umwandeln (ohne record).
 JNIEXPORT void JNICALL
 Java_app_atelier_engine_JniEngineNative_nativeShapeEdit(JNIEnv* /* env */, jobject /* this */, jlong handle,
                                                         jlong record, jint op, jint index, jfloat x, jfloat y,
                                                         jfloat amount) {
-    if (op < 0 || op > 2) return;
+    if (op < 0 || op > 3) return;
     fromHandle(handle)->submit(
         atelier::DocumentCommand::shapeEdit(static_cast<uint64_t>(record), op, index, x, y, amount));
 }

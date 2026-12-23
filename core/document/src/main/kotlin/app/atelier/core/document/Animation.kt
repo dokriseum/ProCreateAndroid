@@ -28,9 +28,9 @@ data class AnimationSettings(
     /** Frames pro Sekunde, [MIN_FPS]..[MAX_FPS]. */
     val fps: Int = DEFAULT_FPS,
     /** Zwiebelhaut-Frames je Richtung, 0 (keine) bis [MAX_ONION_FRAMES]. */
-    val onionFrames: Int = 2,
+    val onionFrames: Int = DEFAULT_ONION_FRAMES,
     /** Deckkraft des nächstgelegenen Zwiebelhaut-Frames, 0..1; weiter entfernte werden schwächer. */
-    val onionOpacity: Float = 0.5f,
+    val onionOpacity: Float = DEFAULT_ONION_OPACITY,
     /** Aktuellen Frame halbtransparent zeigen, damit die Zwiebelhaut darunter durchscheint. */
     val blendPrimary: Boolean = false,
     /** Farbe der vorherigen Frames (ARGB). */
@@ -44,11 +44,26 @@ data class AnimationSettings(
         require(onionOpacity in 0f..1f) { "Zwiebelhaut-Deckkraft in 0..1, war $onionOpacity" }
     }
 
+    /** Ist Zwiebelhaut zu sehen (Frames und Deckkraft über null)? */
+    val showsOnionSkin: Boolean get() = onionFrames > 0 && onionOpacity > 0f
+
+    /** Zwiebelhaut aus- oder mit [frames] Frames je Richtung wieder einschalten. */
+    fun withOnionSkin(on: Boolean, frames: Int = DEFAULT_ONION_FRAMES): AnimationSettings = when {
+        on == showsOnionSkin -> this
+        !on -> copy(onionFrames = 0)
+        else -> copy(
+            onionFrames = if (onionFrames > 0) onionFrames else frames.coerceIn(1, MAX_ONION_FRAMES),
+            onionOpacity = if (onionOpacity > 0f) onionOpacity else DEFAULT_ONION_OPACITY,
+        )
+    }
+
     companion object {
         const val MIN_FPS = 1
         const val MAX_FPS = 60
         const val DEFAULT_FPS = 12
         const val MAX_ONION_FRAMES = 12
+        const val DEFAULT_ONION_FRAMES = 2
+        const val DEFAULT_ONION_OPACITY = 0.5f
         const val MAX_HOLD = 120
         const val DEFAULT_PREVIOUS = 0xFFE53935.toInt()
         const val DEFAULT_NEXT = 0xFF43A047.toInt()
@@ -142,7 +157,7 @@ fun Document.frameSequence(mode: PlaybackMode = animation.playback): List<LayerI
  * Zwiebelhaut-Deckkraft, jeder weitere schwächer. Leer ohne Animationsassistent oder auf Hinter- und Vordergrund.
  */
 fun Document.onionSkins(): Map<LayerId, OnionSkin> {
-    if (!animationAssist || animation.onionFrames == 0 || animation.onionOpacity <= 0f) return emptyMap()
+    if (!animationAssist || !animation.showsOnionSkin) return emptyMap()
     val frames = animatedFrames
     val index = frames.indexOfFirst { it.id == currentPage.id }
     if (index < 0) return emptyMap()
