@@ -20,6 +20,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.atelier.core.document.ColorProfile
 import app.atelier.core.document.DocumentId
 import app.atelier.core.io.CanvasInfo
+import app.atelier.core.io.PreviousState
 import app.atelier.core.io.gallery.GalleryLayout
 import app.atelier.core.io.gallery.GallerySort
 import app.atelier.core.io.gallery.GalleryStack
@@ -65,6 +66,9 @@ class GalleryScreenTest {
                     override fun delete(id: DocumentId) { calls += "delete:${name(id)}" }
                     override fun stack(keys: List<String>, target: String?) { calls += "stack:${keys.joinToString(",") { key(it) }}" }
                     override fun unstack(ids: List<String>) { calls += "unstack:${ids.joinToString(",") { key(it) }}" }
+                    override suspend fun previousState(id: DocumentId) = PreviousState(1, 100, 100, null)
+                    override fun restorePrevious(id: DocumentId) { calls += "restore:${name(id)}" }
+                    override fun checkGallery() { calls += "check" }
                     override fun sort(sort: GallerySort) { calls += "sort:${sort.name}" }
                     override fun share(keys: List<String>, options: ExportOptions) {
                         calls += "share:${keys.joinToString(",") { key(it) }}:${options.format.name}"
@@ -122,6 +126,19 @@ class GalleryScreenTest {
         compose.onNodeWithTag("gallery-delete-${b.value}").performClick()
         compose.onNodeWithTag("gallery-delete-confirm").performClick()
         assertEquals(listOf("rename:a=Landschaft", "duplicate:b", "delete:b"), calls)
+    }
+
+    @Test
+    fun frueherenStandWiederherstellenMitRueckfrageUndGaleriePruefen() {
+        canvases = listOf(canvases[0].copy(hasPrevious = true), canvases[1])
+        compose.onNodeWithTag("gallery-open-${b.value}").performTouchInput { swipeLeft() }
+        compose.onNodeWithTag("gallery-restore-${b.value}").assertDoesNotExist()
+        compose.onNodeWithTag("gallery-open-${a.value}").performTouchInput { swipeLeft() }
+        compose.onNodeWithTag("gallery-restore-${a.value}").performClick()
+        compose.onNodeWithTag("gallery-restore-confirm").performClick()
+        compose.onNodeWithTag("gallery-sort").performClick()
+        compose.onNodeWithTag("gallery-check-all").performClick()
+        assertEquals(listOf("restore:a", "check"), calls)
     }
 
     @Test

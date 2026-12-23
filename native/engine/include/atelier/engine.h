@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <deque>
 #include <optional>
+#include <string>
 #include <unordered_map>
 #include <vector>
 #include <cstdint>
@@ -234,6 +235,16 @@ public:
     /// Latenz vom jüngsten gezeichneten Eingabe-Sample bis Übergabe bzw. Anzeige (Latenz-Overlay, M0-QA-01).
     LatencyStats latencyStats() const { return latency_.stats(); }
 
+    /// Für das lokale Protokoll: Name der GPU und die Bilder seit dem letzten Abruf (Dauer auf dem Render-Thread).
+    struct Diagnostics {
+        std::string gpu;
+        int64_t frames = 0;
+        int64_t slowFrames = 0;  ///< länger als kSlowFrameNanos
+        double slowestMs = 0.0;
+    };
+    static constexpr int64_t kSlowFrameNanos = 50'000'000;
+    Diagnostics takeDiagnostics();
+
     /// true, solange das aktuelle Gerät im Front-Buffer-Betrieb zeichnet (Diagnose).
     bool frontBufferActive() const { return frontBufferActive_.load(std::memory_order_relaxed); }
 
@@ -338,6 +349,8 @@ private:
     std::atomic<uint64_t> inputDropped_{0};
 
     LatencyTracker latency_;
+    std::mutex diagnosticsMutex_;
+    Diagnostics diagnostics_;
     std::atomic<bool> frontBufferActive_{false};
     std::atomic<int32_t> backend_{0};
     std::atomic<bool> deepColor_{false};

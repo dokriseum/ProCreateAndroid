@@ -243,6 +243,11 @@ bool GlesDevice::initEgl(ANativeWindow* window) {
     return true;
 }
 
+std::string GlesDevice::gpuName() const {
+    const auto* name = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
+    return name != nullptr ? name : "";
+}
+
 bool GlesDevice::checkLost() {
     if (!lost_ && resetStatus_ != nullptr && resetStatus_() != GL_NO_ERROR) {
         LOGE("Kontext vom Treiber zurückgesetzt");

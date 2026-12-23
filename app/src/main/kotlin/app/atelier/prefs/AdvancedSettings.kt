@@ -90,6 +90,35 @@ fun ShortcutOverview(onClose: () -> Unit, modifier: Modifier = Modifier) {
     }
 }
 
+/** Lokales Protokoll (Aktionen › Hilfe): erst ansehen, dann teilen oder löschen. [text] = null, solange es geladen wird. */
+@Composable
+fun LogPanel(text: String?, onShare: () -> Unit, onClear: () -> Unit, onClose: () -> Unit, modifier: Modifier = Modifier) {
+    PanelFrame(R.string.help_log, "log-panel", onClose, modifier) {
+        Text(
+            stringResource(R.string.log_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        val empty = text.isNullOrEmpty()
+        Row {
+            TextButton(onClick = onShare, enabled = !empty, modifier = Modifier.testTag("log-share")) {
+                Text(stringResource(R.string.gallery_share))
+            }
+            TextButton(onClick = onClear, enabled = !empty, modifier = Modifier.testTag("log-clear")) {
+                Text(stringResource(R.string.gallery_delete))
+            }
+        }
+        if (text != null) {
+            Text(
+                // Neueste Zeile zuerst: sie interessiert beim Ansehen am meisten.
+                if (empty) stringResource(R.string.log_empty) else text.lines().asReversed().joinToString("\n"),
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.testTag("log-text"),
+            )
+        }
+    }
+}
+
 @Composable
 private fun keyLabel(e: KeyboardShortcuts.Entry): String {
     val parts = mutableListOf<String>()

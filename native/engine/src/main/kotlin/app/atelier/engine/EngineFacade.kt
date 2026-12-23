@@ -709,6 +709,14 @@ class EngineFacade internal constructor(
         return LatencyStats.fromArray(latencyBuffer)
     }
 
+    /** Für das lokale Protokoll (Spec 13 §1.2); zählt danach neu. */
+    fun takeDiagnostics(): EngineDiagnostics {
+        checkUsable()
+        val values = DoubleArray(3)
+        val gpu = native.takeDiagnostics(handle, values)
+        return EngineDiagnostics(gpu, values[0].toLong(), values[1].toLong(), values[2])
+    }
+
     override fun close() {
         checkThread()
         if (isClosed) return

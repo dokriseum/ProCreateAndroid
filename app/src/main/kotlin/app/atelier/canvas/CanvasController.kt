@@ -56,6 +56,8 @@ class CanvasController(
     private val onChange: (Document) -> Unit = {},
     /** Rückgängig/Wiederholen-Möglichkeiten haben sich geändert. */
     private val onHistoryChange: () -> Unit = {},
+    /** Ein Schritt kam hinzu (undone = null) bzw. wurde zurückgenommen oder wiederholt; für das lokale Protokoll. */
+    private val onStep: (HistoryLabel, undone: Boolean?) -> Unit = { _, _ -> },
     capacity: Int = History.DEFAULT_CAPACITY,
 ) : LayerActions {
     var document: Document = initial
@@ -626,6 +628,7 @@ class CanvasController(
         cancelFill()  // eine stehende Vorschau (Umfärben) verschwindet einfach
         endSelection()
         val step = history.undo() ?: return null
+        onStep(step.label, true)
         when (step) {
             is DocumentStep -> {
                 document = keepIdsUnique(step.before)
@@ -643,6 +646,7 @@ class CanvasController(
         cancelFill()
         endSelection()
         val step = history.redo() ?: return null
+        onStep(step.label, false)
         when (step) {
             is DocumentStep -> {
                 document = keepIdsUnique(step.after)
@@ -705,6 +709,7 @@ class CanvasController(
 
     private fun push(step: HistoryStep) {
         history.push(step, modeGroup)
+        onStep(step.label, null)
         retain()
         onHistoryChange()
     }

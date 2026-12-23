@@ -61,5 +61,6 @@
 
 ## 6. Datenschutz
 - Keine Telemetrie ohne Opt-in; Crash-Reports opt-in
+- Lokales Protokoll ohne Bilder, Titel und Dateinamen; es verlässt das Gerät nur über „Teilen" (Spec 13 §1.2)
 - Keine Netzwerkberechtigung im Kern (außer optionaler Pinsel-/Hilfe-Download später)
 - Kamera nur bei Nutzung (Foto, Palette aus Kamera, Referenz Gesicht)

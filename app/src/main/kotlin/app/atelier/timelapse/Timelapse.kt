@@ -54,9 +54,17 @@ class TimelapseRecorder(
     @Volatile
     var globallyDisabled = false
 
+    /** Das Gerät ist voll: keine neuen Bilder, bis wieder ein Speichern gelingt. Das laufende Stück wird noch abgeschlossen. */
+    @Volatile
+    var paused = false
+        set(value) {
+            if (value && !field) scope.launch { closeSegment() }
+            field = value
+        }
+
     /** Main-Thread: nach einer Änderung (Strich übernommen, Rückgängig …) ein Bild anfordern. */
     fun onChange() {
-        if (!meta.enabled || globallyDisabled || engine.isClosed) return
+        if (!meta.enabled || globallyDisabled || paused || engine.isClosed) return
         val (w, h) = videoSize()
         engine.requestFrameCapture(maxOf(w, h))
         if (pump?.isActive != true) pump = scope.launch { pumpFrames() }
@@ -83,6 +91,7 @@ class TimelapseRecorder(
     private fun encode(frame: EngineFacade.FrameCapture) {
         val bitmap = Bitmap.createBitmap(frame.width, frame.height, Bitmap.Config.ARGB_8888)
         try {
+            if (paused && writer == null) return
             bitmap.copyPixelsFromBuffer(frame.pixels)
             val w = writer ?: openSegment() ?: return
             w.write(bitmap)
@@ -102,6 +111,8 @@ class TimelapseRecorder(
     private fun openSegment(): SegmentWriter? {
         val (w, h) = videoSize()
         val file = store.nextSegmentFile(meta)
+        // Den letzten Platz der Leinwand lassen: ein Video darf ihr das Speichern nicht nehmen.
+        if (file.parentFile?.let { it.usableSpace < MIN_FREE } == true) return null
         return try {
             SegmentWriter(file, w, h).also {
                 writer = it
@@ -170,6 +181,7 @@ class TimelapseRecorder(
 
     private companion object {
         const val POLL_MS = 40L
+        const val MIN_FREE = 64L * 1024 * 1024
         const val IDLE_POLLS = 25
     }
 }

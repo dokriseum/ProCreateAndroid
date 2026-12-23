@@ -1038,6 +1038,19 @@ Java_app_atelier_engine_JniEngineNative_nativeSessionLoss(JNIEnv* /* env */, job
     return static_cast<jint>(fromHandle(handle)->sessionLoss());
 }
 
+/// out: Bilder, langsame Bilder, längste Dauer in ms; Rückgabe: Name der GPU.
+JNIEXPORT jstring JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeTakeDiagnostics(JNIEnv* env, jobject /* this */, jlong handle, jdoubleArray out) {
+    atelier::Engine::Diagnostics d = fromHandle(handle)->takeDiagnostics();
+    const jdouble values[3] = {static_cast<jdouble>(d.frames), static_cast<jdouble>(d.slowFrames), d.slowestMs};
+    if (out != nullptr && env->GetArrayLength(out) >= 3) env->SetDoubleArrayRegion(out, 0, 3, values);
+    // Treibernamen sind ASCII; alles andere wäre für NewStringUTF womöglich ungültig.
+    for (char& c : d.gpu) {
+        if (static_cast<unsigned char>(c) >= 0x80) c = '?';
+    }
+    return env->NewStringUTF(d.gpu.c_str());
+}
+
 JNIEXPORT void JNICALL
 Java_app_atelier_engine_JniEngineNative_nativeSetMemoryBudget(JNIEnv* env, jobject /* this */, jlong handle,
                                                               jlong gpuBytes, jlong storeBytes, jstring directory) {

@@ -44,6 +44,7 @@ public:
     VulkanDevice& operator=(const VulkanDevice&) = delete;
 
     rhi::Backend backend() const override { return rhi::Backend::Vulkan; }
+    std::string gpuName() const override;
     std::unique_ptr<rhi::Texture> createTexture(const rhi::TextureDesc& desc, const void* pixels) override;
     SurfaceSize beginFrame(SurfaceSize requested) override;
     /// Geteiltes Bild: Inhalt bleibt erhalten, sobald es einmal vollständig präsentiert wurde.

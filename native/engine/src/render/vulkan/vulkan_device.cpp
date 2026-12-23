@@ -403,6 +403,12 @@ bool VulkanDevice::initDevice() {
     return true;
 }
 
+std::string VulkanDevice::gpuName() const {
+    VkPhysicalDeviceProperties props{};
+    vkGetPhysicalDeviceProperties(physical_, &props);
+    return props.deviceName;
+}
+
 bool VulkanDevice::initResources() {
     VkDescriptorSetLayoutBinding bindings[kTextureSlots]{};
     for (uint32_t i = 0; i < kTextureSlots; ++i) {

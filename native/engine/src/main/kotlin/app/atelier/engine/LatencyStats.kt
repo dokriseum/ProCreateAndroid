@@ -56,3 +56,6 @@ data class LatencyStats(
         }
     }
 }
+
+/** GPU-Name und Bilder seit dem letzten Abruf; langsam = über 50 ms auf dem Render-Thread. */
+data class EngineDiagnostics(val gpu: String, val frames: Long, val slowFrames: Long, val slowestMs: Double)

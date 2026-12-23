@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <memory>
 #include <stdexcept>
+#include <string>
 
 #include "atelier/blend.h"
 #include "atelier/rhi/backend.h"
@@ -252,6 +253,9 @@ public:
 
     /// Welches Backend dahintersteht (Anzeige im Latenz-Overlay, Protokolle).
     virtual Backend backend() const = 0;
+
+    /// Name der GPU laut Treiber, nur für das lokale Protokoll; leer = unbekannt.
+    virtual std::string gpuName() const { return {}; }
 
     /// true, sobald das Gerät ausgefallen ist (Treiber-Reset, Kontext verloren). Alle Inhalte sind dann weg, Lesen
     /// liefert nichts Brauchbares mehr; es hilft nur ein neues Gerät.

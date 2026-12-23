@@ -343,6 +343,14 @@ std::string Engine::stopRecording() {
     return std::move(recordResult_);
 }
 
+Engine::Diagnostics Engine::takeDiagnostics() {
+    std::lock_guard lock(diagnosticsMutex_);
+    Diagnostics result = diagnostics_;
+    diagnostics_ = Diagnostics{};
+    diagnostics_.gpu = result.gpu;
+    return result;
+}
+
 std::optional<Engine::Export> Engine::exportTiles(std::vector<int64_t> fullLayers, int32_t thumbnailSide,
                                                   int timeoutMillis) {
     std::unique_lock lock(mutex_);
@@ -773,6 +781,10 @@ void Engine::renderLoop() {
             deviceGeneration = generation_;
             if (device) {
                 backend_.store(static_cast<int32_t>(device->backend()), std::memory_order_relaxed);
+                {
+                    std::lock_guard diagnosticsLock(diagnosticsMutex_);
+                    diagnostics_.gpu = device->gpuName();
+                }
                 guarded([&] { renderer.init(*device); });
                 deepColor_.store(renderer.deepColor(), std::memory_order_relaxed);
             }
@@ -789,11 +801,13 @@ void Engine::renderLoop() {
             // Ohne Sperre zeichnen; ein Oberflächenwechsel wartet über deviceReleased_ auf das Frame-Ende.
             lock.unlock();
             SurfaceSize drawn;
+            const int64_t frameStart = monotonicNanos();
             guarded([&] { drawn = renderer.renderFrame(*device, size); });
             if (broken()) {
                 lock.lock();
                 continue;
             }
+            const int64_t frameNanos = monotonicNanos() - frameStart;
             if (sample) {
                 // Pipette nach dem Frame: das fertige Bild ist dann zusammengesetzt.
                 const rhi::Transform2D toCanvas = renderer.layoutFor(size).inverse();
@@ -829,6 +843,12 @@ void Engine::renderLoop() {
                 }
             }
             historyBytes_.store(renderer.historyBytes(), std::memory_order_relaxed);
+            if (!drawn.isEmpty()) {
+                std::lock_guard diagnosticsLock(diagnosticsMutex_);
+                ++diagnostics_.frames;
+                if (frameNanos > kSlowFrameNanos) ++diagnostics_.slowFrames;
+                diagnostics_.slowestMs = std::max(diagnostics_.slowestMs, static_cast<double>(frameNanos) / 1e6);
+            }
             if (!drawn.isEmpty()) {
                 latency_.frameSubmitted(device->lastFrameId(), frameInputNanos, monotonicNanos());
                 frameInputNanos = 0;

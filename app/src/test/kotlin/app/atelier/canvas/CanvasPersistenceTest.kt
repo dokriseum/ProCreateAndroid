@@ -78,6 +78,57 @@ class CanvasPersistenceTest {
     }
 
     @Test
+    fun `volles Geraet wird einmal gemeldet und erst nach einem Erfolg wieder`() = runBlocking {
+        var full = false
+        val filling = CanvasStore(root, beforeStep = { if (full) throw java.io.IOException("write failed: ENOSPC (No space left on device)") })
+        val p = CanvasPersistence(filling, { SaveData(emptyList()) }, Dispatchers.Unconfined)
+        suspend fun save(): Boolean {
+            p.markChanged()
+            return p.save(CanvasSnapshot(doc, "", colors))
+        }
+        assertTrue(save())
+        assertEquals(null, p.takeProblem())
+        full = true
+        assertFalse(save())
+        assertEquals(SaveProblem.DeviceFull, p.takeProblem())
+        assertFalse(save())
+        assertEquals(null, p.takeProblem(), "nicht noch einmal")
+        assertEquals(SaveProblem.DeviceFull, p.problem)
+        assertTrue(p.dirty)
+        full = false
+        assertTrue(save())
+        assertEquals(null, p.problem)
+        full = true
+        assertFalse(save())
+        assertEquals(SaveProblem.DeviceFull, p.takeProblem())
+    }
+
+    @Test
+    fun `erste Aenderung nach dem Oeffnen behaelt den vorgefundenen Stand, spaetere nicht`() = runBlocking {
+        fun tile(v: Int) = listOf(TileBlob(LayerId(1), 0, byteArrayOf(v.toByte())))
+        store.save(doc, "", null, tile(1), now = 1)
+        val p = CanvasPersistence(store, { SaveData(reply!!) }, Dispatchers.Unconfined, keepOpened = true)
+        reply = emptyList()
+        assertTrue(p.save(CanvasSnapshot(doc, "", colors), force = true))
+        assertEquals(null, store.previousState(doc.id), "nur angesehen")
+        for (v in 2..3) {
+            p.markChanged()
+            reply = tile(v)
+            assertTrue(p.save(CanvasSnapshot(doc, "", colors)))
+        }
+        store.restorePrevious(doc.id, now = 9)
+        assertEquals(tile(1), store.load(doc.id).tiles)
+        // Vor dem Glätten: der zuletzt gespeicherte Stand.
+        store.restorePrevious(doc.id, now = 10)
+        p.keepLastSaved()
+        p.markChanged()
+        reply = tile(4)
+        assertTrue(p.save(CanvasSnapshot(doc, "", colors)))
+        store.restorePrevious(doc.id, now = 11)
+        assertEquals(tile(3), store.load(doc.id).tiles)
+    }
+
+    @Test
     fun `Farben ueberstehen den Weg durch die Datei, Unsinn wird begrenzt`() {
         assertEquals(colors, colors.toCanvasColors().toColorState())
         val broken = app.atelier.core.io.CanvasColors(listOf(400f, 2f), listOf(), List(20) { it })
