@@ -7,6 +7,7 @@
 #include <android/log.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
@@ -937,11 +938,27 @@ VkSemaphore VulkanDevice::takeSemaphore() {
 
 // --- Aufzeichnung und Übergabe ---
 
+namespace {
+std::atomic<int> lossCount{0};
+}  // namespace
+
+int VulkanDevice::losses() { return lossCount.load(); }
+
+bool VulkanDevice::markLost(const char* where, VkResult result) {
+    if (result == VK_SUCCESS) return false;
+    LOGE("%s fehlgeschlagen: %d", where, result);
+    if (!lost_) {
+        lost_ = true;
+        ++lossCount;
+    }
+    return true;
+}
+
 void VulkanDevice::ensureRecording() {
     if (recording_) return;
     Slot& s = slot();
     if (s.submitted) {
-        vkWaitForFences(device_, 1, &s.fence, VK_TRUE, UINT64_MAX);
+        markLost("Warten auf die GPU", vkWaitForFences(device_, 1, &s.fence, VK_TRUE, UINT64_MAX));
         vkResetFences(device_, 1, &s.fence);
         s.submitted = false;
     }
@@ -1024,13 +1041,11 @@ bool VulkanDevice::submit(VkSemaphore signal, bool waitForCompletion) {
     }
     recording_ = false;
     current_ = (current_ + 1) % kSlots;
-    if (result != VK_SUCCESS) {
-        LOGE("vkQueueSubmit fehlgeschlagen: %d", result);
-        return false;
-    }
+    // Auch ohne VK_ERROR_DEVICE_LOST fehlt jetzt Gezeichnetes: der Inhalt der Texturen stimmt nicht mehr.
+    if (markLost("vkQueueSubmit", result)) return false;
     s.submitted = true;
-    if (waitForCompletion && vkWaitForFences(device_, 1, &s.fence, VK_TRUE, UINT64_MAX) != VK_SUCCESS) {
-        LOGE("Warten auf die GPU fehlgeschlagen");
+    if (waitForCompletion &&
+        markLost("Warten auf die GPU", vkWaitForFences(device_, 1, &s.fence, VK_TRUE, UINT64_MAX))) {
         return false;
     }
     return true;
@@ -1300,7 +1315,10 @@ void VulkanDevice::writeImage(VulkanTexture& t, rhi::Rect region, const void* pi
     const VkDeviceSize bytes = static_cast<VkDeviceSize>(w) * static_cast<VkDeviceSize>(h) *
                                rhi::bytesPerPixel(t.desc().format);
     const Allocation staging = upload(bytes);
-    if (staging.data == nullptr) return;
+    if (staging.data == nullptr) {
+        markLost("Hochladen", VK_ERROR_OUT_OF_DEVICE_MEMORY);  // die Textur behielte sonst unbemerkt alten Inhalt
+        return;
+    }
     std::memcpy(staging.data, pixels, static_cast<size_t>(bytes));
     endPass();
     VkBufferImageCopy copy{};
@@ -1446,6 +1464,7 @@ SurfaceSize VulkanDevice::beginFrame(SurfaceSize requested) {
         if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR) {
             freeSemaphores_.push_back(acquired);
             LOGE("vkAcquireNextImageKHR fehlgeschlagen: %d", result);
+            if (result == VK_ERROR_DEVICE_LOST) markLost("vkAcquireNextImageKHR", result);
             swapchainDirty_ = true;
             return {};
         }
@@ -1519,6 +1538,7 @@ void VulkanDevice::endFrame() {
         swapchainDirty_ = true;
     } else if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR) {
         LOGE("vkQueuePresentKHR fehlgeschlagen: %d", result);
+        if (result == VK_ERROR_DEVICE_LOST) markLost("vkQueuePresentKHR", result);
         swapchainDirty_ = true;
     }
     const bool presented = result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR;

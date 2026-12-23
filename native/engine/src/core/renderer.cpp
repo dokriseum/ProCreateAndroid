@@ -209,31 +209,9 @@ void Renderer::init(rhi::Device& device) {
                                              nullptr);
     for (const auto& layer : layers_) thumbnailsDirty_.insert(layer.id);
 
-    // Ebenen-Seiten mit gesichertem Inhalt wiederherstellen; ohne Sicherung ist der Inhalt verloren und wird geleert.
+    // Die Ebenen liegen in der Ablage und kommen erst auf die GPU, wenn sie gebraucht werden.
+    device_ = &device;
     layerPages_.clear();
-    pagesToClear_.clear();
-    const rhi::Rect whole{0.0f, 0.0f, static_cast<float>(TileAtlas::kPageSize), static_cast<float>(TileAtlas::kPageSize)};
-    const size_t savedBytes = static_cast<size_t>(TileAtlas::kPageSize) * TileAtlas::kPageSize * rhi::bytesPerPixel(savedFormat_);
-    for (int32_t p = 0; p < layerAtlas_.pageCount(); ++p) {
-        const auto index = static_cast<size_t>(p);
-        const bool saved = index < savedPages_.size() && savedPages_[index].size() == savedBytes;
-        if (saved && savedFormat_ == rhi::TextureFormat::RGBA8 && pageFormat_ == rhi::TextureFormat::RGBA8) {
-            layerPages_.push_back(device.createTexture(pageDesc(), savedPages_[index].data()));
-        } else {
-            // Halbfloat-Texturen nehmen keinen Startinhalt: leer anlegen und hineinschreiben.
-            layerPages_.push_back(device.createTexture(pageDesc(), nullptr));
-            if (saved && layerPages_.back()) {
-                if (savedFormat_ == rhi::TextureFormat::RGBA16F) {
-                    device.writeRegionNative(*layerPages_.back(), whole, savedPages_[index].data());
-                } else {
-                    device.writeRegion(*layerPages_.back(), whole, savedPages_[index].data());
-                }
-            }
-        }
-        if (!saved) pagesToClear_.push_back(index);
-    }
-    savedPages_.clear();
-    savedPages_.shrink_to_fit();
 
     // Caches werden nicht gesichert, sondern aus den Ebenen neu aufgebaut.
     cachePages_.clear();
@@ -274,18 +252,18 @@ void Renderer::release(rhi::Device* device) {
     }
     undoPages_.clear();
     undoAtlas_ = TileAtlas();
-    if (device != nullptr && pagesToClear_.empty()) {
-        savedPages_.assign(layerPages_.size(), {});
-        savedFormat_ = pageFormat_;
-        const rhi::Rect whole{0.0f, 0.0f, static_cast<float>(TileAtlas::kPageSize), static_cast<float>(TileAtlas::kPageSize)};
-        for (size_t p = 0; p < layerPages_.size(); ++p) {
-            if (!layerPages_[p]) continue;
-            savedPages_[p].resize(pageBytes());
-            const bool ok = deepColor() ? device->readRegionNative(*layerPages_[p], whole, savedPages_[p].data())
-                                        : device->readTexture(*layerPages_[p], savedPages_[p].data());
-            if (!ok) savedPages_[p].clear();
-        }
+    if (device == nullptr || !storeAll(*device)) {
+        // Ohne lesbares Gerät ist verloren, was nur auf der GPU lag.
+        forEachLayer([this](TileLayer& layer) {
+            for (size_t tile = 0; tile < layer.tileCount(); ++tile) {
+                if (!layer.resident(tile)) continue;
+                contentLost_ = contentLost_ || layer.stored(tile) == 0;
+                layer.take(tile);
+            }
+        });
     }
+    layerAtlas_ = TileAtlas();
+    device_ = nullptr;
     checkerTexture_.reset();
     mesh_.reset();
     albedo_.reset();
@@ -934,11 +912,181 @@ void Renderer::updatePreview(const StrokePoint* predicted, int64_t timestampNano
 
 // --- GPU-Arbeit: Strich ---------------------------------------------------------
 
-TileSlot Renderer::allocateSlot(rhi::Device& device, TileAtlas& atlas, Pages& pages) {
-    const TileSlot slot = atlas.allocate();
-    while (pages.size() <= static_cast<size_t>(slot.page)) {
-        pages.push_back(device.createTexture(pageDesc(), nullptr));
+TileSlot Renderer::claimSlot(rhi::Device& device, TileAtlas& atlas, Pages& pages) {
+    if (!atlas.full()) return atlas.allocate();
+    std::unique_ptr<rhi::Texture> page = device.createTexture(pageDesc(), nullptr);
+    if (!page) {
+        // Die GPU ist voll: alles auslagern, was dieser Schritt nicht gerade benutzt, dann noch einmal.
+        spillSnapshots(device, SIZE_MAX);
+        retireEmptyPages(undoAtlas_, undoPages_);
+        evictTo(device, 0, /* includeActive = */ true);
+        retireEmptyPages(layerAtlas_, layerPages_);
+        if (!atlas.full()) return atlas.allocate();
+        page = device.createTexture(pageDesc(), nullptr);
+        if (!page) throw GpuFailure("Kein GPU-Speicher für eine Atlasseite");
     }
+    const TileSlot slot = atlas.allocate();
+    if (pages.size() <= static_cast<size_t>(slot.page)) pages.resize(static_cast<size_t>(slot.page) + 1);
+    pages[static_cast<size_t>(slot.page)] = std::move(page);
+    return slot;
+}
+
+void Renderer::retireEmptyPages(TileAtlas& atlas, Pages& pages) {
+    for (int32_t p = 0; p < atlas.pageCount(); ++p) {
+        if (atlas.usedOnPage(p) != 0 || atlas.retired(p)) continue;
+        atlas.retire(p);
+        if (static_cast<size_t>(p) < pages.size()) pages[static_cast<size_t>(p)].reset();
+    }
+}
+
+// --- Auslagern (Spec 13 §1.1) ----------------------------------------------------
+
+void Renderer::ensureResident(const TileLayer& layer, size_t tile) {
+    if (!layer.has(tile)) return;
+    layer.touch(tile, ++useClock_);
+    if (layer.resident(tile) || device_ == nullptr) return;
+    // Der Platz wird ganz überschrieben und braucht kein Leeren; so bleibt das aktuelle Ziel gesetzt. Erst der Platz,
+    // dann die Pixel: claimSlot kann selbst auslagern und benutzt dafür denselben Zwischenspeicher.
+    const TileSlot slot = claimSlot(*device_, layerAtlas_, layerPages_);
+    const rhi::Rect region = slotRegion(slot, tile);
+    const auto w = static_cast<int32_t>(region.width);
+    const auto h = static_cast<int32_t>(region.height);
+    if (!store_.get(layer.stored(tile), storedBytes_) ||
+        !(deepColor() ? decodeTileHalf(storedBytes_, w, h, loadPixels_) : decodeTile(storedBytes_, w, h, loadPixels_))) {
+        layerAtlas_.release(slot);
+        throw GpuFailure("Ausgelagertes Tile nicht lesbar");
+    }
+    layer.load(tile, slot);
+    writeNative(*device_, *pageOf(layerPages_, slot), region, loadPixels_);
+}
+
+void Renderer::prepareWrite(rhi::Device& device, TileLayer& layer, size_t tile) {
+    if (!layer.has(tile)) {
+        layer.set(tile, allocateSlot(device, layerAtlas_, layerPages_));
+        layer.touch(tile, ++useClock_);
+        return;
+    }
+    ensureResident(layer, tile);
+    store_.drop(layer.stored(tile));
+    layer.setStored(tile, 0);
+}
+
+void Renderer::dropTile(TileLayer& layer, size_t tile) {
+    layerAtlas_.release(layer.take(tile));
+    store_.drop(layer.stored(tile));
+    layer.setStored(tile, 0);
+}
+
+void Renderer::storeTile(TileLayer& layer, size_t tile, const uint8_t* pixels) {
+    const rhi::Rect rect = grid_.tileRect(tile);
+    layer.setStored(tile, store_.put(encodeTile(pixels, static_cast<int32_t>(rect.width), static_cast<int32_t>(rect.height),
+                                                deepColor() ? TileFormat::Rgba16F : TileFormat::Rgba8)));
+}
+
+void Renderer::evict(rhi::Device& device, TileLayer& layer, size_t tile) {
+    const TileSlot slot = layer.slot(tile);
+    if (layer.stored(tile) == 0) {
+        if (!readNative(device, *pageOf(layerPages_, slot), slotRegion(slot, tile), loadPixels_)) {
+            throw GpuFailure("Tile vor dem Auslagern nicht lesbar");
+        }
+        storeTile(layer, tile, loadPixels_.data());
+    }
+    layerAtlas_.release(layer.take(tile));
+}
+
+void Renderer::evictTo(rhi::Device& device, size_t targetTiles, bool includeActive) {
+    if (layerAtlas_.usedSlots() <= targetTiles) return;
+    struct Candidate {
+        uint64_t used;
+        TileLayer* layer;
+        size_t tile;
+    };
+    std::vector<Candidate> candidates;
+    const TileLayer* active = !includeActive && active_ < layers_.size() ? &layers_[active_] : nullptr;
+    forEachLayer([&](TileLayer& layer) {
+        if (&layer == active) return;
+        for (size_t tile = 0; tile < layer.tileCount(); ++tile) {
+            // Mitten in einem Schritt (includeActive) kann eben Benutztes noch Quelle des Zeichenaufrufs sein.
+            if (!layer.resident(tile) || (includeActive && layer.lastUse(tile) + kPinnedUses > useClock_)) continue;
+            candidates.push_back({layer.lastUse(tile), &layer, tile});
+        }
+    });
+    std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) { return a.used < b.used; });
+    for (const Candidate& c : candidates) {
+        if (layerAtlas_.usedSlots() <= targetTiles) break;
+        evict(device, *c.layer, c.tile);
+    }
+}
+
+void Renderer::trimLayers(rhi::Device& device) {
+    if (budgetTiles_ == 0 || layerAtlas_.usedSlots() <= budgetTiles_) return;
+    evictTo(device, budgetTiles_ - budgetTiles_ / 8, /* includeActive = */ false);  // Luft, damit nicht jeder Schritt auslagert
+}
+
+bool Renderer::storeAll(rhi::Device& device) {
+    // Je Seite einmal lesen statt je Tile auf die GPU warten.
+    std::vector<std::vector<std::pair<TileLayer*, size_t>>> onPage(layerPages_.size());
+    forEachLayer([&](TileLayer& layer) {
+        for (size_t tile = 0; tile < layer.tileCount(); ++tile) {
+            if (layer.resident(tile) && layer.stored(tile) == 0) {
+                onPage[static_cast<size_t>(layer.slot(tile).page)].emplace_back(&layer, tile);
+            }
+        }
+    });
+    const size_t stride = static_cast<size_t>(TileAtlas::kPageSize) * pixelBytes();
+    const rhi::Rect whole{0.0f, 0.0f, static_cast<float>(TileAtlas::kPageSize), static_cast<float>(TileAtlas::kPageSize)};
+    std::vector<uint8_t> page;
+    bool ok = true;
+    for (size_t p = 0; p < onPage.size(); ++p) {
+        if (onPage[p].empty()) continue;
+        page.resize(pageBytes());
+        if (!(deepColor() ? device.readRegionNative(*layerPages_[p], whole, page.data())
+                          : device.readTexture(*layerPages_[p], page.data())) ||
+            device.lost()) {
+            ok = false;
+            continue;
+        }
+        for (const auto& [layer, tile] : onPage[p]) {
+            const rhi::Rect region = slotRegion(layer->slot(tile), tile);
+            const size_t row = static_cast<size_t>(region.width) * pixelBytes();
+            const auto h = static_cast<size_t>(region.height);
+            loadPixels_.resize(row * h);
+            for (size_t y = 0; y < h; ++y) {
+                const size_t from = (static_cast<size_t>(region.y) + y) * stride + static_cast<size_t>(region.x) * pixelBytes();
+                std::copy_n(page.begin() + static_cast<std::ptrdiff_t>(from), row,
+                            loadPixels_.begin() + static_cast<std::ptrdiff_t>(y * row));
+            }
+            storeTile(*layer, tile, loadPixels_.data());
+        }
+    }
+    if (!ok) return false;
+    forEachLayer([](TileLayer& layer) {
+        for (size_t tile = 0; tile < layer.tileCount(); ++tile) layer.take(tile);
+    });
+    return true;
+}
+
+void Renderer::setMemoryBudget(size_t gpuBytes, size_t storeBytes, const std::string& directory) {
+    const size_t tileBytes = static_cast<size_t>(TileGrid::kTileSize) * TileGrid::kTileSize * pixelBytes();
+    budgetTiles_ = gpuBytes == 0 ? 0 : std::max<size_t>(1, gpuBytes / tileBytes);
+    storeBudget_ = storeBytes;
+    store_.configure(storeBytes, directory);
+}
+
+void Renderer::trimMemory(rhi::Device* device, Pressure pressure) {
+    const bool critical = pressure == Pressure::Critical;
+    if (device != nullptr && device_ != nullptr) {
+        spillSnapshots(*device, SIZE_MAX);
+        retireEmptyPages(undoAtlas_, undoPages_);
+        evictTo(*device, critical ? 0 : layerAtlas_.usedSlots() / 2, /* includeActive = */ false);
+        retireEmptyPages(layerAtlas_, layerPages_);
+        device->setRenderTarget(nullptr);
+    }
+    if (critical) store_.spill(storeBudget_ / 4);
+}
+
+TileSlot Renderer::allocateSlot(rhi::Device& device, TileAtlas& atlas, Pages& pages) {
+    const TileSlot slot = claimSlot(device, atlas, pages);
     // Ein neuer oder wiederverwendeter Platz enthält Altlasten: vor der Nutzung leeren.
     const rhi::Rect rect = TileAtlas::slotRect(slot);
     device.setRenderTarget(pages[static_cast<size_t>(slot.page)].get());
@@ -977,9 +1125,7 @@ void Renderer::commitStroke(rhi::Device& device) {
             storeScratchInLayer(device, layer, tile, 0);
             continue;
         }
-        if (!layer.has(tile)) {
-            layer.set(tile, allocateSlot(device, layerAtlas_, layerPages_));
-        }
+        prepareWrite(device, layer, tile);
         markUnsaved(layer.id, tile);
         rhi::Texture* target = pageOf(layerPages_, layer.slot(tile));
         if (target == nullptr) continue;
@@ -1013,14 +1159,6 @@ void Renderer::commitErase(rhi::Device& device) {
 }
 
 void Renderer::executeOps(rhi::Device& device) {
-    for (size_t page : pagesToClear_) {
-        if (page < layerPages_.size() && layerPages_[page]) {
-            device.setRenderTarget(layerPages_[page].get());
-            device.clear(kTransparent);
-        }
-    }
-    pagesToClear_.clear();
-
     for (const Op& op : ops_) {
         const BrushParams& brush = drawnBrush_;
         switch (op.type) {
@@ -1162,7 +1300,7 @@ void Renderer::drawDirect(rhi::Device& device, size_t first, size_t count, const
         if (directSnapshots_.find(tile) == directSnapshots_.end()) {
             directSnapshots_.emplace(tile, snapshotTile(device, *layer, tile));
         }
-        if (!layer->has(tile)) layer->set(tile, allocateSlot(device, layerAtlas_, layerPages_));
+        prepareWrite(device, *layer, tile);
         rhi::Texture* page = pageOf(layerPages_, layer->slot(tile));
         if (page == nullptr) continue;
         // Leinwand- in Atlaspixel verschieben; der Scissor schützt die Nachbarplätze der Seite.
@@ -1198,6 +1336,7 @@ void Renderer::pickUp(rhi::Device& device, const TileLayer& layer, const rhi::Re
     device.setScissor(nullptr);
     // „Über" auf transparent = Kopie; außerhalb der Leinwand und in leeren Tiles bleibt es durchsichtig.
     for (size_t tile : grid_.tilesIn(source)) {
+        ensureResident(layer, tile);
         rhi::Texture* page = layer.has(tile) ? pageOf(layerPages_, layer.slot(tile)) : nullptr;
         if (page == nullptr) continue;
         const rhi::Rect tileRect = grid_.tileRect(tile);
@@ -1281,7 +1420,7 @@ void Renderer::drawSmudge(rhi::Device& device, size_t first, size_t count, const
             if (directSnapshots_.find(tile) == directSnapshots_.end()) {
                 directSnapshots_.emplace(tile, snapshotTile(device, *layer, tile));
             }
-            if (!layer->has(tile)) layer->set(tile, allocateSlot(device, layerAtlas_, layerPages_));
+            prepareWrite(device, *layer, tile);
             rhi::Texture* page = pageOf(layerPages_, layer->slot(tile));
             if (page == nullptr) continue;
             const rhi::Rect region = slotRegion(layer->slot(tile), tile);
@@ -1581,15 +1720,14 @@ bool Renderer::aboveAllNormal() const {
 }
 
 rhi::CompositeInput Renderer::layerInput(const TileLayer& layer, Pages& pages, size_t tile) {
+    if (&pages == &layerPages_) ensureResident(layer, tile);
     rhi::Texture* page = layer.has(tile) ? pageOf(pages, layer.slot(tile)) : nullptr;
     return page != nullptr ? rhi::CompositeInput{page, slotRegion(layer.slot(tile), tile)} : rhi::CompositeInput{};
 }
 
 void Renderer::storeScratchInLayer(rhi::Device& device, TileLayer& layer, size_t tile, int current) {
     markUnsaved(layer.id, tile);
-    if (!layer.has(tile)) {
-        layer.set(tile, allocateSlot(device, layerAtlas_, layerPages_));
-    }
+    prepareWrite(device, layer, tile);
     device.setRenderTarget(pageOf(layerPages_, layer.slot(tile)));
     device.drawComposite(slotRegion(layer.slot(tile), tile), {scratch_[current].get(), scratchRect(tile)}, {}, {},
                          BlendMode::Normal, 1.0f);
@@ -1688,6 +1826,7 @@ void Renderer::compose(rhi::Device& device) {
             composeFinal(device, tile);
             finalDirty_[tile] = false;
         }
+        trimLayers(device);
     }
     device.setRenderTarget(nullptr);
 }
@@ -1701,7 +1840,6 @@ bool Renderer::needsDevice(const DocumentCommand& command) const {
         case DocumentCommand::Type::SwapPixels:
         case DocumentCommand::Type::FillPreview:
         case DocumentCommand::Type::FillCancel:
-        case DocumentCommand::Type::ImportTiles:
         case DocumentCommand::Type::PlaceImage:
         case DocumentCommand::Type::ApplyMask:
         case DocumentCommand::Type::InvertLayer:
@@ -1729,6 +1867,7 @@ void Renderer::submit(DocumentCommand command, rhi::Device* device) {
     const bool gpuReady = device != nullptr && strokeTexture_ != nullptr;
     if (pendingCommands_.empty() && (!needsDevice(command) || gpuReady)) {
         execute(command, device);
+        if (gpuReady) trimLayers(*device);
     } else {
         pendingCommands_.push_back(std::move(command));
     }
@@ -1738,6 +1877,7 @@ void Renderer::flushCommands(rhi::Device& device) {
     while (!pendingCommands_.empty()) {
         execute(pendingCommands_.front(), &device);
         pendingCommands_.pop_front();
+        trimLayers(device);
     }
 }
 
@@ -1776,7 +1916,7 @@ void Renderer::execute(const DocumentCommand& command, rhi::Device* device) {
             if (device != nullptr) fillCancel(*device);
             break;
         case DocumentCommand::Type::ImportTiles:
-            if (device != nullptr && command.tiles) importTiles(*device, *command.tiles);
+            if (command.tiles) importTiles(*command.tiles);
             break;
         case DocumentCommand::Type::PlaceImage:
             if (device != nullptr && command.pixels) placeImage(*device, command.target, *command.pixels);
@@ -1888,6 +2028,7 @@ void Renderer::mergeLayers(rhi::Device& device, const std::vector<int64_t>& sour
         device.clear(kTransparent);
         for (const ComposeNode& node : nodes) composeNode(device, tile, node, t, ctx);
         storeScratchInLayer(device, layers_[dst], tile, t.current);
+        trimLayers(device);
         finalDirty_[tile] = true;
         belowDirty_[tile] = true;
         aboveDirty_[tile] = true;
@@ -1942,6 +2083,7 @@ void Renderer::invertLayer(rhi::Device& device, int64_t id, uint64_t record) {
     for (size_t tile : tiles) {
         const rhi::Rect rect = grid_.tileRect(tile);
         tilePixels_.assign(static_cast<size_t>(rect.width) * static_cast<size_t>(rect.height) * 4, 0);
+        ensureResident(layer, tile);
         if (layer.has(tile) &&
             !device.readRegion(*pageOf(layerPages_, layer.slot(tile)), slotRegion(layer.slot(tile), tile),
                                tilePixels_.data())) {
@@ -1967,7 +2109,7 @@ void Renderer::invertLayer(rhi::Device& device, int64_t id, uint64_t record) {
                 for (int c = 0; c < 4; ++c) p[c] = static_cast<uint8_t>(std::lround(original[i + c] + (p[c] - original[i + c]) * a));
             }
         }
-        if (!layer.has(tile)) layer.set(tile, allocateSlot(device, layerAtlas_, layerPages_));
+        prepareWrite(device, layer, tile);
         device.writeRegion(*pageOf(layerPages_, layer.slot(tile)), slotRegion(layer.slot(tile), tile), tilePixels_.data());
         markLayerChanged(index, tile);
     }
@@ -1993,6 +2135,7 @@ void Renderer::fillLayer(rhi::Device& device, int64_t id, rhi::Color color, uint
         const rhi::Rect rect = grid_.tileRect(tile);
         if (!selectionTouches(tile)) continue;
         tilePixels_.assign(static_cast<size_t>(rect.width) * static_cast<size_t>(rect.height) * 4, 0);
+        if (layer.alphaLock || hasSelection()) ensureResident(layer, tile);
         if ((layer.alphaLock || hasSelection()) && layer.has(tile) &&
             !device.readRegion(*pageOf(layerPages_, layer.slot(tile)), slotRegion(layer.slot(tile), tile),
                                tilePixels_.data())) {
@@ -2009,7 +2152,7 @@ void Renderer::fillLayer(rhi::Device& device, int64_t id, rhi::Color color, uint
             const float sel = selectionAt(static_cast<size_t>(rect.x) + px % tw, static_cast<size_t>(rect.y) + px / tw);
             for (int c = 0; c < 4; ++c) p[c] = static_cast<uint8_t>(std::lround(p[c] + (filled[c] - p[c]) * sel));
         }
-        if (!layer.has(tile)) layer.set(tile, allocateSlot(device, layerAtlas_, layerPages_));
+        prepareWrite(device, layer, tile);
         device.writeRegion(*pageOf(layerPages_, layer.slot(tile)), slotRegion(layer.slot(tile), tile), tilePixels_.data());
         markLayerChanged(index, tile);
     }
@@ -2062,6 +2205,7 @@ void Renderer::clearLayer(rhi::Device* device, int64_t layer, uint64_t record) {
             const rhi::Rect rect = grid_.tileRect(tile);
             const auto w = static_cast<size_t>(rect.width);
             tilePixels_.resize(w * static_cast<size_t>(rect.height) * 4);
+            ensureResident(l, tile);
             if (!device->readRegion(*pageOf(layerPages_, l.slot(tile)), slotRegion(l.slot(tile), tile), tilePixels_.data())) {
                 continue;
             }
@@ -2072,6 +2216,7 @@ void Renderer::clearLayer(rhi::Device* device, int64_t layer, uint64_t record) {
                     for (int c = 0; c < 4; ++c) p[c] = static_cast<uint8_t>((p[c] * (255 - sel) + 127) / 255);
                 }
             }
+            prepareWrite(*device, l, tile);
             device->writeRegion(*pageOf(layerPages_, l.slot(tile)), slotRegion(l.slot(tile), tile), tilePixels_.data());
             markLayerChanged(index, tile);
         }
@@ -2081,7 +2226,7 @@ void Renderer::clearLayer(rhi::Device* device, int64_t layer, uint64_t record) {
     }
     for (size_t tile : layers_[index].allocatedTiles()) {
         markUnsaved(layer, tile);
-        layerAtlas_.release(layers_[index].take(tile));
+        dropTile(layers_[index], tile);
         markRegion(index, tile);
     }
     thumbnailsDirty_.insert(layer);
@@ -2104,9 +2249,9 @@ void Renderer::writeCanvasTile(rhi::Device& device, size_t index, size_t tile, c
         for (size_t x = 0; x < w && !any; ++x) any = src[x * 4 + 3] != 0;
     }
     if (!any) {
-        if (layer.has(tile)) layerAtlas_.release(layer.take(tile));
+        dropTile(layer, tile);
     } else {
-        if (!layer.has(tile)) layer.set(tile, allocateSlot(device, layerAtlas_, layerPages_));
+        prepareWrite(device, layer, tile);
         device.writeRegion(*pageOf(layerPages_, layer.slot(tile)), slotRegion(layer.slot(tile), tile), tilePixels_.data());
     }
     markLayerChanged(index, tile);
@@ -2207,6 +2352,7 @@ void Renderer::readLayerCanvas(rhi::Device& device, const TileLayer& layer, std:
         const rhi::Rect rect = grid_.tileRect(tile);
         const auto w = static_cast<size_t>(rect.width);
         tilePixels_.resize(w * static_cast<size_t>(rect.height) * 4);
+        ensureResident(layer, tile);
         if (!device.readRegion(*pageOf(layerPages_, layer.slot(tile)), slotRegion(layer.slot(tile), tile),
                                tilePixels_.data())) {
             continue;
@@ -2217,6 +2363,7 @@ void Renderer::readLayerCanvas(rhi::Device& device, const TileLayer& layer, std:
                         out.begin() + static_cast<std::ptrdiff_t>((static_cast<size_t>(rect.y) + y) * stride +
                                                                   static_cast<size_t>(rect.x) * 4));
         }
+        trimLayers(device);
     }
 }
 
@@ -2260,63 +2407,52 @@ void Renderer::fillCancel(rhi::Device& device) {
 
 // --- Speichern und Laden (Spec 09 §1) ---------------------------------------------
 
-std::vector<TileData> Renderer::exportTiles(rhi::Device* device, const std::vector<int64_t>& fullLayers) {
+std::vector<TileData> Renderer::exportTiles(rhi::Device* device, const std::vector<int64_t>& fullLayers, bool* ok) {
+    if (ok != nullptr) *ok = false;
+    if (contentLost_) return {};
     // Ausstehende Befehle und abgesetzte Striche erst in die Ebenen schreiben (sonst erst im nächsten Frame).
     if (device != nullptr && strokeTexture_) {
         flushCommands(*device);
         executeOps(*device);
     }
     std::vector<TileData> out;
-    const SurfaceSize canvas = canvasSize();
+    bool complete = true;
     for (const TileLayer& layer : layers_) {
-        const bool full = std::find(fullLayers.begin(), fullLayers.end(), layer.id) != fullLayers.end();
-        std::set<size_t>& pending = unsaved_[layer.id];
-        std::set<size_t> tiles = pending;
-        if (full) {
+        std::set<size_t> tiles = unsaved_[layer.id];
+        if (std::find(fullLayers.begin(), fullLayers.end(), layer.id) != fullLayers.end()) {
             for (size_t tile : layer.allocatedTiles()) tiles.insert(tile);
         }
-        std::set<size_t> failed;
         for (size_t tile : tiles) {
             TileData data;
             data.layer = layer.id;
             data.tile = static_cast<int32_t>(tile);
-            if (layer.has(tile)) {
+            if (layer.stored(tile) != 0) {
+                // Eine unlesbare Kopie ist endgültig weg, anders als ein gescheitertes Zurücklesen von der GPU.
+                if (!store_.get(layer.stored(tile), data.data)) {
+                    contentLost_ = true;
+                    return {};
+                }
+            } else if (layer.resident(tile)) {
                 const rhi::Rect region = slotRegion(layer.slot(tile), tile);
-                const auto w = static_cast<size_t>(region.width);
-                const auto h = static_cast<size_t>(region.height);
-                bool ok = false;
-                bool half = deepColor();
-                if (device != nullptr && static_cast<size_t>(layer.slot(tile).page) < layerPages_.size() &&
-                    layerPages_[static_cast<size_t>(layer.slot(tile).page)]) {
-                    ok = readNative(*device, *pageOf(layerPages_, layer.slot(tile)), region, tilePixels_);
-                } else if (static_cast<size_t>(layer.slot(tile).page) < savedPages_.size() &&
-                           !savedPages_[static_cast<size_t>(layer.slot(tile).page)].empty()) {
-                    // Ohne Gerät: aus der beim Freigeben gesicherten Atlasseite.
-                    const std::vector<uint8_t>& page = savedPages_[static_cast<size_t>(layer.slot(tile).page)];
-                    const size_t bpp = rhi::bytesPerPixel(savedFormat_);
-                    half = savedFormat_ == rhi::TextureFormat::RGBA16F;
-                    const size_t stride = static_cast<size_t>(TileAtlas::kPageSize) * bpp;
-                    tilePixels_.resize(w * h * bpp);
-                    for (size_t y = 0; y < h; ++y) {
-                        std::copy_n(page.begin() + static_cast<std::ptrdiff_t>((static_cast<size_t>(region.y) + y) * stride +
-                                                                             static_cast<size_t>(region.x) * bpp),
-                                    w * bpp, tilePixels_.begin() + static_cast<std::ptrdiff_t>(y * w * bpp));
-                    }
-                    ok = true;
+                if (device != nullptr && readNative(*device, *pageOf(layerPages_, layer.slot(tile)), region, tilePixels_)) {
+                    data.data = encodeTile(tilePixels_.data(), static_cast<int32_t>(region.width),
+                                           static_cast<int32_t>(region.height),
+                                           deepColor() ? TileFormat::Rgba16F : TileFormat::Rgba8);
+                } else {
+                    complete = false;
                 }
-                if (!ok) {
-                    failed.insert(tile);
-                    continue;
-                }
-                data.data = encodeTile(tilePixels_.data(), static_cast<int32_t>(w), static_cast<int32_t>(h),
-                                       half ? TileFormat::Rgba16F : TileFormat::Rgba8);
             }
             out.push_back(std::move(data));
         }
-        pending = std::move(failed);
     }
-    if (device != nullptr) device->setRenderTarget(nullptr);
-    (void)canvas;
+    if (device != nullptr) {
+        device->setRenderTarget(nullptr);
+        complete = complete && !device->lost();
+    }
+    // Ein halber Stand wird nicht übergeben: alles bleibt vorgemerkt, die Datei behält ihren letzten.
+    if (!complete) return {};
+    for (const TileLayer& layer : layers_) unsaved_[layer.id].clear();
+    if (ok != nullptr) *ok = true;
     return out;
 }
 
@@ -2358,7 +2494,7 @@ size_t Renderer::unsavedTileCount() const {
     return n;
 }
 
-void Renderer::importTiles(rhi::Device& device, const std::vector<TileData>& tiles) {
+void Renderer::importTiles(const std::vector<TileData>& tiles) {
     std::vector<uint8_t> rgba;
     for (const TileData& data : tiles) {
         const size_t index = layerIndex(data.layer);
@@ -2371,13 +2507,13 @@ void Renderer::importTiles(rhi::Device& device, const std::vector<TileData>& til
         if (data.data.empty() || !(deepColor() ? decodeTileHalf(data.data, w, h, rgba) : decodeTile(data.data, w, h, rgba))) {
             continue;
         }
-        if (!layer.has(tile)) layer.set(tile, allocateSlot(device, layerAtlas_, layerPages_));
-        writeNative(device, *pageOf(layerPages_, layer.slot(tile)), slotRegion(layer.slot(tile), tile), rgba);
+        // Unverändert in die Ablage: auf die GPU kommt nur, was gebraucht wird.
+        dropTile(layer, tile);
+        layer.setStored(tile, store_.put(data.data));
         markLayerChanged(index, tile);
         unsaved_[layer.id].erase(tile);  // steht genau so in der Datei
         thumbnailsDirty_.insert(layer.id);
     }
-    device.setRenderTarget(nullptr);
 }
 
 void Renderer::placeImage(rhi::Device& device, int64_t layer, const std::vector<uint8_t>& canvasPixels) {
@@ -2419,6 +2555,7 @@ TileSnapshot Renderer::snapshotTile(rhi::Device& device, TileLayer& layer, size_
     TileSnapshot snapshot;
     snapshot.layerId = layer.id;
     snapshot.tile = tile;
+    ensureResident(layer, tile);
     rhi::Texture* page = layer.has(tile) ? pageOf(layerPages_, layer.slot(tile)) : nullptr;
     if (page == nullptr) return snapshot;  // leer
     // Nur auf der GPU kopieren: kein Warten auf die GPU beim Absetzen. Zurückgelesen wird später (spillSnapshots).
@@ -2451,8 +2588,8 @@ size_t Renderer::spillSnapshots(rhi::Device& device, size_t maxTiles) {
         if (!t.onGpu()) return true;
         const TileSlot slot{t.gpuPage, t.gpuIndex};
         const rhi::Rect region = slotRegion(slot, t.tile);
-        if (readNative(device, *pageOf(undoPages_, slot), region, tilePixels_)) {
-            t.data = PixelRecords::compress(tilePixels_.data(), tilePixels_.size());
+        if (readNative(device, *pageOf(undoPages_, slot), region, loadPixels_)) {
+            t.data = PixelRecords::compress(loadPixels_.data(), loadPixels_.size());
             t.half = deepColor();
         }
         releaseGpuSnapshot(t);
@@ -2465,10 +2602,10 @@ size_t Renderer::spillSnapshots(rhi::Device& device, size_t maxTiles) {
 void Renderer::restoreTile(rhi::Device& device, TileLayer& layer, size_t tile, const TileSnapshot& snapshot) {
     markUnsaved(layer.id, tile);
     if (snapshot.empty) {
-        layerAtlas_.release(layer.take(tile));
+        dropTile(layer, tile);
         return;
     }
-    if (!layer.has(tile)) layer.set(tile, allocateSlot(device, layerAtlas_, layerPages_));
+    prepareWrite(device, layer, tile);
     const rhi::Rect region = slotRegion(layer.slot(tile), tile);
     if (snapshot.onGpu()) {
         const TileSlot slot{snapshot.gpuPage, snapshot.gpuIndex};
@@ -2532,7 +2669,7 @@ void Renderer::retainHistory(const std::vector<int64_t>& layers, const std::vect
     const std::set<int64_t> keepLayers(layers.begin(), layers.end());
     for (auto it = removed_.begin(); it != removed_.end();) {
         if (keepLayers.count(it->first) == 0) {
-            for (size_t tile : it->second.allocatedTiles()) layerAtlas_.release(it->second.take(tile));
+            for (size_t tile : it->second.allocatedTiles()) dropTile(it->second, tile);
             it = removed_.erase(it);
         } else {
             ++it;
@@ -2551,6 +2688,7 @@ std::vector<uint8_t> Renderer::readLayerTile(rhi::Device& device, int64_t layerI
     size_t index = 0;
     TileLayer* layer = findLayer(layerId, index);
     if (layer == nullptr || !layer->has(tile)) return {};
+    ensureResident(*layer, tile);
     const rhi::Rect region = slotRegion(layer->slot(tile), tile);
     std::vector<uint8_t> pixels(static_cast<size_t>(region.width) * static_cast<size_t>(region.height) * 4);
     device.readRegion(*pageOf(layerPages_, layer->slot(tile)), region, pixels.data());
@@ -2578,6 +2716,7 @@ std::optional<rhi::Color> Renderer::sampleColor(rhi::Device& device, float canva
     Pages& pages = activeLayerOnly ? layerPages_ : cachePages_;
     double sum[4] = {0, 0, 0, 0};
     for (size_t tile : grid_.tilesIn(area)) {
+        if (activeLayerOnly) ensureResident(source, tile);
         rhi::Texture* page = source.has(tile) ? pageOf(pages, source.slot(tile)) : nullptr;
         if (page == nullptr) continue;  // leeres Tile: durchsichtig
         const rhi::Rect rect = grid_.tileRect(tile);
@@ -2948,6 +3087,7 @@ void Renderer::copySelection(rhi::Device& device, int64_t from, int64_t to) {
         const auto w = static_cast<size_t>(rect.width);
         tilePixels_.resize(w * static_cast<size_t>(rect.height) * 4);
         TileLayer& s = layers_[src];
+        ensureResident(s, tile);
         if (!device.readRegion(*pageOf(layerPages_, s.slot(tile)), slotRegion(s.slot(tile), tile), tilePixels_.data())) {
             continue;
         }
@@ -2962,7 +3102,7 @@ void Renderer::copySelection(rhi::Device& device, int64_t from, int64_t to) {
         }
         if (!any) continue;
         TileLayer& d = layers_[dst];
-        if (!d.has(tile)) d.set(tile, allocateSlot(device, layerAtlas_, layerPages_));
+        prepareWrite(device, d, tile);
         device.writeRegion(*pageOf(layerPages_, d.slot(tile)), slotRegion(d.slot(tile), tile), tilePixels_.data());
         markLayerChanged(dst, tile);
     }
@@ -3148,9 +3288,9 @@ void Renderer::transformUpdate(rhi::Device& device, const TransformMesh& mesh) {
             TileLayer& layer = layers_[index];
             const bool any = std::any_of(canvasTile.begin(), canvasTile.end(), [](uint8_t v) { return v != 0; });
             if (!any) {
-                if (layer.has(tile)) layerAtlas_.release(layer.take(tile));
+                dropTile(layer, tile);
             } else {
-                if (!layer.has(tile)) layer.set(tile, allocateSlot(device, layerAtlas_, layerPages_));
+                prepareWrite(device, layer, tile);
                 device.writeRegion(*pageOf(layerPages_, layer.slot(tile)), slotRegion(layer.slot(tile), tile), canvasTile.data());
             }
             markLayerChanged(index, tile);
@@ -3387,9 +3527,9 @@ void Renderer::adjustWrite(rhi::Device& device, const rhi::Rect& area) {
         }
         TileLayer& layer = layers_[index];
         if (!any) {
-            if (layer.has(tile)) layerAtlas_.release(layer.take(tile));
+            dropTile(layer, tile);
         } else {
-            if (!layer.has(tile)) layer.set(tile, allocateSlot(device, layerAtlas_, layerPages_));
+            prepareWrite(device, layer, tile);
             device.writeRegion(*pageOf(layerPages_, layer.slot(tile)), slotRegion(layer.slot(tile), tile), tilePixels_.data());
         }
         markLayerChanged(index, tile);
@@ -3643,6 +3783,7 @@ void Renderer::renderThumbnails(rhi::Device& device) {
             device.clear(kTransparent);
             const TileLayer& layer = layers_[index];
             for (size_t tile : layer.allocatedTiles()) {
+                ensureResident(layer, tile);
                 const rhi::Rect r = grid_.tileRect(tile);
                 device.drawTexturedQuad(*pageOf(layerPages_, layer.slot(tile)),
                                         {r.x * scale, r.y * scale, r.width * scale, r.height * scale},
@@ -3659,6 +3800,7 @@ void Renderer::renderThumbnails(rhi::Device& device) {
                 }
                 thumbnailSink_(*it, cropped.data(), size.width, size.height);
             }
+            trimLayers(device);
             ++done;
         }
         it = thumbnailsDirty_.erase(it);

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <atomic>
+#include <climits>
 #include <cstdint>
 #include <cstring>
 #include <map>
@@ -79,6 +81,10 @@ public:
     ~FakeDevice() override { log_->add("device-destroyed"); }
 
     std::unique_ptr<rhi::Texture> createTexture(const rhi::TextureDesc& desc, const void* pixels) override {
+        if (desc.width == 2048 && desc.height == 2048 && desc.format == rhi::TextureFormat::RGBA8 && pagesLeft-- <= 0) {
+            pagesLeft = 0;
+            return nullptr;
+        }
         log_->add(pixels ? "createTexture" : "createTexture(empty)");
         lastTextureDesc = desc;
         textureDescs.push_back(desc);
@@ -100,6 +106,11 @@ public:
         return size;
     }
     rhi::Backend backend() const override { return rhi::Backend::None; }
+    bool lost() const override { return lostFlag != nullptr && lostFlag->load(); }
+    /// Schalter „Gerät ausgefallen“ (auch von einem anderen Thread).
+    std::atomic<bool>* lostFlag = nullptr;
+    /// So viele Atlasseiten (2048²) lassen sich noch anlegen; darüber meldet das Gerät keinen Speicher.
+    int pagesLeft = INT_MAX;
     bool frameContentsPreserved() const override { return preserveContents; }
     void setScissor(const rhi::Rect* rect) override {
         log_->add(rect ? "scissor" : "scissor:off");

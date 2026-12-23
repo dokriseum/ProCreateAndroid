@@ -495,3 +495,107 @@ TEST(EngineSave, EbeneLesenLiefertLeinwandgroesseUndSetztDenWunschZurueck) {
     atelier::Engine host;
     EXPECT_FALSE(host.readLayer(1).has_value());
 }
+
+// --- Ausfall der GPU (Spec 13 §1.1) ---------------------------------------------------
+
+namespace {
+
+/// Engine, deren Geräte auf Knopfdruck ausfallen; ein neues Gerät ist wieder in Ordnung.
+struct LosingEngine {
+    CallLog log;
+    std::atomic<bool> lost{false};
+    std::atomic<int> devices{0};
+    atelier::Engine engine{[this](atelier::RenderSurface&) {
+        lost = false;
+        ++devices;
+        auto device = std::make_unique<FakeDevice>(&log);
+        device->lostFlag = &lost;
+        return device;
+    }, kTestCanvas};
+
+    void stroke() {
+        atelier::InputSample down;
+        down.phase = atelier::InputPhase::Down;
+        down.x = 320;
+        down.y = 240;
+        down.pressure = 1.0f;
+        down.tool = atelier::ToolType::Stylus;
+        atelier::InputSample up = down;
+        up.phase = atelier::InputPhase::Up;
+        const atelier::InputSample samples[] = {down, up};
+        engine.pushInput(samples, 2);
+    }
+    /// Meldet sich der Ausfall beim nächsten Frame?
+    void lose() {
+        lost = true;
+        engine.requestRender();
+    }
+};
+
+}  // namespace
+
+TEST(EngineLoss, AusfallBeendetDieSitzungUndSpeichertNichts) {
+    LosingEngine e;
+    e.engine.attachSurface(std::make_unique<LoggingSurface>(&e.log));
+    e.stroke();
+    ASSERT_TRUE(waitUntil([&] { return !e.engine.takeStrokeEvents(1).empty(); }));
+    e.lose();
+    ASSERT_TRUE(waitUntil([&] { return e.engine.sessionLoss() == atelier::Engine::SessionLoss::GpuLost; }));
+    EXPECT_FALSE(e.engine.exportTiles({1}, 64, 2000).has_value());
+    // Auch eine neue Oberfläche bringt kein leeres Bild, das gespeichert werden könnte.
+    e.engine.attachSurface(std::make_unique<LoggingSurface>(&e.log));
+    EXPECT_FALSE(e.engine.exportTiles({1}, 0, 2000).has_value());
+    EXPECT_EQ(e.devices.load(), 1);
+    EXPECT_EQ(e.log.count("device-destroyed"), 1u);
+}
+
+TEST(EngineLoss, AusfallImHintergrundWirdBeimFreigebenErkannt) {
+    LosingEngine e;
+    e.engine.attachSurface(std::make_unique<LoggingSurface>(&e.log));
+    e.stroke();
+    ASSERT_TRUE(waitUntil([&] { return !e.engine.takeStrokeEvents(1).empty(); }));
+    e.lost = true;  // kein Frame dazwischen
+    e.engine.detachSurface();
+    EXPECT_EQ(e.engine.sessionLoss(), atelier::Engine::SessionLoss::GpuLost);
+    EXPECT_FALSE(e.engine.exportTiles({1}, 0, 2000).has_value());
+}
+
+TEST(EngineLoss, OhneVerlustGehtEsMitNeuemGeraetWeiter) {
+    LosingEngine e;
+    e.engine.attachSurface(std::make_unique<LoggingSurface>(&e.log));
+    e.stroke();
+    ASSERT_TRUE(waitUntil([&] { return !e.engine.takeStrokeEvents(1).empty(); }));
+    // Einmal im Hintergrund: danach liegt die Ebene in der Ablage.
+    e.engine.detachSurface();
+    const uint64_t frames = e.engine.framesRendered();  // vor dem Anhängen: der erste Frame kann sofort fertig sein
+    e.engine.attachSurface(std::make_unique<LoggingSurface>(&e.log));
+    ASSERT_TRUE(waitUntil([&] { return e.engine.framesRendered() > frames; }));
+    e.lose();
+    ASSERT_TRUE(waitUntil([&] { return e.devices.load() == 3; }));
+    EXPECT_EQ(e.engine.sessionLoss(), atelier::Engine::SessionLoss::None);
+    const auto saved = e.engine.exportTiles({1}, 0, 2000);
+    ASSERT_TRUE(saved.has_value());
+    ASSERT_EQ(saved->tiles.size(), 1u);
+    EXPECT_FALSE(saved->tiles[0].data.empty());
+    // Fällt das Gerät immer wieder aus, ist nach drei Versuchen Schluss.
+    for (int i = 0; i < 3; ++i) {
+        const int before = e.devices.load();
+        e.lose();
+        ASSERT_TRUE(waitUntil([&] {
+            return e.devices.load() > before || e.engine.sessionLoss() != atelier::Engine::SessionLoss::None;
+        }));
+    }
+    EXPECT_EQ(e.engine.sessionLoss(), atelier::Engine::SessionLoss::GpuLost);
+}
+
+TEST(EngineLoss, OhneGpuSpeicherEndetDieSitzung) {
+    CallLog log;
+    atelier::Engine engine{[&](atelier::RenderSurface&) {
+        auto device = std::make_unique<FakeDevice>(&log);
+        device->pagesLeft = 0;
+        return device;
+    }, kTestCanvas};
+    engine.attachSurface(std::make_unique<LoggingSurface>(&log));
+    ASSERT_TRUE(waitUntil([&] { return engine.sessionLoss() == atelier::Engine::SessionLoss::OutOfMemory; }));
+    EXPECT_FALSE(engine.exportTiles({1}, 0, 2000).has_value());
+}

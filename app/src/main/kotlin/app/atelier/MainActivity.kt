@@ -233,6 +233,8 @@ import app.atelier.core.document.LayerId
 import app.atelier.core.ui.theme.AtelierTheme
 import app.atelier.debug.LatencyOverlay
 import app.atelier.engine.EngineFacade
+import app.atelier.engine.SessionLoss
+import app.atelier.canvas.EngineMemory
 import app.atelier.engine.EngineInputListener
 import app.atelier.engine.EngineSurfaceCallback
 import app.atelier.layers.LayerOpacityBar
@@ -1206,6 +1208,31 @@ class MainActivity : ComponentActivity() {
     }
 
     private var closing = false
+
+    /**
+     * Die GPU ist ausgefallen oder hat keinen Speicher mehr (Spec 13 §1.1): die Leinwand aus dem letzten gespeicherten
+     * Stand neu öffnen, wie beim Zuschneiden. Aus dem verlorenen Zustand wird nie gespeichert. Passiert es kurz darauf
+     * noch einmal, zurück zur Galerie statt in eine Schleife.
+     */
+    private fun recoverFromLoss(loss: SessionLoss) {
+        canvasReplaced = true
+        if (loss == SessionLoss.OutOfMemory) EngineMemory.get(this).onShortage()
+        val id = controller.document.id
+        val now = android.os.SystemClock.elapsedRealtime()
+        val last = intent.getLongExtra(EXTRA_LOST_AT, 0L)
+        lifecycleScope.launch {
+            saveJob?.join()  // ein laufendes Speichern schreibt entweder ganz oder gar nicht
+            val again = last in 1..now && now - last < LOSS_REPEAT_MS
+            if (again || !withContext(Dispatchers.IO) { canvasStore.exists(id) }) {
+                Toast.makeText(this@MainActivity, R.string.gpu_lost_again, Toast.LENGTH_LONG).show()
+            } else {
+                startActivity(
+                    Intent(this@MainActivity, MainActivity::class.java).putExtra(EXTRA_CANVAS_ID, id.value).putExtra(EXTRA_LOST_AT, now),
+                )
+            }
+            finish()
+        }
+    }
 
     private fun saveCanvas(force: Boolean = false) {
         if (engine.isClosed || canvasReplaced) return
@@ -2793,7 +2820,7 @@ class MainActivity : ComponentActivity() {
         val requested = intent.getStringExtra(EXTRA_CANVAS_ID)?.let { runCatching { DocumentId(it) }.getOrNull() }
         val loaded = if (requested != null) {
             try {
-                canvasStore.load(requested)
+                canvasStore.open(requested)
             } catch (e: IOException) {
                 Toast.makeText(this, R.string.gallery_error, Toast.LENGTH_SHORT).show()
                 openFailed = true
@@ -2803,7 +2830,7 @@ class MainActivity : ComponentActivity() {
         } else {
             canvasStore.list().firstNotNullOfOrNull { info ->
                 try {
-                    canvasStore.load(info.id)
+                    canvasStore.open(info.id)
                 } catch (e: IOException) {
                     null  // unlesbar oder aus einer neueren Version: unangetastet liegen lassen
                 }
@@ -2811,6 +2838,7 @@ class MainActivity : ComponentActivity() {
         }
         val initial = loaded?.document ?: Document.create(DocumentId.random(), 2048, 2048, getString(R.string.layer_default_name, 1))
         engine = EngineFacade(initial.width, initial.height, initial.deepColor)
+        EngineMemory.get(this).applyTo(engine)
         applyColorProof(initial)
         controller = CanvasController(
             initial,
@@ -2852,7 +2880,19 @@ class MainActivity : ComponentActivity() {
         savedSelections.clear()
         savedSelections += canvasStore.loadSelections(initial.id, initial.width * initial.height)
         if (loaded != null) {
-            engine.importTiles(loaded.tiles)
+            try {
+                canvasStore.loadTiles(initial.id, engine::importTiles)
+            } catch (e: IOException) {
+                // Halb geladen: nichts davon speichern.
+                Toast.makeText(this, R.string.gallery_error, Toast.LENGTH_SHORT).show()
+                openFailed = true
+                canvasReplaced = true
+                finish()
+            }
+            if (savedInstanceState == null && intent.hasExtra(EXTRA_LOST_AT) && !openFailed) {
+                val time = android.text.format.DateFormat.getTimeFormat(this).format(java.util.Date(loaded.modified))
+                showNotice(getString(R.string.gpu_recovered, time))
+            }
             // 3D-Leinwand (Spec 08 §8): Netz dazu; fehlt es, bleibt die Leinwand flach.
             if (loaded.document.scene3D != null) {
                 mesh3D = canvasStore.loadModel(loaded.document.id)?.takeIf { engine.setModel(it) }
@@ -3003,6 +3043,10 @@ class MainActivity : ComponentActivity() {
                         LaunchedEffect(Unit) {
                             var tick = 0
                             while (true) {
+                                if (!canvasReplaced && !isFinishing) {
+                                    val loss = engine.sessionLoss
+                                    if (loss != SessionLoss.None) recoverFromLoss(loss)
+                                }
                                 if (!engine.isClosed) {
                                     // Vor den Strichen abholen: der Strich zur Form ist dann sicher schon dabei.
                                     val shape = engine.takeShape(
@@ -4564,6 +4608,10 @@ class MainActivity : ComponentActivity() {
         val REPEATING_KEYS = setOf(KeyAction.Undo, KeyAction.Redo, KeyAction.BrushSize, KeyAction.Nudge)
         /** Kennung der zu öffnenden Leinwand (aus der Galerie). */
         const val EXTRA_CANVAS_ID = "app.atelier.CANVAS_ID"
+
+        /** Neu geöffnet nach einem Ausfall der GPU: wann er war (elapsedRealtime); so bald danach gilt er als wiederholt. */
+        private const val EXTRA_LOST_AT = "app.atelier.LOST_AT"
+        private const val LOSS_REPEAT_MS = 60_000L
         const val TRACE_UNDO = "atelier.undo"
 
         /** Mitgenommene Ebenen (LayerCarry) unter cacheDir. */
@@ -4701,6 +4749,17 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (!::engine.isInitialized) return
+        // Neuere Systeme melden nur noch „nicht mehr sichtbar“ und „im Hintergrund“ (beide darüber).
+        @Suppress("DEPRECATION")
+        when {
+            level >= TRIM_MEMORY_RUNNING_CRITICAL -> engine.trimMemory(critical = true)
+            level >= TRIM_MEMORY_RUNNING_LOW -> engine.trimMemory(critical = false)
+        }
+    }
+
     override fun onStart() {
         super.onStart()
         projectCanvas.start()
@@ -4725,6 +4784,7 @@ class MainActivity : ComponentActivity() {
         previews.close()
         toneGenerator?.release()
         toneGenerator = null
+        if (isFinishing && !canvasReplaced && engine.sessionLoss == SessionLoss.None) EngineMemory.get(this).onCleanSession()
         // Ein laufendes Speichern braucht die Engine noch: sie wird erst danach geschlossen. Nicht blockierend warten –
         // das Speichern setzt nach dem Schreiben auf dem Main-Thread fort und käme sonst nie an (ANR beim Zurück).
         val job = saveJob

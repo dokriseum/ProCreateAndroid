@@ -32,6 +32,10 @@ object OffscreenCanvas {
     /** Die Engine ist an ihren Thread gebunden; alles läuft auf diesem einen. */
     private val dispatcher = Executors.newSingleThreadExecutor { Thread(it, "atelier-offscreen") }.asCoroutineDispatcher()
 
+    /** Stellt jede neue Engine ein, bevor sie Inhalt bekommt (Speicherbudget, gesetzt beim Start der App). */
+    @Volatile
+    var prepareEngine: (EngineFacade) -> Unit = {}
+
     private suspend fun <T> withEngine(document: Document, block: (EngineFacade) -> T): T? = withContext(dispatcher) {
         val texture = SurfaceTexture(false).apply { setDefaultBufferSize(SURFACE_SIDE, SURFACE_SIDE) }
         val surface = Surface(texture)
@@ -39,6 +43,7 @@ object OffscreenCanvas {
         try {
             if (engine == null || !engine.attachSurface(surface)) return@withContext null
             engine.resize(SURFACE_SIDE, SURFACE_SIDE)
+            prepareEngine(engine)
             engine.setDocument(document)
             block(engine)
         } finally {

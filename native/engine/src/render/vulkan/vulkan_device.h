@@ -35,6 +35,9 @@ public:
 
     /// Treiberdaten für die Backend-Auswahl, ohne ein Gerät anzulegen; nullopt ohne Vulkan-Treiber.
     static std::optional<rhi::VulkanDriverInfo> probe();
+    /// Ausgefallene Geräte in diesem Prozess (device_factory weicht nach wiederholtem Ausfall auf GLES aus).
+    static int losses();
+    bool lost() const override { return lost_; }
 
     ~VulkanDevice() override;
     VulkanDevice(const VulkanDevice&) = delete;
@@ -214,6 +217,9 @@ private:
     bool sharedAcquired_ = false;
     bool contentValid_ = false;     ///< seit dem Anlegen mindestens einmal präsentiert
     bool swapchainDirty_ = false;
+    /// Merkt den Ausfall; true, wenn result kein Erfolg war.
+    bool markLost(const char* where, VkResult result);
+    bool lost_ = false;
     std::optional<uint32_t> imageIndex_;
     VkSemaphore pendingWait_ = VK_NULL_HANDLE;  ///< Erwerb des Bildes; die nächste Übergabe wartet darauf
     std::unique_ptr<VulkanTexture> offscreenSurface_;

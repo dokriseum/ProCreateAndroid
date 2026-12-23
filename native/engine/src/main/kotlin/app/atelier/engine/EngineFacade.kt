@@ -16,8 +16,12 @@ import app.atelier.core.document.SelectionOp
 import app.atelier.core.document.TileBlob
 import app.atelier.core.document.TransformMesh
 import app.atelier.core.input.InputSampleBatch
+import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+
+/** Warum der Kern nicht weiterarbeiten kann; Reihenfolge wie im Kern. */
+enum class SessionLoss { None, GpuLost, OutOfMemory }
 
 /**
  * Typisierte Hülle um eine Native-Engine-Instanz (eine pro geöffneter Leinwand).
@@ -657,6 +661,28 @@ class EngineFacade internal constructor(
     fun historyBytes(): Long {
         checkUsable()
         return native.historyBytes(handle)
+    }
+
+    /**
+     * Ist die Sitzung des Kerns zu Ende (Spec 13 §1.1)? Dann zeichnet und exportiert er nichts mehr: die Leinwand aus
+     * dem gespeicherten Stand mit einer neuen Engine öffnen.
+     */
+    val sessionLoss: SessionLoss
+        get() = if (isClosed) SessionLoss.None else SessionLoss.entries.getOrElse(native.sessionLoss(handle)) { SessionLoss.GpuLost }
+
+    /**
+     * Speicher für Ebenen: höchstens [gpuBytes] auf der GPU (die aktive Ebene bleibt immer dort), der Rest komprimiert
+     * bis [storeBytes] im Arbeitsspeicher und darüber in einer Datei in [directory]. 0 = unbegrenzt.
+     */
+    fun setMemoryBudget(gpuBytes: Long, storeBytes: Long, directory: File) {
+        checkUsable()
+        require(gpuBytes >= 0 && storeBytes >= 0) { "Budget darf nicht negativ sein" }
+        native.setMemoryBudget(handle, gpuBytes, storeBytes, directory.path)
+    }
+
+    /** Speicherdruck: ruhende Ebenen von der GPU nehmen; [critical] lagert zusätzlich auf den Gerätespeicher aus. */
+    fun trimMemory(critical: Boolean) {
+        if (!isClosed) native.trimMemory(handle, critical)
     }
 
     /** Puffer für Vorschaubilder; der Inhalt gilt bis zum nächsten Aufruf von [thumbnail]. */

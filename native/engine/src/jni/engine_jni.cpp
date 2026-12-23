@@ -1031,6 +1031,29 @@ Java_app_atelier_engine_JniEngineNative_nativeShapeEdit(JNIEnv* /* env */, jobje
         atelier::DocumentCommand::shapeEdit(static_cast<uint64_t>(record), op, index, x, y, amount));
 }
 
+// --- Speicher und Ausfall der GPU (Spec 13 §1.1) ---
+
+JNIEXPORT jint JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeSessionLoss(JNIEnv* /* env */, jobject /* this */, jlong handle) {
+    return static_cast<jint>(fromHandle(handle)->sessionLoss());
+}
+
+JNIEXPORT void JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeSetMemoryBudget(JNIEnv* env, jobject /* this */, jlong handle,
+                                                              jlong gpuBytes, jlong storeBytes, jstring directory) {
+    const char* chars = env->GetStringUTFChars(directory, nullptr);
+    if (chars == nullptr) return;
+    std::string path(chars);
+    env->ReleaseStringUTFChars(directory, chars);
+    fromHandle(handle)->setMemoryBudget(static_cast<size_t>(gpuBytes), static_cast<size_t>(storeBytes), std::move(path));
+}
+
+JNIEXPORT void JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeTrimMemory(JNIEnv* /* env */, jobject /* this */, jlong handle,
+                                                         jboolean critical) {
+    fromHandle(handle)->trimMemory(critical ? atelier::Renderer::Pressure::Critical : atelier::Renderer::Pressure::Moderate);
+}
+
 JNIEXPORT jlong JNICALL
 Java_app_atelier_engine_JniEngineNative_nativeHistoryBytes(JNIEnv* /* env */, jobject /* this */, jlong handle) {
     return static_cast<jlong>(fromHandle(handle)->historyBytes());

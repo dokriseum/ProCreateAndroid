@@ -182,6 +182,22 @@ void Engine::submit(DocumentCommand command) {
     wake_.notify_all();
 }
 
+void Engine::setMemoryBudget(size_t gpuBytes, size_t storeBytes, std::string directory) {
+    {
+        std::lock_guard lock(mutex_);
+        memoryBudget_ = MemoryBudget{gpuBytes, storeBytes, std::move(directory)};
+    }
+    wake_.notify_all();
+}
+
+void Engine::trimMemory(Renderer::Pressure pressure) {
+    {
+        std::lock_guard lock(mutex_);
+        if (!pressure_ || pressure == Renderer::Pressure::Critical) pressure_ = pressure;
+    }
+    wake_.notify_all();
+}
+
 void Engine::setView(const ViewTransform* view) {
     {
         std::lock_guard lock(mutex_);
@@ -341,6 +357,7 @@ std::optional<Engine::Export> Engine::exportTiles(std::vector<int64_t> fullLayer
         return std::nullopt;
     }
     exportDone_ = false;
+    if (!exportOk_) return std::nullopt;
     return std::move(exportResult_);
 }
 
@@ -452,6 +469,8 @@ namespace {
 /// Abstand der Prüfungen, ob Undo-Kopien zurückgelesen werden können, und Tiles je Schritt (kurze Pausen).
 constexpr std::chrono::milliseconds kSpillPoll{100};
 constexpr size_t kSpillTilesPerStep = 4;
+/// So oft wird ein ausgefallenes Gerät ohne Verlust ersetzt.
+constexpr int kMaxDeviceRestarts = 3;
 
 /// CLOCK_MONOTONIC in ns: dieselbe Zeitbasis wie MotionEvent und EGL-Frame-Zeitstempel.
 int64_t monotonicNanos() {
@@ -484,10 +503,32 @@ void Engine::renderLoop() {
     int mismatchedFrames = 0;
     int64_t frameInputNanos = 0;  // jüngstes Sample, das der nächste Frame zeigt
 
+    // GPU-Arbeit: ein Fehler beendet die Sitzung (sessionLoss), statt mit halbem Inhalt weiterzumachen.
+    bool failed = false;
+    int deviceRestarts = 0;
+    const auto guarded = [&](auto&& work) {
+        try {
+            work();
+        } catch (const GpuFailure&) {
+            failed = true;
+        }
+    };
+    const auto broken = [&] { return failed || renderer.contentLost() || (device && device->lost()); };
+    const auto ended = [&] { return loss_.load(std::memory_order_relaxed) != 0; };
+
     auto dropDevice = [&] {
-        // Liest die Ebene zurück, solange das Gerät noch lebt. Ohne Gerät gibt es nichts freizugeben; release würde
-        // sonst Striche verwerfen, die vor dem ersten Gerät eingingen und noch auf ihr Zeichnen warten.
-        if (device) renderer.release(device.get());
+        // Sichert die Ebenen in die Ablage, solange das Gerät noch lebt (beim Beenden braucht sie niemand mehr). Ohne
+        // Gerät gibt es nichts freizugeben; release würde sonst Striche verwerfen, die vor dem ersten Gerät eingingen
+        // und noch auf ihr Zeichnen warten.
+        if (device) guarded([&] { renderer.release(quit_ || broken() ? nullptr : device.get()); });
+        if (!quit_ && !ended() && broken()) {
+            // Lag alles schon in der Ablage, genügt ein neues Gerät; sonst (oder wenn es immer wieder ausfällt) ist Schluss.
+            const bool intact = !failed && !renderer.contentLost() && ++deviceRestarts <= kMaxDeviceRestarts;
+            if (!intact) {
+                loss_.store(static_cast<int32_t>(failed ? SessionLoss::OutOfMemory : SessionLoss::GpuLost),
+                            std::memory_order_release);
+            }
+        }
         device.reset();
         deviceGeneration = 0;
         latency_.dropPending();
@@ -497,11 +538,14 @@ void Engine::renderLoop() {
 
     std::unique_lock lock(mutex_);
     while (true) {
+        // Ausgefallenes Gerät: nichts davon zurücklesen oder speichern, die App öffnet den letzten Stand neu.
+        if (device && broken()) dropDevice();
+        if (ended()) deviceGeneration = generation_;
         const auto ready = [&] {
             if (quit_) return true;
             // Während eines Oberflächenwechsels nur die Freigabe bestätigen, nichts erzeugen.
             if (surfaceChanging_) return !deviceReleased_;
-            return !commands_.empty() || inputPending_ || brushPending_ || guidePending_ || viewPending_ ||
+            return memoryBudget_ || pressure_ || !commands_.empty() || inputPending_ || brushPending_ || guidePending_ || viewPending_ ||
                    modelPending_ || scenePending_ || !brushImages_.empty() ||
                    recordStart_ || recordStop_ || exportRequest_.has_value() || imageRequest_ ||
                    (surface_ && (renderRequested_ || generation_ != deviceGeneration));
@@ -511,7 +555,7 @@ void Engine::renderLoop() {
             if (!wake_.wait_for(lock, kSpillPoll, ready)) {
                 if (renderer.idleForSpill()) {
                     lock.unlock();
-                    renderer.spillSnapshots(*device, kSpillTilesPerStep);
+                    guarded([&] { renderer.spillSnapshots(*device, kSpillTilesPerStep); });
                     historyBytes_.store(renderer.historyBytes(), std::memory_order_relaxed);
                     lock.lock();
                 }
@@ -529,6 +573,20 @@ void Engine::renderLoop() {
             if (quit_) {
                 return;
             }
+            continue;
+        }
+
+        if (memoryBudget_) {
+            renderer.setMemoryBudget(memoryBudget_->gpuBytes, memoryBudget_->storeBytes, memoryBudget_->directory);
+            memoryBudget_.reset();
+            continue;
+        }
+        if (pressure_) {
+            const Renderer::Pressure pressure = *pressure_;
+            pressure_.reset();
+            lock.unlock();
+            guarded([&] { renderer.trimMemory(device.get(), pressure); });
+            lock.lock();
             continue;
         }
 
@@ -550,12 +608,18 @@ void Engine::renderLoop() {
             exportRequest_.reset();
             lock.unlock();
             Export result;
-            result.tiles = renderer.exportTiles(device.get(), full);
-            if (side > 0 && device) {
-                result.thumbnail = renderer.readThumbnail(*device, side, result.thumbnailWidth, result.thumbnailHeight,
-                                                          Renderer::CanvasView::Preview);
-            }
+            bool ok = false;
+            guarded([&] {
+                if (ended()) return;
+                result.tiles = renderer.exportTiles(device.get(), full, &ok);
+                if (side > 0 && device && ok) {
+                    result.thumbnail = renderer.readThumbnail(*device, side, result.thumbnailWidth, result.thumbnailHeight,
+                                                              Renderer::CanvasView::Preview);
+                }
+            });
+            ok = ok && !broken();
             lock.lock();
+            exportOk_ = ok;
             exportResult_ = std::move(result);
             exportDone_ = true;
             wake_.notify_all();
@@ -570,35 +634,38 @@ void Engine::renderLoop() {
             const auto view3D = view3DRequest_;
             lock.unlock();
             Image result;
-            if (view3D) {
-                if (device) result.rgba = renderer.readView3D(*device, view3D->first, view3D->second.width,
-                                                              view3D->second.height);
-                if (!result.rgba.empty()) {
-                    result.width = view3D->second.width;
-                    result.height = view3D->second.height;
-                }
-            } else if (transform) {
-                const rhi::Rect b = renderer.transformBounds();
-                const float v[4] = {b.x, b.y, b.width, b.height};
-                result.rgba.resize(sizeof(v));
-                std::memcpy(result.rgba.data(), v, sizeof(v));
-            } else if (selection) {
-                result.rgba = renderer.selectionMask();
-                result.width = renderer.canvasSize().width;
-                result.height = renderer.canvasSize().height;
-            } else if (layer != 0) {
-                if (device) result.rgba = renderer.readLayer(*device, layer);
-                if (!result.rgba.empty()) {
+            guarded([&] {
+                if (view3D) {
+                    if (device) result.rgba = renderer.readView3D(*device, view3D->first, view3D->second.width,
+                                                                  view3D->second.height);
+                    if (!result.rgba.empty()) {
+                        result.width = view3D->second.width;
+                        result.height = view3D->second.height;
+                    }
+                } else if (transform) {
+                    const rhi::Rect b = renderer.transformBounds();
+                    const float v[4] = {b.x, b.y, b.width, b.height};
+                    result.rgba.resize(sizeof(v));
+                    std::memcpy(result.rgba.data(), v, sizeof(v));
+                } else if (selection) {
+                    result.rgba = renderer.selectionMask();
+                    result.width = renderer.canvasSize().width;
+                    result.height = renderer.canvasSize().height;
+                } else if (layer != 0) {
+                    if (device) result.rgba = renderer.readLayer(*device, layer);
+                    if (!result.rgba.empty()) {
+                        result.width = renderer.canvasSize().width;
+                        result.height = renderer.canvasSize().height;
+                    }
+                } else if (device) {
+                    result.half = native && renderer.deepColor();
+                    result.rgba = native ? renderer.readCanvasNative(*device, Renderer::CanvasView::Document)
+                                         : renderer.readCanvas(*device, Renderer::CanvasView::Document);
                     result.width = renderer.canvasSize().width;
                     result.height = renderer.canvasSize().height;
                 }
-            } else if (device) {
-                result.half = native && renderer.deepColor();
-                result.rgba = native ? renderer.readCanvasNative(*device, Renderer::CanvasView::Document)
-                                     : renderer.readCanvas(*device, Renderer::CanvasView::Document);
-                result.width = renderer.canvasSize().width;
-                result.height = renderer.canvasSize().height;
-            }
+            });
+            if (broken()) result = {};
             lock.lock();
             imageResult_ = std::move(result);
             imageDone_ = true;
@@ -671,7 +738,9 @@ void Engine::renderLoop() {
             std::deque<DocumentCommand> commands = std::move(commands_);
             commands_.clear();
             lock.unlock();
-            for (auto& command : commands) renderer.submit(std::move(command), device.get());
+            guarded([&] {
+                for (auto& command : commands) renderer.submit(std::move(command), device.get());
+            });
             appliedLayers_.store(renderer.layerCount(), std::memory_order_relaxed);
             historyBytes_.store(renderer.historyBytes(), std::memory_order_relaxed);
             lock.lock();
@@ -698,12 +767,13 @@ void Engine::renderLoop() {
         // ein Export oder Bildwunsch weckt die Schleife ohne Oberfläche.
         if (surface_ && generation_ != deviceGeneration) {
             dropDevice();
+            if (ended()) continue;
             // Die Sperre bleibt gehalten: detachSurface kann die Oberfläche so nicht mitten in der Erzeugung entfernen.
             device = deviceFactory_(*surface_);
             deviceGeneration = generation_;
             if (device) {
                 backend_.store(static_cast<int32_t>(device->backend()), std::memory_order_relaxed);
-                renderer.init(*device);
+                guarded([&] { renderer.init(*device); });
                 deepColor_.store(renderer.deepColor(), std::memory_order_relaxed);
             }
         }
@@ -718,14 +788,19 @@ void Engine::renderLoop() {
             const int32_t previewSide = std::exchange(previewSide_, 0);
             // Ohne Sperre zeichnen; ein Oberflächenwechsel wartet über deviceReleased_ auf das Frame-Ende.
             lock.unlock();
-            const SurfaceSize drawn = renderer.renderFrame(*device, size);
+            SurfaceSize drawn;
+            guarded([&] { drawn = renderer.renderFrame(*device, size); });
+            if (broken()) {
+                lock.lock();
+                continue;
+            }
             if (sample) {
                 // Pipette nach dem Frame: das fertige Bild ist dann zusammengesetzt.
                 const rhi::Transform2D toCanvas = renderer.layoutFor(size).inverse();
                 const float cx = toCanvas.mapX(sample->x, sample->y);
                 const float cy = toCanvas.mapY(sample->x, sample->y);
-                const std::optional<rhi::Color> c =
-                    renderer.sampleColor(*device, cx, cy, sample->activeLayerOnly, sample->size);
+                std::optional<rhi::Color> c;
+                guarded([&] { c = renderer.sampleColor(*device, cx, cy, sample->activeLayerOnly, sample->size); });
                 ColorSample result;
                 result.serial = sample->serial;
                 result.inside = c.has_value();
@@ -736,8 +811,10 @@ void Engine::renderLoop() {
             if (capture > 0) {
                 // Zeitraffer: aus dem Dokument, nicht vom Bildschirm – keine Oberfläche erscheint im Video.
                 Image image;
-                image.rgba = renderer.readThumbnail(*device, capture, image.width, image.height, Renderer::CanvasView::Preview);
-                if (!image.rgba.empty()) {
+                guarded([&] {
+                    image.rgba = renderer.readThumbnail(*device, capture, image.width, image.height, Renderer::CanvasView::Preview);
+                });
+                if (!image.rgba.empty() && !broken()) {
                     std::lock_guard captureLock(sampleMutex_);
                     if (captures_.size() >= kMaxFrameCaptures) captures_.pop_front();
                     captures_.push_back(std::move(image));
@@ -745,8 +822,8 @@ void Engine::renderLoop() {
             }
             if (previewSide > 0) {
                 Image image;
-                image.rgba = renderer.readThumbnail(*device, previewSide, image.width, image.height);
-                if (!image.rgba.empty()) {
+                guarded([&] { image.rgba = renderer.readThumbnail(*device, previewSide, image.width, image.height); });
+                if (!image.rgba.empty() && !broken()) {
                     std::lock_guard previewLock(sampleMutex_);
                     preview_ = std::move(image);
                 }

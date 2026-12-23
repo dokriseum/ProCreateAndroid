@@ -68,6 +68,19 @@ class CanvasStoreTest {
     }
 
     @Test
+    fun `Tiles kommen auf Wunsch Ebene fuer Ebene`() {
+        val doc = document()
+        store.save(doc, "", null, listOf(blob(1, 0, 1), blob(2, 4, 3), blob(2, 5, 4)), now = 1000)
+        val opened = store.open(doc.id)
+        assertEquals(doc, opened.document)
+        assertEquals(1000, opened.modified)
+        assertTrue(opened.tiles.isEmpty())
+        val parts = mutableListOf<List<TileBlob>>()
+        store.loadTiles(doc.id) { parts += it }
+        assertEquals(listOf(setOf(blob(1, 0, 1)), setOf(blob(2, 4, 3), blob(2, 5, 4))), parts.map { it.toSet() })
+    }
+
+    @Test
     fun `inkrementell, leere Tiles und entfernte Ebenen raeumen auf`() {
         val doc = document()
         store.save(doc, "", null, listOf(blob(1, 0, 1), blob(2, 1, 2), blob(2, 2, 3)), now = 1)

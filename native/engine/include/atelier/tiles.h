@@ -57,6 +57,14 @@ public:
     TileSlot allocate();
     void release(TileSlot slot);
 
+    /// true, wenn der nächste Platz eine neue Seite braucht.
+    bool full() const { return free_.empty(); }
+    /// Belegte Plätze einer Seite.
+    int32_t usedOnPage(int32_t page) const { return usedOnPage_[static_cast<size_t>(page)]; }
+    /// Nimmt eine leere Seite aus dem Umlauf (ihre Textur wird freigegeben); allocate legt sie bei Bedarf neu an.
+    void retire(int32_t page);
+    bool retired(int32_t page) const { return retired_[static_cast<size_t>(page)]; }
+
     int32_t pageCount() const { return pageCount_; }
     size_t usedSlots() const { return used_; }
 
@@ -65,6 +73,8 @@ public:
 
 private:
     std::vector<TileSlot> free_;
+    std::vector<int32_t> usedOnPage_;
+    std::vector<bool> retired_;
     int32_t pageCount_ = 0;
     size_t used_ = 0;
 };
@@ -72,19 +82,31 @@ private:
 /// Art einer Ebene (Spec 04 §2). Gruppen haben keine Pixel; eine Maske gehört zu ihrer Eigentümerin (parent).
 enum class LayerKind : int32_t { Raster = 0, Group = 1, Mask = 2 };
 
-/// Dünn besetzte Zuordnung Tile → Atlasplatz für eine Ebene (oder einen Komposit-Cache).
-/// Tiles ohne Platz sind vollständig transparent.
+/// Dünn besetzte Zuordnung Tile → Inhalt für eine Ebene (oder einen Komposit-Cache). Ein Tile hat einen Atlasplatz
+/// (resident), eine komprimierte Kopie in der Ablage (stored, siehe TileStore) oder beides; dann sind beide gleich.
+/// Tiles ohne beides sind vollständig transparent.
 class TileLayer {
 public:
-    explicit TileLayer(size_t tileCount) : slots_(tileCount) {}
+    explicit TileLayer(size_t tileCount) : slots_(tileCount), stored_(tileCount, 0), used_(tileCount, 0) {}
 
     size_t tileCount() const { return slots_.size(); }
     TileSlot slot(size_t tile) const { return slots_[tile]; }
-    bool has(size_t tile) const { return slots_[tile].valid(); }
+    bool has(size_t tile) const { return slots_[tile].valid() || stored_[tile] != 0; }
+    bool resident(size_t tile) const { return slots_[tile].valid(); }
     void set(size_t tile, TileSlot slot) { slots_[tile] = slot; }
 
-    /// Entfernt die Zuordnung und gibt den Platz zurück (ungültig, wenn keiner belegt war).
+    /// Entfernt den Atlasplatz und gibt ihn zurück (ungültig, wenn keiner belegt war).
     TileSlot take(size_t tile);
+
+    /// Kennung der Kopie in der Ablage, 0 = keine. Wer das Tile beschreibt, muss sie vorher verwerfen.
+    int64_t stored(size_t tile) const { return stored_[tile]; }
+    void setStored(size_t tile, int64_t id) { stored_[tile] = id; }
+
+    /// Zuletzt gebraucht (Zähler des Renderers), für die Auswahl beim Auslagern.
+    uint64_t lastUse(size_t tile) const { return used_[tile]; }
+    void touch(size_t tile, uint64_t clock) const { used_[tile] = clock; }
+    /// Der Inhalt liegt jetzt (auch) im Atlas; ändert das Dargestellte nicht, daher auch für konstante Ebenen.
+    void load(size_t tile, TileSlot slot) const { slots_[tile] = slot; }
 
     std::vector<size_t> allocatedTiles() const;
     size_t allocatedCount() const;
@@ -107,7 +129,9 @@ public:
     std::array<float, 3> tint{0.0f, 0.0f, 0.0f};
 
 private:
-    std::vector<TileSlot> slots_;
+    mutable std::vector<TileSlot> slots_;
+    std::vector<int64_t> stored_;
+    mutable std::vector<uint64_t> used_;
 };
 
 }  // namespace atelier

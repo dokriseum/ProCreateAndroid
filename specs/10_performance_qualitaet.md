@@ -34,6 +34,7 @@
 - `View.requestUnbufferedDispatch()` für Stylus-Events
 - Tile-basiertes Ebenenmodell (256²), Dirty-Rect-Rendering, Komposit-Cache „unter aktiver Ebene" und „über aktiver Ebene"
 - Undo-Tiles komprimiert (LZ4) und bei Speicherdruck auf Disk ausgelagert (`onTrimMemory`)
+  > **Stand M4-RD-01:** Bei `onTrimMemory` verlassen ruhende Ebenen die GPU, bei hoher Stufe auch den Arbeitsspeicher. Undo-Tiles sind komprimiert, liegen aber noch nicht auf dem Gerätespeicher.
 - Kein GC-Druck im Malpfad: Objekt-Pools, keine Allokationen pro Event in Kotlin; Hot Path in C++
 - Hintergrund-Threads: Encoding (Zeitraffer), Speichern, Vorschau-Generierung – mit niedriger Priorität
 
