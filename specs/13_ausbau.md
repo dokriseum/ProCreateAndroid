@@ -10,7 +10,7 @@ Diese Spec beschreibt, was nach M3 dazukommt. Die Pakete stehen in `android/12_r
 ## 1. Stabilität auf Android
 
 ### 1.1 GPU-Verlust und Speicherdruck (M4-RD-01)
-**Lücke:** Der Kern behandelt weder den Verlust des GPU-Geräts noch `onTrimMemory`. Die Auslagerung von Ebenen ist in der Architektur §4.4 als offen vermerkt.
+**Lücke (vor diesem Paket):** Der Kern behandelte weder den Verlust des GPU-Geräts noch `onTrimMemory`. Ebenen lagen immer vollständig auf der GPU.
 
 - Geht das GPU-Gerät verloren, legt die App es neu an und lädt den letzten gespeicherten Stand. Ein Banner sagt, was fehlt. Aus einem verlorenen Gerät wird nie gespeichert, sonst überschreibt ein leeres Bild den guten Stand.
 - Ebenen, an denen gerade nicht gearbeitet wird, wandern bei Bedarf komprimiert in den Arbeitsspeicher und danach auf den Speicher des Geräts. Die aktive Ebene bleibt immer auf der GPU.
@@ -18,6 +18,8 @@ Diese Spec beschreibt, was nach M3 dazukommt. Die Pakete stehen in `android/12_r
 - Wurde die App im Vordergrund wegen Speichermangel beendet, startet sie mit kleinerem Budget. Nach mehreren sauberen Sitzungen steigt es wieder.
 - Bei `onTrimMemory` gibt die App zuerst Vorschaubilder und Caches frei, dann ruhende Ebenen, zuletzt alte Undo-Tiles (auf den Gerätespeicher).
 - **Abnahme:** Test mit erzwungenem Geräteverlust während Strich, Speichern und Export: der gespeicherte Stand bleibt lesbar. 40 Ebenen bei 4096 × 4096 lassen sich auf einem Gerät mit 4 GB RAM öffnen und bemalen.
+
+> **Stand M4-RD-01:** Umgesetzt sind Auslagern (GPU → Arbeitsspeicher → Datei), Wiederöffnen nach einem Ausfall mit Banner, `onTrimMemory` und das lernende Budget (`MemoryBudget`: 12 % des Arbeitsspeichers für Ebenen auf der GPU, 6 % für komprimierte Kopien, jeweils in Grenzen; nach Speichermangel × 0,7, nach fünf sauberen Sitzungen wieder mehr). Fällt die Grafik binnen einer Minute erneut aus, geht es zur Galerie zurück. Geprüft mit nachgestelltem Ausfall und mit Bildvergleich zwischen unbegrenztem und winzigem Budget, auf Vulkan ohne Gerät. Rechnermessung mit dem Budget eines 4-GB-Geräts und Software-Vulkan: 40 voll belegte Ebenen bei 4096 × 4096 brauchen samt GPU-Speicher höchstens 1,57 GB (die Ebenen allein wären ohne Auslagern 2,5 GB); erstes Bild und Ebenenwechsel dauerten dabei je rund 15 s, weil alle Ebenen einmal durch den Atlas müssen. **Offen:** dieselbe Messung auf einem Gerät mit 4 GB samt Dauer des Ebenenwechsels, echter Treiber-Reset, GLES auf dem Gerät, Undo-Tiles auf dem Gerätespeicher, Freigabe der Komposit-Caches bei Speicherdruck. Auf Geräten ohne Reset-Meldung für GLES wird ein Ausfall erst beim Präsentieren bemerkt.
 
 ### 1.2 Datensicherheit (M4-IO-01)
 **Lücke:** Es gibt nur den aktuellen Stand; volles Gerät wird nicht gesondert gemeldet.

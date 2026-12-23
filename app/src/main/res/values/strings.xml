@@ -580,6 +580,9 @@
     <string name="crop_apply">Done</string>
     <string name="crop_busy">Working …</string>
     <string name="crop_failed">The canvas could not be changed.</string>
+    <!-- Ausfall der GPU (Spec 13 §1.1) -->
+    <string name="gpu_recovered">Graphics restarted. Loaded the version saved at %s; later changes are missing.</string>
+    <string name="gpu_lost_again">The graphics system failed again. The last saved version of your canvas is safe.</string>
     <!-- Anpassungen (Spec 07) -->
     <string name="adjust_mode_layer">Layer</string>
     <string name="adjust_mode_pen">Pencil</string>

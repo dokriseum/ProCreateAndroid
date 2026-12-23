@@ -6,10 +6,21 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <stdexcept>
 
 #include "atelier/blend.h"
 #include "atelier/rhi/backend.h"
 #include "atelier/types.h"
+
+namespace atelier {
+
+/// Die GPU kann die Leinwand nicht mehr halten (kein Speicher, Inhalt nicht lesbar). Der Render-Thread der Engine
+/// fängt sie ab und beendet die Sitzung; der gespeicherte Stand bleibt unberührt.
+struct GpuFailure : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
+}  // namespace atelier
 
 namespace atelier::rhi {
 
@@ -241,6 +252,10 @@ public:
 
     /// Welches Backend dahintersteht (Anzeige im Latenz-Overlay, Protokolle).
     virtual Backend backend() const = 0;
+
+    /// true, sobald das Gerät ausgefallen ist (Treiber-Reset, Kontext verloren). Alle Inhalte sind dann weg, Lesen
+    /// liefert nichts Brauchbares mehr; es hilft nur ein neues Gerät.
+    virtual bool lost() const { return false; }
 
     /// `pixels`: width × height Pixel im angegebenen Format, Zeilen ohne Padding; nullptr = uninitialisiert.
     virtual std::unique_ptr<Texture> createTexture(const TextureDesc& desc, const void* pixels) = 0;

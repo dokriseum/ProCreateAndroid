@@ -217,6 +217,15 @@ public:
     bool takeShapeEvent(Renderer::ShapeEvent& out);
 
     /// Speicher der Undo-Snapshots in Bytes, Stand nach dem letzten Frame bzw. Befehl.
+    /// GpuLost: Treiber-Reset oder Kontext verloren; OutOfMemory: die GPU fasst die Leinwand nicht. In beiden Fällen
+    /// zeichnet und exportiert diese Engine nichts mehr – weitergearbeitet wird mit einer neuen aus dem gespeicherten Stand.
+    enum class SessionLoss : int32_t { None = 0, GpuLost = 1, OutOfMemory = 2 };
+    SessionLoss sessionLoss() const { return static_cast<SessionLoss>(loss_.load(std::memory_order_acquire)); }
+    /// Siehe Renderer::setMemoryBudget.
+    void setMemoryBudget(size_t gpuBytes, size_t storeBytes, std::string directory);
+    /// Siehe Renderer::trimMemory; wirkt auf dem Render-Thread, wartet nicht.
+    void trimMemory(Renderer::Pressure pressure);
+
     size_t historyBytes() const { return historyBytes_.load(std::memory_order_relaxed); }
 
     /// Anzahl der Ebenen nach dem letzten angewendeten Abgleich (Diagnose und Tests).
@@ -337,6 +346,17 @@ private:
     mutable std::mutex eventMutex_;
     std::vector<StrokeEvent> strokeEvents_;
     std::optional<Renderer::ShapeEvent> shapeEvent_;  ///< unter eventMutex_
+
+    /// Warum die Sitzung des Kerns endete (SessionLoss), 0 = läuft.
+    std::atomic<int32_t> loss_{0};
+    struct MemoryBudget {
+        size_t gpuBytes = 0;
+        size_t storeBytes = 0;
+        std::string directory;
+    };
+    std::optional<MemoryBudget> memoryBudget_;         ///< noch nicht übernommen (unter mutex_)
+    std::optional<Renderer::Pressure> pressure_;       ///< ebenso
+    bool exportOk_ = false;
 
     std::thread renderThread_;
 };

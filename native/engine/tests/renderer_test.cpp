@@ -359,30 +359,55 @@ TEST(Renderer, TilesUeberstehenGeraetewechsel) {
     }
     FakeDevice second(&log);
     renderer.init(second);
-    ASSERT_EQ(second.textureDescs.size(), kInitTextures + 1);  // dazu die wiederhergestellte Seite
-    EXPECT_EQ(second.firstBytes[kInitTextures], 0x42u);
+    EXPECT_EQ(second.textureDescs.size(), kInitTextures) << "Ebenen kommen erst bei Bedarf auf die GPU";
     EXPECT_EQ(renderer.layer(0).allocatedCount(), 1u);  // die Zuordnung bleibt erhalten
     renderer.renderFrame(second, kSurface);
+    ASSERT_EQ(second.regionWrites.size(), 1u);
+    EXPECT_EQ(second.regionWrites[0].firstByte, 0x42u);
     // Das fertige Bild wird aus der wiederhergestellten Seite neu zusammengesetzt.
-    const bool usesRestored = std::any_of(second.composites.begin(), second.composites.end(),
-                                          [](const auto& c) { return c.source == static_cast<int>(kInitTextures); });
-    EXPECT_TRUE(usesRestored);
+    const int page = second.regionWrites[0].texture;
+    EXPECT_TRUE(std::any_of(second.composites.begin(), second.composites.end(),
+                            [page](const auto& c) { return c.source == page; }));
+    EXPECT_FALSE(renderer.contentLost());
     renderer.release(nullptr);
 }
 
-TEST(Renderer, OhneSicherungWerdenSeitenGeleertStattMuellZuZeigen) {
+TEST(Renderer, VerlorenerInhaltWirdNieGespeichert) {
     Fixture f;
     f.stroke(100, 100, 150, 100);
-    f.renderer.release(nullptr);  // kein Gerät: nichts zurückgelesen
-    f.log.clear();
-    const size_t created = f.device.textureDescs.size();
+    ASSERT_EQ(f.renderer.unsavedTileCount(), 1u);
+    f.device.readSucceeds = false;
+    bool ok = true;
+    EXPECT_TRUE(f.renderer.exportTiles(&f.device, {}, &ok).empty());
+    EXPECT_FALSE(ok);
+    EXPECT_EQ(f.renderer.unsavedTileCount(), 1u) << "bleibt vorgemerkt";
+    f.renderer.release(&f.device);  // Zurücklesen scheitert
+    EXPECT_TRUE(f.renderer.contentLost());
+    f.device.readSucceeds = true;
     f.renderer.init(f.device);
     f.renderer.renderFrame(f.device, kSurface);
-    const std::string page = "target:" + std::to_string(created + kInitTextures);  // neu angelegte Ebenenseite
-    const auto entries = f.log.entries();
-    const auto target = std::find(entries.begin(), entries.end(), page);
-    ASSERT_NE(target, entries.end());
-    EXPECT_EQ(*(target + 1), "clear");
+    // Ein leeres Tile hieße „Datei entfernen“: dann wäre auch der gespeicherte Stand weg.
+    EXPECT_TRUE(f.renderer.exportTiles(&f.device, {1}, &ok).empty());
+    EXPECT_FALSE(ok);
+}
+
+TEST(RendererMemory, UeberDemBudgetWirdAusgelagertNurNichtDieAktiveEbene) {
+    Fixture f;
+    f.stroke(100, 100, 600, 100);  // Ebene 1: drei Tiles
+    f.renderer.syncLayers(stackOf({1, 2}, 2));
+    f.stroke(100, 100, 600, 100);  // Ebene 2 (aktiv): drei Tiles
+    ASSERT_EQ(f.renderer.residentTiles(), 6u);
+    f.renderer.setMemoryBudget(256 * 256 * 4 * 2, 0, "");
+    f.renderer.trimMemory(&f.device, Renderer::Pressure::Critical);
+    EXPECT_GE(f.renderer.residentTiles(), 3u);
+    for (size_t tile : f.renderer.layer(1).allocatedTiles()) EXPECT_TRUE(f.renderer.layer(1).resident(tile));
+    EXPECT_EQ(f.renderer.layer(0).allocatedCount(), 3u) << "ausgelagert ist nicht leer";
+}
+
+TEST(RendererMemory, KeinPlatzFuerEineSeiteMeldetSichStattInsLeereZuZeichnen) {
+    Fixture f;
+    f.device.pagesLeft = 0;
+    EXPECT_THROW(f.stroke(100, 100, 150, 100), atelier::GpuFailure);
 }
 
 TEST(Renderer, GeraetewechselVerwirftLaufendenStrich) {

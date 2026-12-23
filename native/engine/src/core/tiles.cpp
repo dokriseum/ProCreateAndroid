@@ -48,15 +48,21 @@ std::vector<size_t> TileGrid::tilesIn(const rhi::Rect& rect) const {
 
 TileSlot TileAtlas::allocate() {
     if (free_.empty()) {
-        // Neue Seite; Plätze absteigend ablegen, damit sie in aufsteigender Reihenfolge vergeben werden.
-        for (int32_t i = kSlotsPerPage - 1; i >= 0; --i) {
-            free_.push_back({pageCount_, i});
+        // Neue oder stillgelegte Seite; Plätze absteigend ablegen, damit sie in aufsteigender Reihenfolge vergeben werden.
+        int32_t page = 0;
+        while (page < pageCount_ && !retired_[static_cast<size_t>(page)]) ++page;
+        if (page == pageCount_) {
+            ++pageCount_;
+            usedOnPage_.push_back(0);
+            retired_.push_back(false);
         }
-        ++pageCount_;
+        retired_[static_cast<size_t>(page)] = false;
+        for (int32_t i = kSlotsPerPage - 1; i >= 0; --i) free_.push_back({page, i});
     }
     const TileSlot slot = free_.back();
     free_.pop_back();
     ++used_;
+    ++usedOnPage_[static_cast<size_t>(slot.page)];
     return slot;
 }
 
@@ -66,6 +72,14 @@ void TileAtlas::release(TileSlot slot) {
     }
     free_.push_back(slot);
     --used_;
+    --usedOnPage_[static_cast<size_t>(slot.page)];
+}
+
+void TileAtlas::retire(int32_t page) {
+    const auto index = static_cast<size_t>(page);
+    if (retired_[index] || usedOnPage_[index] != 0) return;
+    std::erase_if(free_, [page](const TileSlot& s) { return s.page == page; });
+    retired_[index] = true;
 }
 
 rhi::Rect TileAtlas::slotRect(TileSlot slot) {
@@ -84,13 +98,15 @@ TileSlot TileLayer::take(size_t tile) {
 std::vector<size_t> TileLayer::allocatedTiles() const {
     std::vector<size_t> tiles;
     for (size_t i = 0; i < slots_.size(); ++i) {
-        if (slots_[i].valid()) tiles.push_back(i);
+        if (has(i)) tiles.push_back(i);
     }
     return tiles;
 }
 
 size_t TileLayer::allocatedCount() const {
-    return static_cast<size_t>(std::count_if(slots_.begin(), slots_.end(), [](const TileSlot& s) { return s.valid(); }));
+    size_t count = 0;
+    for (size_t i = 0; i < slots_.size(); ++i) count += has(i) ? 1 : 0;
+    return count;
 }
 
 }  // namespace atelier

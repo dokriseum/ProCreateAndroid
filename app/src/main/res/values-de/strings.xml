@@ -578,6 +578,9 @@
     <string name="crop_apply">Fertig</string>
     <string name="crop_busy">Wird berechnet …</string>
     <string name="crop_failed">Die Leinwand ließ sich nicht ändern.</string>
+    <!-- Ausfall der GPU (Spec 13 §1.1) -->
+    <string name="gpu_recovered">Grafik neu gestartet. Geladen ist der Stand von %s, spätere Änderungen fehlen.</string>
+    <string name="gpu_lost_again">Die Grafik ist erneut ausgefallen. Der zuletzt gespeicherte Stand der Leinwand ist sicher.</string>
     <!-- Anpassungen (Spec 07) -->
     <string name="adjust_mode_layer">Ebene</string>
     <string name="adjust_mode_pen">Stift</string>

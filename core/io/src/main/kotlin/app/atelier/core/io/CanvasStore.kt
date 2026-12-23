@@ -27,6 +27,8 @@ class LoadedCanvas(
     val dpi: Int = CanvasManifest.DEFAULT_DPI,
     /** Zeichenhilfe (Spec 08 §1); null = nie eingerichtet. */
     val guide: DrawingGuide? = null,
+    /** Zeitpunkt des letzten Speicherns. */
+    val modified: Long = 0,
 )
 
 /** Was die Hover-Vorschau der Galerie abspielt (Spec 01 Ergänzungen): Animation, Drehteller oder Zeitraffer. */
@@ -230,8 +232,16 @@ class CanvasStore(private val root: File, private val appVersion: String = "") {
         removeUnreferenced(dir, manifest)
     }
 
-    /** Lädt eine Leinwand vollständig. */
+    /** Lädt eine Leinwand vollständig, mit allen Tiles auf einmal im Speicher. */
     fun load(id: DocumentId): LoadedCanvas {
+        val tiles = mutableListOf<TileBlob>()
+        val canvas = open(id)
+        loadTiles(id) { tiles += it }
+        return with(canvas) { LoadedCanvas(document, name, created, colors, tiles, dpi, guide, modified) }
+    }
+
+    /** Wie [load], aber ohne Tiles; die liefert [loadTiles] je Ebene. */
+    fun open(id: DocumentId): LoadedCanvas {
         val manifest = try {
             readManifest(File(directory(id), MANIFEST))
         } catch (e: SerializationException) {
@@ -248,17 +258,25 @@ class CanvasStore(private val root: File, private val appVersion: String = "") {
         } catch (e: IllegalArgumentException) {
             throw CanvasLoadException("Leinwand ungültig: ${e.message}", e)
         }
-        val columns = TileBlob.columns(document.width)
-        val tiles = pixelTiles(manifest).flatMap { (layerId, layerTiles) ->
-            layerTiles.mapNotNull { (key, fileName) ->
+        cache[id] = manifest
+        return LoadedCanvas(
+            document, manifest.name, manifest.created, manifest.colors, emptyList(), manifest.dpi, manifest.guide?.toGuide(), manifest.modified,
+        )
+    }
+
+    /** Übergibt die Tiles einer Leinwand Ebene für Ebene: so liegt nie mehr als eine im Speicher. */
+    fun loadTiles(id: DocumentId, onLayer: (List<TileBlob>) -> Unit) {
+        val manifest = storedManifest(id) ?: throw CanvasLoadException("Leinwand fehlt: $id")
+        val columns = TileBlob.columns(manifest.width)
+        for ((layerId, layerTiles) in pixelTiles(manifest)) {
+            val tiles = layerTiles.mapNotNull { (key, fileName) ->
                 val (x, y) = key.split('_').mapNotNull { it.toIntOrNull() }.takeIf { it.size == 2 } ?: return@mapNotNull null
                 val file = File(tilesDir(directory(id), layerId), fileName)
                 if (!file.isFile) return@mapNotNull null  // fehlende Datei: Tile bleibt leer
                 TileBlob(LayerId(layerId), y * columns + x, file.readBytes())
             }
+            if (tiles.isNotEmpty()) onLayer(tiles)
         }
-        cache[id] = manifest
-        return LoadedCanvas(document, manifest.name, manifest.created, manifest.colors, tiles, manifest.dpi, manifest.guide?.toGuide())
     }
 
     fun delete(id: DocumentId) {

@@ -57,8 +57,15 @@ public:
     uint64_t lastFrameId() const override { return lastFrameId_; }
     rhi::PresentStatus queryPresentTime(uint64_t frameId, int64_t& presentNanos) override;
 
+    bool lost() const override { return lost_; }
+
 private:
     GlesDevice() = default;
+    /// Fragt den Treiber nach einem Reset (nur mit robustem Kontext) und merkt ihn.
+    bool checkLost();
+    using GraphicsResetStatus = GLenum (*)();
+    GraphicsResetStatus resetStatus_ = nullptr;
+    bool lost_ = false;
     bool initEgl(ANativeWindow* window);  ///< ohne Fenster: Pbuffer-Oberfläche
     bool initPipelines();
     void initFrameTimestamps();

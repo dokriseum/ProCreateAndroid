@@ -181,8 +181,19 @@ bool GlesDevice::initEgl(ANativeWindow* window) {
         return false;
     }
 
-    const EGLint contextAttribs[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
-    context_ = eglCreateContext(display_, config, EGL_NO_CONTEXT, contextAttribs);
+    // Mit Reset-Meldung erfährt der Kern, dass der Treiber den Kontext verworfen hat. Ohne sie läse er danach leere
+    // Texturen und hielte sie für das Bild; dann bleibt nur EGL_CONTEXT_LOST beim Präsentieren.
+    if (hasExtension(eglQueryString(display_, EGL_EXTENSIONS), "EGL_EXT_create_context_robustness")) {
+        const EGLint robustAttribs[] = {EGL_CONTEXT_CLIENT_VERSION, 3,
+                                        EGL_CONTEXT_OPENGL_RESET_NOTIFICATION_STRATEGY_EXT, EGL_LOSE_CONTEXT_ON_RESET_EXT,
+                                        EGL_NONE};
+        context_ = eglCreateContext(display_, config, EGL_NO_CONTEXT, robustAttribs);
+    }
+    const bool robust = context_ != EGL_NO_CONTEXT;
+    if (!robust) {
+        const EGLint contextAttribs[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
+        context_ = eglCreateContext(display_, config, EGL_NO_CONTEXT, contextAttribs);
+    }
     if (context_ == EGL_NO_CONTEXT) {
         LOGE("eglCreateContext fehlgeschlagen: 0x%x", eglGetError());
         return false;
@@ -204,6 +215,23 @@ bool GlesDevice::initEgl(ANativeWindow* window) {
         return false;
     }
 
+    if (robust) {
+        for (const char* name : {"glGetGraphicsResetStatus", "glGetGraphicsResetStatusEXT", "glGetGraphicsResetStatusKHR"}) {
+            const bool core = std::strcmp(name, "glGetGraphicsResetStatus") == 0;
+            GLint major = 0;
+            GLint minor = 0;
+            glGetIntegerv(GL_MAJOR_VERSION, &major);
+            glGetIntegerv(GL_MINOR_VERSION, &minor);
+            const char* extensions = reinterpret_cast<const char*>(glGetString(GL_EXTENSIONS));
+            const bool available = core ? major > 3 || (major == 3 && minor >= 2)
+                                        : hasExtension(extensions, std::strstr(name, "EXT") != nullptr ? "GL_EXT_robustness"
+                                                                                                     : "GL_KHR_robustness");
+            if (!available) continue;
+            resetStatus_ = reinterpret_cast<GraphicsResetStatus>(eglGetProcAddress(name));
+            if (resetStatus_ != nullptr) break;
+        }
+    }
+
     // Wirkt erst ab dem nächsten eglSwapBuffers; ob der Treiber folgt, prüft beginFrame.
     if (singleBufferRequested_ && eglSurfaceAttrib(display_, surface_, EGL_RENDER_BUFFER, EGL_SINGLE_BUFFER) != EGL_TRUE) {
         LOGE("Front-Buffer abgelehnt: 0x%x", eglGetError());
@@ -213,6 +241,14 @@ bool GlesDevice::initEgl(ANativeWindow* window) {
     LOGI("GLES bereit: %s / %s, Front-Buffer %s", glGetString(GL_RENDERER), glGetString(GL_VERSION),
          singleBufferRequested_ ? "angefordert" : "nicht verfügbar (Doppelpufferung)");
     return true;
+}
+
+bool GlesDevice::checkLost() {
+    if (!lost_ && resetStatus_ != nullptr && resetStatus_() != GL_NO_ERROR) {
+        LOGE("Kontext vom Treiber zurückgesetzt");
+        lost_ = true;
+    }
+    return lost_;
 }
 
 void GlesDevice::initFrameTimestamps() {
@@ -405,12 +441,21 @@ std::unique_ptr<rhi::Texture> GlesDevice::createTexture(const rhi::TextureDesc& 
     } else {
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, desc.width, desc.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
     }
+    if (glGetError() == GL_OUT_OF_MEMORY) {
+        LOGE("Kein Speicher für Textur %dx%d", desc.width, desc.height);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        glDeleteTextures(1, &id);
+        return nullptr;
+    }
     if (desc.mipmaps) glGenerateMipmap(GL_TEXTURE_2D);
     glBindTexture(GL_TEXTURE_2D, 0);
 
     GLuint framebuffer = 0;
     GLuint depth = 0;
     if (desc.renderTarget) {
+        // Texturen entstehen auch mitten im Zeichnen: das aktuelle Ziel bleibt gebunden.
+        GLint previous = 0;
+        glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previous);
         glGenFramebuffers(1, &framebuffer);
         glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, id, 0);
@@ -422,7 +467,7 @@ std::unique_ptr<rhi::Texture> GlesDevice::createTexture(const rhi::TextureDesc& 
             glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, depth);
         }
         const GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(previous));
         if (status != GL_FRAMEBUFFER_COMPLETE) {
             LOGE("Framebuffer unvollständig (0x%x) für %dx%d", status, desc.width, desc.height);
             glDeleteFramebuffers(1, &framebuffer);
@@ -436,9 +481,12 @@ std::unique_ptr<rhi::Texture> GlesDevice::createTexture(const rhi::TextureDesc& 
 
 SurfaceSize GlesDevice::beginFrame(SurfaceSize requested) {
     if (eglMakeCurrent(display_, surface_, surface_, context_) != EGL_TRUE) {
-        LOGE("eglMakeCurrent im Frame fehlgeschlagen: 0x%x", eglGetError());
+        const EGLint error = eglGetError();
+        LOGE("eglMakeCurrent im Frame fehlgeschlagen: 0x%x", error);
+        if (error == EGL_CONTEXT_LOST) lost_ = true;
         return {};
     }
+    if (checkLost()) return {};
     // Maßgeblich ist der aktuelle Puffer, nicht die gemeldete Größe (siehe rhi::Device::beginFrame).
     EGLint width = 0;
     EGLint height = 0;
@@ -741,7 +789,9 @@ void GlesDevice::endFrame() {
         frameId = 0;
     }
     if (eglSwapBuffers(display_, surface_) != EGL_TRUE) {
-        LOGE("eglSwapBuffers fehlgeschlagen: 0x%x", eglGetError());
+        const EGLint error = eglGetError();
+        LOGE("eglSwapBuffers fehlgeschlagen: 0x%x", error);
+        if (error == EGL_CONTEXT_LOST) lost_ = true;
         frameId = 0;
     }
     lastFrameId_ = frameId;
@@ -776,6 +826,7 @@ bool GlesDevice::readHalf(const rhi::Texture& texture, rhi::Rect region, uint16_
     }
     glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(previous));
     const GLenum error = glGetError();
+    if (checkLost()) return false;
     if (error != GL_NO_ERROR) {
         LOGE("readRegion (RGBA16F) fehlgeschlagen: 0x%x", error);
         return false;
@@ -805,6 +856,7 @@ bool GlesDevice::readRegion(const rhi::Texture& texture, rhi::Rect region, void*
                  static_cast<GLsizei>(region.height), GL_RGBA, GL_UNSIGNED_BYTE, out);
     glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(previous));
     const GLenum error = glGetError();
+    if (checkLost()) return false;
     if (error != GL_NO_ERROR) {
         LOGE("readRegion fehlgeschlagen: 0x%x", error);
         return false;

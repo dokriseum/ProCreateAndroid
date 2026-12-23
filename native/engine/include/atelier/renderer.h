@@ -19,6 +19,7 @@
 #include "atelier/quickshape.h"
 #include "atelier/rhi/rhi.h"
 #include "atelier/stroke_filter.h"
+#include "atelier/tile_store.h"
 #include "atelier/tiles.h"
 #include "atelier/types.h"
 #include "atelier/undo.h"
@@ -181,6 +182,8 @@ public:
     bool idleForSpill() const;
     /// Ruhezeit nach der letzten Eingabe, bevor zurückgelesen wird.
     static constexpr int64_t kSpillIdleMillis = 300;
+    /// So viele zuletzt benutzte Tiles bleiben beim Auslagern liegen (mehr, als ein Zeichenaufruf Quellen hat).
+    static constexpr uint64_t kPinnedUses = 64;
     /// Liest bis zu maxTiles Undo-Kopien von der GPU zurück und komprimiert sie; liefert, wie viele übrig sind.
     size_t spillSnapshots(rhi::Device& device, size_t maxTiles);
 
@@ -192,9 +195,9 @@ public:
     std::optional<rhi::Color> sampleColor(rhi::Device& device, float canvasX, float canvasY, bool activeLayerOnly,
                                           int32_t size);
     /// Speichern (Spec 09 §1): Tiles der Ebenen des Dokuments, die sich seit dem letzten Aufruf geändert haben, und
-    /// alle belegten Tiles der Ebenen in fullLayers. Leere data = Tile ist jetzt leer. Ohne Gerät aus den beim
-    /// Freigeben gesicherten Seiten; Tiles, die sich nicht lesen lassen, bleiben für den nächsten Aufruf vorgemerkt.
-    std::vector<TileData> exportTiles(rhi::Device* device, const std::vector<int64_t>& fullLayers);
+    /// alle belegten Tiles der Ebenen in fullLayers. Leere data = Tile ist jetzt leer. Ohne Gerät aus der
+    /// Ablage. Lässt sich etwas nicht lesen, ist das Ergebnis leer, *ok false und alles bleibt vorgemerkt.
+    std::vector<TileData> exportTiles(rhi::Device* device, const std::vector<int64_t>& fullLayers, bool* ok = nullptr);
     /// Welche Sichtbarkeit ein gelesenes Bild hat (Spec 04 Ergänzungen: Solo-Sichtbarkeit, private Ebenen).
     enum class CanvasView {
         Display,   ///< wie angezeigt (mit Solo)
@@ -304,6 +307,20 @@ public:
     /// Seit Erzeugung neu zusammengesetzte Tiles des fertigen Bilds.
     size_t finalTilesComposed() const { return finalTilesComposed_; }
     int32_t layerPageCount() const { return layerAtlas_.pageCount(); }
+    /// Ebenen-Tiles, die gerade einen Atlasplatz haben.
+    size_t residentTiles() const { return layerAtlas_.usedSlots(); }
+    const TileStore& tileStore() const { return store_; }
+
+    // Speicher (Spec 13 §1.1)
+    /// gpuBytes: Budget für Ebenen-Tiles auf der GPU (0 = unbegrenzt); darüber wandert am längsten Unbenutztes in die
+    /// Ablage, die aktive Ebene nie. storeBytes und directory: siehe TileStore::configure.
+    void setMemoryBudget(size_t gpuBytes, size_t storeBytes, const std::string& directory);
+    /// Speicherdruck: Moderate halbiert den Bestand auf der GPU, Critical lagert alles aus, was geht, auch aus dem
+    /// Arbeitsspeicher in die Datei. Nicht mitten in einem Zeichenaufruf aufrufen.
+    enum class Pressure { Moderate, Critical };
+    void trimMemory(rhi::Device* device, Pressure pressure);
+    /// true, wenn Pixel einer Ebene mit dem Gerät verloren gingen: ab dann nichts mehr speichern.
+    bool contentLost() const { return contentLost_; }
 
 private:
     /// ShapeRestore: Tiles des Eintrags record auf den Stand davor zurücksetzen (Form neu zeichnen).
@@ -322,6 +339,31 @@ private:
     rhi::TextureDesc scratchDesc() const;
     size_t pixelBytes() const { return rhi::bytesPerPixel(pageFormat_); }
     size_t pageBytes() const;
+
+    /// Sorgt dafür, dass ein belegtes Tile einen Atlasplatz hat (lädt es sonst aus der Ablage). Ändert weder Ziel noch
+    /// Scissor. Vor jedem Zugriff über slot() auf eine Ebene aufrufen; layerInput tut es selbst.
+    void ensureResident(const TileLayer& layer, size_t tile);
+    /// Platz zum Beschreiben: legt bei Bedarf ein leeres Tile an und verwirft die dann veraltete Kopie in der Ablage.
+    void prepareWrite(rhi::Device& device, TileLayer& layer, size_t tile);
+    /// Leert ein Tile (Platz und Kopie).
+    void dropTile(TileLayer& layer, size_t tile);
+    /// Nimmt ein Tile von der GPU; ohne gültige Kopie wird es vorher zurückgelesen.
+    void evict(rhi::Device& device, TileLayer& layer, size_t tile);
+    /// Lagert aus, bis höchstens targetTiles übrig sind (soweit möglich).
+    void evictTo(rhi::Device& device, size_t targetTiles, bool includeActive);
+    /// Budget einhalten; nur zwischen Zeichenschritten, nie während Texturen für einen Aufruf gesammelt werden.
+    void trimLayers(rhi::Device& device);
+    /// Alle Ebenen-Tiles in die Ablage (vor dem Freigeben des Geräts); false, wenn etwas nicht lesbar war.
+    bool storeAll(rhi::Device& device);
+    void storeTile(TileLayer& layer, size_t tile, const uint8_t* pixels);
+    template <typename F>
+    void forEachLayer(F f) {
+        for (TileLayer& layer : layers_) f(layer);
+        for (auto& [id, layer] : removed_) f(layer);
+    }
+    void retireEmptyPages(TileAtlas& atlas, Pages& pages);
+    /// Platz samt Textur der Seite; ist die GPU voll, wird ausgelagert, sonst GpuFailure.
+    TileSlot claimSlot(rhi::Device& device, TileAtlas& atlas, Pages& pages);
     /// Tile-Ausschnitt im Speicherformat lesen bzw. schreiben (RGBA8 oder RGBA16F).
     bool readNative(rhi::Device& device, const rhi::Texture& page, rhi::Rect region, std::vector<uint8_t>& out);
     void writeNative(rhi::Device& device, rhi::Texture& page, rhi::Rect region, const std::vector<uint8_t>& pixels);
@@ -381,7 +423,7 @@ private:
                          std::vector<bool>* empty);
     /// Schreibt RGBA8 der ganzen Leinwand (canvas) für ein Tile in die Ebene; ganz leer = Tile freigeben.
     void writeCanvasTile(rhi::Device& device, size_t layerIndex, size_t tile, const std::vector<uint8_t>& canvas);
-    void importTiles(rhi::Device& device, const std::vector<TileData>& tiles);
+    void importTiles(const std::vector<TileData>& tiles);
     void placeImage(rhi::Device& device, int64_t layer, const std::vector<uint8_t>& canvasPixels);
     /// Merkt ein Tile einer Ebene zum Speichern vor.
     void markUnsaved(int64_t layer, size_t tile) { unsaved_[layer].insert(tile); }
@@ -698,12 +740,17 @@ private:
     int64_t lastInputMillis_ = 0;
     Pages layerPages_;
     Pages cachePages_;
-    std::vector<std::vector<uint8_t>> savedPages_;  ///< Ebenen-Atlasseiten zwischen release und init
-    rhi::TextureFormat savedFormat_ = rhi::TextureFormat::RGBA8;  ///< Format von savedPages_
+    rhi::Device* device_ = nullptr;     ///< zwischen init und release: für das Nachladen ausgelagerter Tiles
+    TileStore store_;                   ///< Ebenen-Tiles außerhalb der GPU
+    uint64_t useClock_ = 0;
+    size_t budgetTiles_ = 0;            ///< 0 = unbegrenzt
+    size_t storeBudget_ = 0;
+    bool contentLost_ = false;
+    std::vector<uint8_t> storedBytes_;  ///< Zwischenspeicher beim Laden und Auslagern
+    std::vector<uint8_t> loadPixels_;   ///< getrennt von tilePixels_: geladen wird auch mitten in deren Benutzung
     rhi::TextureFormat pageFormat_ = rhi::TextureFormat::RGBA8;   ///< Format der Ebenen- und Zwischenseiten
     bool formatChosen_ = false;  ///< pageFormat_ beim ersten init festgelegt
     int32_t colorProof_ = 0;
-    std::vector<size_t> pagesToClear_;              ///< Seiten, deren Inhalt verloren ging (beim nächsten Frame leeren)
     bool strokeVisible_ = false;  ///< Strich-Puffer hat Inhalt des laufenden Strichs
 
     // Bereichsweises Neuzeichnen im Front-Buffer-Betrieb

@@ -91,11 +91,16 @@ Dünne Abstraktion mit zwei Backends:
   - Ebenen und Komposit-Caches liegen in getrennten Atlanten, weil GL nicht aus der Textur lesen darf, in die es zeichnet.
   - Die Caches sind selbst Tile-Ebenen und werden tile-genau neu aufgebaut.
   - Beim Skalieren klemmt der Shader die Abtastung auf den Atlasplatz, damit Nachbarplätze nicht einbluten.
-  - Vor einem Gerätewechsel werden die Ebenenseiten zurückgelesen; die Caches werden danach neu aufgebaut.
+  - Vor einem Gerätewechsel wandern die Ebenen in die Ablage (siehe M4-RD-01); die Caches werden danach neu aufgebaut.
+- Stand M4-RD-01:
+  - Ein Ebenen-Tile hat einen Atlasplatz, eine komprimierte Kopie in der Ablage (`TileStore`) oder beides. Das Format der Kopie ist das der Tile-Dateien; Geladenes geht deshalb unverändert in die Ablage und kommt erst beim Gebrauch auf die GPU.
+  - Über dem GPU-Budget verlassen am längsten unbenutzte Tiles den Atlas, die aktive Ebene bleibt. Die Ablage hat ihr eigenes Budget im Arbeitsspeicher, der Rest liegt in einer namenlosen Datei im Cache-Ordner.
+  - Lehnt die GPU eine Atlasseite ab, wird ausgelagert und noch einmal versucht. Scheitert das, wirft der Renderer `GpuFailure`.
+  - Fällt das Gerät aus (`rhi::Device::lost`) und lagen nicht alle Ebenen in der Ablage, endet die Sitzung (`Engine::sessionLoss`): kein Zeichnen, kein Export. Die App öffnet dann den gespeicherten Stand mit einer neuen Engine. Nach zwei Ausfällen von Vulkan im selben Prozess übernimmt GLES.
 - Noch offen:
+  - Undo-Tiles auf dem Gerätespeicher; sie liegen komprimiert im Arbeitsspeicher, begrenzt auf 256 MB.
   - Strich-Puffer in Leinwandgröße statt nur der berührten Tiles; für sehr große Leinwände nötig.
   - Mipmaps für starkes Herauszoomen (mit Pan/Zoom, M1-IN-02).
-  - LRU-Auslagerung und LZ4.
   - Instanziertes Zeichnen der Tiles bei sehr vielen Tiles pro Frame.
 
 ## 5. Dokumentmodell

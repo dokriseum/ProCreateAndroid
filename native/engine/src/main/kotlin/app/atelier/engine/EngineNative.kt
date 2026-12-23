@@ -137,6 +137,11 @@ internal interface EngineNative {
     fun shapeEdit(handle: Long, record: Long, op: Int, index: Int, x: Float, y: Float, amount: Float)
     fun historyBytes(handle: Long): Long
 
+    /** 0 = läuft, 1 = GPU ausgefallen, 2 = GPU-Speicher reicht nicht. */
+    fun sessionLoss(handle: Long): Int
+    fun setMemoryBudget(handle: Long, gpuBytes: Long, storeBytes: Long, directory: String)
+    fun trimMemory(handle: Long, critical: Boolean)
+
     /** Neueres Vorschaubild nach buffer (RGBA8), Breite/Höhe nach size; Rückgabe Version, 0 = keins/kein neueres. */
     fun thumbnail(handle: Long, layer: Long, knownVersion: Long, buffer: ByteBuffer, size: IntArray): Long
 
@@ -275,6 +280,10 @@ internal object JniEngineNative : EngineNative {
     override fun shapeEdit(handle: Long, record: Long, op: Int, index: Int, x: Float, y: Float, amount: Float) =
         nativeShapeEdit(handle, record, op, index, x, y, amount)
     override fun historyBytes(handle: Long): Long = nativeHistoryBytes(handle)
+    override fun sessionLoss(handle: Long): Int = nativeSessionLoss(handle)
+    override fun setMemoryBudget(handle: Long, gpuBytes: Long, storeBytes: Long, directory: String) =
+        nativeSetMemoryBudget(handle, gpuBytes, storeBytes, directory)
+    override fun trimMemory(handle: Long, critical: Boolean) = nativeTrimMemory(handle, critical)
     override fun thumbnail(handle: Long, layer: Long, knownVersion: Long, buffer: ByteBuffer, size: IntArray): Long =
         nativeThumbnail(handle, layer, knownVersion, buffer, size)
     override fun setLayers(
@@ -377,6 +386,9 @@ internal object JniEngineNative : EngineNative {
     )
     private external fun nativeShapeEdit(handle: Long, record: Long, op: Int, index: Int, x: Float, y: Float, amount: Float)
     private external fun nativeHistoryBytes(handle: Long): Long
+    private external fun nativeSessionLoss(handle: Long): Int
+    private external fun nativeSetMemoryBudget(handle: Long, gpuBytes: Long, storeBytes: Long, directory: String)
+    private external fun nativeTrimMemory(handle: Long, critical: Boolean)
     private external fun nativeThumbnail(
         handle: Long,
         layer: Long,

@@ -19,6 +19,9 @@ namespace {
 
 constexpr const char* kPreferenceProperty = "debug.atelier.renderer";
 
+/// Fällt der Vulkan-Treiber so oft aus, geht es in diesem Prozess mit GLES weiter.
+constexpr int kMaxVulkanLosses = 2;
+
 std::once_flag selectionOnce;
 rhi::Backend selection = rhi::Backend::Gles;
 /// Vulkan ließ sich trotz bestandener Prüfung nicht einrichten: ab dann nur noch GLES.
@@ -48,6 +51,7 @@ void select() {
 
 rhi::Backend effective() {
     std::call_once(selectionOnce, select);
+    if (vulkan::VulkanDevice::losses() >= kMaxVulkanLosses) return rhi::Backend::Gles;
     return vulkanFailed.load() ? rhi::Backend::Gles : selection;
 }
 

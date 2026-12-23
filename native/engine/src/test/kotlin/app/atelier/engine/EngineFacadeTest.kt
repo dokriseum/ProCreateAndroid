@@ -244,6 +244,15 @@ class EngineFacadeTest {
             return n
         }
         override fun historyBytes(handle: Long): Long = 1234
+        var loss = 0
+        val memoryCalls = mutableListOf<String>()
+        override fun sessionLoss(handle: Long): Int = loss
+        override fun setMemoryBudget(handle: Long, gpuBytes: Long, storeBytes: Long, directory: String) {
+            memoryCalls += "budget $gpuBytes $storeBytes $directory"
+        }
+        override fun trimMemory(handle: Long, critical: Boolean) {
+            memoryCalls += "trim $critical"
+        }
         var thumbnailVersion = 0L
         override fun thumbnail(handle: Long, layer: Long, knownVersion: Long, buffer: ByteBuffer, size: IntArray): Long {
             calls += "thumbnail($layer)"
@@ -667,6 +676,22 @@ class EngineFacadeTest {
         }
         assertEquals((1L..70L).toList(), seen)
         assertEquals(1234L, engine.historyBytes())
+    }
+
+    @Test
+    fun `Speicherbudget und Ausfall der GPU`() {
+        val native = FakeNative()
+        val engine = EngineFacade(native)
+        assertEquals(SessionLoss.None, engine.sessionLoss)
+        engine.setMemoryBudget(100, 50, java.io.File("ablage"))
+        engine.trimMemory(critical = true)
+        assertEquals(listOf("budget 100 50 ablage", "trim true"), native.memoryCalls)
+        native.loss = 2
+        assertEquals(SessionLoss.OutOfMemory, engine.sessionLoss)
+        engine.close()
+        engine.trimMemory(critical = false)  // onTrimMemory kann nach dem Schließen kommen
+        assertEquals(2, native.memoryCalls.size)
+        assertEquals(SessionLoss.None, engine.sessionLoss)
     }
 
     @Test
