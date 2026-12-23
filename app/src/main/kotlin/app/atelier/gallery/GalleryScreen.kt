@@ -84,6 +84,15 @@ import app.atelier.R
 import app.atelier.core.document.ColorProfile
 import app.atelier.core.document.DocumentId
 import app.atelier.core.io.CanvasInfo
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import app.atelier.core.io.PreviousState
+import app.atelier.core.io.GalleryCheck
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.asImageBitmap
+import android.text.format.DateUtils
+import android.graphics.BitmapFactory
+import android.content.res.Resources
 import app.atelier.core.io.gallery.GalleryItem
 import app.atelier.core.io.gallery.GalleryLayout
 import app.atelier.core.io.gallery.GallerySort
@@ -118,6 +127,11 @@ interface GalleryActions {
     fun duplicateAll(keys: List<String>) = keys.forEach { duplicate(DocumentId(it)) }
     fun deleteAll(keys: List<String>) = keys.forEach { delete(DocumentId(it)) }
     fun share(keys: List<String>, options: ExportOptions) {}
+    /** Früherer Stand (Spec 13 §1.2): ansehen und mit dem aktuellen tauschen. */
+    suspend fun previousState(id: DocumentId): PreviousState? = null
+    fun restorePrevious(id: DocumentId) {}
+    /** Leinwände mit fehlendem oder unlesbarem Manifest suchen und herstellen. */
+    fun checkGallery() {}
 }
 
 private val SwipeThreshold = 48.dp
@@ -160,6 +174,7 @@ fun GalleryScreen(
     var renamingStack by remember { mutableStateOf<GalleryItem.Stack?>(null) }
     var deleting by remember { mutableStateOf<List<String>?>(null) }
     var sharing by remember { mutableStateOf<List<String>?>(null) }
+    var restoring by remember { mutableStateOf<CanvasInfo?>(null) }
     var revealed by remember { mutableStateOf<String?>(null) }
     var openStack by rememberSaveable { mutableStateOf<String?>(null) }
     var selecting by rememberSaveable { mutableStateOf(false) }
@@ -308,6 +323,16 @@ fun GalleryScreen(
                                 modifier = Modifier.testTag("gallery-sort-${s.name}"),
                             )
                         }
+                        // Auch hier, nicht nur in der Hilfe: ohne lesbare Leinwand käme man dort nicht hin.
+                        HorizontalDivider()
+                        DropdownMenuItem(
+                            text = { Text("    " + stringResource(R.string.help_check_gallery)) },
+                            onClick = {
+                                sortOpen = false
+                                actions.checkGallery()
+                            },
+                            modifier = Modifier.testTag("gallery-check-all"),
+                        )
                     }
                 }
                 TextButton(onClick = actions::importFile, modifier = Modifier.testTag("gallery-import")) {
@@ -406,6 +431,7 @@ fun GalleryScreen(
                                 onShare = { revealed = null; sharing = listOf(key) },
                                 onDuplicate = { revealed = null; actions.duplicate(item.info.id) },
                                 onDelete = { revealed = null; deleting = listOf(key) },
+                                onRestore = if (item.info.hasPrevious) ({ revealed = null; restoring = item.info }) else null,
                             )
                             is GalleryItem.Stack -> StackTile(
                                 stack = item,
@@ -501,6 +527,17 @@ fun GalleryScreen(
                 ) { Text(stringResource(R.string.gallery_delete)) }
             },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text(stringResource(R.string.gallery_cancel)) } },
+        )
+    }
+    restoring?.let { info ->
+        RestoreDialog(
+            info = info,
+            load = { actions.previousState(info.id) },
+            onConfirm = {
+                actions.restorePrevious(info.id)
+                restoring = null
+            },
+            onDismiss = { restoring = null },
         )
     }
     sharing?.let { chosen ->
@@ -710,6 +747,7 @@ private fun CanvasTile(
     onShare: () -> Unit,
     onDuplicate: () -> Unit,
     onDelete: () -> Unit,
+    onRestore: (() -> Unit)?,
 ) {
     // Hover-Vorschau: nach kurzem Verweilen laden und abspielen; nicht beim Auswählen oder Ziehen.
     var hovering by remember { mutableStateOf(false) }
@@ -734,6 +772,7 @@ private fun CanvasTile(
         onShare = onShare,
         onDuplicate = onDuplicate,
         onDelete = onDelete,
+        onRestore = onRestore,
         modifier = Modifier.hoverTracking { hovering = it },
     ) {
         Preview(info, thumbnail) {
@@ -820,6 +859,7 @@ private fun TileFrame(
     onDuplicate: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
+    onRestore: (() -> Unit)? = null,
     preview: @Composable () -> Unit,
 ) {
     val swipePx = with(LocalDensity.current) { SwipeThreshold.toPx() }
@@ -863,20 +903,28 @@ private fun TileFrame(
                 }
             }
             if (state.revealed) {
-                Row(
+                Column(
+                    horizontalAlignment = Alignment.End,
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
                         .clip(RoundedCornerShape(8.dp))
                         .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.95f)),
                 ) {
-                    TextButton(onClick = onShare, modifier = Modifier.testTag("gallery-share-$key")) {
-                        Text(stringResource(R.string.gallery_share))
+                    Row {
+                        TextButton(onClick = onShare, modifier = Modifier.testTag("gallery-share-$key")) {
+                            Text(stringResource(R.string.gallery_share))
+                        }
+                        TextButton(onClick = onDuplicate, modifier = Modifier.testTag("gallery-duplicate-$key")) {
+                            Text(stringResource(R.string.gallery_duplicate))
+                        }
+                        TextButton(onClick = onDelete, modifier = Modifier.testTag("gallery-delete-$key")) {
+                            Text(stringResource(R.string.gallery_delete), color = MaterialTheme.colorScheme.error)
+                        }
                     }
-                    TextButton(onClick = onDuplicate, modifier = Modifier.testTag("gallery-duplicate-$key")) {
-                        Text(stringResource(R.string.gallery_duplicate))
-                    }
-                    TextButton(onClick = onDelete, modifier = Modifier.testTag("gallery-delete-$key")) {
-                        Text(stringResource(R.string.gallery_delete), color = MaterialTheme.colorScheme.error)
+                    if (onRestore != null) {
+                        TextButton(onClick = onRestore, modifier = Modifier.testTag("gallery-restore-$key")) {
+                            Text(stringResource(R.string.gallery_restore))
+                        }
                     }
                 }
             }
@@ -1060,4 +1108,50 @@ private fun NumberField(label: Int, value: String, onChange: (String) -> Unit, t
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
         modifier = modifier.testTag(tag),
     )
+}
+
+/** Rückfrage mit Vorschau und Zeitpunkt des früheren Stands. */
+@Composable
+private fun RestoreDialog(info: CanvasInfo, load: suspend () -> PreviousState?, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    var state by remember(info.id) { mutableStateOf<PreviousState?>(null) }
+    var image by remember(info.id) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(info.id) {
+        val found = load() ?: return@LaunchedEffect
+        state = found
+        image = found.thumbnail?.let { file ->
+            withContext(Dispatchers.IO) { BitmapFactory.decodeFile(file.path)?.asImageBitmap() }
+        }
+    }
+    val context = LocalContext.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.gallery_restore)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                image?.let {
+                    Image(it, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxWidth().height(180.dp))
+                }
+                state?.let {
+                    val time = DateUtils.formatDateTime(
+                        context, it.modified, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_SHOW_YEAR,
+                    )
+                    Text(stringResource(R.string.gallery_restore_state, time, it.width, it.height))
+                }
+                Text(stringResource(R.string.gallery_restore_text))
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm, enabled = state != null, modifier = Modifier.testTag("gallery-restore-confirm")) {
+                Text(stringResource(R.string.gallery_restore_confirm))
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.gallery_cancel)) } },
+    )
+}
+
+/** Ergebnis von „Galerie prüfen" in einem Satz; null = das Prüfen selbst scheiterte. */
+fun galleryCheckText(resources: Resources, result: GalleryCheck?): String = when {
+    result == null -> resources.getString(R.string.gallery_check_failed)
+    result.repaired == 0 && result.unreadable == 0 -> resources.getString(R.string.gallery_check_ok)
+    else -> resources.getString(R.string.gallery_check_result, result.repaired, result.unreadable)
 }

@@ -1162,4 +1162,21 @@
     <string name="environment_neutral">Neutral</string>
     <!-- Interop-Import (Spec 09 §2) -->
     <string name="import_background_name">Hintergrundfarbe</string>
+    <string name="gallery_restore">Früheren Stand wiederherstellen</string>
+    <string name="gallery_restore_state">Gespeichert %1$s, %2$d × %3$d px</string>
+    <string name="gallery_restore_text">Der jetzige Stand bleibt erhalten und wird zum früheren. Noch einmal wiederherstellen macht das rückgängig.</string>
+    <string name="gallery_restore_confirm">Wiederherstellen</string>
+    <string name="gallery_check_ok">Alle Leinwände sind lesbar.</string>
+    <string name="gallery_check_result">Wiederhergestellt: %1$d. Nicht lesbar: %2$d.</string>
+    <string name="gallery_check_failed">Die Galerie ließ sich nicht vollständig prüfen. Ist genug Speicher frei?</string>
+    <string name="help_check_gallery">Galerie prüfen</string>
+    <string name="help_log">Protokoll</string>
+    <string name="log_hint">Bleibt auf diesem Gerät, solange du es nicht teilst. Enthält App-Version, Gerät, Leinwandgröße, Pinselnamen und die letzten Aktionen, aber keine Bilder und keine Titel.</string>
+    <string name="log_empty">Noch nichts aufgezeichnet.</string>
+    <string name="save_device_full">Der Gerätespeicher ist voll. Die Leinwand bleibt offen, der zuletzt gespeicherte Stand ist sicher. Der Zeitraffer pausiert.</string>
+    <string name="save_failed">Das Speichern hat nicht geklappt. Die Leinwand bleibt offen, Atelier versucht es weiter.</string>
+    <string name="save_leave_title">Letzte Änderungen nicht gespeichert</string>
+    <string name="save_leave_text">Die letzten Änderungen ließen sich nicht speichern, meist weil der Speicher voll ist. Gib Platz frei und schließe die Leinwand noch einmal, oder verwirf die Änderungen.</string>
+    <string name="save_leave_stay">Offen lassen</string>
+    <string name="save_leave_discard">Änderungen verwerfen</string>
 </resources>

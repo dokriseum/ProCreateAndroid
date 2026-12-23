@@ -25,6 +25,9 @@ data class CanvasSnapshot(
     val guide: DrawingGuide? = null,
 )
 
+/** Warum das letzte Speichern scheiterte. */
+enum class SaveProblem { DeviceFull, WriteFailed }
+
 /**
  * Speichern der geöffneten Leinwand (Spec 09 §1): merkt sich Änderungen ([markChanged]) und schreibt bei [save] die
  * geänderten Tiles samt Manifest – im Hintergrund, nacheinander, ohne den Main-Thread zu blockieren (Spec 10:
@@ -39,11 +42,22 @@ class CanvasPersistence(
     private val io: CoroutineDispatcher,
     private val clock: () -> Long = System::currentTimeMillis,
     private val created: Long = clock(),
+    /** Den beim Öffnen vorgefundenen Stand mit der ersten Änderung als früheren Stand behalten (Spec 13 §1.2). */
+    keepOpened: Boolean = false,
 ) {
     private val mutex = Mutex()
     private var version = 0L
     private var savedVersion = 0L
     private var exportEverything = false
+
+    @Volatile
+    private var keepPrevious = keepOpened
+    private var announced = false
+
+    /** Grund, wenn das letzte Speichern scheiterte; null nach einem Erfolg. */
+    @Volatile
+    var problem: SaveProblem? = null
+        private set
 
     /** Gibt es Änderungen seit dem letzten erfolgreichen Speichern? */
     val dirty: Boolean get() = version != savedVersion
@@ -51,6 +65,14 @@ class CanvasPersistence(
     fun markChanged() {
         version++
     }
+
+    /** Der zuletzt gespeicherte Stand wird mit der nächsten Änderung zum früheren (vor dem Glätten). */
+    fun keepLastSaved() {
+        keepPrevious = true
+    }
+
+    /** Meldung fällig? Einmal je Störung, erst nach einem gelungenen Speichern wieder. */
+    fun takeProblem(): SaveProblem? = problem?.takeIf { !announced }?.also { announced = true }
 
     /**
      * Speichert [snapshot] (auf dem Main-Thread erfasst); true bei Erfolg. Läuft schon ein Speichern, wird danach
@@ -63,20 +85,29 @@ class CanvasPersistence(
             mutex.withLock {
                 val document = snapshot.document
                 val full = if (exportEverything) document.pixelLayerIds else store.layersWithoutTiles(document)
-                val data = exportTiles(full) ?: return@withLock false
+                val data = exportTiles(full)
+                if (data == null) {
+                    exportEverything = true  // nach einer Zeitüberschreitung kann der Kern den Export noch zu Ende führen
+                    return@withLock false
+                }
                 try {
-                    store.save(
+                    val kept = store.save(
                         document, snapshot.name, snapshot.colors.toCanvasColors(), data.tiles,
                         now = clock(), created = created, thumbnail = data.thumbnail, guide = snapshot.guide,
+                        keepPrevious = keepPrevious, completeLayers = full,
                     )
+                    if (kept) keepPrevious = false
                     exportEverything = false
+                    problem = null
                     true
                 } catch (e: IOException) {
                     exportEverything = true  // die Tiles gelten im Kern schon als gespeichert
+                    problem = if (store.isFull(e)) SaveProblem.DeviceFull else SaveProblem.WriteFailed
                     false
                 }
             }
         }
+        if (ok) announced = false
         if (ok && captured > savedVersion) savedVersion = captured
         return ok
     }

@@ -170,6 +170,11 @@ TEST(EngineLatency, FrameMitEingabeWirdGemessen) {
     engine.pushInput(&sample, 1);
 
     ASSERT_TRUE(waitUntil([&] { return engine.latencyStats().toSwap.count == 1; }));
+    const auto diagnostics = engine.takeDiagnostics();
+    EXPECT_GE(diagnostics.frames, 1);
+    EXPECT_LE(diagnostics.slowFrames, diagnostics.frames);
+    EXPECT_GT(diagnostics.slowestMs, 0.0);
+    EXPECT_EQ(diagnostics.gpu, "Testgerät");
     const auto s = engine.latencyStats().toSwap;
     EXPECT_GE(s.lastMs, 5.0);
     EXPECT_LT(s.lastMs, 1000.0);

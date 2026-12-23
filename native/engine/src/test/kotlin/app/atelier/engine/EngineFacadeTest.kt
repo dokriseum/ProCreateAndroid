@@ -247,6 +247,10 @@ class EngineFacadeTest {
         var loss = 0
         val memoryCalls = mutableListOf<String>()
         override fun sessionLoss(handle: Long): Int = loss
+        override fun takeDiagnostics(handle: Long, out: DoubleArray): String {
+            doubleArrayOf(120.0, 3.0, 61.5).copyInto(out)
+            return "GPU"
+        }
         override fun setMemoryBudget(handle: Long, gpuBytes: Long, storeBytes: Long, directory: String) {
             memoryCalls += "budget $gpuBytes $storeBytes $directory"
         }
@@ -688,6 +692,7 @@ class EngineFacadeTest {
         assertEquals(listOf("budget 100 50 ablage", "trim true"), native.memoryCalls)
         native.loss = 2
         assertEquals(SessionLoss.OutOfMemory, engine.sessionLoss)
+        assertEquals(EngineDiagnostics("GPU", 120, 3, 61.5), engine.takeDiagnostics())
         engine.close()
         engine.trimMemory(critical = false)  // onTrimMemory kann nach dem Schließen kommen
         assertEquals(2, native.memoryCalls.size)

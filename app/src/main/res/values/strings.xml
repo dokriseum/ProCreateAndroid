@@ -1164,4 +1164,21 @@
     <string name="environment_neutral">Neutral</string>
     <!-- Interop-Import (Spec 09 §2) -->
     <string name="import_background_name">Background color</string>
+    <string name="gallery_restore">Restore earlier version</string>
+    <string name="gallery_restore_state">Saved %1$s, %2$d × %3$d px</string>
+    <string name="gallery_restore_text">The current version is kept and becomes the earlier one. Restore again to undo this.</string>
+    <string name="gallery_restore_confirm">Restore</string>
+    <string name="gallery_check_ok">All canvases are readable.</string>
+    <string name="gallery_check_result">Restored: %1$d. Not readable: %2$d.</string>
+    <string name="gallery_check_failed">The gallery could not be checked completely. Is there enough free storage?</string>
+    <string name="help_check_gallery">Check gallery</string>
+    <string name="help_log">Activity log</string>
+    <string name="log_hint">Stays on this device unless you share it. Contains app version, device, canvas size, brush names and recent actions, but no images and no titles.</string>
+    <string name="log_empty">Nothing recorded yet.</string>
+    <string name="save_device_full">This device is out of storage. Your canvas stays open and the last saved version is safe. Time-lapse is paused.</string>
+    <string name="save_failed">Saving did not work. Your canvas stays open; Atelier will try again.</string>
+    <string name="save_leave_title">Latest changes not saved</string>
+    <string name="save_leave_text">The last changes could not be saved, usually because storage is full. Free up some space and close the canvas again, or discard these changes.</string>
+    <string name="save_leave_stay">Keep canvas open</string>
+    <string name="save_leave_discard">Discard changes</string>
 </resources>

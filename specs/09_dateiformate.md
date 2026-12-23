@@ -33,6 +33,8 @@ history/                             # optional: Undo-Historie (nicht persistier
 
 > **Stand M1-IO-02:** Das Manifest trägt zusätzlich `dpi` (Standard 132, fehlt in älteren Ständen). Neben dem Manifest liegt `thumbnail.webp` (512 px lange Kante, flächengemittelt verkleinert), geschrieben bei jedem Speichern mit GPU; ohne GPU bleibt das alte Vorschaubild. Die Galerie startet direkt auf dem Arbeitsverzeichnis: Anlegen schreibt ein Manifest ohne Tiles, Duplizieren kopiert das Verzeichnis nach `<neue-id>.neu/`, schreibt dort das Manifest mit neuer ID und Name und benennt es dann um; übrig gebliebene `*.neu`-Verzeichnisse werden beim Start der Galerie entfernt. Verzeichnisse, deren Name nicht zur ID im Manifest passt, werden nicht aufgelistet.
 
+> **Stand M4-IO-01:** Früherer Stand neben dem aktuellen: `previous.json` (Manifest), `previous.webp` (Vorschaubild), nach einer Größenänderung `previous-selections/`. Beide Manifeste nennen ihre Tiles beim Dateinamen und teilen sich unveränderte; aufgeräumt wird nur, was keines nennt. Reihenfolge beim Speichern: Tiles, beide Manifeste als Nachbardatei, dann `previous.json` und `manifest.json` umbenennen, danach Vorschaubild und Aufräumen. Scheitert es vor dem Umbenennen, verschwinden die neuen Dateien wieder. Wiederherstellen tauscht beide Manifeste über `previous.swap.json`; ein unterbrochener Tausch wird beim nächsten Zugriff beendet oder verworfen. Die Revision liegt danach über beiden Ständen, damit kein Tile-Name doppelt vergeben wird. Ein von „Galerie prüfen" ersetztes Manifest bleibt als `manifest.broken.json` liegen. Beim Duplizieren bleibt der frühere Stand beim Original.
+
 ## 2. Import
 
 | Format | Phase | Hinweise |

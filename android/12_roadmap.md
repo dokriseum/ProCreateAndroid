@@ -110,7 +110,7 @@ Reihenfolge nach Nutzen und Aufwand: zuerst Stufe A (von oben nach unten), dann 
 | M4-LY-01 | Ebenenkomfort: Farbmarkierung (8 Farben) an Ebene und Gruppe, gemeinsame Deckkraft bei Mehrfachauswahl, Einfügen in eine Maske, Pipette nur aus der aktiven Ebene | Markierung steht im Manifest und übersteht Duplizieren; jede Änderung ist ein Rückgängig-Schritt | S | 04 |
 | M4-TL-01 | Radialsymmetrie mit 2–32 Sektoren, mit Spiegelung nur gerade Zahlen | Alte Leinwände behalten 8 Sektoren; Golden-Test für 5 und 12 | S | 08 §1 |
 | M4-FX-01 | Weitere Anpassungen: Tontrennung, Schwarz-Weiß, Farbtemperatur, Dynamik, Kontur um den Ebeneninhalt, Linien aus Scan freistellen (Papier wird transparent), Verpixeln | Ebene und Aufmalen, 8 und 16 Bit, Golden-Test je Filter | M | 07 |
-| M4-IO-01 | Datensicherheit: letzter guter Stand je Leinwand, aus der Galerie wiederherstellbar; volles Gerät meldet sich, die Leinwand bleibt offen und der alte Stand ganz; lokales Fehlerprotokoll, das nur auf Wunsch geteilt wird | Tests mit vollem Speicher und Abbruch während des Speicherns; das Protokoll enthält keine Bilder oder Dateinamen | M | 09, 10 §6 |
+| M4-IO-01 ✅ | Datensicherheit: letzter guter Stand je Leinwand, aus der Galerie wiederherstellbar; volles Gerät meldet sich, die Leinwand bleibt offen und der alte Stand ganz; lokales Fehlerprotokoll, das nur auf Wunsch geteilt wird | Tests mit vollem Speicher und Abbruch während des Speicherns; das Protokoll enthält keine Bilder oder Dateinamen | M | 09, 10 §6 |
 
 ### Stufe B – neue Funktionen
 

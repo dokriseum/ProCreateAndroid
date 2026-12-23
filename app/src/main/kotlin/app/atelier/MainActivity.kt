@@ -19,6 +19,9 @@ import app.atelier.share.ImageCodec
 import app.atelier.share.ImageFit
 import app.atelier.share.ImageShare
 import androidx.activity.compose.BackHandler
+import androidx.lifecycle.Lifecycle
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -33,6 +36,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -226,6 +230,10 @@ import androidx.compose.ui.unit.IntOffset
 import kotlin.math.roundToInt
 import app.atelier.canvas.ToolState
 import app.atelier.canvas.historyBannerText
+import app.atelier.canvas.SaveProblem
+import app.atelier.diagnostics.ActivityLog
+import app.atelier.gallery.galleryCheckText
+import app.atelier.prefs.LogPanel
 import app.atelier.core.document.Document
 import app.atelier.core.document.DocumentId
 import app.atelier.core.document.HistoryStep
@@ -450,10 +458,14 @@ class MainActivity : ComponentActivity() {
         val name = canvasName
         val canvasColors = colors.toCanvasColors()
         val dpi = tool.dpi
+        val snapshot = CanvasSnapshot(doc, name, colors, guide)
         val previous = saveJob
         saveJob = saveScope.launch {
             previous?.join()
-            val ok = withContext(Dispatchers.Default) {
+            // Erst der jetzige Stand: er bleibt als früherer erhalten (Spec 13 §1.2).
+            val saved = persistence.save(snapshot)
+            afterSave()
+            val ok = saved && withContext(Dispatchers.Default) {
                 val exported = engine.exportForSave(doc.pixelLayerIds, 0)?.tiles ?: return@withContext false
                 val resized = resizeCanvasTiles(
                     exported.filter { !it.empty }, doc.width, doc.height, model.newWidth, model.newHeight, model.toOld(),
@@ -462,11 +474,14 @@ class MainActivity : ComponentActivity() {
                 runCatching {
                     canvasStore.save(
                         next, name, canvasColors, resized, now = System.currentTimeMillis(), dpi = dpi, replaceAll = true,
+                        keepPrevious = true,
                     )
                 }.isSuccess
             }
             if (ok) {
-                startActivity(Intent(this@MainActivity, MainActivity::class.java).putExtra(EXTRA_CANVAS_ID, doc.id.value))
+                startActivity(
+                    Intent(this@MainActivity, MainActivity::class.java).putExtra(EXTRA_CANVAS_ID, doc.id.value).putExtra(EXTRA_CONTINUED, true),
+                )
                 finish()
             } else {
                 canvasReplaced = false
@@ -638,6 +653,8 @@ class MainActivity : ComponentActivity() {
         object : app.atelier.layers.LayerActions by controller {
             override fun editText(id: LayerId) = startTextEdit(id)
 
+            override fun flatten(id: LayerId): Boolean = flattenSafely(id)
+
             override fun shareLayers(ids: List<LayerId>) = exportLayers(LayerExport.PngFiles, save = false, only = ids)
 
             override fun carryLayers(ids: List<LayerId>) = this@MainActivity.carryLayers(ids)
@@ -726,6 +743,27 @@ class MainActivity : ComponentActivity() {
         override fun keyboardShortcuts() {
             actionsOpen = false
             shortcutsOpen = true
+        }
+
+        override fun checkGallery() {
+            actionsOpen = false
+            lifecycleScope.launch {
+                val open = controller.document.id
+                val result = withContext(Dispatchers.IO) {
+                    try {
+                        canvasStore.checkAll(System.currentTimeMillis(), except = setOf(open)) { getString(R.string.layer_default_name, it) }
+                    } catch (e: IOException) {
+                        null
+                    }
+                }
+                ActivityLog.add("Galerie geprüft: $result")
+                showNotice(galleryCheckText(resources, result))
+            }
+        }
+
+        override fun showLog() {
+            actionsOpen = false
+            logOpen = true
         }
 
         override fun playTimelapse() = this@MainActivity.playTimelapse()
@@ -1203,11 +1241,78 @@ class MainActivity : ComponentActivity() {
         val job = saveJob
         lifecycleScope.launch {
             withTimeoutOrNull(SAVE_ON_EXIT_MS) { job?.join() }
-            finish()
+            // Nicht gespeichert, weil das Gerät voll ist: offen lassen und fragen, statt die Arbeit still zu verlieren.
+            if (persistence.dirty && persistence.problem != null) {
+                closing = false
+                leaveUnsaved = true
+            } else {
+                finish()
+            }
         }
     }
 
     private var closing = false
+
+    /** Rückfrage beim Schließen, wenn sich die letzten Änderungen nicht speichern ließen. */
+    private var leaveUnsaved by mutableStateOf(false)
+
+    /** Nach jedem Speichern: volles Gerät einmal melden und den Zeitraffer anhalten, bis es wieder gelingt. */
+    private fun afterSave() {
+        val problem = persistence.problem
+        timelapse?.paused = problem == SaveProblem.DeviceFull
+        // Im Hintergrund sieht die Meldung niemand: dann beim nächsten Versuch.
+        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
+        when (persistence.takeProblem()) {
+            SaveProblem.DeviceFull -> R.string.save_device_full
+            SaveProblem.WriteFailed -> R.string.save_failed
+            null -> null
+        }?.let {
+            ActivityLog.add("Speichern gescheitert: $problem")
+            showNotice(getString(it))
+        }
+    }
+
+    /**
+     * Gruppe glätten: erst speichern, damit genau dieser Stand als früherer erhalten bleibt (Spec 13 §1.2), dann glätten.
+     * Lässt sich gerade nicht speichern, wird trotzdem geglättet; Rückgängig gibt es ja noch.
+     */
+    private fun flattenSafely(id: LayerId): Boolean {
+        val group = controller.document.layer(id) ?: return false
+        if (!group.isGroup || controller.document.isLockedEffectively(id) || controller.document.children(id).isEmpty()) return false
+        saveCanvas()
+        val job = saveJob
+        lifecycleScope.launch {
+            withTimeoutOrNull(SAVE_ON_EXIT_MS) { job?.join() }
+            if (engine.isClosed || canvasReplaced) return@launch
+            if (!persistence.dirty) persistence.keepLastSaved()
+            controller.flatten(id)
+        }
+        return true
+    }
+
+    private var loggedGpu = ""
+
+    /** Bilder seit dem letzten Mal ins Protokoll, nur wenn langsame dabei waren; die GPU, sobald sie bekannt ist. */
+    private fun logFrames() {
+        if (engine.isClosed) return
+        val d = engine.takeDiagnostics()
+        if (d.gpu.isNotEmpty() && d.gpu != loggedGpu) {
+            loggedGpu = d.gpu
+            ActivityLog.add("GPU: ${d.gpu} (${engine.latencyStats().backend})")
+        }
+        if (d.slowFrames > 0) {
+            ActivityLog.add("Langsame Bilder: ${d.slowFrames} von ${d.frames}, längstes ${d.slowestMs.roundToInt()} ms, Pinsel $loggedBrush")
+        }
+    }
+
+    private var loggedBrush = ""
+
+    private fun shareLog(text: String) {
+        lifecycleScope.launch {
+            val file = withContext(Dispatchers.IO) { ImageShare.writeFile(this@MainActivity, "atelier-protokoll.txt", text.toByteArray()) }
+            startActivity(ImageShare.chooser(this@MainActivity, file, "text/plain", getString(R.string.actions_share_title)))
+        }
+    }
 
     /**
      * Die GPU ist ausgefallen oder hat keinen Speicher mehr (Spec 13 §1.1): die Leinwand aus dem letzten gespeicherten
@@ -1227,7 +1332,8 @@ class MainActivity : ComponentActivity() {
                 Toast.makeText(this@MainActivity, R.string.gpu_lost_again, Toast.LENGTH_LONG).show()
             } else {
                 startActivity(
-                    Intent(this@MainActivity, MainActivity::class.java).putExtra(EXTRA_CANVAS_ID, id.value).putExtra(EXTRA_LOST_AT, now),
+                    Intent(this@MainActivity, MainActivity::class.java).putExtra(EXTRA_CANVAS_ID, id.value).putExtra(EXTRA_LOST_AT, now)
+                        .putExtra(EXTRA_CONTINUED, true),
                 )
             }
             finish()
@@ -1241,6 +1347,7 @@ class MainActivity : ComponentActivity() {
         saveJob = saveScope.launch {
             previous?.join()
             persistence.save(snapshot, force)
+            afterSave()
         }
     }
 
@@ -1706,6 +1813,7 @@ class MainActivity : ComponentActivity() {
         pressureOpen = false
         advancedOpen = false
         shortcutsOpen = false
+        logOpen = false
         layerOpacityOpen = false
     }
 
@@ -1811,6 +1919,7 @@ class MainActivity : ComponentActivity() {
     private val tapAssist = TapAssist()
     private var advancedOpen by mutableStateOf(false)
     private var shortcutsOpen by mutableStateOf(false)
+    private var logOpen by mutableStateOf(false)
 
     private fun toggleSingleTouch(mode: SingleTouchMode, @androidx.annotation.StringRes label: Int) {
         singleTouchMode = if (singleTouchMode == mode) SingleTouchMode.None else mode
@@ -2857,6 +2966,7 @@ class MainActivity : ComponentActivity() {
                 timelapse?.onChange()
                 persistence.markChanged()
             },
+            onStep = ActivityLog::step,
         )
         document = controller.document
         canvasName = loaded?.name.orEmpty()
@@ -2867,6 +2977,11 @@ class MainActivity : ComponentActivity() {
             },
             io = Dispatchers.IO,
             created = loaded?.created ?: System.currentTimeMillis(),
+            // Nach Zuschneiden, GPU-Ausfall oder Drehen läuft dieselbe Sitzung weiter: der frühere Stand bleibt.
+            keepOpened = loaded != null && savedInstanceState == null && !intent.getBooleanExtra(EXTRA_CONTINUED, false),
+        )
+        ActivityLog.add(
+            "Leinwand: ${initial.width} × ${initial.height}, ${initial.layers.size} Ebenen, ${if (initial.deepColor) 16 else 8} Bit",
         )
         canvasDpi = loaded?.dpi ?: CanvasTemplates.SCREEN_DPI
         timelapse = TimelapseRecorder(
@@ -3095,6 +3210,7 @@ class MainActivity : ComponentActivity() {
                             while (true) {
                                 delay(AUTOSAVE_MS)
                                 if (persistence.dirty) saveCanvas()
+                                logFrames()
                             }
                         }
                         LaunchedEffect(continueOfferToken) {
@@ -3105,7 +3221,8 @@ class MainActivity : ComponentActivity() {
                         }
                         LaunchedEffect(bannerToken) {
                             if (bannerStep != null || bannerMessage != null) {
-                                delay(BANNER_MS)
+                                // Ganze Sätze brauchen länger als ein Wort.
+                                delay(if ((bannerMessage?.length ?: 0) > LONG_NOTICE) LONG_BANNER_MS else BANNER_MS)
                                 bannerStep = null
                                 bannerMessage = null
                             }
@@ -3123,6 +3240,10 @@ class MainActivity : ComponentActivity() {
                             updateLibrary(lib.rememberAll(tools))
                             if (!engine.isClosed) {
                                 val brush = lib.selectedBrush(tools.tool.brushTool)
+                                if (brush.name != loggedBrush) {
+                                    loggedBrush = brush.name
+                                    ActivityLog.add("Pinsel: ${brush.name}")
+                                }
                                 // Die Slider bilden nur den Bereich des Pinsels ab (Spec 03 §3.11).
                                 val diameter = strokeDiameter(
                                     ToolState.brushDiameter(brush.limits.size(tools.current.size)),
@@ -3714,6 +3835,46 @@ class MainActivity : ComponentActivity() {
                         if (shortcutsOpen) {
                             ShortcutOverview(onClose = { shortcutsOpen = false }, modifier = Modifier.align(Alignment.Center))
                         }
+                        if (logOpen) {
+                            var text by remember { mutableStateOf<String?>(null) }
+                            LaunchedEffect(Unit) {
+                                logFrames()
+                                ActivityLog.flush()
+                                text = withContext(Dispatchers.IO) { ActivityLog.read() }
+                            }
+                            LogPanel(
+                                text = text,
+                                onShare = { text?.let(::shareLog) },
+                                onClear = {
+                                    ActivityLog.clear()
+                                    text = ""
+                                },
+                                onClose = { logOpen = false },
+                                modifier = Modifier.align(Alignment.Center),
+                            )
+                        }
+                        if (leaveUnsaved) {
+                            AlertDialog(
+                                onDismissRequest = { leaveUnsaved = false },
+                                title = { Text(stringResource(R.string.save_leave_title)) },
+                                text = { Text(stringResource(R.string.save_leave_text)) },
+                                confirmButton = {
+                                    TextButton(onClick = { leaveUnsaved = false }, modifier = Modifier.testTag("save-stay")) {
+                                        Text(stringResource(R.string.save_leave_stay))
+                                    }
+                                },
+                                dismissButton = {
+                                    TextButton(
+                                        onClick = {
+                                            leaveUnsaved = false
+                                            canvasReplaced = true  // nicht noch einmal speichern
+                                            finish()
+                                        },
+                                        modifier = Modifier.testTag("save-discard"),
+                                    ) { Text(stringResource(R.string.save_leave_discard), color = MaterialTheme.colorScheme.error) }
+                                },
+                            )
+                        }
                         // Leinwand neu einpassen, wenn sich die Ränder ändern (Vollbild, Seitenleiste, Einstellung).
                         LaunchedEffect(fullscreen, prefs.fitWithinInterface, prefs.rightHandedInterface) {
                             if (viewport == null) fitCanvas()
@@ -3770,7 +3931,7 @@ class MainActivity : ComponentActivity() {
                         // Bei offenen Panels und unteren Leisten ausgeblendet, damit der Begleiter keine Bedienelemente
                         // verdeckt.
                         val panelOpen = actionsOpen || layersOpen || libraryOpen || colorOpen ||
-                            pressureOpen || advancedOpen || shortcutsOpen || bottomBarOpen
+                            pressureOpen || advancedOpen || shortcutsOpen || logOpen || bottomBarOpen
                         if (prefs.singleTouchCompanion && !panelOpen) {
                             val density = LocalDensity.current
                             val at = companionOffset
@@ -4609,6 +4770,9 @@ class MainActivity : ComponentActivity() {
         /** Kennung der zu öffnenden Leinwand (aus der Galerie). */
         const val EXTRA_CANVAS_ID = "app.atelier.CANVAS_ID"
 
+        /** Neu geöffnet innerhalb derselben Sitzung (Zuschneiden, GPU-Ausfall): kein neuer früherer Stand. */
+        private const val EXTRA_CONTINUED = "app.atelier.CONTINUED"
+
         /** Neu geöffnet nach einem Ausfall der GPU: wann er war (elapsedRealtime); so bald danach gilt er als wiederholt. */
         private const val EXTRA_LOST_AT = "app.atelier.LOST_AT"
         private const val LOSS_REPEAT_MS = 60_000L
@@ -4675,6 +4839,8 @@ class MainActivity : ComponentActivity() {
 
         /** Anzeigedauer des Banners (Spec 02 §7). */
         const val BANNER_MS = 1200L
+        const val LONG_NOTICE = 60
+        const val LONG_BANNER_MS = 5000L
 
         /** Zoom und Winkel bleiben nach einer Geste so lange eingeblendet. */
         const val VIEWPORT_HUD_MS = 1000L
@@ -4695,6 +4861,8 @@ class MainActivity : ComponentActivity() {
         finishRecolor()  // eine stehende Umfärben-Vorschau übernehmen, bevor gespeichert wird
         if (persistence.dirty) saveCanvas()
         storeView()
+        logFrames()
+        ActivityLog.flush()
     }
 
     private var keyModifyDown = 0L

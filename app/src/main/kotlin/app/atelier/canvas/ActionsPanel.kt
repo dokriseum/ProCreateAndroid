@@ -137,6 +137,12 @@ interface CanvasActions {
 
     /** Hilfe › Tastaturkürzel (R01 §5). */
     fun keyboardShortcuts() {}
+
+    /** Hilfe › Galerie prüfen (Spec 13 §1.2). */
+    fun checkGallery() {}
+
+    /** Hilfe › Protokoll ansehen und teilen (Spec 13 §1.2). */
+    fun showLog() {}
 }
 
 /** Stand des Zeitraffers für den Tab „Video". */
@@ -364,6 +370,8 @@ fun ActionsPanel(
                 ActionsTab.Help -> {
                     ActionRow(stringResource(R.string.help_advanced), "help-advanced", actions::advancedSettings)
                     ActionRow(stringResource(R.string.help_shortcuts), "help-shortcuts", actions::keyboardShortcuts)
+                    ActionRow(stringResource(R.string.help_check_gallery), "help-check-gallery", actions::checkGallery)
+                    ActionRow(stringResource(R.string.help_log), "help-log", actions::showLog)
                 }
                 ActionsTab.Video -> {
                     val frames = timelapse?.frames ?: 0

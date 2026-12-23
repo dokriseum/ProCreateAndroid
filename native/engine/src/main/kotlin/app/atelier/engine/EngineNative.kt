@@ -139,6 +139,9 @@ internal interface EngineNative {
 
     /** 0 = läuft, 1 = GPU ausgefallen, 2 = GPU-Speicher reicht nicht. */
     fun sessionLoss(handle: Long): Int
+
+    /** Name der GPU; out: Bilder, langsame Bilder, längste Dauer in ms seit dem letzten Abruf. */
+    fun takeDiagnostics(handle: Long, out: DoubleArray): String
     fun setMemoryBudget(handle: Long, gpuBytes: Long, storeBytes: Long, directory: String)
     fun trimMemory(handle: Long, critical: Boolean)
 
@@ -281,6 +284,7 @@ internal object JniEngineNative : EngineNative {
         nativeShapeEdit(handle, record, op, index, x, y, amount)
     override fun historyBytes(handle: Long): Long = nativeHistoryBytes(handle)
     override fun sessionLoss(handle: Long): Int = nativeSessionLoss(handle)
+    override fun takeDiagnostics(handle: Long, out: DoubleArray): String = nativeTakeDiagnostics(handle, out)
     override fun setMemoryBudget(handle: Long, gpuBytes: Long, storeBytes: Long, directory: String) =
         nativeSetMemoryBudget(handle, gpuBytes, storeBytes, directory)
     override fun trimMemory(handle: Long, critical: Boolean) = nativeTrimMemory(handle, critical)
@@ -387,6 +391,7 @@ internal object JniEngineNative : EngineNative {
     private external fun nativeShapeEdit(handle: Long, record: Long, op: Int, index: Int, x: Float, y: Float, amount: Float)
     private external fun nativeHistoryBytes(handle: Long): Long
     private external fun nativeSessionLoss(handle: Long): Int
+    private external fun nativeTakeDiagnostics(handle: Long, out: DoubleArray): String
     private external fun nativeSetMemoryBudget(handle: Long, gpuBytes: Long, storeBytes: Long, directory: String)
     private external fun nativeTrimMemory(handle: Long, critical: Boolean)
     private external fun nativeThumbnail(

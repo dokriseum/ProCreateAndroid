@@ -47,6 +47,7 @@ import app.atelier.core.io.CanvasInfo
 import app.atelier.core.io.CanvasMotion
 import app.atelier.core.io.timelapse.TimelapseStore
 import app.atelier.core.io.CanvasStore
+import app.atelier.diagnostics.ActivityLog
 import app.atelier.core.io.formats.ImageFileKind
 import app.atelier.core.io.formats.ImageLayer
 import app.atelier.core.io.formats.LayeredDocument
@@ -676,6 +677,27 @@ class GalleryActivity : ComponentActivity() {
         }
 
         override fun share(keys: List<String>, options: ExportOptions) = shareCanvases(layout.canvasIds(keys), options)
+
+        override suspend fun previousState(id: DocumentId) = withContext(storeDispatcher) { store.previousState(id) }
+
+        override fun restorePrevious(id: DocumentId) = mutate {
+            store.restorePrevious(id, System.currentTimeMillis())
+        }.also { ActivityLog.add("Früheren Stand wiederherstellen") }
+
+        override fun checkGallery() {
+            lifecycleScope.launch {
+                val result = withContext(storeDispatcher) {
+                    try {
+                        store.checkAll(System.currentTimeMillis()) { getString(R.string.layer_default_name, it) }
+                    } catch (e: IOException) {
+                        null
+                    }
+                }
+                ActivityLog.add("Galerie geprüft: $result")
+                Toast.makeText(this@GalleryActivity, galleryCheckText(resources, result), Toast.LENGTH_LONG).show()
+                reload()
+            }
+        }
 
         override fun importFile() = pickFile.launch(IMPORT_TYPES)
 

@@ -106,6 +106,7 @@ public:
         return size;
     }
     rhi::Backend backend() const override { return rhi::Backend::None; }
+    std::string gpuName() const override { return "Testgerät"; }
     bool lost() const override { return lostFlag != nullptr && lostFlag->load(); }
     /// Schalter „Gerät ausgefallen“ (auch von einem anderen Thread).
     std::atomic<bool>* lostFlag = nullptr;
