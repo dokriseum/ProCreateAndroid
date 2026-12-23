@@ -50,6 +50,7 @@
 | 10 Performance | Entwurf v0.1 (nicht Teil des Handbuchs) |
 | 11 Architektur | Entwurf v0.1 |
 | 12 Roadmap | Entwurf v0.1 |
+| 13 Ausbau (M4) | Entwurf v0.1 |
 
 ## 6. Offene Fragen markieren
 
