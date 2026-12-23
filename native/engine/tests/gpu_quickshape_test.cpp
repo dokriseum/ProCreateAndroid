@@ -167,3 +167,102 @@ TEST(GpuQuickShape, OhneErkannteFormLaeuftDerStrichNormalWeiter) {
     EXPECT_EQ(g.strokes.size(), 1u);
     EXPECT_TRUE(g.shapes.empty());
 }
+
+// --- Nachträglich: der letzte Strich wird zur Form ----------------------------------
+
+TEST(GpuQuickShape, LetzterStrichWirdNachtraeglichZurFormImSelbenSchritt) {
+    ShapeFixture g;
+    ASSERT_TRUE(g.device);
+    g.draw(bentLine());
+    g.send(InputPhase::Up, 226, 100);
+    ASSERT_EQ(g.strokes.size(), 1u);
+    EXPECT_TRUE(g.shapes.empty());
+    EXPECT_EQ(g.renderer.editableShape(), 0u) << "noch ein freier Strich";
+    EXPECT_EQ(alphaAt(g.tile(0), 128, 106), 255);
+
+    g.submit(DocumentCommand::shapeEdit(0, 3, 0, 0.0f, 0.0f, 0.0f));
+    g.renderer.renderFrame(*g.device, kGpuSurface);
+    std::vector<uint8_t> tile = g.tile(0);
+    EXPECT_EQ(alphaAt(tile, 128, 100), 255) << "auf der Geraden";
+    EXPECT_EQ(alphaAt(tile, 128, 106), 0) << "der freie Strich ist weg";
+    EXPECT_EQ(g.strokes.size(), 1u) << "kein neuer Schritt";
+    ASSERT_EQ(g.shapes.size(), 1u);
+    EXPECT_EQ(g.shapes[0].type, ShapeType::Line);
+    EXPECT_EQ(g.shapes[0].record, g.strokes[0]);
+
+    // Danach bearbeitbar wie eine eingerastete Form; erneutes Umwandeln bietet sie nur wieder an.
+    g.submit(DocumentCommand::shapeEdit(g.strokes[0], 0, 1, 226.0f, 200.0f, 0.0f));
+    g.renderer.renderFrame(*g.device, kGpuSurface);
+    EXPECT_EQ(alphaAt(g.tile(0), 128, 150), 255);
+    g.submit(DocumentCommand::shapeEdit(0, 3, 0, 0.0f, 0.0f, 0.0f));
+    g.renderer.renderFrame(*g.device, kGpuSurface);
+    ASSERT_EQ(g.shapes.size(), 3u);
+    EXPECT_NEAR(g.shapes[2].handles[1].y, 200.0f, 0.01f);
+
+    // Rückgängig nimmt alles weg, Wiederholen bringt die Form zurück; umwandeln geht dann nicht mehr.
+    g.submit(DocumentCommand::swap(g.strokes[0]));
+    g.renderer.renderFrame(*g.device, kGpuSurface);
+    EXPECT_FALSE(anyInk(g.tile(0)));
+    g.submit(DocumentCommand::swap(g.strokes[0]));
+    g.renderer.renderFrame(*g.device, kGpuSurface);
+    EXPECT_EQ(alphaAt(g.tile(0), 128, 150), 255);
+    g.submit(DocumentCommand::shapeEdit(0, 3, 0, 0.0f, 0.0f, 0.0f));
+    ASSERT_EQ(g.shapes.size(), 4u);
+    EXPECT_EQ(g.shapes[3].type, ShapeType::None);
+}
+
+TEST(GpuQuickShape, NachtraeglichDirektNachDemAbsetzenVorDemNaechstenBild) {
+    ShapeFixture g;
+    ASSERT_TRUE(g.device);
+    g.draw(bentLine());
+    const InputSample up = gpuSample(InputPhase::Up, g.sx(226), g.sy(100));
+    g.renderer.applyInput(&up, 1, kGpuSurface);
+    g.submit(DocumentCommand::shapeEdit(0, 3, 0, 0.0f, 0.0f, 0.0f));
+    g.renderer.renderFrame(*g.device, kGpuSurface);
+    EXPECT_EQ(g.strokes.size(), 1u);
+    ASSERT_EQ(g.shapes.size(), 1u);
+    EXPECT_EQ(g.shapes[0].type, ShapeType::Line);
+    EXPECT_EQ(alphaAt(g.tile(0), 128, 106), 0);
+}
+
+TEST(GpuQuickShape, ZweiStricheInEinemBildNurDerLetzteWirdUmgewandelt) {
+    ShapeFixture g;
+    ASSERT_TRUE(g.device);
+    std::vector<InputSample> samples;
+    const auto add = [&](float dy) {
+        const auto pts = bentLine();
+        for (size_t i = 0; i < pts.size(); ++i) {
+            samples.push_back(gpuSample(i == 0 ? InputPhase::Down : InputPhase::Move, g.sx(pts[i].first), g.sy(pts[i].second + dy)));
+        }
+        samples.push_back(gpuSample(InputPhase::Up, g.sx(pts.back().first), g.sy(pts.back().second + dy)));
+    };
+    add(0.0f);
+    add(80.0f);
+    g.renderer.applyInput(samples.data(), samples.size(), kGpuSurface);
+    g.renderer.renderFrame(*g.device, kGpuSurface);
+    ASSERT_EQ(g.strokes.size(), 2u);
+    g.submit(DocumentCommand::shapeEdit(0, 3, 0, 0.0f, 0.0f, 0.0f));
+    g.renderer.renderFrame(*g.device, kGpuSurface);
+    ASSERT_EQ(g.shapes.size(), 1u);
+    EXPECT_EQ(g.shapes[0].record, g.strokes[1]);
+    const std::vector<uint8_t> tile = g.tile(0);
+    EXPECT_EQ(alphaAt(tile, 128, 106), 255) << "erster Strich unverändert";
+    EXPECT_EQ(alphaAt(tile, 128, 180), 255);
+    EXPECT_EQ(alphaAt(tile, 128, 186), 0) << "zweiter Strich ist gerade";
+}
+
+TEST(GpuQuickShape, NachtraeglichOhneStrichOderOhneFormMeldetNichts) {
+    ShapeFixture g;
+    ASSERT_TRUE(g.device);
+    g.submit(DocumentCommand::shapeEdit(0, 3, 0, 0.0f, 0.0f, 0.0f));
+    ASSERT_EQ(g.shapes.size(), 1u);
+    EXPECT_EQ(g.shapes[0].type, ShapeType::None);
+
+    g.tap(100, 100);
+    const std::vector<uint8_t> before = g.tile(0);
+    g.submit(DocumentCommand::shapeEdit(0, 3, 0, 0.0f, 0.0f, 0.0f));
+    g.renderer.renderFrame(*g.device, kGpuSurface);
+    ASSERT_EQ(g.shapes.size(), 2u);
+    EXPECT_EQ(g.shapes[1].type, ShapeType::None);
+    EXPECT_EQ(g.tile(0), before);
+}

@@ -722,6 +722,20 @@ class EngineFacadeTest {
     }
 
     @Test
+    fun `Letzten Strich umwandeln, ohne Form wird gemeldet`() {
+        val native = FakeNative()
+        val engine = EngineFacade(native)
+        engine.shapeLastStroke()
+        assertEquals("shape(0,3,0,0.0,0.0,0.0)", native.calls.last())
+        var unrecognized = 0
+        assertEquals(null, engine.takeShape { unrecognized++ })
+        assertEquals(0, unrecognized, "noch keine Antwort")
+        native.shapeReply = -1L to floatArrayOf()
+        assertEquals(null, engine.takeShape { unrecognized++ })
+        assertEquals(1, unrecognized)
+    }
+
+    @Test
     fun `QuickShape wird abgeholt und bearbeitet`() {
         val native = FakeNative()
         val engine = EngineFacade(native)

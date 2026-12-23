@@ -136,7 +136,7 @@ struct DocumentCommand {
         AdjustCancel,
         /// QuickShape (Spec 08 §2): die zuletzt übernommene Form (Pixel-Eintrag record) bearbeiten und neu zeichnen.
         /// shapeOp 0: Griff index nach (x, y) in Leinwandpixeln; 1: um die Mitte mit Faktor amount skalieren;
-        /// 2: perfekt (Ellipse ↔ Kreis, Linie 15°, Dreieck gleichseitig, Viereck Quadrat).
+        /// 2: perfekt (Ellipse ↔ Kreis, Linie 15°, Dreieck gleichseitig, Viereck Quadrat); 3: den letzten Strich nachträglich in eine Form umwandeln (record 0).
         ShapeEdit,
     };
     Type type = Type::SyncLayers;

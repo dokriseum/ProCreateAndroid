@@ -1042,6 +1042,13 @@
     <string name="actions_page_assist">Page assist</string>
     <string name="quick_action_next_page">Next page</string>
     <string name="quick_action_previous_page">Previous page</string>
+    <string name="quick_action_quickshape_stroke">Convert last stroke to shape</string>
+    <string name="quick_action_next_frame">Next frame</string>
+    <string name="quick_action_previous_frame">Previous frame</string>
+    <string name="quick_action_onion_skin">Onion skin</string>
+    <string name="quick_action_layer_opacity">Layer opacity</string>
+    <string name="frame_first">This is the first frame</string>
+    <string name="quickshape_none">The last stroke can\'t be turned into a shape</string>
     <string name="page_add">+</string>
     <string name="page_duplicate">Duplicate</string>
     <string name="page_delete">Delete</string>

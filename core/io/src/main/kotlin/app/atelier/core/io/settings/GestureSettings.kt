@@ -15,7 +15,15 @@ enum class GestureFunction(val triggers: List<GestureTrigger>, val defaultDelayM
         ),
         defaultDelayMs = 500,
     ),
-    QuickShape(listOf(GestureTrigger.DrawHold), defaultDelayMs = 400),
+
+    /** Zeichnen und halten rastet den laufenden Strich ein; die übrigen Auslöser wandeln den letzten Strich um. */
+    QuickShape(
+        listOf(
+            GestureTrigger.DrawHold, GestureTrigger.ModifyTap, GestureTrigger.ModifyTouch, GestureTrigger.ModifyStylus,
+            GestureTrigger.StylusPrimary, GestureTrigger.StylusSecondary,
+        ),
+        defaultDelayMs = 400,
+    ),
     QuickMenu(
         listOf(
             GestureTrigger.ModifyTap, GestureTrigger.ModifyTouch, GestureTrigger.ModifyStylus, GestureTrigger.TouchHold,
@@ -264,13 +272,24 @@ enum class QuickAction {
     AnimationAssist,
     /** Projekt-Leinwand an/aus (Spec 08 §9). */
     ProjectCanvas,
+
+    /** Letzten Strich nachträglich in eine Form umwandeln; bei angebotener Form: deren perfekte Fassung (Spec 08 §2). */
+    QuickShapeStroke,
+    /** Auf dem letzten Frame: neuen Frame anlegen. */
+    NextFrame,
+    PreviousFrame,
+    /** Zwiebelhaut an/aus. */
+    OnionSkin,
+    /** Regler für die Deckkraft der aktiven Ebene. */
+    LayerOpacity,
     ;
 
     /** Gruppe im Belegen-Menü (R01 §7). */
     val category: QuickActionCategory
         get() = when (this) {
             None -> QuickActionCategory.None
-            DrawingGuide, AssistedDrawing, QuickShapeToggle, PageAssist, NextPage, PreviousPage, AnimationAssist ->
+            DrawingGuide, AssistedDrawing, QuickShapeToggle, QuickShapeStroke, PageAssist, NextPage, PreviousPage,
+            AnimationAssist, NextFrame, PreviousFrame, OnionSkin ->
                 QuickActionCategory.Guides
             ActualSize, FitScreen, Fullscreen, Reference, DynamicBrushScaling, SingleFingerPan, SingleFingerZoom, ProjectCanvas ->
                 QuickActionCategory.View
@@ -278,7 +297,7 @@ enum class QuickAction {
             HueSaturationBrightness, ColorBalance, Curves, GaussianBlur, InvertSelection, Deselect -> QuickActionCategory.Tools
             BrushLibrary, PreviousBrush, PreviousColor, ColorPanel -> QuickActionCategory.BrushColor
             NewLayer, DuplicateLayer, DeleteLayer, ClearLayer, FillLayer, MergeDown, SelectLayerContent, LayerSelect,
-            HideLayer, Solo, AlphaLock, ClippingMask, LayersPanel, FlipHorizontal, FlipVertical -> QuickActionCategory.Layers
+            HideLayer, Solo, LayerOpacity, AlphaLock, ClippingMask, LayersPanel, FlipHorizontal, FlipVertical -> QuickActionCategory.Layers
             Copy, CopyAll, Cut, Paste, CopyPaste, CutPaste, CopyPasteMenu -> QuickActionCategory.Clipboard
             Undo, Redo, AddText -> QuickActionCategory.History
         }

@@ -50,6 +50,20 @@ class GestureSettingsTest {
     }
 
     @Test
+    fun `QuickShape laesst sich auf Stifttaste und Modify legen`() {
+        val s = GestureSettings().toggled(GestureFunction.QuickShape, GestureTrigger.StylusSecondary, true)
+        assertEquals(GestureFunction.QuickShape, s.functionFor(GestureTrigger.StylusSecondary))
+        assertTrue(s.isBound(GestureFunction.QuickShape, GestureTrigger.DrawHold), "Zeichnen und halten bleibt")
+        assertTrue(s.conflicts.isEmpty())
+        val tap = GestureSettings().toggled(GestureFunction.QuickShape, GestureTrigger.ModifyTap, true)
+        assertEquals(setOf(GestureTrigger.ModifyTap), tap.conflicts, "□ tippen hat im Standard die Pipette")
+        assertEquals(
+            GestureFunction.QuickShape,
+            tap.toggled(GestureFunction.Eyedropper, GestureTrigger.ModifyTap, false).functionFor(GestureTrigger.ModifyTap),
+        )
+    }
+
+    @Test
     fun `Haltezeit in Grenzen`() {
         val s = GestureSettings().withDelay(GestureFunction.Eyedropper, 10).withDelay(GestureFunction.QuickMenu, 9000)
         assertEquals(GestureSettings.MIN_DELAY_MS, s.delayMs(GestureFunction.Eyedropper))
@@ -87,7 +101,8 @@ class GestureSettingsTest {
         assertEquals(listOf(QuickAction.None), QuickAction.entries.filter { it.category == QuickActionCategory.None })
         assertTrue(QuickAction.entries.size >= 50)
         assertEquals(QuickActionCategory.View, QuickAction.ProjectCanvas.category)
-        assertEquals(QuickAction.ProjectCanvas, QuickAction.entries.last())
+        assertEquals(QuickActionCategory.Guides, QuickAction.QuickShapeStroke.category)
+        assertEquals(QuickActionCategory.Layers, QuickAction.LayerOpacity.category)
     }
 
     @Test

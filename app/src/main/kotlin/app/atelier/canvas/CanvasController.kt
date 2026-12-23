@@ -98,10 +98,14 @@ class CanvasController(
         document.addPage(layerName(document.nextLayerNumber)),
     )
 
-    /** Nächste Seite; auf der letzten eine neue (dann ein Rückgängig-Schritt). */
+    /** Nächste Seite bzw. nächster Frame; auf der letzten Stelle neu angelegt (dann ein Rückgängig-Schritt). */
     fun nextPage() {
         val next = document.nextPage(layerName(document.nextLayerNumber))
-        if (next.pages.size > document.pages.size) change(HistoryLabel.AddPage, next) else if (next != document) show(next)
+        if (next.pages.size > document.pages.size) {
+            change(if (document.animationAssist) HistoryLabel.AddFrame else HistoryLabel.AddPage, next)
+        } else if (next != document) {
+            show(next)
+        }
     }
 
     /** Vorherige Seite; false auf der ersten. */

@@ -162,7 +162,7 @@ public:
     /// Läuft gerade eine eingerastete Form (Zeiger liegt noch)?
     bool shapeActive() const { return shape_.has_value(); }
     /// Ist die zuletzt übernommene Form noch bearbeitbar? (Pixel-Eintrag, 0 = nein)
-    uint64_t editableShape() const { return lastShape_ ? lastShape_->record : 0; }
+    uint64_t editableShape() const { return lastShape_ && lastShape_->current ? lastShape_->record : 0; }
     /// Abtastung des Formpfads in Leinwandpixeln.
     static constexpr float kShapeStep = 2.0f;
 
@@ -417,7 +417,7 @@ private:
     // QuickShape (Spec 08 §2)
     struct ShapeSession {
         QuickShape base;     ///< erkannt (ggf. perfekt), vor dem Ziehen
-        QuickShape current;  ///< so wird gezeichnet
+        QuickShape current;  ///< so wird gezeichnet; leer = freier Strich
         QuickShape ellipse;  ///< Ellipse vor „Kreis" (Zurückschalten beim Bearbeiten)
         ShapePoint hold;     ///< Lage beim Einrasten
         ShapePoint finger;   ///< aktuelle Lage des Zeigers
@@ -439,6 +439,12 @@ private:
     /// Strich aus der Form neu aufbauen; replace != 0: übernommenen Strich unter diesem Eintrag ersetzen.
     void emitShapeStroke(const ShapeSession& shape, uint64_t replace);
     void editShape(const DocumentCommand& command);
+    /// Den letzten Strich nachträglich in eine Form umwandeln (derselbe Rückgängig-Schritt). Geht es nicht, meldet der
+    /// ShapeSink ein Ereignis mit ShapeType::None.
+    void shapeLastStroke(rhi::Device* device);
+    /// Strichpunkte, Pinsel und Seed des laufenden Strichs, noch ohne Form.
+    ShapeSession strokeSession() const;
+    static QuickShape recognizeProfile(const std::vector<StrokePoint>& profile);
     void publishShape(const ShapeSession& shape);
 
     // Zusammensetzen. Der Ebenenbaum (Spec 04 §2) zerfällt oben in Einheiten: eine Ebene samt den auf sie beschnittenen
@@ -547,8 +553,10 @@ private:
     void mirrorDabs(std::vector<rhi::DabInstance>& dabs, size_t first) const;
     bool strokeTouch_ = false;
     std::optional<ShapeSession> shape_;            ///< eingerastet, Zeiger liegt noch
-    std::optional<ShapeSession> committingShape_;  ///< wartet auf das Übernehmen in executeOps
-    std::optional<ShapeSession> lastShape_;        ///< übernommen und noch bearbeitbar
+    /// Abgesetzte Striche, die auf das Übernehmen in executeOps warten: einer je CommitStroke ohne record.
+    std::deque<ShapeSession> committing_;
+    /// Zuletzt übernommener Strich: als Form bearbeitbar oder (current leer) noch in eine umwandelbar.
+    std::optional<ShapeSession> lastShape_;
     bool shapeDirty_ = false;
     uint64_t replaceRecord_ = 0;  ///< beim Übernehmen: diesen Eintrag ersetzen
     std::vector<rhi::DabInstance> dabs_;

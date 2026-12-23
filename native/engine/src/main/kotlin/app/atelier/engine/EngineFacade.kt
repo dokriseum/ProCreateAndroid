@@ -610,10 +610,15 @@ class EngineFacade internal constructor(
 
     private val shapeBuffer = FloatArray(3 + MAX_SHAPE_HANDLES * 2)
 
-    /** QuickShape (Spec 08 §2): jüngste übernommene oder bearbeitete Form seit dem letzten Aufruf, sonst null. */
-    fun takeShape(): QuickShapeInfo? {
+    /** QuickShape (Spec 08 §2): jüngste übernommene oder bearbeitete Form seit dem letzten Aufruf, sonst null;
+     * [onUnrecognized], wenn [shapeLastStroke] nichts umwandeln konnte. */
+    fun takeShape(onUnrecognized: () -> Unit = {}): QuickShapeInfo? {
         checkUsable()
         val record = native.takeShape(handle, shapeBuffer)
+        if (record == SHAPE_UNRECOGNIZED) {
+            onUnrecognized()
+            return null
+        }
         if (record == 0L) return null
         val type = ShapeType.entries.firstOrNull { it.code == shapeBuffer[0].toInt() } ?: return null
         val count = shapeBuffer[2].toInt().coerceIn(0, MAX_SHAPE_HANDLES)
@@ -637,6 +642,15 @@ class EngineFacade internal constructor(
     fun perfectShape(record: Long) {
         checkUsable()
         native.shapeEdit(handle, record, SHAPE_PERFECT, 0, 0f, 0f, 0f)
+    }
+
+    /**
+     * Den zuletzt übernommenen Strich nachträglich in eine Form umwandeln; das Ergebnis kommt über [takeShape], der
+     * Rückgängig-Schritt bleibt derselbe.
+     */
+    fun shapeLastStroke() {
+        checkUsable()
+        native.shapeEdit(handle, 0L, SHAPE_LAST_STROKE, 0, 0f, 0f, 0f)
     }
 
     /** Speicher der Undo-Snapshots im Native-Kern in Bytes (für das Budget der Historie). */
@@ -711,6 +725,8 @@ class EngineFacade internal constructor(
         private const val SHAPE_MOVE = 0
         private const val SHAPE_SCALE = 1
         private const val SHAPE_PERFECT = 2
+        private const val SHAPE_LAST_STROKE = 3
+        private const val SHAPE_UNRECOGNIZED = -1L
 
         /** Versionsstring des Native-Kerns. */
         fun engineVersion(): String = JniEngineNative.version()
