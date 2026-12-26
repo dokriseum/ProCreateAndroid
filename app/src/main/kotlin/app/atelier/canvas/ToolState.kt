@@ -39,6 +39,9 @@ data class ToolState(
 
     fun withSize(size: Float) = update { it.copy(size = size.coerceIn(0f, 1f)) }
 
+    /** Durchmesser mal [scale]; der Slider ist quadratisch. */
+    fun withSizeScaled(scale: Float) = withSize(maxOf(current.size, MIN_SCALED_SIZE) * kotlin.math.sqrt(scale))
+
     fun withOpacity(opacity: Float) = update { it.copy(opacity = opacity.coerceIn(0f, 1f)) }
 
     /** Setzt eine Größen-Marke am Wert oder entfernt die Marke in seiner Nähe. */
@@ -57,6 +60,9 @@ data class ToolState(
 
         /** Abstand, in dem ein Wert als „an der Marke" gilt (Entfernen, Einrasten). */
         const val MARK_RADIUS = 0.02f
+
+        /** Kleinster Wert, von dem aus sich die Größe durch Spreizen ändert (aus 0 käme sie nicht heraus). */
+        private const val MIN_SCALED_SIZE = 0.02f
 
         const val MIN_DIAMETER = 1f
         const val MAX_DIAMETER = 500f

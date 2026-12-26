@@ -14,6 +14,9 @@ fun interface InputSink {
  * - Historische Samples (`getHistorical*`) werden immer übernommen, vor dem aktuellen Wert.
  * - Druck, Neigung (`AXIS_TILT`) und Azimut (`AXIS_ORIENTATION`) pro Sample, Seitentasten als Flags.
  * - Hover wird als eigene Phase gemeldet, `ACTION_CANCEL` und `FLAG_CANCELED` als [InputPhase.Cancel].
+ * - Beginn erst mit Druck, Ende auch ohne Abheben ([ContactTracker], Spec 13 §2.1): bricht das System die Berührung ab,
+ *   bleibt ein Stiftstrich bis zur letzten Lage stehen, ein Fingerstrich wird verworfen. Fehlt das Abheben, endet jeder
+ *   offene Strich an seiner letzten Lage, sobald der nächste Kontakt oder ein Schweben kommt.
  * - Ein vorhergesagtes Event (Spec 10 §3) wird mit [InputFlags.PREDICTED] im selben Stapel angehängt.
  *
  * Klassifizierung (Stift, Finger, Handballen) und Gesten folgen in M1-IN-02; hier werden alle Zeiger
@@ -34,15 +37,48 @@ class MotionEventSampler(
     /** Globale Druckkurve und Spitzen-Anbindung (Spec 02 §4.2); wirkt nur auf Stift-Samples. */
     val pressure = PressureShaping()
 
+    /** Druck für Finger aus der Geschwindigkeit (Spec 13 §2.1). */
+    val fingerPressure = FingerPressure()
+
+    /** Ein Strich endete ohne Abheben: true = vom System abgebrochen, false = das Abheben fehlte. */
+    var onInterrupted: (canceled: Boolean) -> Unit = {}
+
+    private val contacts = ContactTracker()
+
+    /** Zeiger, dessen Strich zur Form wurde: er bekommt keinen Auslauf, der würde die Form verdrehen. */
+    private var shapedPointer = -1
+
+    /** Der Zeiger hat einen begonnenen, noch offenen Strich. */
+    fun isStroking(pointerId: Int): Boolean = contacts.isOpen(pointerId)
+
     /** Verwirft den Strich eines Zeigers, etwa wenn seine Berührung zur Geste wird oder ein Handballen ist. */
     fun cancelPointer(pointerId: Int, tool: ToolType, timestampNanos: Long) {
+        contacts.close(pointerId)
         batch.add(timestampNanos, 0f, 0f, 0f, 0f, 0f, pointerId, tool, InputPhase.Cancel, 0)
         flush()
+    }
+
+    /** Verwirft alle offenen Striche ohne Meldung: die App selbst übernimmt die Berührung (z. B. Halten = Pipette). */
+    fun discardAll() {
+        contacts.closeAll { id, tool, x, y, _, _, _, time -> batch.add(time, x, y, 0f, 0f, 0f, id, tool, InputPhase.Cancel, 0) }
+        flush()
+    }
+
+    /** Beendet offene Striche an ihrer letzten Lage; [canceled] = das System hat abgebrochen (dann nur Stiftstriche). */
+    private fun endOpen(canceled: Boolean, device: Int = ContactTracker.NO_DEVICE, stylusOnly: Boolean = false) {
+        val ended = contacts.closeAll(device, stylusOnly) { id, tool, x, y, pressure, tilt, orientation, time ->
+            if (batch.isFull) flush()
+            val phase = if (canceled && tool != ToolType.Stylus && tool != ToolType.Eraser) InputPhase.Cancel else InputPhase.Up
+            batch.add(time, x, y, pressure, tilt, orientation, id, tool, phase, 0)
+        }
+        flush()
+        if (ended > 0) onInterrupted(canceled)
     }
 
     /** QuickShape (Spec 08 §2): Strich des Zeigers zur Form machen bzw. mit [perfect] die Form perfekt machen. */
     fun sendShape(pointerId: Int, tool: ToolType, perfect: Boolean, timestampNanos: Long) {
         val flags = if (perfect) InputFlags.SHAPE_PERFECT else 0
+        shapedPointer = pointerId
         batch.add(timestampNanos, 0f, 0f, 0f, 0f, 0f, pointerId, tool, InputPhase.Shape, flags)
         flush()
     }
@@ -53,6 +89,16 @@ class MotionEventSampler(
      */
     fun process(event: MotionEvent, predicted: MotionEvent? = null): Boolean {
         val buttons = buttonFlags(event.buttonState)
+        contacts.eventDevice = event.deviceId
+        // Ein erster Kontakt oder ein schwebender Stift, obwohl noch ein Strich offen ist: das Abheben ging verloren.
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> endLost(event)
+        }
+        if (isStylus(event, event.actionIndex)) {
+            contacts.useDevice(event.deviceId) {
+                (event.device?.getMotionRange(MotionEvent.AXIS_PRESSURE, event.source)?.max ?: 0f) > 0f
+            }
+        }
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN ->
                 addCurrent(event, event.actionIndex, InputPhase.Down, buttons or downFlags(event, event.actionIndex))
@@ -64,8 +110,11 @@ class MotionEventSampler(
                 addCurrent(event, event.actionIndex, if (canceled) InputPhase.Cancel else InputPhase.Up, buttons)
             }
 
-            MotionEvent.ACTION_CANCEL ->
-                for (i in 0 until event.pointerCount) addCurrent(event, i, InputPhase.Cancel, buttons)
+            // Der Abbruch kommt je nach Weg ohne die Zeiger (nur einer, bei 0/0): alle offenen Striche beenden.
+            MotionEvent.ACTION_CANCEL -> {
+                endOpen(canceled = true)
+                return true
+            }
 
             MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE ->
                 addAllWithHistory(event, InputPhase.Hover, buttons)
@@ -79,6 +128,14 @@ class MotionEventSampler(
         }
         flush()
         return true
+    }
+
+    /** Nur Striche desselben Eingabegeräts; ein schwebender Stift beendet keinen Fingerstrich. */
+    private fun endLost(event: MotionEvent) =
+        endOpen(canceled = false, device = event.deviceId, stylusOnly = event.actionMasked != MotionEvent.ACTION_DOWN)
+
+    private fun isStylus(event: MotionEvent, index: Int) = toolTypeOf(event.getToolType(index)).let {
+        it == ToolType.Stylus || it == ToolType.Eraser
     }
 
     /** Nur der jüngste Punkt jedes Zeigers: die Vorhersage ersetzt sich bei jedem Event vollständig. */
@@ -137,12 +194,52 @@ class MotionEventSampler(
         flags: Int,
     ) {
         if (!pointerFilter(event, index)) return
-        if (batch.isFull) flush()
         val id = event.getPointerId(index)
         val tool = toolTypeOf(event.getToolType(index))
-        val shaped = if (flags and InputFlags.PREDICTED != 0) this.pressure.curve.map(pressure)
-            else this.pressure.shape(id, tool, phase, pressure, timestampNanos)
-        batch.add(timestampNanos, x, y, shaped, tilt, orientation, id, tool, phase, flags)
+        val predicted = flags and InputFlags.PREDICTED != 0
+        val decision = contacts.onSample(id, tool, phase, pressure, flags)
+        if (decision == ContactTracker.Decision.Drop) return
+        val begins = decision == ContactTracker.Decision.Begin
+        val outPhase = if (begins) InputPhase.Down else phase
+        val outFlags = if (begins) flags or contacts.downFlags(id) else flags
+        val measured = if (decision == ContactTracker.Decision.FullPressure) 1f else pressure
+        val finger = tool == ToolType.Finger && fingerPressure.enabled && phase != InputPhase.Cancel
+        val shaped = when {
+            finger && predicted -> fingerPressure.pressure
+            finger -> fingerPressure.shape(id, outPhase, x, y, timestampNanos)
+            predicted && (tool == ToolType.Stylus || tool == ToolType.Eraser) -> this.pressure.curve.map(measured)
+            predicted -> measured
+            else -> this.pressure.shape(id, tool, outPhase, measured, timestampNanos)
+        }
+        if (!predicted) contacts.remember(id, x, y, shaped, tilt, orientation, timestampNanos)
+        if (outPhase == InputPhase.Down && id == shapedPointer) shapedPointer = -1
+        if (finger && phase == InputPhase.Up && id != shapedPointer) {
+            // Auslauf: erst der gemessene Endpunkt, dann die Punkte dahinter; der letzte hebt ab.
+            var last = false
+            fingerPressure.tail(id) { tx, ty, tp, time ->
+                if (!last) addRaw(timestampNanos, x, y, shaped, tilt, orientation, id, tool, InputPhase.Move, outFlags)
+                last = true
+                addRaw(time, tx, ty, tp, tilt, orientation, id, tool, if (tp > 0f) InputPhase.Move else InputPhase.Up, outFlags)
+            }
+            if (last) return
+        }
+        addRaw(timestampNanos, x, y, shaped, tilt, orientation, id, tool, outPhase, outFlags)
+    }
+
+    private fun addRaw(
+        timestampNanos: Long,
+        x: Float,
+        y: Float,
+        pressure: Float,
+        tilt: Float,
+        orientation: Float,
+        id: Int,
+        tool: ToolType,
+        phase: InputPhase,
+        flags: Int,
+    ) {
+        if (batch.isFull) flush()
+        batch.add(timestampNanos, x, y, pressure, tilt, orientation, id, tool, phase, flags)
     }
 
     private fun flush() {

@@ -43,6 +43,14 @@ enum class GestureFunction(val triggers: List<GestureTrigger>, val defaultDelayM
         ),
         defaultDelayMs = 500,
     ),
+
+    /** Nur die Seitentasten (Spec 13 §2.1): wirken beim Drücken, auch wenn der Stift nur schwebt. */
+    Undo(listOf(GestureTrigger.StylusPrimary, GestureTrigger.StylusSecondary)),
+    PreviousBrush(listOf(GestureTrigger.StylusPrimary, GestureTrigger.StylusSecondary)),
+    ;
+
+    /** Wirkt schon beim Drücken der Stifttaste statt beim Aufsetzen. */
+    val onPress: Boolean get() = this == Undo || this == PreviousBrush
 }
 
 /**

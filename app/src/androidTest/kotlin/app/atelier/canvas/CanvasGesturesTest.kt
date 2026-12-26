@@ -234,4 +234,55 @@ class CanvasGesturesTest {
         compose.onNodeWithTag("adjust-apply").performClick()
         compose.onNodeWithTag("adjust-panel").assertDoesNotExist()
     }
+
+    private fun hover(action: Int, x: Float, y: Float, buttons: Int = 0) {
+        val props = arrayOf(MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_STYLUS })
+        val coords = arrayOf(MotionEvent.PointerCoords().apply { this.x = x; this.y = y })
+        val now = SystemClock.uptimeMillis()
+        val event = MotionEvent.obtain(now, now, action, 1, props, coords, 0, buttons, 1f, 1f, 0, 0, InputDevice.SOURCE_STYLUS, 0)
+        automation.injectInputEvent(event, true)
+        event.recycle()
+    }
+
+    /** Drei Finger, dann nimmt das System die Berührung an sich: einmal erklären, wo man das abschaltet (Spec 13 §2.1). */
+    @Test
+    fun abgebrochenerDreiFingerGriffZeigtDenHinweisEinmal() {
+        File(compose.activity.filesDir, "einstellungen.json").delete()
+        compose.activityRule.scenario.recreate()
+        compose.waitForIdle()
+        SystemClock.sleep(1500)
+        fun grab() {
+            val points = listOf(1000f to 800f, 1100f to 800f, 1200f to 800f)
+            val down = SystemClock.uptimeMillis()
+            inject(down, down, MotionEvent.ACTION_DOWN, points.take(1))
+            inject(down, down + 5, pointer(MotionEvent.ACTION_POINTER_DOWN, 1), points.take(2))
+            inject(down, down + 10, pointer(MotionEvent.ACTION_POINTER_DOWN, 2), points)
+            inject(down, down + 40, MotionEvent.ACTION_CANCEL, points)
+            compose.waitForIdle()
+        }
+        grab()
+        compose.onNodeWithTag("screenshot-hint-close").performClick()
+        grab()
+        compose.onNodeWithTag("screenshot-hint-close").assertDoesNotExist()
+        // Danach malt der Finger normal weiter.
+        drawFingerStroke(1000f, 700f, 1400f)
+        SystemClock.sleep(300)
+        tap(2, 1280f, 1100f)
+        compose.onNode(hasText("Undo", substring = true) and hasAnyAncestor(hasTestTag("history-banner"))).assertExists()
+    }
+
+    /** Stift schwebt, zwei Finger spreizen: die Größe ändert sich, die Ansicht nicht. */
+    @Test
+    fun spreizenNebenDemSchwebendenStiftAendertDieGroesse() {
+        compose.waitForIdle()
+        SystemClock.sleep(1500)
+        hover(MotionEvent.ACTION_HOVER_ENTER, 1500f, 500f)
+        hover(MotionEvent.ACTION_HOVER_MOVE, 1505f, 500f)
+        twoFingers(listOf(1000f to 900f, 1100f to 900f), listOf(950f to 900f, 1300f to 900f), 8, 20)
+        val size = compose.activity.getString(app.atelier.R.string.hover_values, 0, 0).substringBefore(' ')
+        compose.onNode(hasText(size, substring = true) and hasAnyAncestor(hasTestTag("history-banner"))).assertExists()
+        compose.onNodeWithTag("viewport-hud").assertDoesNotExist()
+        screenshot("schweben_groesse")
+        hover(MotionEvent.ACTION_HOVER_EXIT, 1505f, 500f)
+    }
 }

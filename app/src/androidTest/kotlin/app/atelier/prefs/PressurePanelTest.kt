@@ -13,6 +13,9 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.dp
@@ -95,5 +98,25 @@ class PressurePanelTest {
         compose.onNodeWithTag("prefs-light").assertIsOn()
         compose.onNodeWithTag("actions-pressure").performClick()
         assertTrue(pressureOpened)
+    }
+
+    @Test
+    fun fingerdruckUndVersatzJeStift() {
+        var settings by mutableStateOf(InterfaceSettings())
+        var stylus by mutableStateOf<String?>(null)
+        compose.setContent {
+            Box(Modifier.size(900.dp, 800.dp)) {
+                PressurePanel(settings = settings, onChange = { settings = it }, onCalibrate = {}, onClose = {}, stylus = stylus)
+            }
+        }
+        compose.onNodeWithTag("pressure-finger-influence").assertDoesNotExist()
+        compose.onNodeWithTag("pressure-finger").performScrollTo().performClick()
+        compose.onNodeWithTag("pressure-finger-influence").assertExists()
+        assertTrue(settings.fingerPressure)
+        compose.onNodeWithTag("pressure-offset-x").assertDoesNotExist()
+        stylus = "stift"
+        compose.onNodeWithTag("pressure-offset-x").performScrollTo().performSemanticsAction(SemanticsActions.SetProgress) { it(1.2f) }
+        compose.waitForIdle()
+        assertEquals(1.2f, settings.stylusOffsets.getValue("stift").x, 1e-4f)
     }
 }

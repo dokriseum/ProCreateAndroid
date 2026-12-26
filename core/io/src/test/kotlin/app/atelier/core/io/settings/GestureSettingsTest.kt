@@ -64,6 +64,16 @@ class GestureSettingsTest {
     }
 
     @Test
+    fun `Seitentasten mit Rueckgaengig und vorherigem Pinsel`() {
+        assertTrue(GestureFunction.entries.filter { it.onPress }.all { GestureSettings().binding(it).triggers.isEmpty() }, "Standard aus")
+        val s = GestureSettings().toggled(GestureFunction.Undo, GestureTrigger.StylusSecondary, true)
+        assertEquals(GestureFunction.Undo, s.functionFor(GestureTrigger.StylusSecondary))
+        val both = s.toggled(GestureFunction.PreviousBrush, GestureTrigger.StylusPrimary, true)
+        assertEquals(setOf(GestureTrigger.StylusPrimary), both.conflicts, "Seitentaste 1 radiert im Standard")
+        assertEquals(s, s.toggled(GestureFunction.Undo, GestureTrigger.Touch, true), "nur Seitentasten")
+    }
+
+    @Test
     fun `Haltezeit in Grenzen`() {
         val s = GestureSettings().withDelay(GestureFunction.Eyedropper, 10).withDelay(GestureFunction.QuickMenu, 9000)
         assertEquals(GestureSettings.MIN_DELAY_MS, s.delayMs(GestureFunction.Eyedropper))

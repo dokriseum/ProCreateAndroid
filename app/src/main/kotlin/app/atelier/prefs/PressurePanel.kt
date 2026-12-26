@@ -55,6 +55,7 @@ import app.atelier.R
 import app.atelier.core.input.AxisRateMeter
 import app.atelier.core.input.PressureCurve
 import app.atelier.core.io.settings.InterfaceSettings
+import app.atelier.core.io.settings.StylusOffset
 import kotlin.math.roundToInt
 
 /** Seitenlänge des Kurveneditors. */
@@ -75,6 +76,8 @@ fun PressurePanel(
     onCalibrate: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Kennung des zuletzt benutzten Stifts; null = noch keiner. */
+    stylus: String? = null,
 ) {
     val curve = PressureCurve.of(settings.pressureCurve)
     var livePressure by remember { mutableFloatStateOf(Float.NaN) }
@@ -124,6 +127,37 @@ fun PressurePanel(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Text(
+                            stringResource(R.string.pressure_finger),
+                            style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Switch(
+                            checked = settings.fingerPressure,
+                            onCheckedChange = { onChange(settings.copy(fingerPressure = it)) },
+                            modifier = Modifier.spokenAs(stringResource(R.string.pressure_finger)).testTag("pressure-finger"),
+                        )
+                    }
+                    if (settings.fingerPressure) {
+                        PercentSlider(R.string.pressure_finger_influence, "pressure-finger-influence", settings.fingerPressureInfluence) {
+                            onChange(settings.copy(fingerPressureInfluence = it))
+                        }
+                    } else {
+                        Hint(R.string.pressure_finger_hint)
+                    }
+                    Text(stringResource(R.string.pressure_offset), style = MaterialTheme.typography.bodyLarge)
+                    if (stylus == null) {
+                        Hint(R.string.pressure_offset_none)
+                    } else {
+                        val offset = settings.stylusOffsets[stylus] ?: StylusOffset()
+                        OffsetSlider(R.string.pressure_offset_x, "pressure-offset-x", offset.x) {
+                            onChange(settings.withStylusOffset(stylus, offset.copy(x = it)))
+                        }
+                        OffsetSlider(R.string.pressure_offset_y, "pressure-offset-y", offset.y) {
+                            onChange(settings.withStylusOffset(stylus, offset.copy(y = it)))
+                        }
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 12.dp)) {
                         OutlinedButton(onClick = onCalibrate, modifier = Modifier.testTag("pressure-calibrate")) {
                             Text(stringResource(R.string.pressure_calibrate))
@@ -150,6 +184,23 @@ fun PressurePanel(
             }
         }
     }
+}
+
+@Composable
+private fun Hint(text: Int) {
+    Text(stringResource(text), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+/** Versatz in Zehntelmillimetern; nahe der Mitte liegt genau 0. */
+@Composable
+private fun OffsetSlider(label: Int, tag: String, value: Float, onChange: (Float) -> Unit) {
+    Text(stringResource(label, value), style = MaterialTheme.typography.bodyMedium)
+    Slider(
+        value = value,
+        onValueChange = { onChange((it * 10).roundToInt() / 10f) },
+        valueRange = -StylusOffset.MAX_MM..StylusOffset.MAX_MM,
+        modifier = Modifier.testTag(tag),
+    )
 }
 
 @Composable

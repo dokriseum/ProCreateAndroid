@@ -1181,4 +1181,20 @@
     <string name="save_leave_text">The last changes could not be saved, usually because storage is full. Free up some space and close the canvas again, or discard these changes.</string>
     <string name="save_leave_stay">Keep canvas open</string>
     <string name="save_leave_discard">Discard changes</string>
+    <string name="gestures_fn_undo">Undo</string>
+    <string name="gestures_fn_previous_brush">Previous brush</string>
+    <string name="gestures_press_hint">Works when you press the button, even while the stylus only hovers over the canvas.</string>
+    <string name="gestures_screenshot_link">Three fingers take a screenshot?</string>
+    <string name="screenshot_hint_title">System three-finger gestures</string>
+    <string name="screenshot_hint_text">Your device probably catches three-finger gestures for screenshots, so they never reach the canvas. Search the system settings for “screenshot” or “three fingers” and turn the gesture off there.</string>
+    <string name="screenshot_hint_settings">System settings</string>
+    <string name="screenshot_hint_close">Close</string>
+    <string name="hover_values">Size %1$d%% · Opacity %2$d%%</string>
+    <string name="pressure_finger">Finger pressure</string>
+    <string name="pressure_finger_hint">Slow finger strokes paint firmly, fast ones lightly.</string>
+    <string name="pressure_finger_influence">Influence of speed: %1$d%%</string>
+    <string name="pressure_offset">Stylus tip offset</string>
+    <string name="pressure_offset_none">Touch the canvas with the stylus first. The offset is stored per stylus.</string>
+    <string name="pressure_offset_x">To the right: %1$.1f mm</string>
+    <string name="pressure_offset_y">Down: %1$.1f mm</string>
 </resources>

@@ -109,7 +109,7 @@ class QuickMenuTest {
         assertTrue(settings.conflicts.isEmpty())
         assertTrue(settings.isBound(GestureFunction.QuickMenu, GestureTrigger.TouchHold))
         compose.onNodeWithTag("gesture-Eyedropper-delay").assertIsDisplayed()
-        compose.onNodeWithTag("gesture-category-General").performClick()
+        compose.onNodeWithTag("gesture-category-General").performScrollTo().performClick()
         compose.onNodeWithTag("gesture-finger-painting").assertIsOn().performClick()
         assertFalse(settings.fingerPainting)
         compose.onNodeWithTag("gesture-palm-Fine").performClick()

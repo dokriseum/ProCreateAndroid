@@ -14,6 +14,8 @@ import java.io.DataInputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.Deflater
 import java.util.zip.Inflater
@@ -438,7 +440,8 @@ class CanvasStore(
         val replaced = readOrNull(swap)
         if (replaced != null && current.revision > replaced.revision) {
             beforeStep()
-            if (!swap.renameTo(File(dir, PREVIOUS))) throw IOException("Früherer Stand konnte nicht abgelegt werden")
+            // Nicht renameTo: das ersetzt eine vorhandene Datei nur auf manchen Systemen.
+            Files.move(swap.toPath(), File(dir, PREVIOUS).toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
         } else {
             swap.delete()
         }

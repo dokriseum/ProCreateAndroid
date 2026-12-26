@@ -6,6 +6,18 @@ import kotlinx.serialization.json.Json
 import java.io.File
 import java.io.IOException
 
+/** Versatz zwischen Spitze und Strich in Millimetern (Spec 13 §2.1): rechts und unten positiv. */
+@Serializable
+data class StylusOffset(val x: Float = 0f, val y: Float = 0f) {
+    fun limited() = StylusOffset(limit(x), limit(y))
+
+    private fun limit(v: Float) = if (v.isFinite()) v.coerceIn(-MAX_MM, MAX_MM) else 0f
+
+    companion object {
+        const val MAX_MM = 3f
+    }
+}
+
 /**
  * Einstellungen aus Aktionen › Einstellungen (Spec 02 §4) samt Druck und Glättung (§4.2). Gilt für die ganze App,
  * nicht pro Leinwand. Prozentwerte liegen in 0..1.
@@ -33,6 +45,13 @@ data class InterfaceSettings(
     /** Griffe der Druckkurve als x0, y0, x1, y1, …; Standard ist die Diagonale. */
     val pressureCurve: List<Float> = IDENTITY_CURVE,
     val tipBinding: Boolean = true,
+    /** Druck für Finger aus der Geschwindigkeit (Spec 13 §2.1) und wie weit er bei schnellen Strichen sinkt. */
+    val fingerPressure: Boolean = false,
+    val fingerPressureInfluence: Float = DEFAULT_FINGER_INFLUENCE,
+    /** Versatz je Stift (Kennung des Eingabegeräts). */
+    val stylusOffsets: Map<String, StylusOffset> = emptyMap(),
+    /** Der Hinweis auf den Drei-Finger-Screenshot des Systems war schon zu sehen. */
+    val screenshotHintShown: Boolean = false,
     /** Kalibrierungsassistent abgeschlossen oder übersprungen. */
     val calibrated: Boolean = false,
     /** Zuletzt benutzte Schwellwerte von ColorDrop und SwatchDrop und die Flut beim Umfärben (Spec 05 §3, R03 §1.6/1.9). */
@@ -72,7 +91,13 @@ data class InterfaceSettings(
         motionExpression = 0f,
         pressureCurve = IDENTITY_CURVE,
         tipBinding = true,
+        fingerPressure = false,
+        fingerPressureInfluence = DEFAULT_FINGER_INFLUENCE,
+        stylusOffsets = emptyMap(),
     )
+
+    fun withStylusOffset(stylus: String, offset: StylusOffset): InterfaceSettings =
+        copy(stylusOffsets = if (offset == StylusOffset()) stylusOffsets - stylus else stylusOffsets + (stylus to offset.limited()))
 
     /** Werte außerhalb ihrer Bereiche (Handarbeit an der Datei) werden begrenzt. */
     fun sanitized(): InterfaceSettings = copy(
@@ -81,6 +106,8 @@ data class InterfaceSettings(
         stabilization = stabilization.unit(),
         motionFilter = motionFilter.unit(),
         motionExpression = motionExpression.unit(),
+        fingerPressureInfluence = fingerPressureInfluence.unit(),
+        stylusOffsets = stylusOffsets.mapValues { it.value.limited() },
         colorDropThreshold = colorDropThreshold.unit(),
         swatchDropThreshold = swatchDropThreshold.unit(),
         recolorFlood = recolorFlood.unit(),
@@ -93,6 +120,7 @@ data class InterfaceSettings(
         const val FORMAT = "atelier.settings"
         const val FORMAT_VERSION = 1
         const val DEFAULT_RAPID_UNDO_MS = 650
+        const val DEFAULT_FINGER_INFLUENCE = 0.7f
         const val DEFAULT_FILL_THRESHOLD = 0.25f
         const val MIN_RAPID_UNDO_MS = 150
         const val MAX_RAPID_UNDO_MS = 1500

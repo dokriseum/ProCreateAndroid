@@ -107,4 +107,16 @@ class InterfaceSettingsTest {
         InterfaceStore(file).save(loaded.copy(projectCanvas = false))
         assertFalse(InterfaceStore(file).load().projectCanvas)
     }
+
+    @Test
+    fun `Versatz je Stift, begrenzt und mit Alles zuruecksetzen weg`() {
+        val s = InterfaceSettings().withStylusOffset("a", StylusOffset(0.5f, -9f)).withStylusOffset("b", StylusOffset(1f, 0f))
+        assertEquals(StylusOffset(0.5f, -StylusOffset.MAX_MM), s.stylusOffsets["a"])
+        assertEquals(s, InterfaceStore.decode(InterfaceStore.encode(s)))
+        assertEquals(setOf("b"), s.withStylusOffset("a", StylusOffset()).stylusOffsets.keys)
+        assertEquals(InterfaceSettings(), s.copy(fingerPressure = true, fingerPressureInfluence = 0.2f).pressureReset())
+        val broken = s.copy(fingerPressureInfluence = 7f, stylusOffsets = mapOf("a" to StylusOffset(Float.NaN, 5f))).sanitized()
+        assertEquals(1f, broken.fingerPressureInfluence)
+        assertEquals(StylusOffset(0f, StylusOffset.MAX_MM), broken.stylusOffsets["a"])
+    }
 }

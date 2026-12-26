@@ -124,12 +124,89 @@ class MotionEventSamplerTest {
         assertTrue(samples.all { it.tool == ToolType.Finger })
     }
 
+    private val finger = MotionEvent.TOOL_TYPE_FINGER
+    private val interrupted = mutableListOf<Boolean>()
+
+    /** So reicht Compose einen Abbruch weiter: ein Zeiger bei 0/0 ohne Werkzeug. */
+    private fun bareCancel(timeMs: Long) =
+        MotionEvent.obtain(timeMs, timeMs, MotionEvent.ACTION_CANCEL, 0f, 0f, 0).also { events += it }
+
     @Test
-    fun cancelVerwirftAlleZeiger() {
+    fun abbruchVerwirftFingerstricheUndBehaeltStiftstriche() {
+        val s = sampler().apply { onInterrupted = { interrupted += it } }
+        s.process(event(MotionEvent.ACTION_DOWN, 0, listOf(props(2, finger) to coords(1f, 1f))))
+        s.process(bareCancel(5))
+        assertEquals(listOf(2 to InputPhase.Down, 2 to InputPhase.Cancel), samples.map { it.pointerId to it.phase })
+        samples.clear()
+
+        s.process(stylus(MotionEvent.ACTION_DOWN, 10, 5f, 5f))
+        s.process(stylus(MotionEvent.ACTION_MOVE, 14, 8f, 9f, pressure = 0.7f))
+        s.process(bareCancel(20))
+        assertEquals(InputPhase.Up, samples.last().phase)
+        assertEquals(listOf(8f, 9f), listOf(samples.last().x, samples.last().y))
+        assertEquals(0.7f, samples.last().pressure, 1e-5f)
+        assertEquals(listOf(true, true), interrupted)
+        s.process(bareCancel(30))
+        assertEquals("ohne offenen Strich nichts zu melden", 2, interrupted.size)
+    }
+
+    @Test
+    fun fehltDasAbhebenEndetDerStrichVorDemNaechsten() {
+        val s = sampler().apply { onInterrupted = { interrupted += it } }
+        s.process(stylus(MotionEvent.ACTION_DOWN, 0, 1f, 1f))
+        s.process(stylus(MotionEvent.ACTION_MOVE, 4, 2f, 2f))
+        s.process(stylus(MotionEvent.ACTION_DOWN, 50, 9f, 9f))
+        assertEquals(listOf(InputPhase.Down, InputPhase.Move, InputPhase.Up, InputPhase.Down), samples.map { it.phase })
+        assertEquals(2f, samples[2].x, 0f)
+        s.process(stylus(MotionEvent.ACTION_HOVER_MOVE, 60, 9f, 9f, pressure = 0f))
+        assertEquals(listOf(InputPhase.Up, InputPhase.Hover), samples.takeLast(2).map { it.phase })
+        assertEquals(listOf(false, false), interrupted)
+    }
+
+    @Test
+    fun strichBeginntErstMitDruck() {
         val s = sampler()
-        s.process(event(MotionEvent.ACTION_CANCEL, 0, listOf(props(0) to coords(1f, 1f), props(1) to coords(2f, 2f))))
-        assertEquals(listOf(InputPhase.Cancel, InputPhase.Cancel), samples.map { it.phase })
-        assertEquals(listOf(0, 1), samples.map { it.pointerId })
+        s.downFlags = { _, _ -> InputFlags.TOOL_ERASE }
+        s.process(stylus(MotionEvent.ACTION_DOWN, 0, 1f, 1f, pressure = 0.4f))  // dieser Stift misst Druck
+        s.process(stylus(MotionEvent.ACTION_UP, 4, 1f, 1f, pressure = 0f))
+        samples.clear()
+        s.process(stylus(MotionEvent.ACTION_DOWN, 100, 1f, 1f, pressure = 0f), stylus(MotionEvent.ACTION_MOVE, 110, 3f, 3f))
+        assertTrue("über dem Glas kein Strich", samples.isEmpty())
+        val move = stylus(MotionEvent.ACTION_MOVE, 104, 2f, 2f, pressure = 0f)
+        move.addBatch(108, arrayOf(coords(3f, 3f, 0.2f)), 0)
+        move.addBatch(112, arrayOf(coords(4f, 4f, 0.5f)), 0)
+        s.process(move)
+        assertEquals(listOf(InputPhase.Down, InputPhase.Move), samples.map { it.phase })
+        assertEquals(listOf(3f, 4f), samples.map { it.x })
+        assertTrue(samples.first().flags and InputFlags.TOOL_ERASE != 0)
+        // Nur gestreift, ohne je Druck: kein Strich.
+        s.process(stylus(MotionEvent.ACTION_UP, 116, 4f, 4f, pressure = 0f))
+        samples.clear()
+        s.process(stylus(MotionEvent.ACTION_DOWN, 200, 1f, 1f, pressure = 0f))
+        s.process(stylus(MotionEvent.ACTION_UP, 210, 1f, 1f, pressure = 0f))
+        assertTrue(samples.isEmpty())
+    }
+
+    @Test
+    fun fingerDruckMitAuslaufUndOhneAuslaufNachEinerForm() {
+        val s = sampler()
+        s.fingerPressure.enabled = true
+        fun swipe(t0: Long, shape: Boolean) {
+            samples.clear()
+            fun send(action: Int, t: Long, x: Float) = s.process(event(action, t0 + t, listOf(props(0, finger) to coords(x, 0f, 1f))))
+            send(MotionEvent.ACTION_DOWN, 0, 0f)
+            for (i in 1..20) send(MotionEvent.ACTION_MOVE, i * 8L, i * 20f)
+            if (shape) s.sendShape(0, ToolType.Finger, perfect = false, timestampNanos = 0)
+            send(MotionEvent.ACTION_UP, 168, 400f)
+        }
+        swipe(0, shape = false)
+        assertEquals(1, samples.count { it.phase == InputPhase.Up })
+        assertEquals(InputPhase.Up, samples.last().phase)
+        assertTrue(samples.last().x > 400f)
+        assertEquals(0f, samples.last().pressure, 0f)
+        assertTrue("schnell malt leichter", samples[20].pressure < 0.8f)
+        swipe(1000, shape = true)
+        assertEquals(400f, samples.last().x, 0f)
     }
 
     @Test

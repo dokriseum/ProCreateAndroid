@@ -1179,4 +1179,20 @@
     <string name="save_leave_text">Die letzten Änderungen ließen sich nicht speichern, meist weil der Speicher voll ist. Gib Platz frei und schließe die Leinwand noch einmal, oder verwirf die Änderungen.</string>
     <string name="save_leave_stay">Offen lassen</string>
     <string name="save_leave_discard">Änderungen verwerfen</string>
+    <string name="gestures_fn_undo">Rückgängig</string>
+    <string name="gestures_fn_previous_brush">Vorheriger Pinsel</string>
+    <string name="gestures_press_hint">Wirkt beim Drücken der Taste, auch wenn der Stift nur über der Leinwand schwebt.</string>
+    <string name="gestures_screenshot_link">Drei Finger lösen ein Bildschirmfoto aus?</string>
+    <string name="screenshot_hint_title">Drei-Finger-Gesten des Systems</string>
+    <string name="screenshot_hint_text">Dein Gerät fängt Gesten mit drei Fingern vermutlich für Bildschirmfotos ab. Dann erreichen sie die Leinwand nicht. Suche in den Systemeinstellungen nach „Bildschirmfoto“ oder „Drei Finger“ und schalte die Geste dort aus.</string>
+    <string name="screenshot_hint_settings">Systemeinstellungen</string>
+    <string name="screenshot_hint_close">Schließen</string>
+    <string name="hover_values">Größe %1$d %% · Deckkraft %2$d %%</string>
+    <string name="pressure_finger">Druck für Finger</string>
+    <string name="pressure_finger_hint">Langsame Fingerstriche malen kräftig, schnelle leicht.</string>
+    <string name="pressure_finger_influence">Einfluss der Geschwindigkeit: %1$d %%</string>
+    <string name="pressure_offset">Versatz der Stiftspitze</string>
+    <string name="pressure_offset_none">Berühre die Leinwand erst mit dem Stift. Der Versatz wird je Stift gespeichert.</string>
+    <string name="pressure_offset_x">Nach rechts: %1$.1f mm</string>
+    <string name="pressure_offset_y">Nach unten: %1$.1f mm</string>
 </resources>

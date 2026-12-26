@@ -110,6 +110,8 @@ Optional einblendbare, verschiebbare Button-Leiste für Nutzer:innen, die keine 
 - Motion Prediction (`androidx.input:input-motionprediction`) für Vorhersage-Segment, das beim nächsten Frame ersetzt wird
 - Seitentasten: `BUTTON_STYLUS_PRIMARY/SECONDARY`, Samsung S Pen Remote SDK optional
 
+> **Stand M4-IN-01:** Misst der Stift Druck (laut Druckachse des Geräts oder weil er schon welchen gemeldet hat), beginnt der Strich erst mit dem ersten Druck über 0; Stifte ohne Drucksensor malen mit vollem Druck. Nennt ein Gerät eine Druckachse, meldet aber einen ganzen Kontakt lang nur 0, gilt es danach als Stift ohne Sensor. Bricht das System die Berührung ab, bleibt ein Stiftstrich bis zur letzten Lage stehen, ein Fingerstrich wird verworfen; fehlt das Abheben, endet der Strich an der letzten Lage, sobald derselbe Zeiger neu aufsetzt oder schwebt. Beides steht im Protokoll. Druck und Glättung: „Druck für Finger" (Standard aus; bis 100 dp/s voll, ab 1800 dp/s um den Einfluss von 70 % schwächer, Einlauf 60 ms, Auslauf bis 24 dp in Bewegungsrichtung) und „Versatz der Stiftspitze" (±3 mm, je Eingabegerät, gilt für alle Werkzeuge und den Pinselcursor). Gestensteuerung: Rückgängig und Vorheriger Pinsel für beide Seitentasten; sie wirken beim Drücken, auch beim Schweben und wenn der Stift die Taste als Tastendruck meldet. Schwebt der Stift, ändern zwei Finger (binnen 0,3 s aufgesetzt) durch Spreizen die Größe, durch gemeinsames Ziehen die Deckkraft. Endet ein Griff mit drei oder mehr Fingern durch das System, erklärt einmalig ein Hinweis, wo man die Bildschirmfoto-Geste abschaltet; er steht auch unter Gestensteuerung › Allgemein.
+
 ## 4. Aktionen-Menü (Schraubenschlüssel)
 
 Tabs:

@@ -72,6 +72,8 @@ import app.atelier.guide.GuideOverlay
 import app.atelier.core.document.TextContent
 import app.atelier.text.FontLibrary
 import app.atelier.core.input.InputFlags
+import app.atelier.core.input.MotionEventSampler
+import app.atelier.core.input.StylusButtons
 import app.atelier.core.input.ToolType
 import app.atelier.core.io.settings.GestureFunction
 import app.atelier.core.io.settings.GestureSettings
@@ -1406,6 +1408,10 @@ class MainActivity : ComponentActivity() {
             it.curve = PressureCurve.of(prefs.pressureCurve)
             it.tipBinding = prefs.tipBinding
         }
+        inputListener?.fingerPressure?.let {
+            it.enabled = prefs.fingerPressure
+            it.influence = prefs.fingerPressureInfluence
+        }
         if (!engine.isClosed) {
             engine.setSelectionVisibility(prefs.selectionMaskVisibility)
             engine.setSpeedDistance(prefs.speedDistancePx.toFloat())
@@ -1416,8 +1422,47 @@ class MainActivity : ComponentActivity() {
         restoreView()
     }
 
+    /** Zuletzt benutzter Stift (Kennung des Eingabegeräts), für den Versatz im Panel „Druck und Glättung". */
+    private var stylusId by mutableStateOf<String?>(null)
+    private var hoverAt: Offset? = null
+    private var screenshotHintOpen by mutableStateOf(false)
+
+    /**
+     * Verschiebt ein Stift-Event um den eingestellten Versatz (Spec 13 §2.1), solange [block] läuft. So gilt er für alle
+     * Werkzeuge und den Pinselcursor gleich.
+     */
+    private inline fun <T> withStylusOffset(event: MotionEvent, block: () -> T): T {
+        if (!isStylus(event.getToolType(event.actionIndex))) return block()
+        val id = event.device?.descriptor
+        if (id != null && id != stylusId) stylusId = id
+        val offset = prefs.stylusOffsets[id] ?: return block()
+        val dx = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_MM, offset.x, resources.displayMetrics)
+        val dy = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_MM, offset.y, resources.displayMetrics)
+        event.offsetLocation(dx, dy)
+        try {
+            return block()
+        } finally {
+            event.offsetLocation(-dx, -dy)
+        }
+    }
+
+    /** Seitentasten, die schon beim Drücken wirken (Rückgängig, Vorheriger Pinsel). */
+    private val stylusButtons = StylusButtons { button ->
+        val trigger = if (button == InputFlags.STYLUS_PRIMARY) GestureTrigger.StylusPrimary else GestureTrigger.StylusSecondary
+        when (gestureSettings.functionFor(trigger)) {
+            GestureFunction.Undo -> undo()
+            GestureFunction.PreviousBrush -> previousBrush()
+            else -> Unit
+        }
+    }
+
     /** Pinselcursor nachführen (Spec 02 §4): ein Zeiger, der malt oder schwebt. */
     private fun trackCursor(event: MotionEvent) {
+        hoverAt = if (event.actionMasked == MotionEvent.ACTION_HOVER_ENTER || event.actionMasked == MotionEvent.ACTION_HOVER_MOVE) {
+            Offset(event.x, event.y)
+        } else {
+            hoverAt
+        }
         brushCursorAt = when (event.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE ->
                 if (event.pointerCount == 1) Offset(event.x, event.y) else null
@@ -2673,6 +2718,26 @@ class MainActivity : ComponentActivity() {
             holdJob?.cancel()
             holdJob = null
         }
+
+        override fun onHoverSize(scale: Float) = hoverAdjusted(tools.withSizeScaled(scale))
+
+        override fun onHoverOpacity(upPx: Float) =
+            hoverAdjusted(tools.withOpacity(tools.current.opacity + upPx / (HOVER_OPACITY_RANGE.value * resources.displayMetrics.density)))
+
+        private fun hoverAdjusted(next: ToolState) {
+            tools = next
+            brushCursorAt = hoverAt  // der Umriss bleibt unter dem Stift, nicht unter den Fingern
+            showNotice(
+                getString(R.string.hover_values, (next.current.size * 100).roundToInt(), (next.current.opacity * 100).roundToInt()),
+            )
+        }
+
+        /** Drei Finger und dann ein Abbruch: vermutlich der Screenshot-Griff des Systems (Spec 13 §2.1). */
+        override fun onSystemCancel(fingers: Int) {
+            if (fingers < 3 || prefs.screenshotHintShown) return
+            screenshotHintOpen = true
+            updatePrefs(prefs.copy(screenshotHintShown = true))
+        }
     }
 
     private fun fittedViewport(): CanvasViewport? {
@@ -3157,9 +3222,17 @@ class MainActivity : ComponentActivity() {
                                     applyGestureSettings()
                                     applyPrefs()
                                     setOnTouchListener(CanvasTouchListener(input))
+                                    input.onInterrupted = { canceled ->
+                                        ActivityLog.add(if (canceled) "Berührung vom System abgebrochen" else "Abheben fehlte, Strich beendet")
+                                    }
                                     setOnHoverListener { v, event ->
-                                        trackCursor(event)
-                                        input.onHover(v, event)
+                                        withStylusOffset(event) {
+                                            if (isStylus(event.getToolType(0))) {
+                                                stylusButtons.update(MotionEventSampler.buttonFlags(event.buttonState), event.eventTime)
+                                            }
+                                            trackCursor(event)
+                                            input.onHover(v, event)
+                                        }
                                     }
                                 }
                             },
@@ -3834,6 +3907,7 @@ class MainActivity : ComponentActivity() {
                                 settings = gestureSettings,
                                 onChange = ::updateGestures,
                                 onClose = { gestureSettingsOpen = false },
+                                onScreenshotHint = { screenshotHintOpen = true },
                                 modifier = Modifier.align(Alignment.Center),
                             )
                         }
@@ -3864,6 +3938,27 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onClose = { logOpen = false },
                                 modifier = Modifier.align(Alignment.Center),
+                            )
+                        }
+                        if (screenshotHintOpen) {
+                            AlertDialog(
+                                onDismissRequest = { screenshotHintOpen = false },
+                                title = { Text(stringResource(R.string.screenshot_hint_title)) },
+                                text = { Text(stringResource(R.string.screenshot_hint_text)) },
+                                confirmButton = {
+                                    TextButton(
+                                        onClick = {
+                                            screenshotHintOpen = false
+                                            runCatching { startActivity(Intent(android.provider.Settings.ACTION_SETTINGS)) }
+                                        },
+                                        modifier = Modifier.testTag("screenshot-hint-settings"),
+                                    ) { Text(stringResource(R.string.screenshot_hint_settings)) }
+                                },
+                                dismissButton = {
+                                    TextButton(onClick = { screenshotHintOpen = false }, modifier = Modifier.testTag("screenshot-hint-close")) {
+                                        Text(stringResource(R.string.screenshot_hint_close))
+                                    }
+                                },
                             )
                         }
                         if (leaveUnsaved) {
@@ -3982,6 +4077,7 @@ class MainActivity : ComponentActivity() {
                                 onChange = ::updatePrefs,
                                 onCalibrate = { calibrationOpen = true },
                                 onClose = { pressureOpen = false },
+                                stylus = stylusId,
                                 modifier = Modifier.align(Alignment.Center),
                             )
                         }
@@ -4149,12 +4245,9 @@ class MainActivity : ComponentActivity() {
         }
 
         private val confirmHold = Runnable {
-            val view = holdView ?: return@Runnable
+            if (holdView == null) return@Runnable
             holdView = null
-            val now = android.os.SystemClock.uptimeMillis()
-            val cancel = MotionEvent.obtain(downTime, now, MotionEvent.ACTION_CANCEL, lastX, lastY, 0)
-            input.onTouch(view, cancel)
-            cancel.recycle()
+            input.takeOver()
             if (holdFunction == GestureFunction.QuickMenu) {
                 openQuickMenu(lastX, lastY, glide = true)
                 return@Runnable
@@ -4470,7 +4563,9 @@ class MainActivity : ComponentActivity() {
         @SuppressLint("ClickableViewAccessibility")
         private var viewDrag: Offset? = null
 
-        override fun onTouch(view: View, event: MotionEvent): Boolean {
+        override fun onTouch(view: View, event: MotionEvent): Boolean = withStylusOffset(event) { touch(view, event) }
+
+        private fun touch(view: View, event: MotionEvent): Boolean {
             // Wiedergabe des Animationsassistenten: Tippen auf die Leinwand hält an; die Berührung malt nicht.
             if (event.actionMasked == MotionEvent.ACTION_DOWN) swallowGesture = animationJob != null
             if (swallowGesture) {
@@ -4532,6 +4627,14 @@ class MainActivity : ComponentActivity() {
                 downTrigger(isStylus(event.getToolType(0)), event.buttonState)?.let(gestureSettings::functionFor) == GestureFunction.QuickShape
             ) {
                 shapeLastStroke()
+                shapeTouchFinished = true
+                return true
+            }
+            // Seitentaste mit sofortiger Wirkung: die Berührung selbst malt nicht (beim Schweben gedrückt zählt sie nur einmal).
+            if (event.actionMasked == MotionEvent.ACTION_DOWN && !panelOpen() && isStylus(event.getToolType(0)) &&
+                downTrigger(true, event.buttonState)?.let(gestureSettings::functionFor)?.onPress == true
+            ) {
+                stylusButtons.update(MotionEventSampler.buttonFlags(event.buttonState), event.eventTime)
                 shapeTouchFinished = true
                 return true
             }
@@ -4737,6 +4840,9 @@ class MainActivity : ComponentActivity() {
         const val HISTORY_BUDGET_BYTES = 256L * 1024 * 1024
 
 
+        /** Weg für die volle Deckkraft beim Ziehen mit zwei Fingern neben dem schwebenden Stift. */
+        val HOVER_OPACITY_RANGE = 240.dp
+
         /** Pipette mittelt über 1 × 1 Pixel (Spec 05 §2: Standard). */
         const val EYEDROPPER_SAMPLE_SIZE = 1
 
@@ -4888,6 +4994,18 @@ class MainActivity : ComponentActivity() {
         if (copyMenuOpen && keyCode in android.view.KeyEvent.KEYCODE_1..android.view.KeyEvent.KEYCODE_6) {
             copyPaste(CopyPasteAction.entries[keyCode - android.view.KeyEvent.KEYCODE_1])
             return true
+        }
+        if (textEditing == null && !engine.isClosed && event.repeatCount == 0) {
+            // Manche Stifte melden ihre Seitentasten als Tastendruck.
+            val button = when (keyCode) {
+                android.view.KeyEvent.KEYCODE_STYLUS_BUTTON_PRIMARY -> InputFlags.STYLUS_PRIMARY
+                android.view.KeyEvent.KEYCODE_STYLUS_BUTTON_SECONDARY -> InputFlags.STYLUS_SECONDARY
+                else -> 0
+            }
+            if (button != 0) {
+                stylusButtons.press(button, event.eventTime)
+                return true
+            }
         }
         if (textEditing == null && !engine.isClosed) {
             val cmd = KeyboardShortcuts.command(keyCode, event.isCtrlPressed, event.isShiftPressed, event.isAltPressed, transformTool != null)

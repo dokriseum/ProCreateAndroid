@@ -56,6 +56,7 @@ fun GestureSettingsPanel(
     onChange: (GestureSettings) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    onScreenshotHint: () -> Unit = {},
 ) {
     // null = Allgemein
     var category by rememberSaveable { mutableStateOf<GestureFunction?>(GestureFunction.entries.first()) }
@@ -92,7 +93,7 @@ fun GestureSettingsPanel(
                 ) {
                     val f = category
                     if (f == null) {
-                        General(settings, onChange)
+                        General(settings, onChange, onScreenshotHint)
                     } else {
                         val binding = settings.binding(f)
                         f.triggers.forEach { t ->
@@ -102,6 +103,14 @@ fun GestureSettingsPanel(
                                 conflict = t in conflicts && t in binding.triggers,
                                 tag = "gesture-${f.name}-${t.name}",
                             ) { onChange(settings.toggled(f, t, it)) }
+                        }
+                        if (f.onPress) {
+                            Text(
+                                stringResource(R.string.gestures_press_hint),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 8.dp),
+                            )
                         }
                         if (f.triggers.any { it.holds }) {
                             val delay = settings.delayMs(f)
@@ -133,7 +142,7 @@ fun GestureSettingsPanel(
 }
 
 @Composable
-private fun General(settings: GestureSettings, onChange: (GestureSettings) -> Unit) {
+private fun General(settings: GestureSettings, onChange: (GestureSettings) -> Unit, onScreenshotHint: () -> Unit) {
     SwitchRow(stringResource(R.string.gestures_finger_painting), settings.fingerPainting, false, "gesture-finger-painting") {
         onChange(settings.copy(fingerPainting = it))
     }
@@ -163,6 +172,9 @@ private fun General(settings: GestureSettings, onChange: (GestureSettings) -> Un
                 modifier = Modifier.testTag("gesture-palm-${p.name}"),
             )
         }
+    }
+    TextButton(onClick = onScreenshotHint, modifier = Modifier.testTag("gesture-screenshot-hint")) {
+        Text(stringResource(R.string.gestures_screenshot_link))
     }
 }
 
@@ -216,6 +228,8 @@ fun functionLabel(f: GestureFunction): Int = when (f) {
     GestureFunction.ClearLayer -> R.string.gestures_fn_clear_layer
     GestureFunction.CopyPaste -> R.string.gestures_fn_copy_paste
     GestureFunction.LayerSelect -> R.string.gestures_fn_layer_select
+    GestureFunction.Undo -> R.string.gestures_fn_undo
+    GestureFunction.PreviousBrush -> R.string.gestures_fn_previous_brush
 }
 
 fun triggerLabel(t: GestureTrigger): Int = when (t) {

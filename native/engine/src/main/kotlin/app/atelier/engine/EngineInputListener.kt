@@ -8,6 +8,7 @@ import android.view.View
 import android.view.ViewConfiguration
 import androidx.input.motionprediction.MotionEventPredictor
 import app.atelier.core.input.CanvasTouchRouter
+import app.atelier.core.input.FingerPressure
 import app.atelier.core.input.GestureListener
 import app.atelier.core.input.MotionEventSampler
 import app.atelier.core.input.PressureShaping
@@ -60,6 +61,21 @@ class EngineInputListener(
     /** Globale Druckkurve und Spitzen-Anbindung (Spec 02 §4.2), gilt ab dem nächsten Sample. */
     val pressure: PressureShaping get() = sampler.pressure
 
+    /** Druck für Finger aus der Geschwindigkeit (Spec 13 §2.1). */
+    val fingerPressure: FingerPressure get() = sampler.fingerPressure
+
+    /** Ein Strich endete ohne Abheben (true = vom System abgebrochen, false = das Abheben fehlte). */
+    var onInterrupted: (canceled: Boolean) -> Unit
+        get() = sampler.onInterrupted
+        set(value) {
+            sampler.onInterrupted = value
+        }
+
+    /** Die App übernimmt die laufende Berührung selbst; ein begonnener Strich wird verworfen. */
+    fun takeOver() {
+        if (!engine.isClosed) router?.takeOver()
+    }
+
     /** Ein Stift hat die Leinwand berührt (für den Kalibrierungsassistenten beim ersten Stiftkontakt). */
     val stylusSeen: Boolean get() = router?.stylusSeen == true
 
@@ -102,6 +118,7 @@ class EngineInputListener(
 
     private fun routerFor(view: View): CanvasTouchRouter = router ?: run {
         metricsView = view
+        sampler.fingerPressure.density = view.resources.displayMetrics.density
         CanvasTouchRouter(
             sampler,
             gestures,

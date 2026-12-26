@@ -27,6 +27,15 @@ interface GestureListener {
 
     /** Drei oder mehr Finger hin und her gerieben („Scrub", Spec 02 §3: Ebene leeren). */
     fun onScrub(fingers: Int) {}
+
+    /** Der Stift schwebt und zwei Finger spreizen: Pinselgröße mal [scale] (Spec 13 §2.1). */
+    fun onHoverSize(scale: Float) {}
+
+    /** Der Stift schwebt und zwei Finger ziehen um [upPx] nach oben: Deckkraft. */
+    fun onHoverOpacity(upPx: Float) {}
+
+    /** Das System hat eine Berührung mit [fingers] Fingern an sich genommen, etwa für ein Bildschirmfoto. */
+    fun onSystemCancel(fingers: Int) {}
 }
 
 /**

@@ -29,7 +29,7 @@ Diese Spec beschreibt, was nach M3 dazukommt. Die Pakete stehen in `android/12_r
 - Ist das Gerät voll, bleibt die Leinwand offen, der letzte Stand ganz und der Zeitraffer pausiert. Die Meldung kommt einmal und erst wieder, wenn ein Speichern gelungen ist.
 - „Galerie prüfen" in der Hilfe sucht Leinwände mit fehlendem oder unlesbarem Manifest und stellt her, was sich lesen lässt.
 - Ein lokales Protokoll hält App-Version, Gerät, GPU, Leinwandgröße, Pinselname, langsame Bilder und die letzten Aktionen fest. Keine Bilder, keine Titel. Es verlässt das Gerät nur, wenn jemand es selbst teilt.
-- **Abnahme:** Schreibtest mit künstlich vollem Speicher an jeder Stelle des Speicherns; danach ist genau ein vollständiger Stand vorhanden.
+- **Abnahme:** Schreibtest mit absichtlich gefülltem Speicher an jeder Stelle des Speicherns; danach ist genau ein vollständiger Stand vorhanden.
 
 > **Stand M4-IO-01:** Der frühere Stand ist ein zweites Manifest (`previous.json`, Aufbau in Spec 09 §1). Er entsteht mit der ersten Änderung am Bild nach dem Öffnen, bloßes Ansehen ersetzt nichts, ebenso wenig ein leerer Stand. Vor Zuschneiden, Skalieren und „Gruppe glätten" speichert die App erst und behält genau diesen Stand. Wiederherstellen: Kachel in der Galerie nach links wischen, Rückfrage mit Vorschau und Zeitpunkt. Bei vollem Gerät erscheint ein Banner; wer die Leinwand schließt, solange etwas ungespeichert ist, wird gefragt. Der Zeitraffer lässt immer 64 MB frei. „Galerie prüfen" steht in der Hilfe und zusätzlich im Sortieren-Menü der Galerie, weil man ohne lesbare Leinwand nicht in die Hilfe kommt. Es nimmt den früheren Stand, sonst baut es die Leinwand aus den Tiles neu (Namen, Füllmethoden und Gruppen sind dann weg, die Größe reicht bis zum äußersten Tile). Das Protokoll (`ActivityLog`, höchstens 400 Zeilen) zeigt die Hilfe erst an, dann lässt es sich teilen oder löschen. Langsam heißt: über 50 ms auf dem Render-Thread. Abstürze stehen ohne Meldungstext darin, weil der Dateinamen enthalten kann.
 > Geprüft mit Schreibfehler und mit Abbruch an jedem einzelnen Schritt von Speichern und Wiederherstellen. **Offen:** volles Gerät und Oberfläche auf einem echten Gerät; Abstürze im Native-Kern landen nicht im Protokoll.
@@ -83,6 +83,8 @@ Diese Spec beschreibt, was nach M3 dazukommt. Die Pakete stehen in `android/12_r
 - Stift und Finger wirken gleichzeitig: □ halten und malen, während des Strichs mit einem Finger die Form perfekt machen, beim Schweben mit der anderen Hand Größe (Spreizen) und Deckkraft (Ziehen) ändern.
 - Seitentasten: beide Tasten frei belegbar, auch mit Rückgängig, vorherigem Pinsel und Radieren, solange gedrückt.
 - **Abnahme:** Aufgezeichnete Eingaben von mindestens vier Herstellern laufen als Test mit.
+
+> **Stand M4-IN-01:** Umgesetzt, die Abnahme ist offen: Aufnahmen echter Stifte fehlen. Die Tests laufen mit vier nachgestellten Profilen (Druck sofort, Druck 0 über dem Glas, ohne Druckachse, Druckachse ohne Werte) und eingespeisten Events auf dem Emulator. Verhalten in Spec 02 §3.2. Größe und Deckkraft beim Schweben gehen nur, wenn das Gerät Finger neben dem schwebenden Stift überhaupt meldet; das und □ halten beim Malen mit dem Stift sind an echter Hardware zu prüfen. Eine Seitentaste, die erst während des Strichs gedrückt wird, ändert den laufenden Strich nicht.
 
 ### 2.2 Ansicht (M4-UI-01)
 - **Werteansicht:** Leinwand in Helligkeitsstufen nach Leuchtdichte, Kontrast einstellbar.

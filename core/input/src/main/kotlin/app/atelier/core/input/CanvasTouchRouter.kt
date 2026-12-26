@@ -9,7 +9,9 @@ import android.view.MotionEvent
  * - Finger malen, bis ein zweiter Finger dazukommt ([GestureRecognizer]); dann wird ihr Strich verworfen.
  * - Handflächenerkennung: Solange der Stift die Leinwand berührt oder darüber schwebt, zählen Finger nicht.
  *   Kontakte mit einer Kontaktfläche über [palmMajorPx] gelten als Handballen; ein schon malender wird verworfen.
- *   Vom System verworfene Kontakte (`FLAG_CANCELED`, `ACTION_CANCEL`) beenden Strich und Geste ohne Wirkung.
+ *   Vom System verworfene Kontakte (`FLAG_CANCELED`, `ACTION_CANCEL`) beenden Geste und Fingerstrich ohne Wirkung; ein
+ *   Stiftstrich bleibt bei `ACTION_CANCEL` stehen ([MotionEventSampler]).
+ * - Schwebt der Stift, ändern zwei Finger Größe und Deckkraft ([HoverAdjust]).
  * - QuickShape (Spec 08 §2): liegt der malende Zeiger nach einer Bewegung ruhig ([ShapeHoldDetector]), wird sein
  *   Strich zur Form. Ein Finger, der danach dazukommt, macht die Form perfekt statt eine Geste zu beginnen.
  * - Gestensteuerung (Spec 02 §3.1): [fingerPainting] aus bzw. [fingerOffWithStylus] nach dem ersten Stiftkontakt –
@@ -20,7 +22,7 @@ import android.view.MotionEvent
  */
 class CanvasTouchRouter(
     private val sampler: MotionEventSampler,
-    gestures: GestureListener,
+    private val gestures: GestureListener,
     touchSlopPx: Float,
     /** Kontaktfläche (px), ab der ein Kontakt als Handballen gilt; unendlich = Handflächenerkennung nach Größe aus. */
     var palmMajorPx: Float,
@@ -51,7 +53,15 @@ class CanvasTouchRouter(
     /** Der laufende Strich ist zur Form geworden (Zeiger liegt noch). */
     val shapeActive: Boolean get() = shapeHold.fired && shapeHold.pointerId >= 0
 
+    private val hoverAdjust = HoverAdjust(touchSlopPx)
     private var stylusNear = false
+    private var stylusDown = false
+
+    /** Ende des Schwebens; setzt ein Finger auf, meldet das System es unmittelbar davor, auch wenn der Stift bleibt. */
+    private var hoverExitMs = Long.MIN_VALUE / 2
+
+    /** Zeiger des letzten Touch-Events: ein Abbruch kommt oft ohne sie an. */
+    private var touching = 0
     private var eventNanos = 0L
 
     /** Finger, die weder malen noch zu Gesten zählen (Handballen, Finger neben dem Stift). */
@@ -75,9 +85,17 @@ class CanvasTouchRouter(
             else -> recognizer.holdDeadline
         }
 
+    /** Die App übernimmt die laufende Berührung selbst (Halten = Pipette usw.): Strich und Geste verwerfen. */
+    fun takeOver() {
+        recognizer.cancel()
+        shapeHold.reset()
+        painting.clear()
+        sampler.discardAll()
+    }
+
     fun poll(timeMs: Long) {
         recognizer.poll(timeMs)
-        if (shapeHold.poll(timeMs)) {
+        if (shapeHold.poll(timeMs) && sampler.isStroking(shapeHold.pointerId)) {
             sampler.sendShape(shapeHold.pointerId, shapeHold.tool, perfect = false, timestampNanos = timeMs * NANOS_PER_MILLI)
         }
     }
@@ -90,11 +108,17 @@ class CanvasTouchRouter(
                 if (event.actionMasked == MotionEvent.ACTION_DOWN) {
                     ignored.clear()
                     painting.clear()
+                    hoverAdjust.reset()
                 }
+                touching = event.pointerCount
                 pointerDown(event, event.actionIndex)
             }
             MotionEvent.ACTION_MOVE -> for (i in 0 until event.pointerCount) {
                 val id = event.getPointerId(i)
+                if (hoverAdjust.owns(id)) {
+                    // Wächst der Kontakt zum Handballen, war es keine Geste.
+                    if (isPalm(event, i)) hoverAdjust.reset() else hoverAdjust.move(id, event.getX(i), event.getY(i))
+                }
                 if (id == shapeHold.pointerId && id !in ignored &&
                     shapeHold.move(id, event.getX(i), event.getY(i), event.eventTime)
                 ) {
@@ -109,8 +133,11 @@ class CanvasTouchRouter(
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
                 val i = event.actionIndex
+                touching = event.pointerCount - 1
+                hoverAdjust.up(event.getPointerId(i))
                 if (isStylus(event, i)) {
                     stylusNear = false
+                    stylusDown = false
                 } else if (isFinger(event, i) && event.getPointerId(i) !in ignored) {
                     if (event.flags and FLAG_CANCELED != 0) {
                         recognizer.cancel()
@@ -120,15 +147,31 @@ class CanvasTouchRouter(
                 }
             }
             MotionEvent.ACTION_CANCEL -> {
+                val fingers = if (stylusDown) 0 else touching
                 recognizer.cancel()
                 shapeHold.reset()
+                hoverAdjust.reset()
+                ignored.clear()
+                painting.clear()
+                // Schwebt der Stift weiter, melden das die nächsten Events; sonst blieben die Finger stumm.
+                stylusNear = false
+                stylusDown = false
+                touching = 0
+                if (fingers > 0) gestures.onSystemCancel(fingers)
             }
-            MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> if (isStylus(event, 0)) stylusNear = true
-            MotionEvent.ACTION_HOVER_EXIT -> stylusNear = false
+            MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> if (isStylus(event, 0)) {
+                stylusNear = true
+                stylusDown = false
+            }
+            MotionEvent.ACTION_HOVER_EXIT -> {
+                if (stylusNear) hoverExitMs = event.eventTime
+                stylusNear = false
+            }
         }
+        if (hoverAdjust.active) hoverAdjust.step(gestures::onHoverSize, gestures::onHoverOpacity)
         val handled = sampler.process(event, predicted)
         // Erst nach den Samples dieses Events: der Native-Kern nimmt den Strich bis hierher als Form.
-        if (shapeNow) sampler.sendShape(shapeHold.pointerId, shapeHold.tool, perfect = false, timestampNanos = eventNanos)
+        if (shapeNow && sampler.isStroking(shapeHold.pointerId)) sampler.sendShape(shapeHold.pointerId, shapeHold.tool, perfect = false, timestampNanos = eventNanos)
         if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_POINTER_UP) {
             val id = event.getPointerId(event.actionIndex)
             ignored -= id
@@ -143,7 +186,9 @@ class CanvasTouchRouter(
         when {
             isStylus(event, index) -> {
                 stylusNear = true
+                stylusDown = true
                 stylusSeen = true
+                hoverAdjust.reset()
                 // Der Stift hat Vorrang: Fingerstriche und Gesten verwerfen (die Hand lag zuerst auf).
                 recognizer.cancel()
                 for (finger in painting) sampler.cancelPointer(finger, ToolType.Finger, eventNanos)
@@ -160,8 +205,12 @@ class CanvasTouchRouter(
                     sampler.sendShape(shapeHold.pointerId, shapeHold.tool, perfect = true, timestampNanos = eventNanos)
                     return
                 }
-                if (stylusNear || isPalm(event, index)) {
+                val besideStylus = stylusNear || hoverAdjust.started || event.eventTime - hoverExitMs <= HOVER_GRACE_MS
+                if (besideStylus || isPalm(event, index)) {
                     ignored += id
+                    if (!stylusDown && !isPalm(event, index)) {
+                        hoverAdjust.down(id, event.getX(index), event.getY(index), event.eventTime)
+                    }
                     return
                 }
                 recognizer.pointerDown(id, event.getX(index), event.getY(index), event.eventTime)
@@ -214,6 +263,9 @@ class CanvasTouchRouter(
 
     private companion object {
         const val NANOS_PER_MILLI = 1_000_000L
+
+        /** So kurz nach dem Ende des Schwebens gilt ein Finger noch als neben dem Stift aufgesetzt. */
+        const val HOVER_GRACE_MS = 50L
 
         /** `MotionEvent.FLAG_CANCELED` (API 33), siehe [MotionEventSampler]. */
         const val FLAG_CANCELED = 0x20
