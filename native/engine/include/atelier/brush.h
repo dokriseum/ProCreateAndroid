@@ -156,6 +156,13 @@ void unpack(const float* in, SpeedDynamics& d);
 void pack(const WetMix& w, float* out);
 void unpack(const float* in, WetMix& w);
 
+/// Lasso-Füllung (Spec 13 §3.1): der Strich füllt die umfahrene Fläche, statt Dabs zu setzen.
+enum class LassoMode : int32_t {
+    Off = 0,
+    Area = 1,     ///< die Fläche wächst mit dem Strich
+    Outline = 2,  ///< der Strich zeigt eine Linie, gefüllt wird beim Absetzen
+};
+
 /// Parameter eines Pinsels; Größen in Leinwandpixeln, Anteile 0..1 sofern nicht anders angegeben.
 struct BrushParams {
     float maxDiameter = 24.0f;     ///< Durchmesser ohne Abschwächung durch Druck, Neigung oder Drehung
@@ -185,6 +192,7 @@ struct BrushParams {
     rhi::Color secondaryColor{1.0f, 1.0f, 1.0f, 1.0f};  ///< Sekundärfarbe (zweite Farbe des Farbpanels)
     SpeedDynamics speed;                    ///< §3.9
     WetMix wetMix;                          ///< §3.7
+    LassoMode lasso = LassoMode::Off;       ///< nur beim Malen und Radieren
 
     /// Dual Brush (§3.14): zweiter Pinsel entlang desselben Pfads, mit combineMode auf den ersten gelegt. Größe,
     /// Deckkraft, Farben und Werkzeug kommen vom ersten (secondaryFor). Nur beim Malen.
@@ -239,6 +247,10 @@ struct BrushParams {
 
 /// Zweiter Teil eines Dual Brush mit den Werten des ersten (Größe, Deckkraft, Farben, Werkzeug).
 BrushParams secondaryFor(const BrushParams& primary);
+
+/// Pinsel eines Lasso-Strichs: Farbe, Deckkraft, Werkzeug und Glättung bleiben, gezeichnet wird nur noch eine dünne Linie
+/// der Breite lineWidth (Leinwandpixel).
+BrushParams lassoBrush(const BrushParams& brush, float lineWidth);
 
 /// Ein Abtastpunkt des Strichs in Leinwandpixeln.
 struct StrokePoint {

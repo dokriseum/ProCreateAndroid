@@ -17,6 +17,12 @@ fun BrushStyle.withGlobalSmoothing(prefs: InterfaceSettings): BrushStyle {
     )
 }
 
+/** Lasso-Füllung (Spec 13 §3.1): der Schalter der App gilt für alle Pinsel, sonst entscheidet der Pinsel. */
+fun BrushStyle.withLasso(prefs: InterfaceSettings): BrushStyle {
+    val fill = lassoFill || prefs.lassoFill
+    return if (fill) copy(lassoFill = true, lassoOutline = prefs.lassoOutline) else this
+}
+
 private fun combine(a: Float, b: Float): Float = 1f - (1f - a.coerceIn(0f, 1f)) * (1f - b.coerceIn(0f, 1f))
 
 /**

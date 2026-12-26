@@ -1,6 +1,7 @@
 package app.atelier.engine
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
@@ -285,6 +286,10 @@ data class BrushStyle(
     val colorDynamics: ColorDynamics = ColorDynamics(),
     val speedDynamics: SpeedDynamics = SpeedDynamics(),
     val wetMix: WetMix = WetMix(),
+    /** Lasso-Füllung (Spec 13 §3.1): der Strich füllt die umfahrene Fläche, statt zu malen. Nicht beim Wischen. */
+    val lassoFill: Boolean = false,
+    /** Dabei nur eine Linie zeigen und erst beim Absetzen füllen: Einstellung der App, nicht des Pinsels. */
+    @Transient val lassoOutline: Boolean = false,
 ) {
     init {
         require(shape >= 0 && grain >= 0) { "Bild-Ids sind nicht negativ" }
@@ -332,6 +337,8 @@ data class BrushStyle(
         if (randomized) flags = flags or FLAG_RANDOMIZED
         if (flipX) flags = flags or FLAG_FLIP_X
         if (flipY) flags = flags or FLAG_FLIP_Y
+        if (lassoFill) flags = flags or FLAG_LASSO
+        if (lassoOutline) flags = flags or FLAG_LASSO_OUTLINE
         return intArrayOf(shape, grain, shapeInput.ordinal, grainMode.ordinal, count, flags, renderMode.ordinal)
     }
 
@@ -343,6 +350,8 @@ data class BrushStyle(
         private const val FLAG_RANDOMIZED = 2
         private const val FLAG_FLIP_X = 4
         private const val FLAG_FLIP_Y = 8
+        private const val FLAG_LASSO = 16
+        private const val FLAG_LASSO_OUTLINE = 32
     }
 }
 

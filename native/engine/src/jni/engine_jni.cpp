@@ -48,7 +48,7 @@ enum BrushFloat {
     kBrushFloatCount = kWetMix + atelier::kWetMixFloats
 };
 enum BrushInt { kShape, kGrain, kShapeInput, kGrainMode, kCount, kFlags, kRenderMode, kBrushIntCount };
-enum BrushFlag { kInvertShape = 1, kRandomized = 2, kFlipX = 4, kFlipY = 8 };
+enum BrushFlag { kInvertShape = 1, kRandomized = 2, kFlipX = 4, kFlipY = 8, kLasso = 16, kLassoOutline = 32 };
 
 /// Pinsel aus den Werten von EngineFacade.setBrush bzw. BrushPreviewRenderer.render.
 atelier::BrushParams brushFromJava(JNIEnv* env, jfloat diameter, jfloat opacity, jint argb, jint tool,
@@ -120,6 +120,9 @@ atelier::BrushParams brushFromJava(JNIEnv* env, jfloat diameter, jfloat opacity,
         brush.randomized = (i[kFlags] & kRandomized) != 0;
         brush.flipX = (i[kFlags] & kFlipX) != 0;
         brush.flipY = (i[kFlags] & kFlipY) != 0;
+        if ((i[kFlags] & kLasso) != 0) {
+            brush.lasso = (i[kFlags] & kLassoOutline) != 0 ? atelier::LassoMode::Outline : atelier::LassoMode::Area;
+        }
     }
     return brush;
 }

@@ -156,9 +156,11 @@ TEST(Recording, PinselGehtVerlustfreiHinUndZurueck) {
     b.wetMix.pull = 0.375f;
     b.wetMix.attack = 0.5f;
     b.dynamics.opacity.pressure = 0.75f;
+    b.lasso = atelier::LassoMode::Outline;
     const Json json = atelier::brushToJson(b);
     const BrushParams back = atelier::brushFromJson(json);
     EXPECT_EQ(back.colorDynamics, b.colorDynamics);
+    EXPECT_EQ(back.lasso, b.lasso);
     EXPECT_EQ(back.secondaryColor, b.secondaryColor);
     EXPECT_EQ(back.speed, b.speed);
     EXPECT_EQ(back.wetMix, b.wetMix);

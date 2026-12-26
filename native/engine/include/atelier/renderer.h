@@ -15,6 +15,7 @@
 #include "atelier/brush.h"
 #include "atelier/input.h"
 #include "atelier/guides.h"
+#include "atelier/lasso_fill.h"
 #include "atelier/layer_stack.h"
 #include "atelier/model3d.h"
 #include "atelier/quickshape.h"
@@ -220,6 +221,10 @@ public:
     /// Kante), RGBA8 premultiplied, Zeile 0 oben.
     std::vector<uint8_t> readThumbnail(rhi::Device& device, int32_t maxSide, int32_t& width, int32_t& height,
                                        CanvasView view = CanvasView::Display);
+    /// Seit Beginn der laufenden Lasso-Fläche angefasste Pixel (Tests).
+    uint64_t lassoPixelsTouched() const { return lasso_.touchedPixels(); }
+    /// Breite der Lasso-Linie in Bildschirmpixeln.
+    static constexpr float kLassoLinePx = 2.5f;
     /// Tiles mit Änderungen seit dem letzten exportTiles (Diagnose und Tests).
     size_t unsavedTileCount() const;
     /// Das fertig zusammengesetzte Bild der ganzen Leinwand als RGBA8 premultiplied, Zeile 0 oben (Golden-Tests).
@@ -338,13 +343,17 @@ public:
 
 private:
     /// ShapeRestore: Tiles des Eintrags record auf den Stand davor zurücksetzen (Form neu zeichnen).
-    enum class OpType { BeginStroke, Dabs, SecondaryDabs, CommitStroke, CancelStroke, ShapeRestore };
+    /// Lasso: Weg der Lasso-Füllung verlängern.
+    enum class OpType { BeginStroke, Dabs, SecondaryDabs, Lasso, CommitStroke, CancelStroke, ShapeRestore };
     struct Op {
         OpType type;
         size_t first = 0;  ///< nur Dabs und SecondaryDabs (Dual Brush): Bereich in dabs_
         size_t count = 0;
         BrushParams brush;  ///< nur BeginStroke: Pinsel des Strichs
         uint64_t record = 0;  ///< ShapeRestore; CommitStroke: diesen Eintrag ersetzen (0 = neuer Eintrag)
+        std::vector<ShapePoint> path;  ///< nur Lasso: neue Punkte des Wegs
+        std::vector<SymmetryCopy> copies;  ///< nur BeginStroke mit Lasso: Symmetrie um origin
+        ShapePoint origin;
     };
     using Pages = std::vector<std::unique_ptr<rhi::Texture>>;
     using Flags = std::vector<bool>;
@@ -588,6 +597,10 @@ private:
     static rhi::Rect dabBounds(const rhi::DabInstance& dab, bool shaped = false);
     /// Aussehen der Dabs eines Pinsels; Bilder werden bei Bedarf auf die GPU geladen.
     rhi::DabStyle dabStyle(rhi::Device& device, const BrushParams& brush);
+    /// Hängt gefilterte Punkte als Lasso-Schritt an.
+    void appendLasso(const std::vector<StrokePoint>& points);
+    /// Überträgt geänderte Teile der Lasso-Fläche in den Strich-Puffer.
+    void flushLasso(rhi::Device& device);
     /// Dual Brush: kombiniert beide Teile in den Tiles unter bounds neu in strokeTexture_.
     void combineDual(rhi::Device& device, const rhi::Rect& bounds);
     /// Quellrechteck der Wisch-Textur für einen Dab (um die Verschiebung seit prev zurück); legt die Textur bei
@@ -617,6 +630,8 @@ private:
     float symmetryX_ = 0.0f, symmetryY_ = 0.0f;
     /// Hängt die Symmetrie-Kopien der Dabs [first, dabs_.size()) an dabs_ an.
     void mirrorDabs(std::vector<rhi::DabInstance>& dabs, size_t first) const;
+    LassoFill lasso_;  ///< Fläche des Strichs, dessen Ops gerade ausgeführt werden
+    std::vector<uint8_t> lassoCoverage_, lassoPixels_;  ///< wiederverwendete Zwischenspeicher
     bool strokeTouch_ = false;
     std::optional<ShapeSession> shape_;            ///< eingerastet, Zeiger liegt noch
     /// Abgesetzte Striche, die auf das Übernehmen in executeOps warten: einer je CommitStroke ohne record.

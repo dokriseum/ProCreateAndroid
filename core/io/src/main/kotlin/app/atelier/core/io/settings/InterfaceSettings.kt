@@ -34,6 +34,10 @@ data class InterfaceSettings(
     val brushCursor: Boolean = true,
     /** Pinselgröße bezieht sich auf den Bildschirm: beim Hineinzoomen malt derselbe Wert feiner. */
     val dynamicBrushScaling: Boolean = false,
+    /** Lasso-Füllung (Spec 13 §3.1): jeder Pinsel füllt die umfahrene Fläche … */
+    val lassoFill: Boolean = false,
+    /** … und zeigt bis zum Absetzen nur eine Linie statt der wachsenden Fläche. */
+    val lassoOutline: Boolean = false,
     /** Verzögerung, bis Halten von Rückgängig/Wiederholen bzw. Zwei-Finger-Halten schnell wiederholt. */
     val rapidUndoDelayMs: Int = DEFAULT_RAPID_UNDO_MS,
     /** Deckkraft der Streifen über dem nicht Ausgewählten. */

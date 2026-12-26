@@ -124,6 +124,20 @@ void unpack(const float* in, ColorDynamics& d) {
     unpackFields(in + 18, d.roll, kResponseFields);
 }
 
+BrushParams lassoBrush(const BrushParams& brush, float lineWidth) {
+    BrushParams line;
+    line.maxDiameter = lineWidth;
+    line.setMinDiameterRatio(1.0f);
+    line.spacing = 0.25f;
+    line.hardness = 1.0f;
+    line.color = brush.color;
+    line.opacity = brush.opacity;
+    line.tool = brush.tool;
+    line.smoothing = brush.smoothing;
+    line.lasso = brush.lasso;
+    return line;
+}
+
 BrushParams secondaryFor(const BrushParams& primary) {
     BrushParams b = primary.secondary ? *primary.secondary : primary;
     b.maxDiameter = primary.maxDiameter;

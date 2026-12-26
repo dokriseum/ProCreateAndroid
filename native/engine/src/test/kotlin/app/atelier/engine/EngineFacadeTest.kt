@@ -520,6 +520,10 @@ class EngineFacadeTest {
         // Kopplungen ab 32, je 17 Werte; Standard: Größe zu 85 % am Druck, Diagonale.
         assertEquals(listOf(0.85f, 0f, Modulation.DEFAULT_TILT_ANGLE, 0f, 0f), f.slice(32..36))
         assertEquals(listOf(3, 7, 1, 0, 5, 1 or 8, 3), native.brushInts.toList())
+        engine.setBrush(20f, 1f, 0, BrushStyle(lassoFill = true))
+        assertEquals(16, native.brushInts[5])
+        engine.setBrush(20f, 1f, 0, BrushStyle(lassoFill = true, lassoOutline = true))
+        assertEquals(16 or 32, native.brushInts[5])
         assertThrows<IllegalArgumentException> { BrushStyle(count = 17) }
         assertThrows<IllegalArgumentException> { BrushStyle(shape = -1) }
     }

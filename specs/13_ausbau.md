@@ -114,6 +114,13 @@ Diese Spec beschreibt, was nach M3 dazukommt. Die Pakete stehen in `android/12_r
 - Kein QuickShape währenddessen, nicht auf 3D-Modellen, nicht beim Wischen.
 - **Abnahme:** Kosten je Bild hängen vom Zuwachs ab, nicht von der ganzen Fläche; schrittweise und in einem Zug gefüllt ergibt dasselbe Bild.
 
+> **Stand M4-BR-01:** Umgesetzt bis auf das Papier, das erst mit M4-BR-02 kommt. Schalter für alle Pinsel: QuickMenu-Aktion „Lasso-Füllung an/aus" (Gruppe Pinsel und Farbe) oder Aktionen › Einstellungen; dort auch „bis zum Absetzen nur eine Linie zeigen". Je Pinsel: Pinselstudio › Eigenschaften › Lasso-Füllung. Beide Schalter der App bleiben gespeichert.
+>
+> - **Rechenweg (`LassoFill`):** Jeder neue Punkt ändert die Fläche um das Dreieck Anfang – voriger Punkt – neuer Punkt. Je Pixel steht die Umlaufzahl mal Deckung in 1/128, in ganzen Zahlen; gemeinsame Kanten heben sich exakt auf. Nur berührte Zellen von 64 × 64 Pixeln belegen Speicher, gehen an die GPU und lassen ihre Tiles neu zusammensetzen. Jede Symmetrie-Kopie zählt für sich, gezeigt wird die Vereinigung.
+> - Größe, Form, Körnung, Rendering-Modus, Nassmischung und Dual Brush haben keine Wirkung; Stabilisierung schon. Die Fläche hängt dem Stift um das noch offene Kurvenstück nach, eine dünne Linie zeigt es.
+> - Raster, Isometrie und Perspektive zwingen den Strich auf eine Gerade und gelten hier deshalb nicht. Ein Tipp oder eine Gerade füllt nichts und ergibt keinen Rückgängig-Schritt.
+> - Offen: Messung auf echten Geräten.
+
 ### 3.2 Papier (M4-BR-02)
 - Je Leinwand wählbar: Textur aus der Bibliothek oder eigenes Foto, Größe, Stärke (wie viel Farbe die Vertiefungen abweisen), Zahnung (wie hart der Übergang ist), Farbe und Sichtbarkeit unter dem Bild.
 - Wirkt zusätzlich zur Körnung des Pinsels und liegt fest auf der Leinwand. Wischen nimmt kein Papier an.

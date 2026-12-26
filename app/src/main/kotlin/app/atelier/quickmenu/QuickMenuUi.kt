@@ -300,6 +300,7 @@ fun quickActionLabel(action: QuickAction): String = stringResource(
         QuickAction.FitScreen -> R.string.quick_action_fit
         QuickAction.Reference -> R.string.quick_action_reference
         QuickAction.DynamicBrushScaling -> R.string.quick_action_dynamic_scaling
+        QuickAction.LassoFill -> R.string.quick_action_lasso_fill
         QuickAction.SingleFingerPan -> R.string.quick_action_single_pan
         QuickAction.SingleFingerZoom -> R.string.quick_action_single_zoom
         QuickAction.Paint -> R.string.quick_action_paint

@@ -113,6 +113,7 @@ class GestureSettingsTest {
         assertEquals(QuickActionCategory.View, QuickAction.ProjectCanvas.category)
         assertEquals(QuickActionCategory.Guides, QuickAction.QuickShapeStroke.category)
         assertEquals(QuickActionCategory.Layers, QuickAction.LayerOpacity.category)
+        assertEquals(QuickActionCategory.BrushColor, QuickAction.LassoFill.category)
     }
 
     @Test

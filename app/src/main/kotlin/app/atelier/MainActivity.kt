@@ -207,6 +207,7 @@ import app.atelier.prefs.CalibrationDialog
 import app.atelier.prefs.PressurePanel
 import app.atelier.prefs.strokeDiameter
 import app.atelier.prefs.withGlobalSmoothing
+import app.atelier.prefs.withLasso
 import app.atelier.core.input.GestureListener
 import app.atelier.canvas.CanvasSidebar
 import app.atelier.canvas.CanvasTopBar
@@ -2259,6 +2260,10 @@ class MainActivity : ComponentActivity() {
                 updatePrefs(prefs.copy(dynamicBrushScaling = !prefs.dynamicBrushScaling))
                 showToggle(R.string.quick_action_dynamic_scaling, prefs.dynamicBrushScaling)
             }
+            QuickAction.LassoFill -> {
+                updatePrefs(prefs.copy(lassoFill = !prefs.lassoFill))
+                showToggle(R.string.quick_action_lasso_fill, prefs.lassoFill)
+            }
             QuickAction.SingleFingerPan -> toggleSingleTouch(SingleTouchMode.Pan, R.string.quick_action_single_pan)
             QuickAction.SingleFingerZoom -> toggleSingleTouch(SingleTouchMode.Zoom, R.string.quick_action_single_zoom)
             QuickAction.Paint -> chooseTool(Tool.Paint)
@@ -3479,7 +3484,7 @@ class MainActivity : ComponentActivity() {
                                     diameter,
                                     brush.limits.opacity(tools.current.opacity),
                                     if (maskPainting) CanvasController.maskGray(tools.colorArgb) else tools.colorArgb,
-                                    style = brush.engineStyle().withGlobalSmoothing(prefs),
+                                    style = brush.engineStyle().withGlobalSmoothing(prefs).withLasso(prefs),
                                     tool = tools.tool.brushTool,
                                     secondaryArgb = colors.secondary.argb,
                                     dual = brush.engineDual(),

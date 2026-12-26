@@ -290,6 +290,8 @@ enum class QuickAction {
     OnionSkin,
     /** Regler für die Deckkraft der aktiven Ebene. */
     LayerOpacity,
+    /** Lasso-Füllung für alle Pinsel an/aus (Spec 13 §3.1). */
+    LassoFill,
     ;
 
     /** Gruppe im Belegen-Menü (R01 §7). */
@@ -303,7 +305,7 @@ enum class QuickAction {
                 QuickActionCategory.View
             Paint, Erase, Smudge, Eyedropper, Recolor, Select, Transform, Liquify, Clone, Adjustments,
             HueSaturationBrightness, ColorBalance, Curves, GaussianBlur, InvertSelection, Deselect -> QuickActionCategory.Tools
-            BrushLibrary, PreviousBrush, PreviousColor, ColorPanel -> QuickActionCategory.BrushColor
+            BrushLibrary, PreviousBrush, LassoFill, PreviousColor, ColorPanel -> QuickActionCategory.BrushColor
             NewLayer, DuplicateLayer, DeleteLayer, ClearLayer, FillLayer, MergeDown, SelectLayerContent, LayerSelect,
             HideLayer, Solo, LayerOpacity, AlphaLock, ClippingMask, LayersPanel, FlipHorizontal, FlipVertical -> QuickActionCategory.Layers
             Copy, CopyAll, Cut, Paste, CopyPaste, CutPaste, CopyPasteMenu -> QuickActionCategory.Clipboard

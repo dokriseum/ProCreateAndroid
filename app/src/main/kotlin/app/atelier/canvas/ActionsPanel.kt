@@ -323,6 +323,12 @@ fun ActionsPanel(
                     PrefSwitch(stringResource(R.string.prefs_dynamic_scaling), "prefs-dynamic-scaling", prefs.dynamicBrushScaling) {
                         actions.updatePrefs(prefs.copy(dynamicBrushScaling = it))
                     }
+                    PrefSwitch(stringResource(R.string.prefs_lasso_fill), "prefs-lasso-fill", prefs.lassoFill) {
+                        actions.updatePrefs(prefs.copy(lassoFill = it))
+                    }
+                    PrefSwitch(stringResource(R.string.prefs_lasso_outline), "prefs-lasso-outline", prefs.lassoOutline) {
+                        actions.updatePrefs(prefs.copy(lassoOutline = it))
+                    }
                     PrefSwitch(stringResource(R.string.prefs_project_canvas), "prefs-project-canvas", prefs.projectCanvas) {
                         actions.updatePrefs(prefs.copy(projectCanvas = it))
                     }

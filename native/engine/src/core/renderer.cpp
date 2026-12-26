@@ -7,6 +7,7 @@
 #include "atelier/tile_codec.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <chrono>
 #include <functional>
@@ -300,6 +301,7 @@ void Renderer::release(rhi::Device* device) {
     ops_.clear();
     committing_.clear();
     predictionDabs_.clear();
+    lasso_.end();
     dirtyCanvas_ = {};
     strokeBounds_ = {};
     fullRedraw_ = true;
@@ -359,6 +361,7 @@ size_t Renderer::layerIndex(int64_t id) const {
 void Renderer::cancelStroke() {
     if (!stroke_.active()) return;
     stroke_.end();
+    if (stroke_.brush().lasso != LassoMode::Off) stroke_.setBrush(brush_);
     secondaryStroke_.end();
     strokePointer_ = -1;
     predictionDabs_.clear();
@@ -508,6 +511,14 @@ void Renderer::appendDabs(size_t firstNewDab, OpType type) {
     }
 }
 
+void Renderer::appendLasso(const std::vector<StrokePoint>& points) {
+    if (points.empty()) return;
+    Op op{OpType::Lasso};
+    op.path.reserve(points.size());
+    for (const StrokePoint& p : points) op.path.push_back({p.x, p.y});
+    ops_.push_back(std::move(op));
+}
+
 void Renderer::applyInput(const InputSample* samples, size_t count, SurfaceSize surface) {
     if (view3DActive() && !mapping3D_) {
         mapInput3D(samples, count, surface);
@@ -560,6 +571,13 @@ void Renderer::applyInput(const InputSample* samples, size_t count, SurfaceSize 
                 if ((s.flags & InputFlags::ToolErase) != 0) brush.tool = BrushTool::Erase;
                 GuideParams guide = guide_;
                 if ((s.flags & InputFlags::Assisted) != 0) guide.assist = true;
+                // Lasso-Füllung (Spec 13 §3.1): nicht beim Wischen und nicht auf 3D-Modellen, dort malt der Pinsel normal.
+                // Zeichenhilfen, die auf Geraden zwingen, ließen keine Fläche zu und gelten nicht.
+                if (brush.tool == BrushTool::Smudge || mapping3D_) brush.lasso = LassoMode::Off;
+                if (brush.lasso != LassoMode::Off) {
+                    brush = lassoBrush(brush, std::max(kLassoLinePx / std::max(layout.scale, 1e-3f), 1.5f));
+                    if (guide.projects()) guide.assist = false;
+                }
                 // Alpha-Sperre: Radieren nähme Deckung weg und bleibt daher wirkungslos (Spec 04 §4).
                 if (brush.tool == BrushTool::Erase && layers_[active_].alphaLock) break;
                 strokePointer_ = s.pointerId;
@@ -582,6 +600,14 @@ void Renderer::applyInput(const InputSample* samples, size_t count, SurfaceSize 
                     strokeCopies_ = symmetryCopies(guide);
                     symmetryX_ = guide.originX;
                     symmetryY_ = guide.originY;
+                }
+                if (brush.lasso != LassoMode::Off) {
+                    ops_.back().copies = strokeCopies_;
+                    ops_.back().origin = {symmetryX_, symmetryY_};
+                    if (brush.lasso == LassoMode::Area) {
+                        dabs_.resize(before);
+                        appendLasso(filtered_);
+                    }
                 }
                 strokeTouch_ = s.tool == ToolType::Finger;
                 shape_.reset();
@@ -612,6 +638,10 @@ void Renderer::applyInput(const InputSample* samples, size_t count, SurfaceSize 
                 filter_.add(point, s.timestampNanos, filtered_);
                 strokePath_.insert(strokePath_.end(), filtered_.begin(), filtered_.end());
                 for (const StrokePoint& p : filtered_) stroke_.moveTo(p, dabs_);
+                if (stroke_.brush().lasso == LassoMode::Area) {
+                    dabs_.resize(before);  // die Linie zeigt nur, was der Fläche noch vorausläuft (updatePreview)
+                    appendLasso(filtered_);
+                }
                 secondary([&] { for (const StrokePoint& p : filtered_) secondaryStroke_.moveTo(p, dabs_); });
                 updatePreview(nullptr, s.timestampNanos);
                 break;
@@ -642,6 +672,18 @@ void Renderer::applyInput(const InputSample* samples, size_t count, SurfaceSize 
                 strokePath_.insert(strokePath_.end(), filtered_.begin(), filtered_.end());
                 for (const StrokePoint& p : filtered_) stroke_.moveTo(p, dabs_);
                 stroke_.finish(dabs_);
+                const LassoMode lasso = stroke_.brush().lasso;
+                if (lasso != LassoMode::Off) {
+                    if (lasso == LassoMode::Area) {
+                        dabs_.resize(before);
+                        appendLasso(filtered_);
+                    } else {
+                        appendDabs(before);
+                        before = dabs_.size();
+                        appendLasso(strokePath_);  // jetzt die ganze Fläche auf einmal
+                        ops_.back().brush.opacity = stroke_.brush().opacity;
+                    }
+                }
                 secondary([&] {
                     for (const StrokePoint& p : filtered_) secondaryStroke_.moveTo(p, dabs_);
                     secondaryStroke_.finish(dabs_);
@@ -650,11 +692,15 @@ void Renderer::applyInput(const InputSample* samples, size_t count, SurfaceSize 
                 appendDabs(before);
                 strokePointer_ = -1;
                 committing_.push_back(strokeSession());  // nachträglich in eine Form umwandelbar
+                if (lasso != LassoMode::Off) {
+                    committing_.back().stale = true;  // eine Fläche ist keine Form
+                    stroke_.setBrush(brush_);
+                }
                 ops_.push_back({OpType::CommitStroke});
                 continue;
             }
             case InputPhase::Shape:
-                if (!owner) break;
+                if (!owner || stroke_.brush().lasso != LassoMode::Off) break;
                 if (!shape_) {
                     beginShape((s.flags & InputFlags::ShapePerfect) != 0);
                 } else if ((s.flags & InputFlags::ShapePerfect) != 0 && !shape_->perfect) {
@@ -671,6 +717,7 @@ void Renderer::applyInput(const InputSample* samples, size_t count, SurfaceSize 
                 shapeDirty_ = false;
                 predictionDabs_.clear();
                 stroke_.end();
+                if (stroke_.brush().lasso != LassoMode::Off) stroke_.setBrush(brush_);
                 secondaryStroke_.end();
                 strokePointer_ = -1;
                 dropOpenOps();
@@ -1108,7 +1155,9 @@ void Renderer::commitStroke(rhi::Device& device) {
     // Nur die Tiles unter dem Strich werden angelegt und beschrieben; der Rest der Ebene bleibt unberührt.
     TileLayer& layer = layers_[active_];
     std::vector<size_t> touched = grid_.tilesIn(strokeBounds_);
-    touched.erase(std::remove_if(touched.begin(), touched.end(), [&](size_t t) { return !selectionTouches(t); }),
+    const bool lasso = drawnBrush_.lasso != LassoMode::Off;
+    touched.erase(std::remove_if(touched.begin(), touched.end(),
+                                 [&](size_t t) { return !selectionTouches(t) || (lasso && !lasso_.touches(grid_.tileRect(t))); }),
                   touched.end());
     if (layer.alphaLock) {
         // Alpha-Sperre: nur vorhandene Pixel bekommen Farbe, ihre Deckung bleibt.
@@ -1148,6 +1197,7 @@ void Renderer::commitErase(rhi::Device& device) {
     std::vector<TileSnapshot> before;
     for (size_t tile : grid_.tilesIn(strokeBounds_)) {
         if (!layer.has(tile) || !selectionTouches(tile)) continue;
+        if (drawnBrush_.lasso != LassoMode::Off && !lasso_.touches(grid_.tileRect(tile))) continue;
         before.push_back(snapshotTile(device, layer, tile));
         rhi::CompositeOptions options;
         options.selection = selectionInput(tile);
@@ -1183,6 +1233,8 @@ bool Renderer::shapedDabs(const Op& op, const BrushParams& brush) {
 double Renderer::stepCost(const Op& op) const {
     const SurfaceSize canvas = canvasSize();
     switch (op.type) {
+        case OpType::Lasso:
+            return lasso_.cost(op.path);
         case OpType::BeginStroke:  // Strich-Puffer leeren: auf Kachel-GPUs fast umsonst
             return static_cast<double>(canvas.width) * static_cast<double>(canvas.height) / 16.0;
         case OpType::CommitStroke:
@@ -1226,6 +1278,7 @@ double Renderer::executeOps(rhi::Device& device, double limit) {
             break;
         }
     }
+    flushLasso(device);
     ops_.erase(ops_.begin(), ops_.begin() + static_cast<std::ptrdiff_t>(done));
     // Gezeichnete Dabs vorn abschneiden, die Bereiche der übrigen Schritte rücken nach.
     size_t used = dabs_.size();
@@ -1259,6 +1312,11 @@ void Renderer::executeStep(rhi::Device& device, const Op& op) {
         case OpType::BeginStroke:
             drawnBrush_ = op.brush;
             strokeBounds_ = {};
+            if (op.brush.lasso != LassoMode::Off) {
+                lasso_.begin(canvasSize(), op.copies, op.origin.x, op.origin.y);
+                // Die Linie soll auch bei schwacher Deckkraft zu sehen sein; die eigene gilt erst für die Fläche.
+                if (op.brush.lasso == LassoMode::Outline) drawnBrush_.opacity = 1.0f;
+            }
             dual_ = op.brush.dual();
             if (dual_) {
                 // Beide Teile sammeln in eigenen Puffern; Mischungen und Nassmischung malen hier mit Puffer.
@@ -1333,10 +1391,24 @@ void Renderer::executeStep(rhi::Device& device, const Op& op) {
                 const rhi::Rect bounds = dabBounds(dabs_[i], style.shape != nullptr);
                 dirtyCanvas_ = rhi::unite(dirtyCanvas_, bounds);
                 strokeBounds_ = rhi::unite(strokeBounds_, bounds);
+                if (brush.lasso != LassoMode::Off) markTiles(finalDirty_, bounds);  // siehe compose
             }
             break;
         }
+        case OpType::Lasso:
+            if (brush.lasso == LassoMode::Outline) {
+                // Abgesetzt: die Linie verschwindet, an ihre Stelle tritt die Fläche.
+                device.setRenderTarget(strokeTexture_.get());
+                device.clear(kTransparent);
+                markTiles(finalDirty_, strokeBounds_);
+                dirtyCanvas_ = rhi::unite(dirtyCanvas_, strokeBounds_);
+                strokeBounds_ = {};
+                drawnBrush_.opacity = op.brush.opacity;
+            }
+            lasso_.add(op.path);
+            break;
         case OpType::CommitStroke:
+            flushLasso(device);
             replaceRecord_ = op.record;
             if (direct_) {
                 commitDirect();
@@ -1344,6 +1416,7 @@ void Renderer::executeStep(rhi::Device& device, const Op& op) {
                 break;
             }
             commitStroke(device);
+            lasso_.end();
             replaceRecord_ = 0;
             strokeVisible_ = false;
             dirtyCanvas_ = rhi::unite(dirtyCanvas_, strokeBounds_);
@@ -1368,9 +1441,37 @@ void Renderer::executeStep(rhi::Device& device, const Op& op) {
                 break;
             }
             strokeVisible_ = false;
+            lasso_.end();
             markTiles(finalDirty_, strokeBounds_);  // der verworfene Strich muss aus dem Bild verschwinden
             dirtyCanvas_ = rhi::unite(dirtyCanvas_, strokeBounds_);
             break;
+    }
+}
+
+void Renderer::flushLasso(rhi::Device& device) {
+    const std::vector<rhi::Rect> dirty = lasso_.takeDirty();
+    if (dirty.empty()) return;
+    // Beim Radieren zählt nur die Deckung (wie in dabStyle).
+    const rhi::Color color = drawnBrush_.tool == BrushTool::Erase ? rhi::Color{1.0f, 1.0f, 1.0f, 1.0f} : drawnBrush_.color;
+    // Farbe je Deckungsstufe einmal ausrechnen, premultiplied.
+    std::array<std::array<uint8_t, 4>, 256> shades;
+    for (size_t a = 0; a < shades.size(); ++a) {
+        const auto shade = [a](float v) {
+            return static_cast<uint8_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * static_cast<float>(a)));
+        };
+        shades[a] = {shade(color.r), shade(color.g), shade(color.b), static_cast<uint8_t>(a)};
+    }
+    for (const rhi::Rect& rect : dirty) {
+        lasso_.coverage(static_cast<int32_t>(rect.x), static_cast<int32_t>(rect.y), static_cast<int32_t>(rect.width),
+                        static_cast<int32_t>(rect.height), lassoCoverage_);
+        lassoPixels_.resize(lassoCoverage_.size() * 4);
+        for (size_t i = 0; i < lassoCoverage_.size(); ++i) {
+            std::copy_n(shades[lassoCoverage_[i]].data(), 4, &lassoPixels_[i * 4]);
+        }
+        device.writeRegion(*strokeTexture_, rect, lassoPixels_.data());
+        markTiles(finalDirty_, rect);
+        dirtyCanvas_ = rhi::unite(dirtyCanvas_, rect);
+        strokeBounds_ = rhi::unite(strokeBounds_, rect);
     }
 }
 
@@ -1900,7 +2001,9 @@ void Renderer::composeFinal(rhi::Device& device, size_t tile) {
 
 void Renderer::compose(rhi::Device& device) {
     // Während eines Strichs: Tiles unter neuen Dabs live mit Strich-Puffer neu zusammensetzen.
-    if (strokeVisible_) markTiles(finalDirty_, dirtyCanvas_);
+    // Die Lasso-Füllung hat ihre Tiles schon einzeln vorgemerkt: ihr Zuwachs ist ein schmaler Streifen quer durchs Bild,
+    // dessen umschließendes Rechteck viel zu groß wäre.
+    if (strokeVisible_ && drawnBrush_.lasso == LassoMode::Off) markTiles(finalDirty_, dirtyCanvas_);
     for (size_t tile = 0; tile < grid_.tileCount(); ++tile) {
         if (belowDirty_[tile]) {
             rebuildBelow(device, tile);

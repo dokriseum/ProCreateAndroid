@@ -421,6 +421,8 @@
     <string name="studio_start_values">Start values</string>
     <string name="studio_start_size">Size</string>
     <string name="studio_start_opacity">Opacity</string>
+    <string name="studio_lasso_fill">Lasso fill</string>
+    <string name="studio_lasso_fill_hint">A stroke fills the area it encloses. Does not apply when smudging.</string>
     <string name="studio_properties_later">Stamp preview, orient to screen and smudge pull are not available yet.</string>
     <string name="studio_preview_size">Preview size</string>
     <string name="studio_preview_hint">Stroke width of the preview in the brush library.</string>
@@ -783,6 +785,8 @@
     <string name="prefs_right_handed">Right-hand interface</string>
     <string name="prefs_brush_cursor">Brush cursor</string>
     <string name="prefs_dynamic_scaling">Dynamic brush scaling</string>
+    <string name="prefs_lasso_fill">Lasso fill for all brushes</string>
+    <string name="prefs_lasso_outline">Lasso fill: show only a line until you lift</string>
     <string name="prefs_project_canvas">Project canvas</string>
     <string name="drop_unsupported">This file can\'t be placed on the canvas</string>
     <string name="prefs_rapid_undo">Rapid undo delay: %1$.2f s</string>
@@ -1036,6 +1040,7 @@
     <string name="quick_action_fit">Fit to screen</string>
     <string name="quick_action_reference">Reference</string>
     <string name="quick_action_dynamic_scaling">Dynamic brush scaling</string>
+    <string name="quick_action_lasso_fill">Lasso fill</string>
     <string name="quick_action_single_pan">One-finger move</string>
     <string name="quick_action_single_zoom">One-finger zoom</string>
     <string name="quick_action_paint">Paint</string>

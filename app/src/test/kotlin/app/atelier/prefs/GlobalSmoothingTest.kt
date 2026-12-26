@@ -28,6 +28,15 @@ class GlobalSmoothingTest {
     }
 
     @Test
+    fun `Lasso-Fuellung gilt durch Schalter oder Pinsel`() {
+        val plain = BrushStyle()
+        assertSame(plain, plain.withLasso(InterfaceSettings(lassoOutline = true)))
+        assertEquals(BrushStyle(lassoFill = true), plain.withLasso(InterfaceSettings(lassoFill = true)))
+        val own = BrushStyle(lassoFill = true).withLasso(InterfaceSettings(lassoOutline = true))
+        assertEquals(BrushStyle(lassoFill = true, lassoOutline = true), own)
+    }
+
+    @Test
     fun `Dynamisches Pinselskalieren teilt durch den Zoom`() {
         assertEquals(20f, strokeDiameter(20f, 2f, dynamic = false))
         assertEquals(10f, strokeDiameter(20f, 2f, dynamic = true))

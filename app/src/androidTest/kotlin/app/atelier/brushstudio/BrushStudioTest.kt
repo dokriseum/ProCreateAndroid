@@ -87,8 +87,11 @@ class BrushStudioTest {
         slide("count", 4f)
         category("Properties")
         slide("max-size", 0.5f)
+        compose.onNodeWithTag("studio-lasso-fill").performScrollTo().performClick()
+        assertTrue(shown!!.style.lassoFill)
         compose.onNodeWithTag("studio-done").performClick()
         assertNotNull(done)
+        assertTrue(done!!.style.lassoFill)
         val result = done!!
         assertEquals(0.5f, result.style.fallOff, 1e-3f)
         assertEquals(GrainMode.Moving, result.style.grainMode)

@@ -165,6 +165,7 @@ Json brushToJson(const BrushParams& b) {
         pack(b.wetMix, v);
         group("wetMix", v, kWetMixFloats);
     }
+    if (b.lasso != standard.lasso) json.object()["lasso"] = static_cast<int32_t>(b.lasso);
     if (b.secondary) {
         json.object()["secondary"] = brushToJson(*b.secondary);
         json.object()["combineMode"] = static_cast<int32_t>(b.combineMode);
@@ -223,6 +224,7 @@ BrushParams brushFromJson(const Json& json) {
         b.combineMode = static_cast<BlendMode>(
             std::clamp(i("combineMode", 0), 0, static_cast<int32_t>(BlendMode::Luminosity)));
     }
+    b.lasso = static_cast<LassoMode>(std::clamp(i("lasso", 0), 0, static_cast<int32_t>(LassoMode::Outline)));
     b.shape = i("shape", b.shape);
     b.invertShape = json["invertShape"].boolean(b.invertShape);
     b.shapeInput = static_cast<ShapeInput>(i("shapeInput", static_cast<int32_t>(b.shapeInput)));

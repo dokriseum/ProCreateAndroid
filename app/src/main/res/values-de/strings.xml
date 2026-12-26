@@ -419,6 +419,8 @@
     <string name="studio_start_values">Startwerte</string>
     <string name="studio_start_size">Größe</string>
     <string name="studio_start_opacity">Deckkraft</string>
+    <string name="studio_lasso_fill">Lasso-Füllung</string>
+    <string name="studio_lasso_fill_hint">Ein Strich füllt die umfahrene Fläche. Gilt nicht beim Wischen.</string>
     <string name="studio_properties_later">Stempelvorschau, An Bildschirm ausrichten und Wisch-Zug sind noch nicht verfügbar.</string>
     <string name="studio_preview_size">Vorschau-Größe</string>
     <string name="studio_preview_hint">Strichstärke der Vorschau in der Pinselbibliothek.</string>
@@ -781,6 +783,8 @@
     <string name="prefs_right_handed">Rechtshändige Oberfläche</string>
     <string name="prefs_brush_cursor">Pinselcursor</string>
     <string name="prefs_dynamic_scaling">Dynamisches Pinselskalieren</string>
+    <string name="prefs_lasso_fill">Lasso-Füllung für alle Pinsel</string>
+    <string name="prefs_lasso_outline">Lasso-Füllung: bis zum Absetzen nur eine Linie zeigen</string>
     <string name="prefs_project_canvas">Projekt-Leinwand</string>
     <string name="drop_unsupported">Diese Datei lässt sich nicht auf der Leinwand ablegen</string>
     <string name="prefs_rapid_undo">Schnelles Rückgängig: Verzögerung %1$.2f s</string>
@@ -1034,6 +1038,7 @@
     <string name="quick_action_fit">An Bildschirm anpassen</string>
     <string name="quick_action_reference">Referenz</string>
     <string name="quick_action_dynamic_scaling">Dynamische Pinselskalierung</string>
+    <string name="quick_action_lasso_fill">Lasso-Füllung an/aus</string>
     <string name="quick_action_single_pan">Einzelfinger-Verschieben</string>
     <string name="quick_action_single_zoom">Einzelfinger-Zoom</string>
     <string name="quick_action_paint">Malen</string>
