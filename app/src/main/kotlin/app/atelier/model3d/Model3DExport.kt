@@ -1,5 +1,6 @@
 package app.atelier.model3d
 
+import app.atelier.core.io.WorkStep
 import app.atelier.animation.AnimationVideoWriter
 import app.atelier.animation.VideoEncoders
 import app.atelier.animation.AnimationFormat
@@ -80,16 +81,18 @@ object Model3DExport {
     fun turntableYaw(startYaw: Float, index: Int): Float = startYaw + (2 * PI * index / TURNTABLE_FRAMES).toFloat()
 
     /**
-     * Rundumansicht schreiben: [render] liefert das Bild zum Drehwinkel. Ohne Video-Encoder für MP4 null.
+     * Rundumansicht schreiben: [render] liefert das Bild zum Drehwinkel. Ohne Video-Encoder für MP4 null; Fehler des
+     * Encoders laufen weiter.
      */
     suspend fun turntable(
-        kind: Share3D, width: Int, height: Int, startYaw: Float, cacheDir: File,
+        kind: Share3D, width: Int, height: Int, startYaw: Float, cacheDir: File, step: WorkStep = WorkStep.None,
         render: suspend (Float) -> CanvasImage?,
     ): ByteArray? {
         when (kind) {
             Share3D.TurntableGif -> {
                 val gif = GifEncoder(width, height, loop = true)
                 for (i in 0 until TURNTABLE_FRAMES) {
+                    step.at(i.toFloat() / TURNTABLE_FRAMES)
                     val image = render(turntableYaw(startYaw, i)) ?: return null
                     gif.addFrame(image.rgba, 100 / TURNTABLE_FPS)
                 }
@@ -102,6 +105,7 @@ object Model3DExport {
                 val writer = AnimationVideoWriter(file, width, height, mime, TURNTABLE_FPS, android.media.MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
                 try {
                     for (i in 0 until TURNTABLE_FRAMES) {
+                        step.at(i.toFloat() / TURNTABLE_FRAMES)
                         val image = render(turntableYaw(startYaw, i))
                         if (image == null) {
                             writer.abandon()
@@ -110,11 +114,15 @@ object Model3DExport {
                         writer.write(image.rgba, 1)
                     }
                     writer.finish()
-                } catch (e: RuntimeException) {
+                } catch (e: Throwable) {  // auch Abbrechen
                     writer.abandon()
-                    return null
+                    throw e
                 }
-                return file.readBytes().also { file.delete() }
+                return try {
+                    file.readBytes()
+                } finally {
+                    file.delete()
+                }
             }
             else -> return null
         }

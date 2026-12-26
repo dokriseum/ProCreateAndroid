@@ -6,6 +6,7 @@ import app.atelier.core.document.Layer
 import app.atelier.core.document.LayerId
 import app.atelier.core.document.LayerKind
 import app.atelier.core.document.LayerMask
+import app.atelier.core.document.TextContent
 
 /**
  * Brücke zwischen [LayeredImage] und [Document] für den Import (PSD, TIFF-Seiten, PDF-Seiten). Die Ids sind fest:
@@ -17,7 +18,13 @@ object LayeredDocument {
     /** Wo die Pixel einer Datei-Ebene im Dokument landen: Rasterebene und ggf. ihre Maske. */
     class Target(val index: Int, val layer: LayerId, val mask: LayerId?)
 
-    fun toDocument(image: LayeredImage, id: DocumentId, fallbackName: (Int) -> String): Document {
+    /** [text] macht aus dem Inhalt einer Textebene eine echte (null = Schrift fehlt, die Ebene bleibt ein Bild). */
+    fun toDocument(
+        image: LayeredImage,
+        id: DocumentId,
+        text: (ImportedText) -> TextContent? = { null },
+        fallbackName: (Int) -> String,
+    ): Document {
         val n = image.layers.size
         var nextMask = n + 1L
         var number = 0
@@ -36,6 +43,7 @@ object LayeredDocument {
                     visible = l.visible, opacity = l.opacity.coerceIn(0f, 1f), blendMode = l.blendMode,
                     parentId = parent, clipping = l.clipping && hasBaseBelow(image, i),
                     mask = if (l.mask != null) LayerMask(LayerId(nextMask++), l.maskVisible) else null,
+                    text = l.text?.let(text),
                 )
             }
         }.toMutableList()

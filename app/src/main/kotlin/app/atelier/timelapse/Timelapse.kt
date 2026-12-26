@@ -1,5 +1,7 @@
 package app.atelier.timelapse
 
+import kotlin.coroutines.cancellation.CancellationException
+import app.atelier.core.io.WorkStep
 import android.graphics.Bitmap
 import android.media.MediaCodec
 import android.media.MediaExtractor
@@ -188,8 +190,18 @@ class TimelapseRecorder(
 
 /** Zusammenfügen und Kürzen (Spec 08 §7). Alles blockierend; im Hintergrund aufrufen. */
 object TimelapseExporter {
-    /** Alle Stücke ohne Neukodieren in eine Datei; false ohne Bilder. */
-    fun merge(store: TimelapseStore, meta: TimelapseMeta, out: File): Boolean {
+    /** Alle Stücke ohne Neukodieren in eine Datei; false ohne Bilder. Bei Fehler oder Abbruch ([step]) bleibt keine Datei. */
+    fun merge(store: TimelapseStore, meta: TimelapseMeta, out: File, step: WorkStep = WorkStep.None): Boolean {
+        var ok = false
+        try {
+            ok = mergeAll(store, meta, out, step)
+            return ok
+        } finally {
+            if (!ok) out.delete()
+        }
+    }
+
+    private fun mergeAll(store: TimelapseStore, meta: TimelapseMeta, out: File, step: WorkStep): Boolean {
         if (meta.segments.isEmpty()) return false
         out.delete()
         val muxer = MediaMuxer(out.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
@@ -197,6 +209,8 @@ object TimelapseExporter {
         var offsetUs = 0L
         val buffer = ByteBuffer.allocateDirect(MAX_SAMPLE)
         val info = MediaCodec.BufferInfo()
+        var done = 0
+        var complete = false
         try {
             for (segment in meta.segments) {
                 val extractor = MediaExtractor()
@@ -215,6 +229,7 @@ object TimelapseExporter {
                         info.presentationTimeUs = offsetUs + extractor.sampleTime
                         info.flags = if (extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
                         muxer.writeSampleData(track, buffer, info)
+                        if (done++ % 32 == 0) step.at(done.toFloat() / meta.frames.coerceAtLeast(1))
                         extractor.advance()
                     }
                 } finally {
@@ -223,20 +238,22 @@ object TimelapseExporter {
                 offsetUs += segment.frames * TimelapseStore.FRAME_US
             }
             if (track >= 0) muxer.stop()
+            complete = true
         } finally {
-            muxer.release()
+            // Mitten im Schreiben beendet der Muxer die Datei nicht mehr; der eigentliche Fehler zählt.
+            if (complete) muxer.release() else runCatching { muxer.release() }
         }
         return track >= 0
     }
 
     /**
-     * Gekürzt auf höchstens 30 Sekunden: gleichmäßig ausgewählte Bilder neu kodiert. [progress] erhält 0..1.
-     * Mit höchstens 900 Bildern entspricht das dem Zusammenfügen.
+     * Gekürzt auf höchstens 30 Sekunden: gleichmäßig ausgewählte Bilder neu kodiert. [step] zählt die Bilder.
+     * Mit höchstens 900 Bildern entspricht das dem Zusammenfügen. Bei Fehler oder Abbruch bleibt keine Datei.
      */
-    fun short(store: TimelapseStore, meta: TimelapseMeta, out: File, progress: (Float) -> Unit = {}): Boolean {
+    fun short(store: TimelapseStore, meta: TimelapseMeta, out: File, step: WorkStep = WorkStep.None): Boolean {
         val total = meta.frames
         if (total == 0) return false
-        if (total <= TimelapseStore.SHORT_FRAMES) return merge(store, meta, out)
+        if (total <= TimelapseStore.SHORT_FRAMES) return merge(store, meta, out, step)
         val picked = TimelapseStore.sampleIndices(total)
         out.delete()
         val writer = SegmentWriter(out, meta.width, meta.height)
@@ -252,9 +269,12 @@ object TimelapseExporter {
                 bitmap.recycle()
                 // Ältere Stücke freigeben, sobald sie durch sind.
                 retrievers.keys.filter { it < segment }.forEach { retrievers.remove(it)?.release() }
-                progress((n + 1f) / picked.size)
+                step.at((n + 1f) / picked.size)
             }
             writer.finish()
+        } catch (e: CancellationException) {
+            writer.abandon()
+            throw e
         } catch (e: RuntimeException) {
             writer.abandon()
             return false

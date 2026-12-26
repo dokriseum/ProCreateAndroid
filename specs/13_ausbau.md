@@ -70,6 +70,13 @@ Diese Spec beschreibt, was nach M3 dazukommt. Die Pakete stehen in `android/12_r
 - PSD: CMYK-Dateien lesen und Textebenen als Text übernehmen, soweit die Schrift da ist, sonst als Raster mit Hinweis.
 - Pinselbibliotheken mit 3000 Pinseln öffnen in unter 1 s; Vorschauen entstehen erst beim Scrollen.
 
+> **Stand M4-IO-03:** Lange Aufträge laufen in Galerie und Leinwand über `BackgroundWork`: immer nur einer, Karte mit Fortschritt und „Abbrechen" nach 0,5 s. Jeder Lese- und Schreibschritt (Bild, Ebene, Seite, Dateistück) fragt nach, ob abgebrochen wurde. Beim Abbruch verschwinden angefangene Dateien, auch das Ziel von „Speichern unter", Einträge der Gerätegalerie, eigene Pinselbilder und beim Import in die Galerie die schon angelegten Leinwände. Das Lesen eines einzelnen Bilds durch den System-Decoder und das Kodieren eines einzelnen großen Bilds lassen sich nicht mittendrin anhalten.
+> **In Galerie sichern:** Bilder nach `Pictures/Atelier`, Videos nach `Movies/Atelier`; aus Teilen, 3D, Animation, Zeitraffer und Galerie. Bis alles geschrieben ist, bleiben die Einträge unsichtbar.
+> **Mehrfachimport:** Eine Liste am Ende nennt je fehlender Datei den Grund (nicht lesbar, zu groß, beschädigt, kein Speicherplatz, zu viele Ebenen).
+> **Beschädigte Dateien:** Fuzz-Tests mit festem Startwert für PSD, TIFF, `.procreate`, Property-Listen, LZO, LZ4, OBJ, MTL, glTF, GLB, alle Palettenformate, PNG der Pinsel, `.abr`, `.brush`, `.brushset` und das eigene Pinselformat. PDF und Fotos liest das System, sie sind nicht dabei. Eine Datei darf höchstens 90 % des Speichers belegen, den Android der App gibt.
+> **PSD:** CMYK mit 8 und 16 Bit über das Druckmodell aus Spec 05 §4, ohne eingebettetes Profil. Textebenen werden Text bei einem einzigen Stil und ohne Drehung oder Verzerrung, wenn die Schrift eingebaut oder importiert ist (Vergleich über den PostScript-Namen); sonst bleibt das Bild, und ein Hinweis nennt fehlende Schriften. Nur an selbst gebauten Dateien geprüft.
+> **Pinsel:** 3000 Pinsel laden und zeigen auf dem Emulator in 631 ms (Grenze im Gerätetest: 1 s). Zeilen, Vorschauen und eigene Bilder entstehen erst, wenn sie sichtbar sind oder der Pinsel benutzt wird. Alle Bilder einer Pinseldatei liegen beim Import zusammen im Speicher; sehr große Sets werden deshalb mit „Zu groß" abgelehnt.
+
 ## 2. Eingabe und Gesten
 
 ### 2.1 Stifte und Finger (M4-IN-01)

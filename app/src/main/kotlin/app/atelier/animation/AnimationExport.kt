@@ -1,5 +1,6 @@
 package app.atelier.animation
 
+import app.atelier.core.io.WorkStep
 import android.graphics.Bitmap
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
@@ -132,21 +133,38 @@ class AnimationExporter(private val document: Document, private val options: Ani
         return minOf(caps.supportedWidths.upper, caps.supportedHeights.upper)
     }
 
-    suspend fun export(file: File, render: suspend (LayerId) -> CanvasImage?): Boolean {
+    /** false, wenn ein Bild fehlte; dann und bei Fehler oder Abbruch bleibt keine Datei zurück. [step] zählt die Bilder. */
+    suspend fun export(file: File, step: WorkStep = WorkStep.None, render: suspend (LayerId) -> CanvasImage?): Boolean {
+        var ok = false
+        try {
+            ok = write(file, step, render)
+            return ok
+        } finally {
+            if (!ok) file.delete()
+        }
+    }
+
+    private suspend fun write(file: File, step: WorkStep, render: suspend (LayerId) -> CanvasImage?): Boolean {
         val (w, h) = size
         return when (options.format) {
             AnimationFormat.Gif -> {
                 val gif = GifEncoder(w, h, loop = options.loop && document.animation.playback != PlaybackMode.Once,
                     transparent = options.transparent, alphaThreshold = options.alphaThreshold, dither = options.dither)
                 val delays = GifEncoder.delays(runs.map { it.count }, options.fps)
-                for ((i, run) in runs.withIndex()) gif.addFrame(scaled(render(run.frame) ?: return false, w, h), delays[i])
+                for ((i, run) in runs.withIndex()) {
+                    step.at(i.toFloat() / runs.size)
+                    gif.addFrame(scaled(render(run.frame) ?: return false, w, h), delays[i])
+                }
                 file.writeBytes(gif.finish())
                 true
             }
             AnimationFormat.Apng -> {
                 val apng = ApngEncoder(w, h, runs.size, loop = options.loop && document.animation.playback != PlaybackMode.Once,
                     transparent = options.transparent)
-                for (run in runs) apng.addFrame(scaled(render(run.frame) ?: return false, w, h), run.count, options.fps)
+                for ((i, run) in runs.withIndex()) {
+                    step.at(i.toFloat() / runs.size)
+                    apng.addFrame(scaled(render(run.frame) ?: return false, w, h), run.count, options.fps)
+                }
                 file.writeBytes(apng.finish())
                 true
             }
@@ -155,6 +173,7 @@ class AnimationExporter(private val document: Document, private val options: Ani
                 val frames = document.animatedFrames
                 ZipOutputStream(FileOutputStream(file)).use { zip ->
                     for ((i, frame) in frames.withIndex()) {
+                        step.at(i.toFloat() / frames.size)
                         val image = render(frame.id) ?: return false
                         val pixels = scaled(image, w, h)
                         val bytes = ApngEncoder(w, h, 1, transparent = options.transparent).apply { addFrame(pixels, 1, 1) }.finish()
@@ -170,12 +189,13 @@ class AnimationExporter(private val document: Document, private val options: Ani
                     if (options.format == AnimationFormat.WebM) MediaMuxer.OutputFormat.MUXER_OUTPUT_WEBM
                     else MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
                 try {
-                    for (run in runs) {
+                    for ((i, run) in runs.withIndex()) {
+                        step.at(i.toFloat() / runs.size)
                         val image = render(run.frame) ?: run { writer.abandon(); return false }
                         writer.write(scaled(image, w, h), run.count)
                     }
                     writer.finish()
-                } catch (e: RuntimeException) {
+                } catch (e: Throwable) {  // auch Abbrechen
                     writer.abandon()
                     throw e
                 }

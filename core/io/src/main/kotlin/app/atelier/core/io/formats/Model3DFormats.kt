@@ -31,7 +31,14 @@ import kotlin.math.pow
 import kotlin.math.sqrt
 
 /** Ein 3D-Modell ließ sich nicht lesen. */
-class ModelImportException(message: String) : Exception(message)
+class ModelImportException(message: String, cause: Throwable? = null) : Exception(message, cause)
+
+/** Beschädigte Modelle enden immer als [ModelImportException]. */
+private inline fun <T> modelGuard(read: () -> T): T = try {
+    ReadGuard.run("3D-Datei", read)
+} catch (e: java.io.IOException) {
+    throw ModelImportException(e.message ?: "3D-Datei beschädigt", e)
+}
 
 /** Material eines importierten Modells: Grundfarbe (ARGB), Textur als Bilddatei (PNG/JPEG) oder null. */
 class ImportedMaterial(
@@ -199,7 +206,9 @@ object ModelPacker {
  * `usemtl`. [files] liefert MTL- und Texturdateien relativ zur OBJ-Datei (null, wenn sie fehlen).
  */
 object ObjParser {
-    fun parse(text: String, files: (String) -> ByteArray? = { null }): ImportedModel {
+    fun parse(text: String, files: (String) -> ByteArray? = { null }): ImportedModel = modelGuard { parseAll(text, files) }
+
+    private fun parseAll(text: String, files: (String) -> ByteArray?): ImportedModel {
         val positions = FloatList()
         val uvs = FloatList()
         val normals = FloatList()
@@ -394,13 +403,18 @@ object ObjWriter {
  */
 object GltfParser {
     private const val GLB_MAGIC = 0x46546C67
+
+    /** Knoten samt Wiederholungen; schützt vor Szenen, die auf sich selbst verweisen. */
+    private const val MAX_NODES = 100_000
     private const val CHUNK_JSON = 0x4E4F534A
     private const val CHUNK_BIN = 0x004E4942
 
     fun isGlb(bytes: ByteArray) = bytes.size >= 12 &&
         ByteBuffer.wrap(bytes, 0, 4).order(ByteOrder.LITTLE_ENDIAN).int == GLB_MAGIC
 
-    fun parseGlb(bytes: ByteArray, files: (String) -> ByteArray? = { null }): ImportedModel {
+    fun parseGlb(bytes: ByteArray, files: (String) -> ByteArray? = { null }): ImportedModel = modelGuard { readGlb(bytes, files) }
+
+    private fun readGlb(bytes: ByteArray, files: (String) -> ByteArray?): ImportedModel {
         if (!isGlb(bytes)) throw ModelImportException("Keine GLB-Datei")
         val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         if (buf.getInt(4) != 2) throw ModelImportException("Nur glTF 2.0")
@@ -410,7 +424,7 @@ object GltfParser {
         while (pos + 8 <= bytes.size) {
             val length = buf.getInt(pos)
             val type = buf.getInt(pos + 4)
-            if (length < 0 || pos + 8 + length > bytes.size) throw ModelImportException("GLB beschädigt")
+            if (length < 0 || length > bytes.size - pos - 8) throw ModelImportException("GLB beschädigt")
             when (type) {
                 CHUNK_JSON -> json = String(bytes, pos + 8, length, Charsets.UTF_8)
                 CHUNK_BIN -> bin = bytes.copyOfRange(pos + 8, pos + 8 + length)
@@ -420,7 +434,7 @@ object GltfParser {
         return parseJson(json ?: throw ModelImportException("GLB ohne JSON"), bin, files)
     }
 
-    fun parseGltf(text: String, files: (String) -> ByteArray? = { null }) = parseJson(text, null, files)
+    fun parseGltf(text: String, files: (String) -> ByteArray? = { null }) = modelGuard { parseJson(text, null, files) }
 
     private fun parseJson(text: String, glbBin: ByteArray?, files: (String) -> ByteArray?): ImportedModel {
         val root = runCatching { Json.parseToJsonElement(text).jsonObject }.getOrElse {
@@ -442,8 +456,10 @@ object GltfParser {
         val parts = ArrayList<ImportedPart>()
         var defaultMaterial = -1
 
+        var visited = 0
         fun visit(nodeIndex: Int, parent: FloatArray, depth: Int) {
             if (depth > 64) return
+            if (++visited > MAX_NODES) throw ModelImportException("Zu viele Knoten")
             val node = nodes.getOrNull(nodeIndex)?.jsonObject ?: return
             val world = multiply(parent, localMatrix(node))
             node.int("mesh")?.let { meshIndex ->
@@ -608,7 +624,7 @@ object GltfParser {
             val buffer = buffers.getOrNull(v.int("buffer") ?: 0) ?: throw ModelImportException("Puffer fehlt")
             val offset = v.int("byteOffset") ?: 0
             val length = v.int("byteLength") ?: 0
-            if (offset < 0 || length < 0 || offset + length > buffer.size) throw ModelImportException("Bufferview zu lang")
+            if (offset < 0 || length < 0 || offset.toLong() + length > buffer.size) throw ModelImportException("Bufferview zu lang")
             return buffer.copyOfRange(offset, offset + length)
         }
 
@@ -636,7 +652,7 @@ object GltfParser {
             val buffer = buffers.getOrNull(v.int("buffer") ?: 0) ?: throw ModelImportException("Puffer fehlt")
             val stride = v.int("byteStride") ?: size
             val base = (v.int("byteOffset") ?: 0) + (a.int("byteOffset") ?: 0)
-            if (count > 0 && (base < 0 || base + (count - 1) * stride + size > buffer.size)) {
+            if (count < 0 || stride < size || base < 0 || (count > 0 && base + (count - 1L) * stride + size > buffer.size)) {
                 throw ModelImportException("Accessor zu lang")
             }
             val buf = ByteBuffer.wrap(buffer).order(ByteOrder.LITTLE_ENDIAN)
@@ -660,13 +676,15 @@ object GltfParser {
             val type = a.int("componentType") ?: 0
             val size = when (type) { 5120, 5121 -> 1; 5122, 5123 -> 2; else -> 4 }
             val normalized = a.bool("normalized")
+            if (count < 0) throw ModelImportException("Accessor zu lang")
+            ReadGuard.bytes(count * components * 4L)
             val viewIndex = a.int("bufferView") ?: return FloatArray(count * components)  // nur Sparse: Nullen
             val v = views.getOrNull(viewIndex)?.jsonObject ?: throw ModelImportException("Bufferview fehlt")
             val buffer = buffers.getOrNull(v.int("buffer") ?: 0) ?: throw ModelImportException("Puffer fehlt")
             val stride = v.int("byteStride") ?: (size * components)
             val base = (v.int("byteOffset") ?: 0) + (a.int("byteOffset") ?: 0)
-            val last = base + (count - 1).coerceAtLeast(0) * stride + size * components
-            if (count > 0 && (base < 0 || last > buffer.size)) throw ModelImportException("Accessor zu lang")
+            val last = base + (count - 1L).coerceAtLeast(0) * stride + size * components
+            if (base < 0 || stride < size || (count > 0 && last > buffer.size)) throw ModelImportException("Accessor zu lang")
             val buf = ByteBuffer.wrap(buffer).order(ByteOrder.LITTLE_ENDIAN)
             val out = FloatArray(count * components)
             for (i in 0 until count) for (c in 0 until components) {

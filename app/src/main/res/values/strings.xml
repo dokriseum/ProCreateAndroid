@@ -318,7 +318,6 @@
     <string name="actions_share_title">Share image</string>
     <string name="actions_saved">Image saved.</string>
     <string name="actions_export_error">The image could not be created.</string>
-    <string name="actions_import_error">The image could not be read.</string>
     <string name="layer_inserted_image">Inserted image</string>
     <string name="gallery_import">Import</string>
     <string name="gallery_photo">Photo</string>
@@ -488,7 +487,6 @@
     <string name="brushes_import">Import</string>
     <string name="brushes_share">Share</string>
     <string name="brushes_share_title">Share brush</string>
-    <string name="brushes_import_failed">This file could not be read as a brush or brush set.</string>
     <string name="brushes_imported_set">Imported</string>
     <string name="studio_custom_image">Own image</string>
     <plurals name="brushes_imported">
@@ -931,7 +929,6 @@
     <string name="gallery_sort_name">Name</string>
     <string name="gallery_sort_modified">Date modified</string>
     <string name="gallery_sort_created">Date created</string>
-    <string name="gallery_importing">Importing %1$d files …</string>
     <plurals name="gallery_import_some_failed">
         <item quantity="one">%1$d file could not be imported.</item>
         <item quantity="other">%1$d files could not be imported.</item>
@@ -1117,7 +1114,6 @@
     <string name="animation_export_alpha">Alpha threshold</string>
     <string name="animation_export_summary">%1$d frames · %2$s s · %3$d × %4$d px</string>
     <string name="animation_exporting">Exporting animation …</string>
-    <string name="animation_export_failed">The animation could not be exported</string>
     <string name="quick_action_animation_assist">Animation assist</string>
     <string name="actions_tab_help">Help</string>
     <string name="help_advanced">Advanced settings</string>
@@ -1158,7 +1154,6 @@
     <string name="model3d_part_selected">Painting only on “%1$s”</string>
     <string name="model3d_part_cleared">Painting on the whole model</string>
     <string name="model3d_flat_for_tool">This tool works on the flat texture</string>
-    <string name="model3d_import_failed">The 3D model could not be read</string>
     <string name="light_studio">Lighting studio</string>
     <string name="light_lights">Lights</string>
     <string name="light_name">Light %1$d</string>
@@ -1216,4 +1211,40 @@
     <string name="pressure_offset_none">Touch the canvas with the stylus first. The offset is stored per stylus.</string>
     <string name="pressure_offset_x">To the right: %1$.1f mm</string>
     <string name="pressure_offset_y">Down: %1$.1f mm</string>
+    <!-- Import und Export (Spec 13 §1.5) -->
+    <string name="work_cancel">Cancel</string>
+    <string name="work_canceling">Cancelling…</string>
+    <string name="work_percent">%1$d%%</string>
+    <string name="work_importing">Importing files…</string>
+    <string name="work_saving">Saving…</string>
+    <string name="work_busy">An import or export is still running.</string>
+    <string name="actions_save_gallery">Save to gallery</string>
+    <string name="actions_gallery_short">To gallery</string>
+    <string name="actions_saved_gallery">Saved to the gallery.</string>
+    <string name="timelapse_gallery_full">Save to gallery, full length</string>
+    <string name="timelapse_gallery_short">Save to gallery, 30 seconds</string>
+    <string name="brushes_exporting">Creating brush file…</string>
+    <string name="brushes_export_failed">The brush file could not be created.</string>
+    <string name="import_problem_unreadable">File cannot be read or access was denied.</string>
+    <string name="import_problem_too_large">Too large for this device.</string>
+    <string name="import_problem_damaged">Damaged or in an unknown format.</string>
+    <string name="import_problem_device_full">No storage space left on the device.</string>
+    <string name="import_problem_layers">This canvas cannot hold more layers.</string>
+    <string name="import_problem_failed">Could not be created.</string>
+    <plurals name="import_text_as_image">
+        <item quantity="one">%1$d text layer imported as an image</item>
+        <item quantity="other">%1$d text layers imported as images</item>
+    </plurals>
+    <plurals name="import_text_font_missing">
+        <item quantity="one">%1$d text layer imported as an image, missing font: %2$s</item>
+        <item quantity="other">%1$d text layers imported as images, missing font: %2$s</item>
+    </plurals>
+    <plurals name="palettes_imported">
+        <item quantity="one">%1$d palette added</item>
+        <item quantity="other">%1$d palettes added</item>
+    </plurals>
+    <plurals name="gallery_share_some_failed">
+        <item quantity="one">%1$d canvas could not be exported.</item>
+        <item quantity="other">%1$d canvases could not be exported.</item>
+    </plurals>
 </resources>

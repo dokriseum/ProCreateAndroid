@@ -1,5 +1,6 @@
 package app.atelier.gallery
 
+import app.atelier.share.MediaSaver
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -127,6 +128,10 @@ interface GalleryActions {
     fun duplicateAll(keys: List<String>) = keys.forEach { duplicate(DocumentId(it)) }
     fun deleteAll(keys: List<String>) = keys.forEach { delete(DocumentId(it)) }
     fun share(keys: List<String>, options: ExportOptions) {}
+
+    /** „In Galerie sichern" des Geräts, nur für PNG und JPEG (Spec 13 §1.5). */
+    fun saveToGallery(keys: List<String>, options: ExportOptions) {}
+
     /** Früherer Stand (Spec 13 §1.2): ansehen und mit dem aktuellen tauschen. */
     suspend fun previousState(id: DocumentId): PreviousState? = null
     fun restorePrevious(id: DocumentId) {}
@@ -548,6 +553,11 @@ fun GalleryScreen(
                 sharing = null
                 endSelection()
             },
+            onGallery = { options ->
+                actions.saveToGallery(chosen, options)
+                sharing = null
+                endSelection()
+            },
             onDismiss = { sharing = null },
         )
     }
@@ -572,7 +582,7 @@ private fun sortLabel(s: GallerySort): Int = when (s) {
 /** Teilen aus der Galerie (Spec 01 §3): Format wählen, jede Leinwand wird eine Datei. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ShareDialog(count: Int, onShare: (ExportOptions) -> Unit, onDismiss: () -> Unit) {
+private fun ShareDialog(count: Int, onShare: (ExportOptions) -> Unit, onGallery: (ExportOptions) -> Unit, onDismiss: () -> Unit) {
     var format by remember { mutableStateOf(ExportFormat.Png) }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -594,7 +604,16 @@ private fun ShareDialog(count: Int, onShare: (ExportOptions) -> Unit, onDismiss:
                 Text(stringResource(R.string.gallery_share))
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.gallery_cancel)) } },
+        dismissButton = {
+            Row {
+                if (MediaSaver.supports(format.mimeType)) {
+                    TextButton(onClick = { onGallery(ExportOptions(format)) }, modifier = Modifier.testTag("gallery-share-save")) {
+                        Text(stringResource(R.string.actions_save_gallery))
+                    }
+                }
+                TextButton(onClick = onDismiss) { Text(stringResource(R.string.gallery_cancel)) }
+            }
+        },
     )
 }
 

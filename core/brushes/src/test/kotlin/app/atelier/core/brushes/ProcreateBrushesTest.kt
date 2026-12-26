@@ -18,7 +18,7 @@ import java.util.zip.ZipOutputStream
 class ProcreateBrushesTest {
 
     /** Brush.archive als NSKeyedArchiver mit den Werten [fields]. */
-    private fun archive(fields: Map<String, Any?>): ByteArray {
+    internal fun archive(fields: Map<String, Any?>): ByteArray {
         val objects = mutableListOf<Any?>("\$null")
         val cls = mapOf("\$classname" to "SilicaBrush", "\$classes" to listOf("SilicaBrush", "NSObject"))
         objects.add(cls)
@@ -30,7 +30,7 @@ class ProcreateBrushesTest {
         return Plist.writeBinary(mapOf("\$top" to mapOf("root" to root), "\$objects" to objects, "\$archiver" to "NSKeyedArchiver"))
     }
 
-    private fun zip(entries: Map<String, ByteArray>): ByteArray {
+    internal fun zip(entries: Map<String, ByteArray>): ByteArray {
         val out = ByteArrayOutputStream()
         ZipOutputStream(out).use { z -> entries.forEach { (n, d) -> z.putNextEntry(ZipEntry(n)); z.write(d); z.closeEntry() } }
         return out.toByteArray()

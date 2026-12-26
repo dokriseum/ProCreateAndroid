@@ -1,5 +1,6 @@
 package app.atelier.core.brushes
 
+import app.atelier.core.io.formats.ReadGuard
 import app.atelier.engine.BrushImage
 import app.atelier.engine.BrushStyle
 import java.io.IOException
@@ -31,7 +32,10 @@ object AbrBrushes {
      * @param fallbackName Set-Name, wenn die Datei mehrere Spitzen hat (die Datei selbst nennt keinen), etwa der Dateiname.
      * @throws IOException wenn keine Spitze lesbar ist.
      */
-    fun read(bytes: ByteArray, fallbackName: String? = null): BrushArchive.Contents {
+    fun read(bytes: ByteArray, fallbackName: String? = null): BrushArchive.Contents =
+        ReadGuard.run("ABR-Datei") { readAll(bytes, fallbackName) }
+
+    private fun readAll(bytes: ByteArray, fallbackName: String?): BrushArchive.Contents {
         val r = Reader(bytes)
         val tips = try {
             when (val version = r.u16()) {

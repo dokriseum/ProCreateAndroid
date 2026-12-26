@@ -1,5 +1,7 @@
 package app.atelier.core.brushes
 
+import app.atelier.core.io.formats.TooLargeException
+import app.atelier.core.io.formats.ReadGuard
 import app.atelier.engine.BrushImage
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
@@ -45,7 +47,9 @@ object GrayPng {
     }
 
     /** @throws IOException bei unbekanntem oder beschädigtem Inhalt. */
-    fun decode(bytes: ByteArray): BrushImage {
+    fun decode(bytes: ByteArray): BrushImage = ReadGuard.run("PNG") { decodeAll(bytes) }
+
+    private fun decodeAll(bytes: ByteArray): BrushImage {
         if (bytes.size < SIGNATURE.size || !bytes.copyOfRange(0, SIGNATURE.size).contentEquals(SIGNATURE)) {
             throw IOException("Kein PNG")
         }
@@ -58,7 +62,7 @@ object GrayPng {
             val length = readInt(bytes, pos)
             val type = String(bytes, pos + 4, 4, Charsets.US_ASCII)
             val start = pos + 8
-            if (length < 0 || start + length + 4 > bytes.size) throw IOException("PNG abgeschnitten")
+            if (length < 0 || length > bytes.size - start - 4) throw IOException("PNG abgeschnitten")
             when (type) {
                 "IHDR" -> {
                     width = readInt(bytes, start)
@@ -69,7 +73,7 @@ object GrayPng {
                     if (depth != 8 || interlace != 0 || colorType !in setOf(0, 2, 4, 6)) {
                         throw IOException("PNG-Variante nicht unterstützt (Tiefe $depth, Typ $colorType)")
                     }
-                    if (width !in 1..MAX_SIDE || height !in 1..MAX_SIDE) throw IOException("Bild zu groß: ${width}x$height")
+                    if (width !in 1..MAX_SIDE || height !in 1..MAX_SIDE) throw TooLargeException("Bild zu groß: ${width}x$height")
                 }
                 "IDAT" -> data.write(bytes, start, length)
                 "IEND" -> break

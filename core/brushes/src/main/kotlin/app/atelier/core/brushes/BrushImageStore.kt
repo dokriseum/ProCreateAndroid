@@ -36,6 +36,11 @@ class BrushImageStore(private val dir: File) {
         }
     }
 
+    /** Entfernt das Bild (z. B. nach einem abgebrochenen Import). */
+    fun delete(name: String) {
+        if (BrushTextures.isCustom(name)) File(dir, "$name.png").delete()
+    }
+
     /** Alle abgelegten eigenen Bilder. */
     fun names(): List<String> =
         dir.listFiles { f -> f.name.endsWith(".png") }.orEmpty()

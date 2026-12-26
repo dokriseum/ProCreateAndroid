@@ -1,5 +1,8 @@
 package app.atelier.brushstudio
 
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyRow
 import app.atelier.spokenAs
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -184,7 +187,10 @@ internal fun <T> ChoiceRow(
     }
 }
 
-/** Bildauswahl für Form oder Körnung: [names] mit Vorschau, optional „ohne" ([noneLabel]). */
+/**
+ * Bildauswahl für Form oder Körnung: [names] mit Vorschau, optional „ohne" ([noneLabel]). Eigene Bilder ([custom], bei
+ * großen Bibliotheken Tausende) stehen darunter in einer Zeile zum Schieben.
+ */
 @Composable
 internal fun ImageChoice(
     label: String,
@@ -194,6 +200,7 @@ internal fun ImageChoice(
     thumbnail: (String) -> ImageBitmap?,
     noneLabel: String,
     tag: String,
+    custom: List<String> = emptyList(),
 ) {
     Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         Text(label, style = MaterialTheme.typography.bodyMedium)
@@ -203,10 +210,18 @@ internal fun ImageChoice(
             modifier = Modifier.padding(top = 4.dp),
         ) {
             ImageTile(noneLabel, null, selected == null, { onSelect(null) }, "studio-$tag-none")
+            for (name in names) ImageTile(name, thumbnail(name), selected == name, { onSelect(name) }, "studio-$tag-$name")
+        }
+        if (custom.isNotEmpty()) {
             val customLabel = stringResource(R.string.studio_custom_image)
-            for (name in names) {
-                val label = if (app.atelier.core.brushes.BrushTextures.isCustom(name)) customLabel else name
-                ImageTile(label, thumbnail(name), selected == name, { onSelect(name) }, "studio-$tag-$name")
+            LazyRow(
+                state = rememberLazyListState(custom.indexOf(selected).coerceAtLeast(0)),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(top = 8.dp).testTag("studio-$tag-custom"),
+            ) {
+                items(custom, key = { it }) { name ->
+                    ImageTile(customLabel, thumbnail(name), selected == name, { onSelect(name) }, "studio-$tag-$name")
+                }
             }
         }
     }
@@ -408,12 +423,18 @@ internal object StudioScales {
     }
 }
 
-/** Graustufenbild als deckendes Vorschaubild (weiß = Farbe bzw. volle Körnung). */
-fun app.atelier.engine.BrushImage.toImageBitmap(): ImageBitmap {
+/** Graustufenbild als deckendes Vorschaubild (weiß = Farbe bzw. volle Körnung), lange Kante höchstens [maxSide]. */
+fun app.atelier.engine.BrushImage.toImageBitmap(maxSide: Int): ImageBitmap {
     val pixels = IntArray(width * height) { i ->
         val g = gray[i].toInt() and 0xFF
         (0xFF shl 24) or (g shl 16) or (g shl 8) or g
     }
-    return android.graphics.Bitmap.createBitmap(pixels, width, height, android.graphics.Bitmap.Config.ARGB_8888)
-        .asImageBitmap()
+    val full = android.graphics.Bitmap.createBitmap(pixels, width, height, android.graphics.Bitmap.Config.ARGB_8888)
+    val scale = maxSide.toFloat() / maxOf(width, height)
+    if (scale >= 1f) return full.asImageBitmap()
+    val small = android.graphics.Bitmap.createScaledBitmap(
+        full, (width * scale).toInt().coerceAtLeast(1), (height * scale).toInt().coerceAtLeast(1), true,
+    )
+    full.recycle()
+    return small.asImageBitmap()
 }

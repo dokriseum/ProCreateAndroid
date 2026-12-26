@@ -1,5 +1,6 @@
 package app.atelier.animation
 
+import kotlin.coroutines.cancellation.CancellationException
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -47,7 +48,7 @@ class AnimationExportTest {
     private fun export(format: AnimationFormat, loop: Boolean = true): File {
         val file = File(context.cacheDir, "test-animation.${format.extension}")
         val options = AnimationExportOptions(format = format, fps = 10, webReady = false, loop = loop)
-        assertTrue(runBlocking { AnimationExporter(doc, options).export(file, render) })
+        assertTrue(runBlocking { AnimationExporter(doc, options).export(file, render = render) })
         return file
     }
 
@@ -66,6 +67,24 @@ class AnimationExportTest {
         assertTrue("Schleife", String(bytes, Charsets.ISO_8859_1).contains("NETSCAPE2.0"))
         val decoded = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
         assertEquals(0xFFFF0000.toInt(), decoded.getPixel(10, 10))
+    }
+
+    @Test
+    fun abbrechenHinterlaesstKeineDatei() {
+        for (format in AnimationFormat.entries) {
+            val file = File(context.cacheDir, "test-abbruch.${format.extension}")
+            val options = AnimationExportOptions(format = format, fps = 10, webReady = false)
+            var stopped = false
+            try {
+                runBlocking {
+                    AnimationExporter(doc, options).export(file, { if (it > 0f) throw CancellationException("Test") }, render)
+                }
+            } catch (e: CancellationException) {
+                stopped = true
+            }
+            assertTrue("$format: Abbruch kommt an", stopped)
+            assertTrue("$format: keine halbe Datei", !file.exists())
+        }
     }
 
     @Test

@@ -1,5 +1,7 @@
 package app.atelier.core.io.palette
 
+import app.atelier.core.io.formats.TooLargeException
+import app.atelier.core.io.formats.ReadGuard
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.ByteArrayInputStream
@@ -47,7 +49,9 @@ object PaletteCodecs {
      * Liest eine Palette; [fallbackName] gilt, wenn die Datei keinen Namen trägt (meist der Dateiname).
      * @throws IOException bei unbekanntem oder beschädigtem Inhalt.
      */
-    fun decode(bytes: ByteArray, fallbackName: String): Palette {
+    fun decode(bytes: ByteArray, fallbackName: String): Palette = ReadGuard.run("Palette") { decodeAny(bytes, fallbackName) }
+
+    private fun decodeAny(bytes: ByteArray, fallbackName: String): Palette {
         val palette = when (detect(bytes)) {
             PaletteFormat.Ase -> decodeAse(bytes, fallbackName)
             PaletteFormat.Aco -> decodeAco(bytes, fallbackName)
@@ -258,6 +262,7 @@ object PaletteCodecs {
 
     private const val ATELIER_FORMAT = "atelier-palette"
     private const val ATELIER_ENTRY = "palette.json"
+    private const val MAX_JSON_BYTES = 8 * 1024 * 1024
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
 
     private fun encodeAtelier(palette: Palette): ByteArray {
@@ -277,7 +282,15 @@ object PaletteCodecs {
     private fun decodeAtelier(bytes: ByteArray, fallbackName: String): Palette = guarded {
         val text = ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
             generateSequence { zip.nextEntry }.firstOrNull { it.name == ATELIER_ENTRY } ?: throw IOException("$ATELIER_ENTRY fehlt")
-            zip.readBytes().toString(Charsets.UTF_8)
+            val data = ByteArrayOutputStream()
+            val chunk = ByteArray(16 * 1024)
+            while (true) {
+                val n = zip.read(chunk)
+                if (n < 0) break
+                data.write(chunk, 0, n)
+                if (data.size() > MAX_JSON_BYTES) throw TooLargeException("Palette zu groß")
+            }
+            data.toString("UTF-8")
         }
         val file = json.decodeFromString(AtelierPaletteFile.serializer(), text)
         if (file.format != ATELIER_FORMAT) throw IOException("Format ${file.format}")

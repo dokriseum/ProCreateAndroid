@@ -148,9 +148,9 @@ class FormatCodecTest {
 
     // --- kleine TIFF-Erzeugung für den Lesetest (Big-Endian, je Seite ein Streifen) ---
 
-    private class Page(val w: Int, val h: Int, val samples: Int, val photometric: Int, val data: ByteArray, val compression: Int = -1)
+    internal class Page(val w: Int, val h: Int, val samples: Int, val photometric: Int, val data: ByteArray, val compression: Int = -1)
 
-    private fun buildTiff(pages: List<Page>): ByteArray {
+    internal fun buildTiff(pages: List<Page>): ByteArray {
         val out = ByteWriter(littleEndian = false)
         out.ascii("MM"); out.u16(42); out.u32(8)
         var pos = 8
@@ -179,10 +179,10 @@ class FormatCodecTest {
         return out.toByteArray()
     }
 
-    private fun packBits(src: ByteArray): ByteArray = ByteArrayOutputStream().also { PackBits.encode(src, 0, src.size, it) }.toByteArray()
+    internal fun packBits(src: ByteArray): ByteArray = ByteArrayOutputStream().also { PackBits.encode(src, 0, src.size, it) }.toByteArray()
 
     /** LZW nach TIFF 6.0, nur für den Test. */
-    private fun lzwEncode(src: ByteArray): ByteArray {
+    internal fun lzwEncode(src: ByteArray): ByteArray {
         val bits = ArrayList<Boolean>()
         var width = 9
         fun put(code: Int) { for (k in width - 1 downTo 0) bits += (code shr k) and 1 == 1 }

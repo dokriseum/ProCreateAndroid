@@ -1,5 +1,6 @@
 package app.atelier.share
 
+import app.atelier.core.io.WorkStep
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
@@ -10,19 +11,29 @@ import java.io.File
 object ImageShare {
 
     /** Legt [bytes] als [fileName] im Teilen-Ordner ab; ältere Dateien dort werden vorher entfernt. */
-    fun writeFile(context: Context, fileName: String, bytes: ByteArray): File {
-        val dir = File(context.cacheDir, SHARE_DIR)
-        dir.listFiles()?.forEach { it.delete() }
-        dir.mkdirs()
-        return File(dir, fileName).apply { writeBytes(bytes) }
-    }
+    fun writeFile(context: Context, fileName: String, bytes: ByteArray): File = writeFiles(context, listOf(fileName to bytes)).single()
 
     /** Mehrere Dateien (Ebenen als PNG, Spec 09 §3) im Teilen-Ordner; ältere Dateien dort werden vorher entfernt. */
-    fun writeFiles(context: Context, files: List<Pair<String, ByteArray>>): List<File> {
-        val dir = File(context.cacheDir, SHARE_DIR)
-        dir.listFiles()?.forEach { it.delete() }
-        dir.mkdirs()
-        return files.map { (name, bytes) -> File(dir, name).apply { writeBytes(bytes) } }
+    fun writeFiles(context: Context, files: List<Pair<String, ByteArray>>, step: WorkStep = WorkStep.None): List<File> {
+        val dir = emptyFolder(context)
+        try {
+            return files.mapIndexed { i, (name, bytes) ->
+                File(dir, name).apply { outputStream().use { writeSteps(it, bytes, step.part(i, files.size)) } }
+            }
+        } catch (e: Throwable) {
+            clear(context)
+            throw e
+        }
+    }
+
+    /** Der geleerte Teilen-Ordner, für Dateien, die gleich dort entstehen. */
+    fun emptyFolder(context: Context): File {
+        clear(context)
+        return File(context.cacheDir, SHARE_DIR).apply { mkdirs() }
+    }
+
+    fun clear(context: Context) {
+        File(context.cacheDir, SHARE_DIR).listFiles()?.forEach { it.delete() }
     }
 
     /** Sharesheet für mehrere Dateien desselben Typs. */

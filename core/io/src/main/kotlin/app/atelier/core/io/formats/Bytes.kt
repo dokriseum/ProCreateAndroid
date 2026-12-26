@@ -7,7 +7,7 @@ internal class ByteReader(val data: ByteArray, var pos: Int = 0, var littleEndia
     val remaining: Int get() = data.size - pos
 
     fun require(n: Int) {
-        if (n < 0 || pos + n > data.size) throw UnsupportedImageException("Datei zu kurz")
+        if (n < 0 || pos < 0 || n > data.size - pos) throw UnsupportedImageException("Datei zu kurz")
     }
 
     fun u8(): Int {
@@ -37,6 +37,8 @@ internal class ByteReader(val data: ByteArray, var pos: Int = 0, var littleEndia
     }
 
     fun s32(): Int = u32().toInt()
+
+    fun s64(): Long = (u32() shl 32) or u32()
 
     /** Länge als Int; unsinnig große Werte gelten als beschädigt. */
     fun len32(): Int {

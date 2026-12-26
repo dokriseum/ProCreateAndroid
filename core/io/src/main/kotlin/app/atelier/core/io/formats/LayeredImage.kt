@@ -61,10 +61,15 @@ class ImageLayer(
     /** Maske in Bildgröße, 1 Byte je Pixel (255 = sichtbar). */
     val mask: ByteArray? = null,
     val maskVisible: Boolean = true,
+    /** Textebene (PSD): Inhalt zu den gerasterten [pixels]. */
+    val text: ImportedText? = null,
 )
 
 /** Datei lässt sich nicht lesen (unbekannte Variante, beschädigt). */
-class UnsupportedImageException(message: String) : IOException(message)
+open class UnsupportedImageException(message: String) : IOException(message)
+
+/** Datei oder Bild passt nicht in den Speicher oder über die erlaubte Größe. */
+class TooLargeException(message: String) : UnsupportedImageException(message)
 
 /** Dateiart aus den ersten Bytes. */
 enum class ImageFileKind {

@@ -1,5 +1,7 @@
 package app.atelier.core.brushes
 
+import app.atelier.core.io.formats.TooLargeException
+import app.atelier.core.io.formats.ReadGuard
 import app.atelier.core.io.formats.KeyedArchive
 import app.atelier.core.io.formats.Plist
 import app.atelier.core.io.formats.PlistException
@@ -28,12 +30,14 @@ object ProcreateBrushes {
     private const val SET_PLIST = "brushset.plist"
     private const val MAX_ENTRY_BYTES = 32L shl 20
     private const val MAX_TOTAL_BYTES = 256L shl 20
-    private const val MAX_ENTRIES = 4000
+    private const val MAX_ENTRIES = 40_000
 
     fun looksLike(bytes: ByteArray): Boolean = ZipEntries.names(bytes, MAX_ENTRIES).any { it == ARCHIVE || it.endsWith("/$ARCHIVE") }
 
     /** @throws IOException wenn kein Pinsel lesbar ist. */
-    fun read(bytes: ByteArray): BrushArchive.Contents {
+    fun read(bytes: ByteArray): BrushArchive.Contents = ReadGuard.run("Pinseldatei") { readAll(bytes) }
+
+    private fun readAll(bytes: ByteArray): BrushArchive.Contents {
         val entries = ZipEntries.read(bytes, MAX_ENTRY_BYTES, MAX_TOTAL_BYTES, MAX_ENTRIES)
         val folders = entries.keys.filter { it == ARCHIVE || it.endsWith("/$ARCHIVE") }.map { it.removeSuffix(ARCHIVE) }
         if (folders.isEmpty()) throw IOException("Keine Pinseldatei (Brush.archive fehlt)")
@@ -42,16 +46,29 @@ object ProcreateBrushes {
         entries[SET_PLIST]?.let { data ->
             val p = runCatching { Plist.parse(data) as? Map<*, *> }.getOrNull()
             setName = (p?.get("name") as? String)?.takeIf { it.isNotBlank() }
-            val listed = (p?.get("brushes") as? List<*>)?.map { "$it/" }.orEmpty().filter { it in folders }
-            order = listed + folders.filter { it !in listed }
+            val known = folders.toSet()
+            val listed = (p?.get("brushes") as? List<*>)?.map { "$it/" }.orEmpty().filterTo(LinkedHashSet()) { it in known }
+            order = listed.toList() + folders.filter { it !in listed }
         }
-        val brushes = order.mapNotNull { folder -> runCatching { entry(entries, folder) }.getOrNull() }
+        val byLowerName = entries.entries.associate { (name, data) -> name.lowercase() to data }
+        val budget = BrushArchive.ImageBudget()
+        val image = { name: String -> byLowerName[name.lowercase()]?.let { readable { budget.decode(it) } } }
+        val brushes = order.mapNotNull { folder -> readable { entry(entries, folder, image) } }
         if (brushes.isEmpty()) throw IOException("Pinseldatei unlesbar")
         val isSet = entries.containsKey(SET_PLIST) || folders.size > 1
         return BrushArchive.Contents(if (isSet) setName ?: "" else null, brushes)
     }
 
-    private fun entry(entries: Map<String, ByteArray>, folder: String): BrushArchive.Entry {
+    /** null statt eines Fehlers, damit ein kaputter Teil den Rest nicht aufhält; zu groß gilt für die ganze Datei. */
+    private inline fun <T> readable(read: () -> T): T? = try {
+        ReadGuard.run("Pinsel", read)
+    } catch (e: TooLargeException) {
+        throw e
+    } catch (e: IOException) {
+        null
+    }
+
+    private fun entry(entries: Map<String, ByteArray>, folder: String, image: (String) -> BrushImage?): BrushArchive.Entry {
         val a = try {
             KeyedArchive(Plist.parse(entries.getValue(folder + ARCHIVE)))
         } catch (e: PlistException) {
@@ -62,8 +79,8 @@ object ProcreateBrushes {
         fun unit(key: String): Float? = num(key)?.coerceIn(0f, 1f)
         fun flag(key: String): Boolean? = a.bool(root[key])
         val images = buildMap<BrushArchive.Slot, BrushImage> {
-            image(entries, folder, "Shape.png")?.let { put(BrushArchive.Slot.Shape, it) }
-            image(entries, folder, "Grain.png")?.let { put(BrushArchive.Slot.Grain, it) }
+            image(folder + "Shape.png")?.let { put(BrushArchive.Slot.Shape, it) }
+            image(folder + "Grain.png")?.let { put(BrushArchive.Slot.Grain, it) }
         }
         val d = BrushStyle()
         val dyn = d.dynamics
@@ -146,12 +163,5 @@ object ProcreateBrushes {
             limits = limits,
         )
         return BrushArchive.Entry(brush, images)
-    }
-
-    private fun image(entries: Map<String, ByteArray>, folder: String, name: String): BrushImage? {
-        val data = entries[folder + name] ?: entries.entries.firstOrNull { (k, _) ->
-            k.startsWith(folder) && k.substringAfterLast('/').equals(name, ignoreCase = true)
-        }?.value ?: return null
-        return runCatching { GrayPng.decode(data) }.getOrNull()
     }
 }

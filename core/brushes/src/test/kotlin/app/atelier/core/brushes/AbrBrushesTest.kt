@@ -12,7 +12,7 @@ import java.io.IOException
 
 class AbrBrushesTest {
 
-    private fun tip(w: Int, h: Int) = ByteArray(w * h) { ((it % w) * 255 / (w - 1)).toByte() }
+    internal fun tip(w: Int, h: Int) = ByteArray(w * h) { ((it % w) * 255 / (w - 1)).toByte() }
 
     /** Grenzen, Tiefe 8, Kompression und Bild (PackBits als Literal-Läufe je Zeile). */
     private fun DataOutputStream.sampled(w: Int, h: Int, px: ByteArray, rle: Boolean) {
@@ -36,10 +36,8 @@ class AbrBrushesTest {
 
     private fun bytes(block: DataOutputStream.() -> Unit) = ByteArrayOutputStream().also { DataOutputStream(it).block() }.toByteArray()
 
-    @Test
-    fun version2MitNamenUndAbstand() {
-        val px = tip(10, 6)
-        val abr = bytes {
+    internal fun version2(px: ByteArray): ByteArray {
+        return bytes {
             writeShort(2); writeShort(3)
             // berechnete Spitze wird übergangen
             writeShort(1); writeInt(4); writeInt(0)
@@ -54,6 +52,12 @@ class AbrBrushesTest {
                 writeShort(2); writeInt(body.size); write(body)
             }
         }
+    }
+
+    @Test
+    fun version2MitNamenUndAbstand() {
+        val px = tip(10, 6)
+        val abr = version2(px)
         assertTrue(AbrBrushes.looksLike(abr))
         val c = BrushArchive.read(abr, "Meine Spitzen")
         assertEquals("Meine Spitzen", c.setName)
@@ -67,9 +71,7 @@ class AbrBrushesTest {
         }
     }
 
-    @Test
-    fun version6MitDeskriptorNamen() {
-        val px = tip(4, 3)
+    internal fun version6(px: ByteArray): ByteArray {
         fun item(key: String) = bytes {
             writeByte(key.length); writeBytes(key)
             write(ByteArray(47 - 1 - key.length))
@@ -87,13 +89,19 @@ class AbrBrushesTest {
                 writeBytes("sampledDataTEXT"); write(text(k.padEnd(36, '0')))
             }
         }
-        val abr = bytes {
+        return bytes {
             writeShort(6); writeShort(1)
             for ((key, data) in listOf("samp" to samp, "patt" to ByteArray(3), "desc" to desc)) {
                 writeBytes("8BIM"); writeBytes(key); writeInt(data.size); write(data)
                 repeat((4 - data.size % 4) % 4) { writeByte(0) }
             }
         }
+    }
+
+    @Test
+    fun version6MitDeskriptorNamen() {
+        val px = tip(4, 3)
+        val abr = version6(px)
         assertTrue(AbrBrushes.looksLike(abr))
         val c = AbrBrushes.read(abr, null)
         assertEquals("", c.setName)

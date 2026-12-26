@@ -1,5 +1,6 @@
 package app.atelier.text
 
+import java.io.IOException
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -24,6 +25,7 @@ class FontLibrary(private val dir: File) {
     data class Font(val id: String, val label: String)
 
     private val cache = HashMap<String, Typeface>()
+    private val names = HashMap<String, String>()
 
     fun fonts(): List<Font> {
         val imported = dir.listFiles().orEmpty().filter { it.isFile && it.extension.lowercase() in EXTENSIONS }
@@ -36,6 +38,24 @@ class FontLibrary(private val dir: File) {
     fun typeface(id: String, bold: Boolean, italic: Boolean): Typeface {
         val base = cache.getOrPut(id) { load(id) }
         return Typeface.create(base, if (bold) BOLD_WEIGHT else NORMAL_WEIGHT, italic)
+    }
+
+    /** Schrift zu einem PostScript-Namen: importiert (nach dem Namen in der Datei oder Dateinamen) oder vom System; null = fehlt. */
+    fun match(postScript: String): FontMatch? {
+        fun plain(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
+        val wanted = plain(postScript)
+        for (font in fonts().filter { it.id.startsWith(TextContent.FILE_PREFIX) }) {
+            val file = File(dir, font.id.removePrefix(TextContent.FILE_PREFIX))
+            val name = names.getOrPut(font.id) {
+                try {
+                    postScriptName(ByteBuffer.wrap(file.readBytes())).orEmpty()
+                } catch (e: IOException) {
+                    ""
+                }
+            }
+            if (plain(name) == wanted || plain(font.label) == wanted) return FontMatch(font.id)
+        }
+        return systemFont(postScript)
     }
 
     private fun load(id: String): Typeface {
@@ -82,6 +102,7 @@ class FontLibrary(private val dir: File) {
         }
         val id = TextContent.FILE_PREFIX + file.name
         cache.remove(id)
+        names.remove(id)
         return Font(id, base)
     }
 

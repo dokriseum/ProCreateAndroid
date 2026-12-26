@@ -1,5 +1,6 @@
 package app.atelier.brushstudio
 
+import app.atelier.brushes.defineImages
 import android.view.SurfaceView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -61,7 +62,8 @@ private const val PAD_HEIGHT = 1000
 /**
  * Zeichenfläche des Pinselstudios (Spec 03 §3): eigene Engine mit kleiner Leinwand, malt mit dem Pinsel im
  * bearbeiteten Stand. Größe und Deckkraft gelten nur hier; „Leeren" beginnt mit einer frischen Fläche.
- * [images] sind die Form- und Körnungsbilder nach Id (null, solange sie noch errechnet werden).
+ * [images] sind die eingebauten Form- und Körnungsbilder nach Id (null, solange sie noch errechnet werden), eigene
+ * kommen bei Bedarf aus [loadImage].
  */
 @Composable
 internal fun Testpad(
@@ -70,6 +72,7 @@ internal fun Testpad(
     images: Map<Int, BrushImage>?,
     modifier: Modifier = Modifier,
     secondaryArgb: Int = 0xFFFFFFFF.toInt(),
+    loadImage: suspend (String) -> BrushImage? = { null },
 ) {
     var generation by remember { mutableIntStateOf(0) }
     var size by remember(brush.id) { mutableFloatStateOf(brush.size) }
@@ -91,12 +94,15 @@ internal fun Testpad(
             // Neue Engine bei jedem Leeren: keine Ebenen-Befehle nötig, kein Verlauf.
             key(generation) {
                 val engine = remember { EngineFacade(PAD_WIDTH, PAD_HEIGHT) }
+                val defined = remember { HashSet<String>() }
                 DisposableEffect(engine) { onDispose { engine.close() } }
                 LaunchedEffect(engine, images) {
                     images?.forEach { (id, image) -> if (!engine.isClosed) engine.defineBrushImage(id, image) }
                 }
                 LaunchedEffect(engine, brush, size, opacity, color, secondaryArgb, images) {
                     if (engine.isClosed || images == null) return@LaunchedEffect
+                    defineImages(engine, brush, defined, loadImage)
+                    if (engine.isClosed) return@LaunchedEffect
                     engine.setBrush(
                         ToolState.brushDiameter(brush.limits.size(size)),
                         brush.limits.opacity(opacity),

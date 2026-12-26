@@ -1,5 +1,6 @@
 package app.atelier.share
 
+import app.atelier.core.io.WorkStep
 import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
 import android.os.Build
@@ -60,15 +61,19 @@ object OffscreenCanvas {
         options: ExportOptions,
         dpi: Int,
         backgroundName: String,
+        step: WorkStep = WorkStep.None,
     ): ByteArray? = withEngine(document) { engine ->
         engine.importTiles(tiles)
-        CanvasExporter.build(engine, document, options, dpi, backgroundName)
+        CanvasExporter.build(engine, document, options, dpi, backgroundName, step)
     }
 
     /** Neue Leinwand aus Pixeln je Ebene (Import): Tiles und Vorschaubild zum Speichern. */
-    suspend fun compose(document: Document, pixels: List<Pair<LayerId, ByteArray>>, thumbnailSide: Int): SaveExport? =
+    suspend fun compose(document: Document, pixels: List<Pair<LayerId, ByteArray>>, thumbnailSide: Int, step: WorkStep = WorkStep.None): SaveExport? =
         withEngine(document) { engine ->
-            for ((id, rgba) in pixels) engine.placeImage(id, rgba)
+            for ((i, layer) in pixels.withIndex()) {
+                step.at(i.toFloat() / pixels.size)
+                engine.placeImage(layer.first, layer.second)
+            }
             engine.exportForSave(document.pixelLayerIds, thumbnailSide)
         }
 

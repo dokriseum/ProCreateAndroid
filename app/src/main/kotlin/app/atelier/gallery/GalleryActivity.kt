@@ -1,5 +1,22 @@
 package app.atelier.gallery
 
+import app.atelier.core.document.Mesh3D
+import app.atelier.core.document.LayerId
+import app.atelier.text.ImportedTextLayers
+import app.atelier.text.FontLibrary
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import app.atelier.core.io.WorkStep
+import app.atelier.share.orNull
+import app.atelier.share.importEach
+import app.atelier.share.WorkCard
+import app.atelier.share.MediaSaver
+import app.atelier.share.ImportReportDialog
+import app.atelier.share.ImportProblem
+import app.atelier.share.ImportIssue
+import app.atelier.share.ImportException
+import app.atelier.share.ExportTarget
+import app.atelier.share.BackgroundWork
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.os.Bundle
@@ -40,7 +57,6 @@ import app.atelier.R
 import app.atelier.core.document.ColorProfile
 import app.atelier.core.document.Document
 import app.atelier.core.document.Scene3DSettings
-import app.atelier.core.io.formats.ModelImportException
 import app.atelier.core.io.formats.ModelPacker
 import app.atelier.model3d.Model3DImport
 import app.atelier.core.document.DocumentId
@@ -53,9 +69,7 @@ import app.atelier.core.io.timelapse.TimelapseStore
 import app.atelier.core.io.CanvasStore
 import app.atelier.diagnostics.ActivityLog
 import app.atelier.core.io.formats.ImageFileKind
-import app.atelier.core.io.formats.ImageLayer
 import app.atelier.core.io.formats.LayeredDocument
-import app.atelier.core.io.formats.LayeredImage
 import app.atelier.core.io.settings.InterfaceSettings
 import app.atelier.core.io.settings.InterfaceStore
 import app.atelier.core.io.gallery.GalleryLayout
@@ -70,7 +84,6 @@ import androidx.compose.ui.draganddrop.DragAndDropEvent
 import androidx.compose.ui.draganddrop.DragAndDropTarget
 import androidx.compose.ui.draganddrop.mimeTypes
 import androidx.compose.ui.draganddrop.toAndroidDragEvent
-import app.atelier.share.PendingImports
 import app.atelier.core.ui.theme.AtelierTheme
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Dispatchers
@@ -93,11 +106,11 @@ class GalleryActivity : ComponentActivity() {
     /** Alle Dateizugriffe der Galerie nacheinander (der Store ist nicht thread-sicher). */
     private val storeDispatcher = Dispatchers.IO.limitedParallelism(1)
 
-    private val pickFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let(::importImage)
+    private val pickFile = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        importMany(uris, openSingle = true)
     }
-    private val pickPhoto = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        uri?.let(::importImage)
+    private val pickPhoto = registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris ->
+        importMany(uris, openSingle = true)
     }
 
     private var canvases by mutableStateOf<List<CanvasInfo>>(emptyList())
@@ -106,8 +119,13 @@ class GalleryActivity : ComponentActivity() {
     private lateinit var layoutStore: GalleryLayoutStore
     private var layout by mutableStateOf(GalleryLayout())
 
-    /** Teilen bzw. Import im Hintergrund läuft; weitere Aufträge warten nicht, sondern entfallen. */
-    private var busy = false
+    /** Teilen bzw. Import im Hintergrund, mit Fortschrittskarte; immer nur einer zur Zeit (Spec 13 §1.5). */
+    private val work = BackgroundWork(lifecycleScope)
+
+    /** Dateien, die beim letzten Import fehlen; leer = kein Bericht offen. */
+    private var importIssues by mutableStateOf<List<ImportIssue>>(emptyList())
+
+    private val fonts by lazy { FontLibrary(File(filesDir, MainActivity.FONT_DIR)) }
 
     /** Helle Oberfläche und Größe (Spec 02 §4, 13 §8.1) gelten auch für die Galerie; beim Zurückkehren neu lesen. */
     private var prefs by mutableStateOf(InterfaceSettings())
@@ -148,6 +166,8 @@ class GalleryActivity : ComponentActivity() {
                                 target = dropTarget,
                             ),
                         )
+                        WorkCard(work, Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp))
+                        if (importIssues.isNotEmpty()) ImportReportDialog(importIssues) { importIssues = emptyList() }
                         // Mitgenommene Ebenen (Spec 04 Ergänzungen): hier je Ebene eine neue Leinwand.
                         LayerCarry.current?.let { load ->
                             CarryBar(
@@ -227,10 +247,7 @@ class GalleryActivity : ComponentActivity() {
     /** Eine Datei öffnet als Leinwand, mehrere werden still nacheinander angelegt. */
     private fun importShared(intent: Intent) {
         val uris = sharedUris(intent)
-        when {
-            uris.size == 1 -> importImage(uris[0])
-            uris.size > 1 -> importMany(uris)
-        }
+        if (uris.isNotEmpty()) importMany(uris, openSingle = uris.size == 1)
     }
 
     private fun sharedUris(intent: Intent): List<Uri> {
@@ -263,27 +280,34 @@ class GalleryActivity : ComponentActivity() {
             mime.startsWith("model/") || mime == "application/zip"
 
     /**
-     * Mehrere Dateien als Leinwände, ohne sie zu öffnen ([OffscreenCanvas]); bei einer einzigen und [openSingle]
-     * öffnet sie danach. Abgelegte Dateien sind nur hier lesbar, deshalb wird alles in der Galerie gelesen.
+     * Dateien als neue Leinwände, ohne Bildschirm zusammengesetzt ([OffscreenCanvas]); eine einzelne öffnet mit
+     * [openSingle] danach. Abgelegte Dateien sind nur hier lesbar, deshalb wird alles in der Galerie gelesen. Eine
+     * kaputte Datei hält die übrigen nicht auf; „Abbrechen" nimmt auch die schon angelegten Leinwände wieder zurück.
      */
     private fun importMany(uris: List<Uri>, openSingle: Boolean = false) {
-        if (busy) return
-        busy = true
-        if (uris.size > 1) Toast.makeText(this, getString(R.string.gallery_importing, uris.size), Toast.LENGTH_SHORT).show()
-        lifecycleScope.launch {
-            val created = ArrayList<DocumentId>()
-            for (uri in uris) importQuietly(uri)?.let { created += it }
-            busy = false
-            reload()
-            val failed = uris.size - created.size
-            when {
-                failed > 0 && uris.size > 1 ->
-                    Toast.makeText(this@GalleryActivity, resources.getQuantityString(R.plurals.gallery_import_some_failed, failed, failed), Toast.LENGTH_LONG).show()
-                failed > 0 -> Toast.makeText(this@GalleryActivity, R.string.actions_import_error, Toast.LENGTH_SHORT).show()
+        if (uris.isEmpty()) return
+        val started = work.start(getString(R.string.work_importing)) { step ->
+            val created = ArrayList<Imported>()
+            try {
+                val issues = importEach(contentResolver, uris, step) { uri, part -> created += importOne(uri, uris.size == 1, part) }
+                reload()
+                importIssues = issues
+                val notes = created.flatMap { it.notes }.distinct()
+                if (notes.isNotEmpty()) Toast.makeText(this@GalleryActivity, notes.joinToString("\n"), Toast.LENGTH_LONG).show()
+                if (openSingle && created.size == 1 && issues.isEmpty()) actions.open(created[0].id)
+            } catch (e: CancellationException) {
+                // Nur wenn jemand „Abbrechen" getippt hat; schließt das System die Galerie, bleibt das Fertige.
+                if (work.current?.canceling == true) {
+                    withContext(NonCancellable + storeDispatcher) { created.forEach { runCatching { store.delete(it.id) } } }
+                }
+                throw e
             }
-            if (openSingle && created.size == 1) actions.open(created[0])
         }
+        if (!started) Toast.makeText(this, R.string.work_busy, Toast.LENGTH_SHORT).show()
     }
+
+    /** Neue Leinwand und was dabei anders übernommen wurde als in der Datei. */
+    private class Imported(val id: DocumentId, val notes: List<String>)
 
     /**
      * Mitgenommene Ebenen ablegen (Spec 04 Ergänzungen, R02 §6.2): je Ebene eine neue Leinwand in Größe und Auflösung
@@ -291,11 +315,10 @@ class GalleryActivity : ComponentActivity() {
      */
     private fun dropCarried() {
         val load = LayerCarry.current ?: return
-        if (busy) return
-        busy = true
-        lifecycleScope.launch {
+        work.start(getString(R.string.work_importing)) { step ->
             var created = 0
-            for (item in load.items) {
+            for ((i, item) in load.items.withIndex()) {
+                step.at(i.toFloat() / load.items.size)
                 val pixels = withContext(storeDispatcher) { LayerCarry.read(load, item) } ?: continue
                 val document = Document.create(DocumentId.random(), load.width, load.height, item.name)
                 val saved = OffscreenCanvas.compose(document, listOf(document.activeLayerId to pixels), MainActivity.THUMBNAIL_SIDE)
@@ -311,219 +334,126 @@ class GalleryActivity : ComponentActivity() {
                 }
                 if (ok) created++
             }
-            busy = false
             reload()
             if (created == 0) {
                 Toast.makeText(this@GalleryActivity, R.string.carry_failed, Toast.LENGTH_SHORT).show()
-                return@launch
+                return@start
             }
             LayerCarry.clear()
             Toast.makeText(this@GalleryActivity, resources.getQuantityString(R.plurals.carry_created, created, created), Toast.LENGTH_SHORT).show()
         }
     }
 
-    /** Eine Datei lesen, in einer Leinwand ohne Bildschirm zusammensetzen und speichern; null bei Fehlern. */
-    private suspend fun importQuietly(uri: Uri): DocumentId? {
-        if (withContext(storeDispatcher) { Model3DImport.isModel(contentResolver, uri) }) return importModel(uri)
+    /** Gelesene Datei: das Dokument und seine Pixel je Ebene und Maske, bei 3D mit Netz. */
+    private class Prepared(
+        val document: Document,
+        val pixels: List<Pair<LayerId, ByteArray>>,
+        val mesh: Mesh3D? = null,
+        val notes: List<String> = emptyList(),
+    )
+
+    /**
+     * Eine Datei lesen, in einer Leinwand ohne Bildschirm zusammensetzen und speichern (Spec 01 §5): Größe aus dem Bild
+     * (lange Kante höchstens [CanvasTemplates.MAX_SIDE]), Name aus dem Dateinamen. [alone]: als einzige Datei; ein PDF
+     * öffnet dann im Seitenassistenten.
+     */
+    private suspend fun importOne(uri: Uri, alone: Boolean, step: WorkStep): Imported {
         val id = DocumentId.random()
+        val reading = WorkStep { step.at(it * 0.6f) }
         val prepared = withContext(storeDispatcher) {
-            try {
-                val kind = DocumentFiles.kind(contentResolver, uri)
-                if (kind != ImageFileKind.Other) {
-                    val image = layeredFor(uri)
-                    val document = LayeredDocument.toDocument(image, id) { getString(R.string.layer_default_name, it) }
-                    val pixels = LayeredDocument.targets(image).flatMap { t ->
-                        val layer = image.layers[t.index]
-                        listOfNotNull(
-                            layer.pixels?.let { t.layer to it },
-                            t.mask?.let { m -> layer.mask?.let { m to LayeredDocument.maskPixels(it) } },
-                        )
-                    }
-                    document to pixels
-                } else {
-                    val (imageWidth, imageHeight) = ImageCodec.imageSize(contentResolver, uri)
-                    val (width, height) = ImageFit.canvasSize(imageWidth, imageHeight, CanvasTemplates.MAX_SIDE)
-                    val document = Document.create(id, width, height, getString(R.string.layer_default_name, 1))
-                    val bitmap = ImageCodec.decode(contentResolver, uri, maxOf(width, height))
-                    val pixels = ImageCodec.canvasPixels(bitmap, width, height).also { bitmap.recycle() }
-                    document to listOf(document.activeLayerId to pixels)
-                }
-            } catch (e: IOException) {
-                null
-            } catch (e: IllegalArgumentException) {
-                null
-            } catch (e: SecurityException) {
-                null
-            } catch (e: OutOfMemoryError) {
-                null
+            val kind = DocumentFiles.kind(contentResolver, uri)
+            when {
+                Model3DImport.isModel(contentResolver, uri) -> readModel(uri, id, reading)
+                kind != ImageFileKind.Other -> readLayered(uri, id, kind, alone, reading)
+                else -> readImage(uri, id)
             }
-        } ?: return null
-        val (document, pixels) = prepared
-        val saved = OffscreenCanvas.compose(document, pixels, MainActivity.THUMBNAIL_SIDE) ?: return null
+        }
+        val document = prepared.document
+        val saved = OffscreenCanvas.compose(document, prepared.pixels, MainActivity.THUMBNAIL_SIDE, WorkStep { step.at(0.6f + it * 0.3f) })
+            ?: throw ImportException(ImportProblem.Failed)
         val thumbnail = saved.thumbnail?.let { OffscreenCanvas.encodeThumbnail(it, MainActivity.THUMBNAIL_QUALITY) }
-        return withContext(storeDispatcher) {
-            runCatching {
+        step.at(0.9f)
+        try {
+            withContext(storeDispatcher) {
+                prepared.mesh?.let { store.saveModel(id, it) }
                 store.save(
                     document, ImageCodec.displayName(contentResolver, uri).orEmpty(), colors = null, tiles = saved.tiles,
                     now = System.currentTimeMillis(), thumbnail = thumbnail, dpi = DEFAULT_IMPORT_DPI,
                 )
-                id
-            }.getOrNull()
+            }
+        } catch (e: Throwable) {  // auch Abbrechen während des Speicherns
+            withContext(NonCancellable + storeDispatcher) { runCatching { store.delete(id) } }
+            throw e
         }
+        return Imported(id, prepared.notes)
+    }
+
+    private fun readImage(uri: Uri, id: DocumentId): Prepared {
+        val (imageWidth, imageHeight) = ImageCodec.imageSize(contentResolver, uri)
+        val (width, height) = ImageFit.canvasSize(imageWidth, imageHeight, CanvasTemplates.MAX_SIDE)
+        val document = Document.create(id, width, height, getString(R.string.layer_default_name, 1))
+        val bitmap = ImageCodec.decode(contentResolver, uri, maxOf(width, height))
+        val pixels = try {
+            ImageCodec.canvasPixels(bitmap, width, height)
+        } finally {
+            bitmap.recycle()
+        }
+        return Prepared(document, listOf(document.activeLayerId to pixels))
     }
 
     /**
-     * 3D-Modell (Spec 08 §8) als neue quadratische Leinwand: die Texturen der Materialien nebeneinander auf einer
-     * Ebene, das Netz in model.bin, die Szene im Manifest. null bei Fehlern.
+     * 3D-Modell (Spec 08 §8) als quadratische Leinwand: die Texturen der Materialien nebeneinander auf einer Ebene, das
+     * Netz in model.bin, die Szene im Manifest.
      */
-    private suspend fun importModel(uri: Uri): DocumentId? {
-        val id = DocumentId.random()
-        val prepared = withContext(storeDispatcher) {
-            try {
-                val packed = ModelPacker.pack(Model3DImport.read(contentResolver, uri))
-                val side = Model3DImport.sideFor(packed)
-                val document = Document.create(id, side, side, getString(R.string.layer_default_name, 1))
-                    .copy(scene3D = Scene3DSettings())
-                Triple(document, packed.mesh, Model3DImport.bake(packed, side))
-            } catch (e: ModelImportException) {
-                null
-            } catch (e: IOException) {
-                null
-            } catch (e: IllegalArgumentException) {
-                null
-            } catch (e: SecurityException) {
-                null
-            } catch (e: OutOfMemoryError) {
-                null
-            }
-        } ?: return null
-        val (document, mesh, pixels) = prepared
-        val saved = OffscreenCanvas.compose(document, listOf(document.activeLayerId to pixels), MainActivity.THUMBNAIL_SIDE) ?: return null
-        val thumbnail = saved.thumbnail?.let { OffscreenCanvas.encodeThumbnail(it, MainActivity.THUMBNAIL_QUALITY) }
-        return withContext(storeDispatcher) {
-            runCatching {
-                store.saveModel(id, mesh)
-                store.save(
-                    document, ImageCodec.displayName(contentResolver, uri).orEmpty(), colors = null, tiles = saved.tiles,
-                    now = System.currentTimeMillis(), thumbnail = thumbnail, dpi = DEFAULT_IMPORT_DPI,
-                )
-                id
-            }.getOrNull()
-        }
+    private fun readModel(uri: Uri, id: DocumentId, step: WorkStep): Prepared {
+        val model = Model3DImport.read(contentResolver, uri)
+        step.at(0.4f)
+        val packed = ModelPacker.pack(model)
+        val side = Model3DImport.sideFor(packed)
+        step.at(0.6f)
+        val document = Document.create(id, side, side, getString(R.string.layer_default_name, 1)).copy(scene3D = Scene3DSettings())
+        return Prepared(document, listOf(document.activeLayerId to Model3DImport.bake(packed, side)), packed.mesh)
     }
 
-    /** PSD/TIFF/PDF als Ebenen; passen sie nicht ins Ebenen-Limit, nur das fertige Bild. Blockiert. */
-    private fun layeredFor(uri: Uri): LayeredImage {
+    /**
+     * PSD, TIFF, PDF oder .procreate (Spec 09 §2): Ebenen, Gruppen, Masken und Füllmethoden bzw. Seiten als Ebenen.
+     * Passt die Zahl der Ebenen nicht zur Leinwandgröße (Spec 01 §6), wird nur das fertige Bild übernommen. Textebenen
+     * bleiben Text, wenn ihre Schrift da ist, sonst werden sie ein Bild mit Hinweis.
+     */
+    private fun readLayered(uri: Uri, id: DocumentId, kind: ImageFileKind, alone: Boolean, step: WorkStep): Prepared {
+        // Ein einzelnes PDF öffnet im Seitenassistenten (Spec 08 §11): alle Seiten sichtbar, gezeigt wird eine.
+        val paged = alone && kind == ImageFileKind.Pdf
         val image = DocumentFiles.readLayered(
-            contentResolver, uri, CanvasTemplates.MAX_SIDE, MainActivity.MAX_IMPORT_PAGES,
-            backgroundName = getString(R.string.import_background_name),
+            contentResolver, uri, if (paged) pdfSide(uri) else CanvasTemplates.MAX_SIDE,
+            if (paged) MAX_PAGE_ASSIST_PAGES else MainActivity.MAX_IMPORT_PAGES, allPagesVisible = paged,
+            backgroundName = getString(R.string.import_background_name), step = step,
         ) {
             getString(R.string.import_page_name, it)
         }
         val needed = image.rasterCount + image.layers.count { it.mask != null }
-        if (needed <= layerLimit(image.width, image.height)) return image
-        val flat = image.composite ?: image.layers.first { !it.group }.pixels!!
-        return LayeredImage(image.width, image.height, listOf(ImageLayer(getString(R.string.layer_default_name, 1), flat)))
-    }
-
-    /**
-     * Bild als neue Leinwand (Spec 01 §5): Größe aus dem Bild (lange Kante höchstens [CanvasTemplates.MAX_SIDE]),
-     * Name aus dem Dateinamen. Die Pixel liest die Leinwand selbst ein.
-     */
-    private fun importImage(uri: Uri) {
-        lifecycleScope.launch {
-            if (withContext(storeDispatcher) { Model3DImport.isModel(contentResolver, uri) }) {
-                val id = importModel(uri)
-                reload()
-                if (id != null) actions.open(id) else Toast.makeText(this@GalleryActivity, R.string.model3d_import_failed, Toast.LENGTH_SHORT).show()
-                return@launch
-            }
-            val kind = withContext(storeDispatcher) { runCatching { DocumentFiles.kind(contentResolver, uri) }.getOrNull() }
-            if (kind != null && kind != ImageFileKind.Other) {
-                importLayered(uri, kind)
-                return@launch
-            }
-            val id = DocumentId.random()
-            val ok = withContext(storeDispatcher) {
-                try {
-                    val (imageWidth, imageHeight) = ImageCodec.imageSize(contentResolver, uri)
-                    val (width, height) = ImageFit.canvasSize(imageWidth, imageHeight, CanvasTemplates.MAX_SIDE)
-                    val document = Document.create(id, width, height, getString(R.string.layer_default_name, 1))
-                    store.create(document, ImageCodec.displayName(contentResolver, uri).orEmpty(), DEFAULT_IMPORT_DPI, System.currentTimeMillis())
-                    true
-                } catch (e: IOException) {
-                    false
-                } catch (e: SecurityException) {
-                    false
-                }
-            }
-            if (ok) {
-                startActivity(
-                    Intent(this@GalleryActivity, MainActivity::class.java)
-                        .putExtra(MainActivity.EXTRA_CANVAS_ID, id.value)
-                        .setData(uri)
-                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
-                )
-            } else {
-                Toast.makeText(this@GalleryActivity, R.string.actions_import_error, Toast.LENGTH_SHORT).show()
-            }
-            reload()
+        if (needed > layerLimit(image.width, image.height)) {
+            val flat = image.composite ?: image.layers.first { !it.group }.pixels!!
+            val document = Document.create(id, image.width, image.height, getString(R.string.layer_default_name, 1))
+            return Prepared(document, listOf(document.activeLayerId to flat), notes = listOf(getString(R.string.import_too_many_layers)))
         }
-    }
-
-    /**
-     * PSD, TIFF oder PDF als neue Leinwand (Spec 09 §2): Ebenen, Gruppen, Masken und Füllmethoden bzw. Seiten als
-     * Ebenen. Passt die Zahl der Ebenen nicht zur Leinwandgröße (Spec 01 §6), wird nur das fertige Bild übernommen.
-     */
-    private suspend fun importLayered(uri: Uri, kind: ImageFileKind) {
-        val id = DocumentId.random()
-        var flattened = false
-        // Ein einzelnes PDF öffnet im Seitenassistenten (Spec 08 §11): alle Seiten sichtbar, gezeigt wird eine.
-        val pdf = kind == ImageFileKind.Pdf
-        val ok = withContext(storeDispatcher) {
-            try {
-                val pages = if (pdf) MAX_PAGE_ASSIST_PAGES else MainActivity.MAX_IMPORT_PAGES
-                val side = if (pdf) pdfSide(uri) else CanvasTemplates.MAX_SIDE
-                var image = DocumentFiles.readLayered(
-                    contentResolver, uri, side, pages, allPagesVisible = pdf,
-                    backgroundName = getString(R.string.import_background_name),
-                ) {
-                    getString(R.string.import_page_name, it)
-                }
-                val needed = image.rasterCount + image.layers.count { it.mask != null }
-                if (needed > layerLimit(image.width, image.height)) {
-                    val flat = image.composite ?: image.layers.first { !it.group }.pixels!!
-                    image = LayeredImage(image.width, image.height, listOf(ImageLayer(getString(R.string.layer_default_name, 1), flat)))
-                    flattened = true
-                }
-                val document = LayeredDocument.toDocument(image, id) { getString(R.string.layer_default_name, it) }
-                    .let { if (pdf && !flattened) it.setPageAssist(true).let { d -> d.selectPage(d.pages.first().id) } else it }
-                store.create(document, ImageCodec.displayName(contentResolver, uri).orEmpty(), DEFAULT_IMPORT_DPI, System.currentTimeMillis())
-                PendingImports.put(id, image)
-                true
-            } catch (e: IOException) {
-                false
-            } catch (e: IllegalArgumentException) {
-                false
-            } catch (e: SecurityException) {
-                false
-            } catch (e: OutOfMemoryError) {
-                false
-            }
-        }
-        if (ok) {
-            if (flattened) Toast.makeText(this, R.string.import_too_many_layers, Toast.LENGTH_LONG).show()
-            startActivity(
-                Intent(this, MainActivity::class.java)
-                    .putExtra(MainActivity.EXTRA_CANVAS_ID, id.value)
-                    .putExtra(MainActivity.EXTRA_LAYERED, true)
-                    .setData(uri)
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+        val texts = ImportedTextLayers(fonts, DEFAULT_IMPORT_DPI)
+        val document = LayeredDocument.toDocument(image, id, texts::content) { getString(R.string.layer_default_name, it) }
+            .let { if (paged) it.setPageAssist(true).let { d -> d.selectPage(d.pages.first().id) } else it }
+        val pixels = LayeredDocument.targets(image).flatMap { t ->
+            val layer = image.layers[t.index]
+            listOfNotNull(
+                layer.pixels?.let { t.layer to it },
+                t.mask?.let { m -> layer.mask?.let { m to LayeredDocument.maskPixels(it) } },
             )
-        } else {
-            Toast.makeText(this, R.string.actions_import_error, Toast.LENGTH_SHORT).show()
         }
-        reload()
+        val note = when {
+            texts.rasterized == 0 -> null
+            texts.missing.isEmpty() -> resources.getQuantityString(R.plurals.import_text_as_image, texts.rasterized, texts.rasterized)
+            else -> resources.getQuantityString(
+                R.plurals.import_text_font_missing, texts.rasterized, texts.rasterized, texts.missing.joinToString(", "),
+            )
+        }
+        return Prepared(document, pixels, notes = listOfNotNull(note))
     }
 
     /**
@@ -567,19 +497,20 @@ class GalleryActivity : ComponentActivity() {
         }
     }
 
-    /** Teilen aus der Galerie (Spec 01 §3): jede Leinwand in [options] als Datei, ohne sie zu öffnen. */
-    private fun shareCanvases(ids: List<String>, options: ExportOptions) {
-        if (busy || ids.isEmpty()) return
-        busy = true
-        Toast.makeText(this, R.string.gallery_share_preparing, Toast.LENGTH_SHORT).show()
-        lifecycleScope.launch {
+    /** Teilen aus der Galerie (Spec 01 §3): jede Leinwand in [options] als Datei, ohne sie zu öffnen; Fehlendes steht im Bericht. */
+    private fun shareCanvases(ids: List<String>, options: ExportOptions, target: ExportTarget) {
+        if (ids.isEmpty()) return
+        val mime = options.format.mimeType
+        val started = work.start(getString(R.string.gallery_share_preparing)) { step ->
             val files = ArrayList<Pair<String, ByteArray>>()
             val used = HashSet<String>()
-            for (key in ids) {
-                val loaded = withContext(storeDispatcher) { runCatching { store.load(DocumentId(key)) }.getOrNull() } ?: continue
-                val bytes = OffscreenCanvas.export(
-                    loaded.document, loaded.tiles, options, loaded.dpi, getString(R.string.layers_background),
-                ) ?: continue
+            for ((i, key) in ids.withIndex()) {
+                val part = WorkStep { step.at((i + it) * 0.9f / ids.size) }
+                part.at(0f)
+                val loaded = withContext(storeDispatcher) { orNull { store.load(DocumentId(key)) } } ?: continue
+                val bytes = orNull {
+                    OffscreenCanvas.export(loaded.document, loaded.tiles, options, loaded.dpi, getString(R.string.layers_background), part)
+                } ?: continue
                 var name = ImageFit.fileName(loaded.name, getString(R.string.gallery_untitled), options.format.extension)
                 var n = 2
                 while (!used.add(name)) name = ImageFit.fileName(
@@ -587,16 +518,31 @@ class GalleryActivity : ComponentActivity() {
                 ).also { n++ }
                 files += name to bytes
             }
-            busy = false
-            if (files.isEmpty()) {
-                Toast.makeText(this@GalleryActivity, R.string.gallery_share_error, Toast.LENGTH_SHORT).show()
-                return@launch
+            val last = WorkStep { step.at(0.9f + it * 0.1f) }
+            val done = files.isNotEmpty() && if (target == ExportTarget.Gallery) {
+                MediaSaver.inBackground(contentResolver) { MediaSaver.save(contentResolver, files, mime, last) } != null
+            } else {
+                shareFiles(files, mime, last)
             }
-            val written = withContext(Dispatchers.IO) { ImageShare.writeFiles(this@GalleryActivity, files) }
-            startActivity(
-                ImageShare.chooserMultiple(this@GalleryActivity, written, options.format.mimeType, getString(R.string.actions_share_title)),
-            )
+            val missing = ids.size - files.size
+            when {
+                !done -> Toast.makeText(this@GalleryActivity, R.string.gallery_share_error, Toast.LENGTH_SHORT).show()
+                missing > 0 -> Toast.makeText(
+                    this@GalleryActivity, resources.getQuantityString(R.plurals.gallery_share_some_failed, missing, missing), Toast.LENGTH_LONG,
+                ).show()
+                target == ExportTarget.Gallery -> Toast.makeText(this@GalleryActivity, R.string.actions_saved_gallery, Toast.LENGTH_SHORT).show()
+            }
         }
+        if (!started) Toast.makeText(this, R.string.work_busy, Toast.LENGTH_SHORT).show()
+    }
+
+    private suspend fun shareFiles(files: List<Pair<String, ByteArray>>, mime: String, step: WorkStep): Boolean = try {
+        val written = withContext(Dispatchers.IO) { orNull { ImageShare.writeFiles(this@GalleryActivity, files, step) } }
+        if (written != null) startActivity(ImageShare.chooserMultiple(this, written, mime, getString(R.string.actions_share_title)))
+        written != null
+    } catch (e: CancellationException) {
+        ImageShare.clear(this)
+        throw e
     }
 
     /** Vorschaubild aus dem Speicher; neu dekodiert, wenn die Leinwand sich geändert hat. */
@@ -679,7 +625,11 @@ class GalleryActivity : ComponentActivity() {
             if (sort == GallerySort.Manual) l.settled(list).copy(sort = sort) else l.copy(sort = sort)
         }
 
-        override fun share(keys: List<String>, options: ExportOptions) = shareCanvases(layout.canvasIds(keys), options)
+        override fun share(keys: List<String>, options: ExportOptions) =
+            shareCanvases(layout.canvasIds(keys), options, ExportTarget.Share)
+
+        override fun saveToGallery(keys: List<String>, options: ExportOptions) =
+            shareCanvases(layout.canvasIds(keys), options, ExportTarget.Gallery)
 
         override suspend fun previousState(id: DocumentId) = withContext(storeDispatcher) { store.previousState(id) }
 

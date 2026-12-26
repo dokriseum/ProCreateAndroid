@@ -1,5 +1,8 @@
 package app.atelier.share
 
+import app.atelier.core.io.formats.TooLargeException
+import app.atelier.core.io.formats.ReadGuard
+import app.atelier.core.io.WorkStep
 import android.content.ContentResolver
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -37,6 +40,9 @@ object DocumentFiles {
     /** Höchstens so viele Bytes werden für PSD/TIFF gelesen (größere Dateien gelten als zu groß). */
     private const val MAX_FILE_BYTES = 512L * 1024 * 1024
 
+    /** Größter Eintrag, der aus einem ZIP einzeln gelesen wird. */
+    private const val MAX_ENTRY_BYTES = 64 * 1024 * 1024
+
     /** So viele ZIP-Einträge werden beim Erkennen höchstens durchgesehen. */
     private const val MAX_ZIP_SCAN = 200_000
 
@@ -71,11 +77,22 @@ object DocumentFiles {
             ZipInputStream(input).use { zip ->
                 while (true) {
                     val e = zip.nextEntry ?: return@use null
-                    if (ZipEntries.normalize(e.name) == name) return@use zip.readBytes()
+                    if (ZipEntries.normalize(e.name) == name) return@use zip.readBounded(MAX_ENTRY_BYTES)
                 }
                 @Suppress("UNREACHABLE_CODE") null
             }
         }
+
+    private fun ZipInputStream.readBounded(limit: Int): ByteArray {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(1 shl 16)
+        while (true) {
+            val n = read(buffer)
+            if (n < 0) return out.toByteArray()
+            if (out.size() + n > limit) throw TooLargeException("Eintrag zu groß")
+            out.write(buffer, 0, n)
+        }
+    }
 
     // ---------------------------------------------------------------- PDF schreiben
 
@@ -90,10 +107,13 @@ object DocumentFiles {
      * Wie [writePdf], die Bilder aber erst beim Schreiben ihrer Seite aus [pageImage] – so liegt immer nur eine Seite im
      * Speicher (Seitenassistent mit vielen Seiten). null, sobald [pageImage] null liefert.
      */
-    suspend fun writePdfPages(count: Int, dpi: Int, quality: PdfQuality, pageImage: suspend (Int) -> CanvasImage?): ByteArray? {
+    suspend fun writePdfPages(
+        count: Int, dpi: Int, quality: PdfQuality, step: WorkStep = WorkStep.None, pageImage: suspend (Int) -> CanvasImage?,
+    ): ByteArray? {
         val document = PdfDocument()
         try {
             for (index in 0 until count) {
+                step.at(index.toFloat() / count)
                 val image = pageImage(index) ?: return null
                 val pointsW = (image.width * 72f / dpi.coerceAtLeast(1)).coerceAtLeast(1f)
                 val pointsH = (image.height * 72f / dpi.coerceAtLeast(1)).coerceAtLeast(1f)
@@ -125,12 +145,17 @@ object DocumentFiles {
     // ---------------------------------------------------------------- Ebenen als PNG
 
     /** PNG-Dateien „Name-1.png" … in einem ZIP, unterste Ebene zuerst. */
-    fun zipPngs(names: List<String>, images: List<CanvasImage>): ByteArray {
+    fun zipPngs(names: List<String>, images: List<CanvasImage>): ByteArray = zipPngs(names) { images[it] }!!
+
+    /** Wie oben, die Bilder aber erst beim Packen aus [image]; null, sobald eins fehlt. */
+    fun zipPngs(names: List<String>, step: WorkStep = WorkStep.None, image: (Int) -> CanvasImage?): ByteArray? {
         val out = ByteArrayOutputStream()
         ZipOutputStream(out).use { zip ->
-            for ((name, image) in names.zip(images)) {
+            for ((i, name) in names.withIndex()) {
+                step.at(i.toFloat() / names.size)
+                val png = ImageCodec.encode(image(i) ?: return null, ExportFormat.Png, 100)
                 zip.putNextEntry(ZipEntry(name))
-                zip.write(ImageCodec.encode(image, ExportFormat.Png, 100))
+                zip.write(png)
                 zip.closeEntry()
             }
         }
@@ -142,7 +167,7 @@ object DocumentFiles {
     /** Größe der ersten Seite bzw. des Dokuments, ohne alles zu lesen. */
     fun size(resolver: ContentResolver, uri: Uri): Pair<Int, Int> = when (kind(resolver, uri)) {
         ImageFileKind.Psd -> PsdCodec.size(readHead(resolver, uri, 64))
-        ImageFileKind.Tiff -> TiffCodec.size(readAll(resolver, uri))
+        ImageFileKind.Tiff -> TiffCodec.size(readFile(resolver, uri, MAX_FILE_BYTES))
         ImageFileKind.Pdf -> withPdf(resolver, uri) { renderer ->
             renderer.openPage(0).use { pdfPixelSize(it.width, it.height) }
         }
@@ -171,12 +196,13 @@ object DocumentFiles {
         maxPages: Int,
         allPagesVisible: Boolean = false,
         backgroundName: String = "",
+        step: WorkStep = WorkStep.None,
         pageName: (Int) -> String,
     ): LayeredImage {
         val image = when (kind(resolver, uri)) {
-            ImageFileKind.Psd -> PsdCodec.read(readAll(resolver, uri))
+            ImageFileKind.Psd -> PsdCodec.read(readFile(resolver, uri, MAX_FILE_BYTES, step), step)
             ImageFileKind.Tiff -> {
-                val pages = TiffCodec.read(readAll(resolver, uri), maxPages)
+                val pages = TiffCodec.read(readFile(resolver, uri, MAX_FILE_BYTES, step), maxPages, step)
                 val first = pages.first()
                 val sameSize = pages.filter { it.width == first.width && it.height == first.height }
                 LayeredImage(
@@ -184,8 +210,10 @@ object DocumentFiles {
                     sameSize.mapIndexed { i, p -> ImageLayer(pageName(i + 1), p.pixels, visible = i == 0) },
                 )
             }
-            ImageFileKind.Pdf -> readPdf(resolver, uri, maxSide, maxPages, allPagesVisible, pageName)
-            ImageFileKind.Procreate -> ProcreateDocument.read(ZipEntries.read(readAll(resolver, uri)), ::decodePng, backgroundName)
+            ImageFileKind.Pdf -> readPdf(resolver, uri, maxSide, maxPages, allPagesVisible, step, pageName)
+            ImageFileKind.Procreate -> ProcreateDocument.read(
+                ZipEntries.read(readFile(resolver, uri, MAX_FILE_BYTES, step)), ::decodePng, backgroundName, step,
+            )
             ImageFileKind.Other -> throw UnsupportedImageException("Kein Ebenenformat")
         }
         return fit(image, maxSide)
@@ -197,13 +225,16 @@ object DocumentFiles {
         maxSide: Int,
         maxPages: Int,
         allPagesVisible: Boolean,
+        step: WorkStep,
         pageName: (Int) -> String,
     ): LayeredImage =
         withPdf(resolver, uri) { renderer ->
             val (width, height) = renderer.openPage(0).use { pdfPixelSize(it.width, it.height) }
                 .let { ImageFit.canvasSize(it.first, it.second, maxSide) }
             val count = minOf(renderer.pageCount, maxPages)
+            ReadGuard.buffers(width, height, 4, count)
             val layers = (0 until count).map { i ->
+                step.at(i.toFloat() / count)
                 renderer.openPage(i).use { page ->
                     val (pw, ph) = pdfPixelSize(page.width, page.height)
                     val at = ImageFit.place(pw, ph, width, height)
@@ -258,26 +289,12 @@ object DocumentFiles {
             w, h,
             image.layers.map { l ->
                 ImageLayer(l.name, l.pixels?.let(::scale), l.group, l.parent, l.visible, l.opacity, l.blendMode,
-                    l.passThrough, l.clipping, l.mask?.let(::scaleMask), l.maskVisible)
+                    l.passThrough, l.clipping, l.mask?.let(::scaleMask), l.maskVisible,
+                    l.text?.scaled(w.toFloat() / image.width))
             },
             image.composite?.let(::scale),
         )
     }
-
-    private fun readAll(resolver: ContentResolver, uri: Uri): ByteArray =
-        resolver.openInputStream(uri)?.use { input ->
-            val out = ByteArrayOutputStream()
-            val buf = ByteArray(1 shl 16)
-            var total = 0L
-            while (true) {
-                val n = input.read(buf)
-                if (n < 0) break
-                total += n
-                if (total > MAX_FILE_BYTES) throw IOException("Datei zu groß")
-                out.write(buf, 0, n)
-            }
-            out.toByteArray()
-        } ?: throw IOException("Datei unlesbar")
 
     private fun readHead(resolver: ContentResolver, uri: Uri, n: Int): ByteArray =
         resolver.openInputStream(uri)?.use { input ->

@@ -1,5 +1,8 @@
 package app.atelier.brushes
 
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -66,6 +69,12 @@ class BrushLibraryPanelTest {
 
     private fun row(id: String) = compose.onNodeWithTag("brush-row-$id")
 
+    /** Zeilen entstehen erst beim Scrollen. */
+    private fun scrolledTo(tag: String): SemanticsNodeInteraction {
+        compose.onNodeWithTag("brush-rows").performScrollToNode(hasTestTag(tag))
+        return compose.onNodeWithTag(tag)
+    }
+
     @Test
     fun zweitesTippenOeffnetDasPinselstudio() {
         val active = library.selectedBrush(BrushTool.Paint).id
@@ -75,7 +84,7 @@ class BrushLibraryPanelTest {
         row("start-spruehdose").performClick()
         assertEquals("start-spruehdose", studio)
         assertTrue(active != "start-spruehdose")
-        compose.onNodeWithTag("brush-add").performScrollTo().performClick()
+        scrolledTo("brush-add").performClick()
         assertEquals("start-set-airbrush", newIn)
     }
 
@@ -137,7 +146,7 @@ class BrushLibraryPanelTest {
         assertEquals(library.set("start-set-tusche")!!.brushIds.last(), copy.id)
 
         compose.onNodeWithTag("brush-set-start-set-tusche").performClick()
-        row(copy.id).performScrollTo().performTouchInput { swipeLeft() }
+        scrolledTo("brush-row-${copy.id}").performTouchInput { swipeLeft() }
         compose.onNodeWithTag("brush-action-delete-${copy.id}").performClick()
         compose.onNodeWithTag("brush-delete-confirm").performClick()
         assertNull(library.brush(copy.id))

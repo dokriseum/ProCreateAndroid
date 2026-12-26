@@ -1,6 +1,7 @@
 package app.atelier.core.io.formats
 
 import app.atelier.core.document.BlendMode
+import app.atelier.core.io.WorkStep
 import java.io.ByteArrayOutputStream
 import java.util.zip.Inflater
 
@@ -11,15 +12,20 @@ import java.util.zip.Inflater
  * Unicode (`luni`), Deckkraft, Sichtbarkeit, Füllmethode, Clipping, Maske (Kanal −2, abschaltbar) und Gruppen
  * als Abschnitte (`lsct`, Durchreichen als `pass`). Kanäle und das fertige Bild PackBits-komprimiert.
  *
- * Lesen: RGB und Graustufen mit 8 oder 16 Bit (16 Bit wird auf 8 gekürzt), Kanäle roh, PackBits oder ZIP (mit und
- * ohne Vorhersage), Ebenen beliebiger Lage werden in Bildgröße gelegt. Textebenen kommen mit ihren gerasterten
- * Pixeln. Ohne Ebenen wird das fertige Bild zur einzigen Ebene. PSB (große Dokumente) und andere Farbmodi werden
+ * Lesen: RGB, Graustufen und CMYK mit 8 oder 16 Bit (16 Bit wird auf 8 gekürzt), Kanäle roh, PackBits oder ZIP (mit
+ * und ohne Vorhersage), Ebenen beliebiger Lage werden in Bildgröße gelegt. CMYK wird mit dem Druckmodell der App
+ * umgerechnet ([CmykModel.Coated]), ein eingebettetes Profil bleibt unbeachtet. Textebenen kommen mit ihren gerasterten
+ * Pixeln und, soweit lesbar, ihrem Inhalt ([ImageLayer.text]). Ohne Ebenen wird das fertige Bild zur einzigen Ebene. PSB (große Dokumente) und andere Farbmodi werden
  * abgelehnt.
  */
 object PsdCodec {
 
     private const val SIGNATURE = "8BPS"
     private const val RESOURCE = "8BIM"
+
+    private const val GRAY = 1
+    private const val RGB = 3
+    private const val CMYK = 4
 
     /** Füllmethoden ↔ Schlüssel; Schatten gibt es in Photoshop nicht, es wird zu Abdunkeln. */
     private val keys: Map<BlendMode, String> = mapOf(
@@ -40,7 +46,7 @@ object PsdCodec {
 
     // ---------------------------------------------------------------- Schreiben
 
-    fun write(image: LayeredImage): ByteArray {
+    fun write(image: LayeredImage, step: WorkStep = WorkStep.None): ByteArray {
         val w = ByteWriter()
         w.ascii(SIGNATURE)
         w.u16(1)
@@ -52,7 +58,7 @@ object PsdCodec {
         w.u16(3)  // RGB
         w.u32(0)  // Farbmodus-Daten
         w.u32(0)  // Bildressourcen
-        val layerInfo = layerInfo(image)
+        val layerInfo = layerInfo(image, step)
         w.u32(4 + layerInfo.size + 4)
         w.u32(layerInfo.size)
         w.bytes(layerInfo)
@@ -63,7 +69,7 @@ object PsdCodec {
 
     private class Record(val layer: ImageLayer?, val sectionType: Int, val name: String)
 
-    private fun layerInfo(image: LayeredImage): ByteArray {
+    private fun layerInfo(image: LayeredImage, step: WorkStep): ByteArray {
         // Reihenfolge von unten nach oben; vor dem Inhalt jeder Gruppe ein abschließender Abschnitt.
         val records = ArrayList<Record>()
         for (i in image.layers.indices) {
@@ -76,7 +82,8 @@ object PsdCodec {
         val w = ByteWriter()
         w.u16(records.size)
         val channelData = ArrayList<List<ByteArray>>()
-        for (r in records) {
+        for ((number, r) in records.withIndex()) {
+            step.at(number.toFloat() / records.size)
             val l = r.layer
             val raster = l != null && !l.group
             val channels: List<Pair<Int, ByteArray>> = if (raster) {
@@ -234,7 +241,10 @@ object PsdCodec {
         return width to height
     }
 
-    fun read(data: ByteArray): LayeredImage {
+    /** [step] wird je Ebene gerufen (Fortschritt und Abbrechen). */
+    fun read(data: ByteArray, step: WorkStep = WorkStep.None): LayeredImage = ReadGuard.run("PSD") { readAll(data, step) }
+
+    private fun readAll(data: ByteArray, step: WorkStep): LayeredImage {
         val r = ByteReader(data)
         if (r.ascii(4) != SIGNATURE) throw UnsupportedImageException("Kein PSD")
         if (r.u16() != 1) throw UnsupportedImageException("PSB wird nicht unterstützt")
@@ -245,8 +255,10 @@ object PsdCodec {
         val depth = r.u16()
         val mode = r.u16()
         if (depth != 8 && depth != 16) throw UnsupportedImageException("Bittiefe $depth")
-        if (mode != 3 && mode != 1) throw UnsupportedImageException("Farbmodus $mode")
+        if (mode != RGB && mode != GRAY && mode != CMYK) throw UnsupportedImageException("Farbmodus $mode")
         if (width <= 0 || height <= 0 || width > 30000 || height > 30000) throw UnsupportedImageException("Größe")
+        if (channels !in 1..56) throw UnsupportedImageException("$channels Kanäle")
+        ReadGuard.buffers(width, height, 4)
         r.skip(r.len32())  // Farbmodus-Daten
         r.skip(r.len32())  // Bildressourcen
         val layerAndMaskLength = r.len32()
@@ -254,12 +266,16 @@ object PsdCodec {
         r.require(layerAndMaskLength)
         val layers = if (layerAndMaskLength >= 4) {
             val infoLength = r.len32()
-            if (infoLength > 0) readLayers(r, r.pos + infoLength, width, height, depth, mode) else emptyList()
+            if (infoLength > 0) readLayers(r, r.pos + infoLength, width, height, depth, mode, step) else emptyList()
         } else {
             emptyList()
         }
         r.pos = layerAndMaskEnd
-        val composite = runCatching { readComposite(r, width, height, depth, mode, channels) }.getOrNull()
+        val composite = try {
+            ReadGuard.run("PSD-Bild") { readComposite(r, width, height, depth, mode, channels) }
+        } catch (e: java.io.IOException) {
+            null  // die Ebenen genügen
+        }
         val result = layers.ifEmpty {
             val pixels = composite ?: throw UnsupportedImageException("Keine Bilddaten")
             listOf(ImageLayer("1", pixels))
@@ -272,10 +288,13 @@ object PsdCodec {
         val channels: List<Pair<Int, Int>>,
         val blend: String, val opacity: Int, val clipping: Int, val flags: Int,
         val maskRect: IntArray?, val maskDefault: Int, val maskFlags: Int,
-        val name: String, val section: Int, val sectionBlend: String?,
-    )
+        val name: String, val section: Int, val sectionBlend: String?, val text: ImportedText?,
+    ) {
+        val width get() = right - left
+        val height get() = bottom - top
+    }
 
-    private fun readLayers(r: ByteReader, end: Int, width: Int, height: Int, depth: Int, mode: Int): List<ImageLayer> {
+    private fun readLayers(r: ByteReader, end: Int, width: Int, height: Int, depth: Int, mode: Int, step: WorkStep): List<ImageLayer> {
         val count = kotlin.math.abs(r.s16())
         val records = ArrayList<RawRecord>(count)
         repeat(count) {
@@ -310,6 +329,7 @@ object PsdCodec {
             r.skip((4 - (1 + nameLength) % 4) % 4)
             var section = 0
             var sectionBlend: String? = null
+            var text: ImportedText? = null
             while (r.pos + 12 <= extraEnd) {
                 val sig = r.ascii(4)
                 if (sig != RESOURCE && sig != "8B64") break
@@ -322,6 +342,7 @@ object PsdCodec {
                         val chars = r.len32()
                         if (chars * 2 <= len - 4) name = String(CharArray(chars) { r.u16().toChar() }).trimEnd('\u0000')
                     }
+                    "TySh" -> text = PsdText.read(r, blockEnd, left, top, mode == CMYK)
                     "lsct", "lsdk" -> {
                         section = r.s32()
                         if (len >= 12) {
@@ -334,12 +355,20 @@ object PsdCodec {
             }
             r.pos = extraEnd
             records += RawRecord(top, left, bottom, right, channels, blend, opacity, clipping, flags,
-                maskRect, maskDefault, maskFlags, name, section, sectionBlend)
+                maskRect, maskDefault, maskFlags, name, section, sectionBlend, text)
+        }
+        // Erst prüfen, ob alles zusammen in den Speicher passt, dann entpacken.
+        val rasters = records.count { it.section !in 1..3 }
+        ReadGuard.buffers(width, height, 4, rasters)
+        for (rec in records) {
+            if (rec.width > 0 && rec.height > 0) ReadGuard.buffers(rec.width, rec.height, depth / 8, rec.channels.size)
+            rec.maskRect?.let { if (it[3] > it[1] && it[2] > it[0]) ReadGuard.buffers(it[3] - it[1], it[2] - it[0], depth / 8) }
         }
         // Kanaldaten in derselben Reihenfolge
         val out = ArrayList<ImageLayer>()
         val openGroups = ArrayList<MutableList<Int>>()  // Indizes der Ebenen je offener Gruppe
-        for (rec in records) {
+        for ((number, rec) in records.withIndex()) {
+            step.at(number.toFloat() / records.size)
             val planes = HashMap<Int, ByteArray>()
             for ((id, length) in rec.channels) {
                 val start = r.pos
@@ -372,7 +401,7 @@ object PsdCodec {
                         name = rec.name, pixels = pixels,
                         visible = rec.flags and 0x02 == 0, opacity = rec.opacity / 255f,
                         blendMode = blendMode(rec.blend), clipping = rec.clipping != 0,
-                        mask = mask, maskVisible = rec.maskFlags and 0x02 == 0,
+                        mask = mask, maskVisible = rec.maskFlags and 0x02 == 0, text = rec.text,
                     )
                     openGroups.lastOrNull()?.add(index)
                 }
@@ -383,7 +412,7 @@ object PsdCodec {
     }
 
     private fun ImageLayer.withParent(p: Int) = ImageLayer(name, pixels, group, if (parent < 0) p else parent, visible,
-        opacity, blendMode, passThrough, clipping, mask, maskVisible)
+        opacity, blendMode, passThrough, clipping, mask, maskVisible, text)
 
     /** Kanal entpacken auf w × h Bytes (16 Bit: höherwertiges Byte). */
     private fun readChannel(data: ByteArray, start: Int, length: Int, w: Int, h: Int, depth: Int): ByteArray {
@@ -404,9 +433,12 @@ object PsdCodec {
             }
             2, 3 -> {
                 val inflater = Inflater()
-                inflater.setInput(data, r.pos, length - 2)
-                inflater.inflate(raw)
-                inflater.end()
+                try {
+                    inflater.setInput(data, r.pos, length - 2)
+                    inflater.inflate(raw)
+                } finally {
+                    inflater.end()
+                }
                 if (compression == 3) {
                     for (y in 0 until h) {
                         if (bpp == 1) {
@@ -435,6 +467,7 @@ object PsdCodec {
         val lh = rec.bottom - rec.top
         if (lw <= 0 || lh <= 0) return out
         val red = planes[0]
+        val key = planes[3]
         val green = if (mode == 1) red else planes[1]
         val blue = if (mode == 1) red else planes[2]
         val alpha = planes[-1]
@@ -450,9 +483,19 @@ object PsdCodec {
                 out[o + 1] = green?.get(s) ?: 0
                 out[o + 2] = blue?.get(s) ?: 0
                 out[o + 3] = alpha?.get(s) ?: 0xFF.toByte()
+                if (mode == CMYK) putCmyk(out, o, red?.get(s), green?.get(s), blue?.get(s), key?.get(s))
             }
         }
         return Alpha.premultiply(out)
+    }
+
+    /** CMYK steht in PSD umgekehrt (255 = keine Farbe). */
+    private fun putCmyk(out: ByteArray, at: Int, c: Byte?, m: Byte?, y: Byte?, k: Byte?) {
+        fun ink(v: Byte?) = if (v == null) 0 else 255 - (v.toInt() and 0xFF)
+        val rgb = CmykModel.Coated.print8(ink(c), ink(m), ink(y), ink(k))
+        out[at] = (rgb shr 16).toByte()
+        out[at + 1] = (rgb shr 8).toByte()
+        out[at + 2] = rgb.toByte()
     }
 
     private fun placeMask(plane: ByteArray, rect: IntArray, default: Int, width: Int, height: Int): ByteArray {
@@ -474,7 +517,10 @@ object PsdCodec {
         val compression = r.u16()
         val bpp = depth / 8
         val rowBytes = width * bpp
+        val colorPlanes = when (mode) { GRAY -> 1; CMYK -> 4; else -> 3 }
+        if (channels < colorPlanes) throw UnsupportedImageException("$channels Kanäle")
         val planeCount = channels
+        ReadGuard.buffers(rowBytes, height, 1, planeCount)
         val planes = Array(planeCount) { ByteArray(rowBytes * height) }
         when (compression) {
             0 -> for (c in 0 until planeCount) {
@@ -495,11 +541,11 @@ object PsdCodec {
         }
         val out = ByteArray(width * height * 4)
         fun v(c: Int, i: Int): Byte = planes[c][i * bpp]
-        val colorPlanes = if (mode == 1) 1 else 3
         for (i in 0 until width * height) {
             out[i * 4] = v(0, i)
             out[i * 4 + 1] = if (colorPlanes == 1) v(0, i) else v(1, i)
             out[i * 4 + 2] = if (colorPlanes == 1) v(0, i) else v(2, i)
+            if (mode == CMYK) putCmyk(out, i * 4, v(0, i), v(1, i), v(2, i), v(3, i))
             out[i * 4 + 3] = if (planeCount > colorPlanes) v(colorPlanes, i) else 0xFF.toByte()
         }
         return Alpha.premultiply(out)

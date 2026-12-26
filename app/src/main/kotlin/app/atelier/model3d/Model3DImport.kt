@@ -1,5 +1,6 @@
 package app.atelier.model3d
 
+import app.atelier.core.io.formats.TooLargeException
 import android.content.ContentResolver
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -149,7 +150,7 @@ object Model3DImport {
                 val n = stream.read(buffer)
                 if (n < 0) break
                 total += n
-                if (total > MAX_FILE_BYTES) throw ModelImportException("Datei zu groß")
+                if (total > MAX_FILE_BYTES) throw ModelImportException("Datei zu groß", TooLargeException("Datei"))
                 out.write(buffer, 0, n)
             }
             out.toByteArray()
@@ -175,10 +176,16 @@ object Model3DImport {
                 out[name] = ByteArray(0)
                 continue
             }
-            val data = zip.readBytes()
-            total += data.size
-            if (total > MAX_FILE_BYTES) throw ModelImportException("ZIP zu groß")
-            out[name] = data
+            val data = ByteArrayOutputStream()
+            val chunk = ByteArray(64 * 1024)
+            while (true) {
+                val n = zip.read(chunk)
+                if (n < 0) break
+                total += n
+                if (total > MAX_FILE_BYTES) throw ModelImportException("ZIP zu groß", TooLargeException("ZIP"))
+                data.write(chunk, 0, n)
+            }
+            out[name] = data.toByteArray()
         }
         return out
     }

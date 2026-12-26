@@ -72,8 +72,10 @@ class BrushLibraryStore(private val file: File) {
          * @throws SerializationException oder IllegalArgumentException bei unlesbarem Inhalt.
          */
         fun decode(text: String): BrushLibrary {
-            val tree = json.parseToJsonElement(text)
-            return json.decodeFromJsonElement(BrushLibrary.serializer(), migrate(tree))
+            // Der Umweg über den Baum kostet bei Tausenden Pinseln Sekunden und ist nur für Version 1 nötig.
+            val library = json.decodeFromString(BrushLibrary.serializer(), text)
+            if (library.version >= 2) return library
+            return json.decodeFromJsonElement(BrushLibrary.serializer(), migrate(json.parseToJsonElement(text)))
         }
 
         /**

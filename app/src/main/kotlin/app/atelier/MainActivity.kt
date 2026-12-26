@@ -1,5 +1,24 @@
 package app.atelier
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import app.atelier.core.io.WorkStep
+import app.atelier.brushes.imageNames
+import app.atelier.brushes.defineImages
+import app.atelier.brushes.LazyImages
+import app.atelier.brushes.BrushImages
+import app.atelier.share.writeSteps
+import app.atelier.share.readFile
+import app.atelier.share.orNull
+import app.atelier.share.importEach
+import app.atelier.share.WorkCard
+import app.atelier.share.MediaSaver
+import app.atelier.share.ImportReportDialog
+import app.atelier.share.ImportProblem
+import app.atelier.share.ImportIssue
+import app.atelier.share.ImportException
+import app.atelier.share.ExportTarget
+import app.atelier.share.BackgroundWork
 import android.annotation.SuppressLint
 import android.content.pm.ApplicationInfo
 import android.app.ActivityManager
@@ -158,7 +177,6 @@ import app.atelier.share.DocumentFiles
 import app.atelier.share.ExportOptions
 import app.atelier.share.LayerExport
 import app.atelier.share.PdfQuality
-import app.atelier.share.PendingImports
 import app.atelier.core.io.settings.InterfaceSettings
 import app.atelier.core.io.settings.InterfaceStore
 import app.atelier.core.document.backgroundPage
@@ -635,26 +653,27 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Aktionen-Menü (Spec 02 §4); [exporting], solange ein Bild zum Teilen entsteht. */
+    /** Aktionen-Menü (Spec 02 §4). */
     private var actionsOpen by mutableStateOf(false)
-    private var exporting by mutableStateOf(false)
+
+    /** Lange Importe und Exporte, einer nach dem anderen, mit Fortschrittskarte (Spec 13 §1.5). */
+    private val work = BackgroundWork(lifecycleScope)
+
+    /** Dateien, die beim letzten Import fehlen; leer = kein Bericht offen. */
+    private var importIssues by mutableStateOf<List<ImportIssue>>(emptyList())
 
     /** Fertige Datei für „Speichern unter", bis das Ziel gewählt ist (dann ist die GPU womöglich gerade weg). */
     private var pendingSave: ByteArray? = null
 
     /** Pinseldateien .atbrush / .atbrushset (Spec 09 §4); ihr MIME-Typ ist nicht festgelegt, daher alle Dateien. */
-    private val pickBrushFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let(::importBrushFile)
+    private val pickBrushFile = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        importBrushFiles(uris)
     }
-    private val pickFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let(::insertImage)
-    }
-    private val pickPhoto = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        uri?.let(::insertImage)
-    }
+    private val pickFile = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> insertImages(uris) }
+    private val pickPhoto = registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris -> insertImages(uris) }
     /** Privates Foto (Spec 04 Ergänzungen): als private Ebene, fehlt im Vorschaubild und im Zeitraffer. */
-    private val pickPrivatePhoto = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        uri?.let { insertImage(it, asFirstLayer = false, asPrivate = true) }
+    private val pickPrivatePhoto = registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris ->
+        insertImages(uris, asPrivate = true)
     }
     /** „Speichern unter" (SAF) je MIME-Typ: der Typ gehört zum Vertrag und muss vor dem Start feststehen. */
     private val createFile: Map<String, androidx.activity.result.ActivityResultLauncher<String>> =
@@ -669,7 +688,7 @@ class MainActivity : ComponentActivity() {
 
             override fun flatten(id: LayerId): Boolean = flattenSafely(id)
 
-            override fun shareLayers(ids: List<LayerId>) = exportLayers(LayerExport.PngFiles, save = false, only = ids)
+            override fun shareLayers(ids: List<LayerId>) = exportLayers(LayerExport.PngFiles, ExportTarget.Share, only = ids)
 
             override fun carryLayers(ids: List<LayerId>) = this@MainActivity.carryLayers(ids)
         }
@@ -722,7 +741,10 @@ class MainActivity : ComponentActivity() {
             controller.setScene3D(scene.copy(camera = Camera3D()))
         }
 
-        override fun share3D(kind: Share3D, save: Boolean) = this@MainActivity.share3D(kind, save)
+        override fun share3D(kind: Share3D, save: Boolean) =
+            this@MainActivity.share3D(kind, if (save) ExportTarget.SaveAs else ExportTarget.Share)
+
+        override fun share3DToGallery(kind: Share3D) = this@MainActivity.share3D(kind, ExportTarget.Gallery)
 
         override fun cut() = copyPaste(CopyPasteAction.Cut)
 
@@ -787,7 +809,9 @@ class MainActivity : ComponentActivity() {
 
         override fun playTimelapse() = this@MainActivity.playTimelapse()
 
-        override fun exportTimelapse(short: Boolean) = this@MainActivity.exportTimelapse(short)
+        override fun exportTimelapse(short: Boolean) = this@MainActivity.exportTimelapse(short, ExportTarget.Share)
+
+        override fun timelapseToGallery(short: Boolean) = this@MainActivity.exportTimelapse(short, ExportTarget.Gallery)
 
         override fun setTimelapseRecording(on: Boolean) {
             val rec = timelapse ?: return
@@ -811,46 +835,77 @@ class MainActivity : ComponentActivity() {
         override fun insertPrivatePhoto() =
             pickPrivatePhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
 
-        override fun share(options: ExportOptions) = exportFile(options.format.extension, options.format.mimeType, save = false) {
-            buildExport(it, options)
-        }
+        override fun share(options: ExportOptions) = exportImage(options, ExportTarget.Share)
 
-        override fun saveAs(options: ExportOptions) = exportFile(options.format.extension, options.format.mimeType, save = true) {
-            buildExport(it, options)
-        }
+        override fun saveAs(options: ExportOptions) = exportImage(options, ExportTarget.SaveAs)
 
-        override fun shareLayers(kind: LayerExport, save: Boolean) = exportLayers(kind, save)
+        override fun saveToGallery(options: ExportOptions) = exportImage(options, ExportTarget.Gallery)
+
+        override fun shareLayers(kind: LayerExport, save: Boolean) =
+            exportLayers(kind, if (save) ExportTarget.SaveAs else ExportTarget.Share)
     }
+
+    private fun exportImage(options: ExportOptions, target: ExportTarget) =
+        exportFile(options.format.extension, options.format.mimeType, target) { doc, step ->
+            CanvasExporter.build(engine, doc, options, canvasDpi, getString(R.string.layers_background), step)
+        }
 
     /**
-     * Datei erstellen (Spec 09 §3) und teilen bzw. speichern. [build] bekommt das Dokument zum Zeitpunkt des Tippens und
+     * Datei erstellen (Spec 09 §3) und an ihr Ziel bringen. [build] bekommt das Dokument zum Zeitpunkt des Tippens und
      * läuft im Hintergrund, weil das Lesen aus dem Kern blockiert; null = gescheitert.
      */
-    private fun exportFile(extension: String, mime: String, save: Boolean, build: (Document) -> ByteArray?) {
-        if (exporting || engine.isClosed) return
-        exporting = true
+    private fun exportFile(
+        extension: String,
+        mime: String,
+        target: ExportTarget,
+        title: Int = R.string.actions_busy,
+        build: suspend (Document, WorkStep) -> ByteArray?,
+    ) {
+        if (engine.isClosed) return
         val doc = controller.document
-        lifecycleScope.launch {
-            val bytes = withContext(Dispatchers.IO) { runCatching { build(doc) }.getOrNull() }
-            exporting = false
-            deliverExport(bytes, extension, mime, save)
+        work.start(getString(title)) { step ->
+            val bytes = withContext(Dispatchers.IO) { orNull { build(doc, step.part(0, 2)) } }
+            deliverExport(bytes, extension, mime, target, step.part(1, 2))
         }
     }
 
-    /** Fertige Datei teilen oder (mit [save]) über „Speichern unter" ablegen; null meldet einen Fehler. */
-    private suspend fun deliverExport(bytes: ByteArray?, extension: String, mime: String, save: Boolean) {
+    /** Fertige Datei teilen, über „Speichern unter" ablegen oder in die Galerie sichern; null meldet einen Fehler. */
+    private suspend fun deliverExport(bytes: ByteArray?, extension: String, mime: String, target: ExportTarget, step: WorkStep) {
         if (bytes == null) {
             Toast.makeText(this@MainActivity, R.string.actions_export_error, Toast.LENGTH_SHORT).show()
             return
         }
         val name = ImageFit.fileName(canvasName, getString(R.string.gallery_untitled), extension)
-        if (save) {
-            pendingSave = bytes
-            createFile.getValue(mime).launch(name)
-        } else {
-            val file = withContext(Dispatchers.IO) { ImageShare.writeFile(this@MainActivity, name, bytes) }
-            startActivity(ImageShare.chooser(this@MainActivity, file, mime, getString(R.string.actions_share_title)))
+        when (target) {
+            ExportTarget.SaveAs -> {
+                pendingSave = bytes
+                createFile.getValue(mime).launch(name)
+            }
+            ExportTarget.Gallery -> saveToGallery(listOf(name to bytes), mime, step)
+            ExportTarget.Share -> shareFiles(listOf(name to bytes), mime, getString(R.string.actions_share_title), step)
         }
+    }
+
+    /** Teilen: erst in den Teilen-Ordner schreiben, bei Abbruch wieder leeren. */
+    private suspend fun shareFiles(files: List<Pair<String, ByteArray>>, mime: String, title: String, step: WorkStep) {
+        try {
+            val written = withContext(Dispatchers.IO) { orNull { ImageShare.writeFiles(this@MainActivity, files, step) } }
+            if (written == null) {
+                Toast.makeText(this, R.string.actions_export_error, Toast.LENGTH_SHORT).show()
+                return
+            }
+            startActivity(
+                if (written.size == 1) ImageShare.chooser(this, written[0], mime, title) else ImageShare.chooserMultiple(this, written, mime, title),
+            )
+        } catch (e: CancellationException) {
+            ImageShare.clear(this)
+            throw e
+        }
+    }
+
+    private suspend fun saveToGallery(files: List<Pair<String, ByteArray>>, mime: String, step: WorkStep) {
+        val ok = MediaSaver.inBackground(contentResolver) { MediaSaver.save(contentResolver, files, mime, step) } != null
+        Toast.makeText(this, if (ok) R.string.actions_saved_gallery else R.string.actions_export_error, Toast.LENGTH_SHORT).show()
     }
 
     /**
@@ -858,77 +913,59 @@ class MainActivity : ComponentActivity() {
      * darunter (diese selbst wird keine eigene Seite). Für jede Seite zeigt der Kern kurz nur sie und liefert das
      * fertige Bild – so stimmen Füllmethoden und Gruppen; danach wieder die aktuelle Ansicht.
      */
-    private fun exportPages(save: Boolean) {
-        if (exporting || engine.isClosed) return
-        val doc = controller.document
-        val background = doc.backgroundPage?.id
-        val pages = doc.pages.filter { it.id != background }.ifEmpty { doc.pages }
-        exporting = true
-        lifecycleScope.launch {
-            val bytes = try {
-                withContext(Dispatchers.IO) {
-                    DocumentFiles.writePdfPages(pages.size, canvasDpi, PdfQuality.Best) { i ->
-                        val shown = withContext(Dispatchers.Main) {
-                            if (engine.isClosed) false else true.also { engine.setDocument(doc.selectLayer(pages[i].id)) }
-                        }
-                        if (shown) engine.readImage() else null
-                    }
-                }
-            } catch (e: OutOfMemoryError) {
-                null
-            } finally {
-                if (!engine.isClosed) engine.setDocument(controller.document)
+    private fun exportPages(target: ExportTarget) =
+        exportFile(ExportFormat.Pdf.extension, ExportFormat.Pdf.mimeType, target) { doc, step ->
+            val background = doc.backgroundPage?.id
+            val pages = doc.pages.filter { it.id != background }.ifEmpty { doc.pages }
+            withShownDocuments {
+                DocumentFiles.writePdfPages(pages.size, canvasDpi, PdfQuality.Best, step) { i -> imageOf(doc.selectLayer(pages[i].id)) }
             }
-            exporting = false
-            deliverExport(bytes, ExportFormat.Pdf.extension, ExportFormat.Pdf.mimeType, save)
         }
+
+    /** Der Kern zeigt [doc] kurz und liefert das fertige Bild; nur innerhalb von [withShownDocuments]. */
+    private suspend fun imageOf(doc: Document): app.atelier.engine.CanvasImage? {
+        val shown = withContext(Dispatchers.Main) { if (engine.isClosed) false else true.also { engine.setDocument(doc) } }
+        return if (shown) engine.readImage() else null
     }
 
-    /** Blockiert: Bild, PDF oder PSD der Leinwand. */
-    private fun buildExport(doc: Document, options: ExportOptions): ByteArray? =
-        CanvasExporter.build(engine, doc, options, canvasDpi, getString(R.string.layers_background))
+    /** Danach zeigt der Kern wieder die Leinwand, auch bei Abbruch. */
+    private suspend fun <T> withShownDocuments(block: suspend () -> T): T = try {
+        block()
+    } finally {
+        withContext(NonCancellable + Dispatchers.Main) { if (!engine.isClosed) engine.setDocument(controller.document) }
+    }
 
     /** Ebenen teilen (Spec 09 §3): jede Rasterebene, unterste zuerst; als PNG-Dateien oder PDF-Seiten. */
-    private fun exportLayers(kind: LayerExport, save: Boolean, only: Collection<LayerId>? = null) {
-        if (exporting || engine.isClosed) return
-        val doc = controller.document
-        val raster = if (only == null) doc.layers.filterNot { it.isGroup } else rasterOf(doc, only)
+    private fun exportLayers(kind: LayerExport, target: ExportTarget, only: Collection<LayerId>? = null) {
+        if (engine.isClosed) return
+        val now = controller.document
+        val raster = if (only == null) now.layers.filterNot { it.isGroup } else rasterOf(now, only)
         if (raster.isEmpty()) return
-        val base = canvasName.ifBlank { getString(R.string.gallery_untitled) }
-        val names = layerFileNames(base, raster.size, "png")
-        if (kind == LayerExport.PdfPages && only == null && doc.pageAssist) {
-            exportPages(save)
-            return
-        }
-        if (kind == LayerExport.PdfPages) {
-            exportFile(ExportFormat.Pdf.extension, ExportFormat.Pdf.mimeType, save) {
-                val images = raster.map { l -> engine.readLayer(l.id) ?: return@exportFile null }
-                DocumentFiles.writePdf(images, canvasDpi, PdfQuality.Best)
+        val names = layerFileNames(canvasName.ifBlank { getString(R.string.gallery_untitled) }, raster.size, "png")
+        when {
+            kind == LayerExport.PdfPages && only == null && now.pageAssist -> exportPages(target)
+            kind == LayerExport.PdfPages -> exportFile(ExportFormat.Pdf.extension, ExportFormat.Pdf.mimeType, target) { _, step ->
+                DocumentFiles.writePdfPages(raster.size, canvasDpi, PdfQuality.Best, step) { engine.readLayer(raster[it].id) }
             }
-            return
-        }
-        if (save) {
-            exportFile("zip", ZIP_MIME, save = true) {
-                val images = raster.map { l -> engine.readLayer(l.id) ?: return@exportFile null }
-                DocumentFiles.zipPngs(names, images)
+            target == ExportTarget.SaveAs -> exportFile("zip", ZIP_MIME, target) { _, step ->
+                DocumentFiles.zipPngs(names, step) { engine.readLayer(raster[it].id) }
             }
-            return
-        }
-        // Teilen: mehrere PNG-Dateien auf einmal.
-        exporting = true
-        lifecycleScope.launch {
-            val files = withContext(Dispatchers.IO) {
-                runCatching {
-                    val images = raster.map { l -> engine.readLayer(l.id) ?: return@runCatching null }
-                    ImageShare.writeFiles(this@MainActivity, names.zip(images.map { ImageCodec.encode(it, ExportFormat.Png, 100) }))
-                }.getOrNull()
+            // Teilen: mehrere PNG-Dateien auf einmal.
+            else -> work.start(getString(R.string.actions_busy)) { step ->
+                val files = withContext(Dispatchers.IO) {
+                    orNull {
+                        raster.mapIndexed { i, layer ->
+                            step.at(i * 0.9f / raster.size)
+                            names[i] to ImageCodec.encode(engine.readLayer(layer.id) ?: return@orNull null, ExportFormat.Png, 100)
+                        }
+                    }
+                }
+                if (files == null) {
+                    Toast.makeText(this@MainActivity, R.string.actions_export_error, Toast.LENGTH_SHORT).show()
+                } else {
+                    shareFiles(files, ExportFormat.Png.mimeType, getString(R.string.actions_share_title), WorkStep { step.at(0.9f + it * 0.1f) })
+                }
             }
-            exporting = false
-            if (files == null) {
-                Toast.makeText(this@MainActivity, R.string.actions_export_error, Toast.LENGTH_SHORT).show()
-                return@launch
-            }
-            startActivity(ImageShare.chooserMultiple(this@MainActivity, files, ExportFormat.Png.mimeType, getString(R.string.actions_share_title)))
         }
     }
 
@@ -991,99 +1028,74 @@ class MainActivity : ComponentActivity() {
         return ImageCodec.canvasPixels(bitmap, width, height).also { bitmap.recycle() }
     }
 
-    /**
-     * Mehrlagig importiert (PSD, TIFF, PDF, .procreate aus der Galerie): die Galerie hat das Dokument mit festen Ids angelegt
-     * ([LayeredDocument]); hier landen die Pixel in Ebenen und Masken, ohne Rückgängig-Schritt.
-     */
-    private fun placeLayered(uri: Uri, id: DocumentId) {
-        val doc = controller.document
-        lifecycleScope.launch {
-            val image = withContext(Dispatchers.IO) {
-                PendingImports.take(id) ?: runCatching {
-                    DocumentFiles.readLayered(
-                        contentResolver, uri, maxOf(doc.width, doc.height), MAX_IMPORT_PAGES,
-                        backgroundName = getString(R.string.import_background_name),
-                    ) {
-                        getString(R.string.import_page_name, it)
-                    }
-                }.getOrNull()
-            }
-            if (image == null || engine.isClosed || image.width != doc.width || image.height != doc.height) {
-                Toast.makeText(this@MainActivity, R.string.actions_import_error, Toast.LENGTH_SHORT).show()
-                return@launch
-            }
-            if (image.layers.size != doc.layers.size) {
-                // Beim Import auf das fertige Bild reduziert (zu viele Ebenen), Datei aber neu gelesen.
-                (image.composite ?: image.layers.firstOrNull { !it.group }?.pixels)?.let { engine.placeImage(doc.activeLayerId, it) }
-                persistence.markChanged()
-                return@launch
-            }
-            for (t in LayeredDocument.targets(image)) {
-                val layer = image.layers[t.index]
-                if (doc.layer(t.layer) == null) continue
-                layer.pixels?.let { engine.placeImage(t.layer, it) }
-                val maskId = t.mask
-                val maskData = layer.mask
-                if (maskId != null && maskData != null) engine.placeImage(maskId, LayeredDocument.maskPixels(maskData))
-            }
-            persistence.markChanged()
-        }
-    }
-
+    /** „Speichern unter": bei Fehler oder Abbruch verschwindet die angefangene Datei wieder. */
     private fun writePendingSave(uri: Uri?) {
         val bytes = pendingSave ?: return
         pendingSave = null
         if (uri == null) return
-        lifecycleScope.launch {
-            val ok = withContext(Dispatchers.IO) {
-                runCatching { contentResolver.openOutputStream(uri, "wt")?.use { it.write(bytes) } != null }.getOrDefault(false)
+        val started = work.start(getString(R.string.work_saving)) { step ->
+            var ok = false
+            try {
+                ok = withContext(Dispatchers.IO) {
+                    orNull { contentResolver.openOutputStream(uri, "wt")?.use { writeSteps(it, bytes, step) } } != null
+                }
+            } finally {
+                if (!ok) withContext(NonCancellable + Dispatchers.IO) {
+                    runCatching { android.provider.DocumentsContract.deleteDocument(contentResolver, uri) }
+                }
             }
             Toast.makeText(
                 this@MainActivity, if (ok) R.string.actions_saved else R.string.actions_export_error, Toast.LENGTH_SHORT,
             ).show()
         }
+        if (!started) Toast.makeText(this, R.string.work_busy, Toast.LENGTH_SHORT).show()
+    }
+
+    /** Import mit Karte; danach stehen die fehlenden Dateien im Bericht. */
+    private fun importFiles(uris: List<Uri>, read: suspend (Uri, WorkStep) -> Unit, done: suspend () -> Unit = {}) {
+        if (uris.isEmpty()) return
+        val started = work.start(getString(R.string.work_importing)) { step ->
+            val issues = importEach(contentResolver, uris, step, read)
+            done()
+            importIssues = issues
+        }
+        if (!started) Toast.makeText(this, R.string.work_busy, Toast.LENGTH_SHORT).show()
     }
 
     /**
-     * Bild einfügen (Spec 09 §2): als neue Ebene über der aktiven, mittig, verkleinert, wenn es nicht passt. Mit
-     * [asFirstLayer] landet es ohne Rückgängig-Schritt in der aktiven Ebene (Import als neue Leinwand aus der Galerie).
+     * Bilder einfügen (Spec 09 §2): jedes als neue Ebene über der aktiven, mittig, verkleinert, wenn es nicht passt.
+     * Bei mehreren gilt das Ebenen-Limit der Leinwand.
      */
-    private fun insertImage(uri: Uri) = insertImage(uri, asFirstLayer = false)
-
-    private fun insertImage(uri: Uri, asFirstLayer: Boolean, asPrivate: Boolean = false) {
+    private fun insertImages(uris: List<Uri>, asPrivate: Boolean = false) {
         actionsOpen = false
+        importFiles(uris, { uri, step -> insertImage(uri, step, asPrivate, limited = uris.size > 1) })
+    }
+
+    private suspend fun insertImage(uri: Uri, step: WorkStep, asPrivate: Boolean = false, limited: Boolean = false) {
         val doc = controller.document
-        lifecycleScope.launch {
-            val pixels = withContext(Dispatchers.IO) {
-                try {
-                    val bitmap = ImageCodec.decode(contentResolver, uri, maxOf(doc.width, doc.height))
-                    ImageCodec.canvasPixels(bitmap, doc.width, doc.height).also { bitmap.recycle() }
-                } catch (e: IOException) {
-                    null
-                } catch (e: SecurityException) {
-                    null
-                }
-            }
-            if (pixels == null || engine.isClosed) {
-                Toast.makeText(this@MainActivity, R.string.actions_import_error, Toast.LENGTH_SHORT).show()
-                return@launch
-            }
-            if (asFirstLayer) {
-                engine.placeImage(controller.document.activeLayerId, pixels)
-                persistence.markChanged()
-            } else {
-                val name = getString(if (asPrivate) R.string.layer_private_photo else R.string.layer_inserted_image)
-                controller.insertImage(name, pixels, asPrivate)
+        if (limited && doc.pixelLayerIds.size >= layerLimit(doc.width, doc.height)) throw ImportException(ImportProblem.TooManyLayers)
+        val pixels = withContext(Dispatchers.IO) {
+            val bitmap = ImageCodec.decode(contentResolver, uri, maxOf(doc.width, doc.height))
+            try {
+                step.at(0.6f)
+                ImageCodec.canvasPixels(bitmap, doc.width, doc.height)
+            } finally {
+                bitmap.recycle()
             }
         }
+        if (engine.isClosed) return
+        // Inzwischen zugeschnitten oder gedreht: die Pixel passen nicht mehr.
+        val now = controller.document
+        if (now.width != doc.width || now.height != doc.height) throw ImportException(ImportProblem.Failed)
+        controller.insertImage(getString(if (asPrivate) R.string.layer_private_photo else R.string.layer_inserted_image), pixels, asPrivate)
     }
 
     // Paletten (Spec 05 §1.5): gelten für die ganze App, nicht pro Leinwand.
     private var palettes by mutableStateOf<PaletteLibrary?>(null)
     private lateinit var paletteStore: PaletteStore
     private var paletteSave: kotlinx.coroutines.Job? = null
-    private val pickPaletteFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let(::importPalette)
+    private val pickPaletteFile = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        importPalettes(uris)
     }
     private val pickPalettePhoto = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         uri?.let(::paletteFromPhoto)
@@ -1139,29 +1151,20 @@ class MainActivity : ComponentActivity() {
         Toast.makeText(this, getString(R.string.palette_imported, palette.name), Toast.LENGTH_SHORT).show()
     }
 
-    /** Palette aus einer Datei (.ase, .aco, .gpl oder eigenes Format); der Dateiname gilt, wenn sie keinen Namen trägt. */
-    private fun importPalette(uri: Uri) {
-        lifecycleScope.launch {
-            val palette = withContext(Dispatchers.IO) {
-                try {
-                    val name = contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
-                        ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
-                        ?.substringBeforeLast('.') ?: getString(R.string.palette_new_name)
-                    val bytes = contentResolver.openInputStream(uri)?.use { input ->
-                        readBounded(input, MAX_PALETTE_FILE + 1)
-                    } ?: throw IOException("Kein Inhalt")
-                    if (bytes.size > MAX_PALETTE_FILE) throw IOException("Datei zu groß")
-                    PaletteCodecs.decode(bytes, name)
-                } catch (e: IOException) {
-                    null
-                } catch (e: SecurityException) {
-                    null
-                }
+    /** Paletten aus Dateien (.ase, .aco, .gpl oder eigenes Format); der Dateiname gilt, wenn sie keinen Namen tragen. */
+    private fun importPalettes(uris: List<Uri>) {
+        val read = ArrayList<Palette>()
+        importFiles(uris, { uri, step ->
+            read += withContext(Dispatchers.IO) {
+                val name = ImageCodec.displayName(contentResolver, uri) ?: getString(R.string.palette_new_name)
+                PaletteCodecs.decode(readFile(contentResolver, uri, MAX_PALETTE_FILE.toLong(), step), name)
             }
-            if (palette == null) {
-                Toast.makeText(this@MainActivity, R.string.palette_import_error, Toast.LENGTH_SHORT).show()
-            } else {
-                addPalette(palette)
+        }) {
+            val lib = palettes
+            if (read.size == 1) addPalette(read[0])
+            else if (read.size > 1 && lib != null) {
+                updatePalettes(read.fold(lib) { all, palette -> all.add(palette) })
+                Toast.makeText(this, resources.getQuantityString(R.plurals.palettes_imported, read.size, read.size), Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -1222,10 +1225,18 @@ class MainActivity : ComponentActivity() {
     /** Pinsel, der gerade im Pinselstudio offen ist (Spec 03 §3); null = Studio zu. */
     private var studioBrushId by mutableStateOf<String?>(null)
 
-    /** Form- und Körnungsbilder nach Id, sobald errechnet (Testpad und Bildauswahl im Studio). */
+    /** Eingebaute Form- und Körnungsbilder nach Id, sobald errechnet. */
     private var brushImageMap by mutableStateOf<Map<Int, BrushImage>?>(null)
-    private val brushThumbnails = mutableMapOf<String, ImageBitmap>()
+    private val brushThumbnails = LazyImages<String>(lifecycleScope, THUMBNAILS_KEPT) { name ->
+        brushImages.load(name)?.let { image ->
+            withContext(Dispatchers.Default) { image.toImageBitmap(BRUSH_THUMBNAIL_SIDE) }
+        }
+    }
     private lateinit var brushImageStore: BrushImageStore
+    private lateinit var brushImages: BrushImages
+
+    /** Eigene Bilder, die der Kern schon hat. */
+    private val engineImages = HashSet<String>()
 
     /** Namen der eigenen Bilder für die Bildauswahl im Studio. */
     private var customImageNames by mutableStateOf<List<String>>(emptyList())
@@ -1799,35 +1810,31 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Teilen einer 3D-Leinwand (Spec 08 §8): Modell, Bild der Ansicht, Rundumansicht oder Textur. */
-    private fun share3D(kind: Share3D, save: Boolean) {
+    private fun share3D(kind: Share3D, target: ExportTarget) {
         val mesh = mesh3D ?: return
         val scene = controller.document.scene3D ?: return
-        if (exporting || engine.isClosed) return
+        if (engine.isClosed) return
         val name = canvasName.ifBlank { getString(R.string.gallery_untitled) }
         val state = scene3DState(scene).copy(active = true, selectedPart = -1, highlight = 0f)
         val width = surfaceWidth.coerceAtLeast(1)
         val height = surfaceHeight.coerceAtLeast(1)
         when (kind) {
-            Share3D.Glb -> exportFile(kind.extension, kind.mimeType, save) { engine.readImage()?.let { Model3DExport.glb(mesh, it, name) } }
-            Share3D.Obj -> exportFile(kind.extension, kind.mimeType, save) { engine.readImage()?.let { Model3DExport.objZip(mesh, it, name) } }
-            Share3D.Texture -> exportFile(kind.extension, kind.mimeType, save) { engine.readImage()?.let(Model3DExport::png) }
-            Share3D.Image -> exportFile(kind.extension, kind.mimeType, save) {
+            Share3D.Glb -> exportFile(kind.extension, kind.mimeType, target, R.string.model3d_exporting) { _, _ ->
+                engine.readImage()?.let { Model3DExport.glb(mesh, it, name) }
+            }
+            Share3D.Obj -> exportFile(kind.extension, kind.mimeType, target, R.string.model3d_exporting) { _, _ ->
+                engine.readImage()?.let { Model3DExport.objZip(mesh, it, name) }
+            }
+            Share3D.Texture -> exportFile(kind.extension, kind.mimeType, target) { _, _ -> engine.readImage()?.let(Model3DExport::png) }
+            Share3D.Image -> exportFile(kind.extension, kind.mimeType, target) { _, _ ->
                 engine.readView3D(state, width, height)?.let(Model3DExport::png)
             }
             Share3D.TurntableGif, Share3D.TurntableVideo -> {
-                exporting = true
-                showNotice(getString(R.string.model3d_exporting))
                 val (w, h) = Model3DExport.turntableSize(width, height)
-                lifecycleScope.launch {
-                    val bytes = withContext(Dispatchers.IO) {
-                        runCatching {
-                            Model3DExport.turntable(kind, w, h, state.camera.yaw, cacheDir) { yaw ->
-                                engine.readView3D(state.copy(camera = state.camera.copy(yaw = yaw)), w, h)
-                            }
-                        }.getOrNull()
+                exportFile(kind.extension, kind.mimeType, target, R.string.model3d_exporting) { _, step ->
+                    Model3DExport.turntable(kind, w, h, state.camera.yaw, cacheDir, step) { yaw ->
+                        engine.readView3D(state.copy(camera = state.camera.copy(yaw = yaw)), w, h)
                     }
-                    exporting = false
-                    deliverExport(bytes, kind.extension, kind.mimeType, save)
                 }
             }
         }
@@ -1945,42 +1952,20 @@ class MainActivity : ComponentActivity() {
      * Vordergrund, ohne Zwiebelhaut; bei Transparenz ohne Hintergrundfarbe, bei Video immer mit) und liefert das fertige
      * Bild; danach wieder die aktuelle Ansicht.
      */
-    private fun exportAnimation(options: AnimationExportOptions, save: Boolean) {
-        if (exporting || engine.isClosed) return
+    private fun exportAnimation(options: AnimationExportOptions, target: ExportTarget) {
+        if (work.busy || engine.isClosed) return
         stopAnimation()
-        val doc = controller.document
-        val transparent = options.transparent && options.format.transparency
-        val base = doc.copy(background = doc.background.copy(visible = !transparent))
-        val exporter = AnimationExporter(base, options)
-        exporting = true
-        showNotice(getString(R.string.animation_exporting))
-        lifecycleScope.launch {
-            val file = java.io.File(cacheDir, "animation.${options.format.extension}")
-            val ok = try {
-                withContext(Dispatchers.IO) {
-                    exporter.export(file) { id ->
-                        val shown = withContext(Dispatchers.Main) {
-                            if (engine.isClosed) false else true.also { engine.setDocument(base.frameForOutput(id)) }
-                        }
-                        if (shown) engine.readImage() else null
-                    }
-                }
-            } catch (e: RuntimeException) {
-                false
-            } catch (e: OutOfMemoryError) {
-                false
+        animationExportOpen = false
+        exportFile(options.format.extension, options.format.mimeType, target, R.string.animation_exporting) { doc, step ->
+            val transparent = options.transparent && options.format.transparency
+            val base = doc.copy(background = doc.background.copy(visible = !transparent))
+            val file = File(cacheDir, "animation.${options.format.extension}")
+            try {
+                val ok = withShownDocuments { AnimationExporter(base, options).export(file, step) { id -> imageOf(base.frameForOutput(id)) } }
+                if (ok) file.readBytes() else null
             } finally {
-                if (!engine.isClosed) engine.setDocument(controller.document)
+                file.delete()
             }
-            val bytes = if (ok) withContext(Dispatchers.IO) { runCatching { file.readBytes() }.getOrNull() } else null
-            file.delete()
-            exporting = false
-            if (bytes == null) {
-                Toast.makeText(this@MainActivity, R.string.animation_export_failed, Toast.LENGTH_SHORT).show()
-                return@launch
-            }
-            animationExportOpen = false
-            deliverExport(bytes, options.format.extension, options.format.mimeType, save)
         }
     }
 
@@ -2422,7 +2407,7 @@ class MainActivity : ComponentActivity() {
             return
         }
         val image = uri != null && clip!!.description.let { d -> (0 until d.mimeTypeCount).any { d.getMimeType(it).startsWith("image/") } }
-        if (image) insertImage(uri!!) else showNotice(getString(R.string.copy_paste_empty))
+        if (image) insertImages(listOf(uri!!)) else showNotice(getString(R.string.copy_paste_empty))
     }
 
     // Referenzfenster (Spec 08 §5): Fenster, Live-Gesamtansicht, Referenzbild (bei der Leinwand gespeichert).
@@ -2460,12 +2445,12 @@ class MainActivity : ComponentActivity() {
 
     /** Foto der Gesichtsmalerei (3-s-Timer) als PNG teilen. */
     private fun shareFacePhoto(photo: android.graphics.Bitmap) {
-        lifecycleScope.launch {
+        work.start(getString(R.string.actions_busy)) { step ->
             val bytes = withContext(Dispatchers.Default) {
                 java.io.ByteArrayOutputStream().also { photo.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
             }
             photo.recycle()
-            deliverExport(bytes, "png", "image/png", save = false)
+            deliverExport(bytes, "png", "image/png", ExportTarget.Share, step)
         }
     }
     private val referenceFile: File? get() = document?.id?.let { File(canvasStore.directory(it), REFERENCE_FILE) }
@@ -2505,17 +2490,14 @@ class MainActivity : ComponentActivity() {
             val clip = drag.clipData ?: return false
             val uris = (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri }
             if (uris.isEmpty()) return false
-            var handled = false
-            for (uri in uris) {
-                val kind = CanvasDrop.of(contentResolver.getType(uri), ImageCodec.fileName(contentResolver, uri))
-                when (kind) {
-                    CanvasDrop.Image -> insertImage(uri)
-                    CanvasDrop.Font -> importFont(uri)
-                    CanvasDrop.Brush -> importBrushFile(uri)
-                    CanvasDrop.None -> continue
-                }
-                handled = true
-            }
+            val kinds = uris.associateWith { CanvasDrop.of(contentResolver.getType(it), ImageCodec.fileName(contentResolver, it)) }
+            kinds.filterValues { it == CanvasDrop.Font }.keys.forEach(::importFont)
+            val files = uris.filter { kinds[it] == CanvasDrop.Image || kinds[it] == CanvasDrop.Brush }
+            val images = files.count { kinds[it] == CanvasDrop.Image }
+            importFiles(files, { uri, step ->
+                if (kinds[uri] == CanvasDrop.Image) insertImage(uri, step, limited = images > 1) else importBrushFile(uri, step)
+            })
+            val handled = kinds.values.any { it != CanvasDrop.None }
             if (!handled) showNotice(getString(R.string.drop_unsupported))
             return handled
         }
@@ -2570,7 +2552,6 @@ class MainActivity : ComponentActivity() {
     private var timelapse: TimelapseRecorder? = null
     private var timelapseState by mutableStateOf<TimelapseState?>(null)
     private var timelapseVideo by mutableStateOf<File?>(null)
-    private var timelapseBusy = false
 
     private fun refreshTimelapseState() {
         val rec = timelapse ?: return
@@ -2580,41 +2561,42 @@ class MainActivity : ComponentActivity() {
     /** Wiedergabe: laufendes Stück abschließen, alles zusammenfügen, im Vollbild abspielen. */
     private fun playTimelapse() {
         val rec = timelapse ?: return
-        if (timelapseBusy) return
-        timelapseBusy = true
         actionsOpen = false
-        lifecycleScope.launch {
+        work.start(getString(R.string.timelapse_exporting)) { step ->
             rec.flush()
             val out = File(cacheDir, TIMELAPSE_PLAY_FILE)
-            val ok = withContext(Dispatchers.IO) { runCatching { TimelapseExporter.merge(rec.store, rec.meta, out) }.getOrDefault(false) }
-            timelapseBusy = false
+            val ok = withContext(Dispatchers.IO) { orNull { TimelapseExporter.merge(rec.store, rec.meta, out, step) } } == true
             if (ok) timelapseVideo = out else Toast.makeText(this@MainActivity, R.string.timelapse_empty, Toast.LENGTH_SHORT).show()
         }
     }
 
-    /** Export: volle Länge (zusammengefügt) oder 30 Sekunden (gleichmäßig gekürzt, neu kodiert), dann Teilen. */
-    private fun exportTimelapse(short: Boolean) {
+    /** Export: volle Länge (zusammengefügt) oder 30 Sekunden (gleichmäßig gekürzt, neu kodiert), dann teilen oder in die Galerie. */
+    private fun exportTimelapse(short: Boolean, target: ExportTarget) {
         val rec = timelapse ?: return
-        if (timelapseBusy) return
-        timelapseBusy = true
         actionsOpen = false
-        Toast.makeText(this, R.string.timelapse_exporting, Toast.LENGTH_SHORT).show()
-        lifecycleScope.launch {
+        work.start(getString(R.string.timelapse_exporting)) { step ->
             rec.flush()
             val name = canvasName.replace(Regex("[\\\\/:*?\"<>|]"), "_").ifBlank { "Atelier" }
-            val file = withContext(Dispatchers.IO) {
-                val dir = File(cacheDir, "share").apply { listFiles()?.forEach { it.delete() }; mkdirs() }
-                val out = File(dir, getString(R.string.timelapse_file_name, name))
-                val ok = runCatching {
-                    if (short) TimelapseExporter.short(rec.store, rec.meta, out) else TimelapseExporter.merge(rec.store, rec.meta, out)
-                }.getOrDefault(false)
-                out.takeIf { ok && it.isFile }
-            }
-            timelapseBusy = false
-            if (file == null) {
-                Toast.makeText(this@MainActivity, R.string.timelapse_empty, Toast.LENGTH_SHORT).show()
-            } else {
-                startActivity(ImageShare.chooser(this@MainActivity, file, "video/mp4", getString(R.string.timelapse_share_title)))
+            val out = File(ImageShare.emptyFolder(this@MainActivity), getString(R.string.timelapse_file_name, name))
+            val make = if (target == ExportTarget.Gallery) step.part(0, 2) else step
+            val ok = withContext(Dispatchers.IO) {
+                orNull {
+                    if (short) TimelapseExporter.short(rec.store, rec.meta, out, make) else TimelapseExporter.merge(rec.store, rec.meta, out, make)
+                }
+            } == true
+            when {
+                !ok -> Toast.makeText(this@MainActivity, R.string.timelapse_empty, Toast.LENGTH_SHORT).show()
+                target == ExportTarget.Gallery -> try {
+                    val saved = MediaSaver.inBackground(contentResolver) {
+                        listOf(MediaSaver.saveFile(contentResolver, out, TIMELAPSE_MIME, step.part(1, 2)))
+                    } != null
+                    Toast.makeText(
+                        this@MainActivity, if (saved) R.string.actions_saved_gallery else R.string.actions_export_error, Toast.LENGTH_SHORT,
+                    ).show()
+                } finally {
+                    out.delete()
+                }
+                else -> startActivity(ImageShare.chooser(this@MainActivity, out, TIMELAPSE_MIME, getString(R.string.timelapse_share_title)))
             }
         }
     }
@@ -3246,34 +3228,18 @@ class MainActivity : ComponentActivity() {
             // Neue Leinwand: gleich anlegen, damit sie nach einem Neustart wieder da ist (nicht, wenn das Öffnen scheiterte).
             if (!openFailed) persistence.markChanged()
         }
-        // Aus der Galerie importiert (Spec 01 §5): das Bild füllt die frisch angelegte Leinwand.
-        val importUri = intent.data
-        if (savedInstanceState == null && importUri != null && !openFailed) {
-            if (intent.getBooleanExtra(EXTRA_LAYERED, false)) placeLayered(importUri, controller.document.id)
-            else insertImage(importUri, asFirstLayer = true)
-        }
-
-        // Pinselbilder einmal errechnen; Engine und Vorschau bekommen dieselben Ids.
+        // Pinselbilder: die eingebauten einmal errechnen, eigene erst, wenn ein Pinsel sie braucht (Spec 13 §1.5).
         brushImageStore = BrushImageStore(File(filesDir, BRUSH_IMAGE_DIR))
-        val brushImages = lifecycleScope.async(Dispatchers.Default) {
-            val builtIn = BrushImageIds.all().mapValues { (_, name) -> requireNotNull(BrushTextures.generate(name)) }
-            // Eigene Bilder aus importierten Pinseln bekommen Ids hinter den eingebauten.
-            val names = brushImageStore.names()
-            val custom = names.mapNotNull { name -> brushImageStore.load(name)?.let { BrushImageIds.register(name) to it } }.toMap()
-            withContext(Dispatchers.Main) { customImageNames = names }
-            builtIn + custom
-        }
+        brushImages = BrushImages(lifecycleScope, brushImageStore)
         lifecycleScope.launch {
-            val images = brushImages.await()
+            val images = brushImages.builtIn()
             for ((id, image) in images) {
                 if (!engine.isClosed) engine.defineBrushImage(id, image)
             }
             brushImageMap = images
         }
-        previews = BrushPreviews(lifecycleScope) {
-            brushImages.await()
-            brushImageMap ?: brushImages.await()
-        }
+        lifecycleScope.launch { customImageNames = withContext(Dispatchers.IO) { brushImageStore.names() } }
+        previews = BrushPreviews(lifecycleScope, brushImages::load)
         eyedropper = Eyedropper { x, y, layerOnly ->
             val p = if (engine.isClosed) null else flatPoint(x, y)
             if (p == null) 0L else engine.requestColorSample(p.x, p.y, layerOnly, EYEDROPPER_SAMPLE_SIZE)
@@ -3507,6 +3473,8 @@ class MainActivity : ComponentActivity() {
                                     prefs.dynamicBrushScaling,
                                 )
                                 brushCanvasDiameter = diameter
+                                defineImages(engine, brush, engineImages, brushImages::load)
+                                if (engine.isClosed) return@LaunchedEffect
                                 engine.setBrush(
                                     diameter,
                                     brush.limits.opacity(tools.current.opacity),
@@ -3691,7 +3659,7 @@ class MainActivity : ComponentActivity() {
                             if (actionsOpen) {
                                 ActionsPanel(
                                     actions = canvasActions,
-                                    busy = exporting,
+                                    busy = work.busy,
                                     guideEnabled = guide.enabled,
                                     timelapse = timelapseState,
                                     referenceOpen = referenceOpen,
@@ -4204,9 +4172,10 @@ class MainActivity : ComponentActivity() {
                                 formats = androidx.compose.runtime.remember { VideoEncoders.available() },
                                 initialFps = pageDoc?.animation?.fps ?: app.atelier.core.document.AnimationSettings.DEFAULT_FPS,
                                 summary = ::animationSummary,
-                                busy = exporting,
-                                onShare = { exportAnimation(it, save = false) },
-                                onSave = { exportAnimation(it, save = true) },
+                                busy = work.busy,
+                                onShare = { exportAnimation(it, ExportTarget.Share) },
+                                onSave = { exportAnimation(it, ExportTarget.SaveAs) },
+                                onGallery = { exportAnimation(it, ExportTarget.Gallery) },
                                 onDismiss = { animationExportOpen = false },
                             )
                         }
@@ -4307,7 +4276,8 @@ class MainActivity : ComponentActivity() {
                                     images = brushImageMap,
                                     secondaryArgb = colors.secondary.argb,
                                     customImages = customImageNames,
-                                    thumbnail = ::brushThumbnail,
+                                    thumbnail = brushThumbnails::get,
+                                    loadImage = brushImages::load,
                                     onDone = { edited ->
                                         library?.let { updateLibrary(it.update(edited)) }
                                         studioBrushId = null
@@ -4316,6 +4286,8 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
                         }
+                        WorkCard(work, Modifier.align(Alignment.BottomCenter).windowInsetsPadding(safe).padding(bottom = 24.dp))
+                        if (importIssues.isNotEmpty()) ImportReportDialog(importIssues) { importIssues = emptyList() }
                     }
                 }
             }
@@ -4326,7 +4298,7 @@ class MainActivity : ComponentActivity() {
 
     /** Bild zu einem Namen: eingebaut oder eigen; null, wenn unbekannt. */
     private fun brushImage(name: String): BrushImage? =
-        brushImageMap?.get(BrushImageIds.idOf(name)) ?: BrushTextures.generate(name) ?: brushImageStore.load(name)
+        (if (BrushTextures.isCustom(name)) brushImageStore.load(name) else brushImageMap?.get(BrushImageIds.idOf(name))) ?: BrushTextures.generate(name)
 
     /** Vorschau des Pinsels als PNG (dunkler Strich auf transparentem Grund). */
     private suspend fun brushPreviewPng(brush: Brush, argb: Int): ByteArray? {
@@ -4336,7 +4308,7 @@ class MainActivity : ComponentActivity() {
 
     private fun shareBrush(id: String) {
         val brush = library?.brush(id) ?: return
-        shareBrushFile("${BrushArchive.fileStem(brush.name)}.${BrushArchive.BRUSH_EXTENSION}") {
+        shareBrushFile("${BrushArchive.fileStem(brush.name)}.${BrushArchive.BRUSH_EXTENSION}") { _ ->
             val preview = brushPreviewPng(brush, PREVIEW_ARGB)
             withContext(Dispatchers.Default) { BrushArchive.writeBrush(brush, ::brushImage, preview) }
         }
@@ -4347,75 +4319,54 @@ class MainActivity : ComponentActivity() {
         val set = lib.set(setId) ?: return
         val brushes = set.brushIds.mapNotNull(lib::brush)
         if (brushes.isEmpty()) return
-        shareBrushFile("${BrushArchive.fileStem(set.name)}.${BrushArchive.SET_EXTENSION}") {
-            val pngs = brushes.associate { it.id to brushPreviewPng(it, PREVIEW_ARGB) }
+        shareBrushFile("${BrushArchive.fileStem(set.name)}.${BrushArchive.SET_EXTENSION}") { step ->
+            val pngs = brushes.withIndex().associate { (i, brush) ->
+                step.at(i.toFloat() / brushes.size)
+                brush.id to brushPreviewPng(brush, PREVIEW_ARGB)
+            }
             withContext(Dispatchers.Default) { BrushArchive.writeSet(set.name, brushes, ::brushImage) { pngs[it.id] } }
         }
     }
 
-    private fun shareBrushFile(name: String, write: suspend () -> ByteArray) {
-        lifecycleScope.launch {
-            val bytes = write()
-            val file = withContext(Dispatchers.IO) { ImageShare.writeFile(this@MainActivity, name, bytes) }
-            startActivity(ImageShare.chooser(this@MainActivity, file, BRUSH_MIME, getString(R.string.brushes_share_title)))
+    private fun shareBrushFile(name: String, write: suspend (WorkStep) -> ByteArray) {
+        work.start(getString(R.string.brushes_exporting)) { step ->
+            val bytes = orNull { write(step.part(0, 2)) }
+            if (bytes == null) Toast.makeText(this@MainActivity, R.string.brushes_export_failed, Toast.LENGTH_SHORT).show()
+            else shareFiles(listOf(name to bytes), BRUSH_MIME, getString(R.string.brushes_share_title), step.part(1, 2))
         }
     }
 
-    private fun importBrushFile(uri: android.net.Uri) {
-        lifecycleScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    val bytes = contentResolver.openInputStream(uri)?.use { input ->
-                        val out = java.io.ByteArrayOutputStream()
-                        val buffer = ByteArray(64 * 1024)
-                        while (true) {
-                            val n = input.read(buffer)
-                            if (n < 0) break
-                            out.write(buffer, 0, n)
-                            if (out.size() > MAX_BRUSH_FILE_BYTES) throw java.io.IOException("Datei zu groß")
-                        }
-                        out.toByteArray()
-                    } ?: throw java.io.IOException("Datei nicht lesbar")
-                    val fileName = app.atelier.share.ImageCodec.displayName(contentResolver, uri)
-                    val contents = BrushArchive.read(bytes, fileName)
-                    val builtIn = { name: String -> if (BrushTextures.isBuiltIn(name)) brushImage(name) else null }
-                    contents.setName to contents.brushes.map { BrushArchive.resolve(it, builtIn, brushImageStore::save) }
-                }
-            }
-            result.onSuccess { (setName, brushes) ->
-                defineCustomImages(brushes)
-                val lib = library ?: return@onSuccess
-                lib.importBrushes(setName, brushes, importedName = getString(R.string.brushes_imported_set))?.let { (next, _) ->
-                    updateLibrary(next)
-                }
-                android.widget.Toast.makeText(
-                    this@MainActivity, resources.getQuantityString(R.plurals.brushes_imported, brushes.size, brushes.size),
-                    android.widget.Toast.LENGTH_SHORT,
-                ).show()
-            }.onFailure {
-                android.widget.Toast.makeText(this@MainActivity, R.string.brushes_import_failed, android.widget.Toast.LENGTH_LONG).show()
-            }
+    /** Pinseldateien importieren; die Bibliothek ändert sich je Datei, sobald sie ganz gelesen ist. */
+    private fun importBrushFiles(uris: List<Uri>) {
+        var count = 0
+        importFiles(uris, { uri, step -> count += importBrushFile(uri, step) }) {
+            if (count > 0) Toast.makeText(this, resources.getQuantityString(R.plurals.brushes_imported, count, count), Toast.LENGTH_SHORT).show()
         }
     }
 
-    /** Neue eigene Bilder anmelden und an Engine, Vorschau und Studio geben. */
-    private fun defineCustomImages(brushes: List<Brush>) {
-        val names = brushes.flatMap { listOfNotNull(it.shape, it.grain, it.dual?.shape, it.dual?.grain) }
-            .filter(BrushTextures::isCustom).distinct()
-        val map = brushImageMap ?: return
-        val added = names.filter { BrushImageIds.idOf(it) == 0 || BrushImageIds.idOf(it) !in map }
-            .mapNotNull { name -> brushImageStore.load(name)?.let { BrushImageIds.register(name) to it } }
-        if (added.isEmpty()) return
-        for ((id, image) in added) if (!engine.isClosed) engine.defineBrushImage(id, image)
-        brushImageMap = map + added
-        customImageNames = (customImageNames + names).distinct().sorted()
-    }
-
-    /** Vorschaubild eines Form- oder Körnungsbilds für die Bildauswahl im Studio; null, solange es entsteht. */
-    private fun brushThumbnail(name: String): ImageBitmap? {
-        brushThumbnails[name]?.let { return it }
-        val image = brushImageMap?.get(BrushImageIds.idOf(name)) ?: return null
-        return image.toImageBitmap().also { brushThumbnails[name] = it }
+    /** Eine Pinseldatei; liefert die Zahl der Pinsel. Scheitert sie oder wird abgebrochen, bleiben auch keine Bilder zurück. */
+    private suspend fun importBrushFile(uri: Uri, step: WorkStep): Int {
+        val before = withContext(Dispatchers.IO) { brushImageStore.names() }.toSet()
+        var done = false
+        try {
+            val (setName, brushes) = withContext(Dispatchers.IO) {
+                val bytes = readFile(contentResolver, uri, MAX_BRUSH_FILE_BYTES.toLong(), step)
+                val contents = BrushArchive.read(bytes, ImageCodec.displayName(contentResolver, uri))
+                val builtIn = { name: String -> if (BrushTextures.isBuiltIn(name)) brushImage(name) else null }
+                contents.setName to contents.brushes.mapIndexed { i, entry ->
+                    step.at(0.3f + 0.7f * i / contents.brushes.size)
+                    BrushArchive.resolve(entry, builtIn, brushImageStore::save)
+                }
+            }
+            val lib = library ?: throw ImportException(ImportProblem.Failed)
+            lib.importBrushes(setName, brushes, importedName = getString(R.string.brushes_imported_set))?.let { (next, _) -> updateLibrary(next) }
+            done = true
+            val images = brushes.flatMap { it.imageNames }.filter(BrushTextures::isCustom)
+            if (images.isNotEmpty()) customImageNames = (customImageNames + images).distinct().sorted()
+            return brushes.size
+        } finally {
+            if (!done) withContext(NonCancellable + Dispatchers.IO) { (brushImageStore.names() - before).forEach(brushImageStore::delete) }
+        }
     }
 
     /**
@@ -5084,8 +5035,6 @@ class MainActivity : ComponentActivity() {
         /** Mitgenommene Ebenen (LayerCarry) unter cacheDir. */
         private const val CARRY_DIR = "carry"
 
-        /** Die Uri ist eine Datei mit Ebenen (PSD, TIFF, PDF), das Dokument steht schon (Spec 09 §2). */
-        const val EXTRA_LAYERED = "app.atelier.LAYERED"
 
         /** Höchstens so viele Seiten eines TIFF oder PDF werden Ebenen. */
         const val MAX_IMPORT_PAGES = 50
@@ -5125,6 +5074,7 @@ class MainActivity : ComponentActivity() {
         const val REFERENCE_PREVIEW_SIDE = 640
         const val FACE_TEXTURE_SIDE = 1024
         const val TIMELAPSE_DIR = "timelapse"
+        private const val TIMELAPSE_MIME = "video/mp4"
         const val TIMELAPSE_PLAY_FILE = "timelapse_play.mp4"
         const val MAX_FONT_FILE = 64 * 1024 * 1024
         const val MAX_PALETTE_FILE = 4 * 1024 * 1024
@@ -5132,6 +5082,9 @@ class MainActivity : ComponentActivity() {
         const val PALETTE_IMAGE_SIDE = 400
         const val BRUSH_IMAGE_DIR = "pinsel/bilder"
         private const val BRUSH_MIME = "application/octet-stream"
+        /** Bildauswahl im Studio: Kante der Vorschau und wie viele davon im Speicher bleiben. */
+        private const val BRUSH_THUMBNAIL_SIDE = 160
+        private const val THUMBNAILS_KEPT = 300
         private const val MAX_BRUSH_FILE_BYTES = 128 shl 20
 
         /** Strichfarbe der Vorschau in Pinseldateien. */

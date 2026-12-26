@@ -1,5 +1,7 @@
 package app.atelier.core.brushes
 
+import app.atelier.core.io.formats.ReadGuard
+import app.atelier.core.io.formats.TooLargeException
 import app.atelier.engine.BrushImage
 import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.ExperimentalSerializationApi
@@ -32,7 +34,7 @@ object BrushArchive {
     /** Grenzen gegen beschädigte oder bösartige Dateien. */
     private const val MAX_ENTRY_BYTES = 32L shl 20
     private const val MAX_TOTAL_BYTES = 256L shl 20
-    private const val MAX_ENTRIES = 2000
+    private const val MAX_ENTRIES = 20_000
 
     private const val BRUSH_JSON = "brush.json"
     private const val SET_JSON = "set.json"
@@ -143,30 +145,43 @@ object BrushArchive {
      * @param fileName Dateiname ohne Endung; Set-Name für `.abr` mit mehreren Spitzen.
      * @throws IOException wenn es keine lesbare Pinseldatei ist.
      */
-    fun read(bytes: ByteArray, fileName: String? = null): Contents {
+    fun read(bytes: ByteArray, fileName: String? = null): Contents = ReadGuard.run("Pinseldatei") { readAll(bytes, fileName) }
+
+    private fun readAll(bytes: ByteArray, fileName: String?): Contents {
         // Interop (Spec 09 §2): .abr hat keinen ZIP-Kopf, .brush / .brushset sind ZIP mit Brush.archive.
         if (AbrBrushes.looksLike(bytes)) return AbrBrushes.read(bytes, fileName)
         if (ProcreateBrushes.looksLike(bytes)) return ProcreateBrushes.read(bytes)
         val entries = unzip(bytes)
+        val budget = ImageBudget()
         entries[SET_JSON]?.let { setJson ->
             val set = parse(setJson, SetFile.serializer())
             if (set.format != SET_FORMAT || set.version > VERSION) throw IOException("Unbekanntes Set-Format ${set.format} ${set.version}")
             val brushes = set.brushes.map { file ->
                 val data = entries[file] ?: throw IOException("Pinsel fehlt im Set: $file")
-                readBrush(unzip(data))
+                readBrush(unzip(data), budget)
             }
             if (brushes.isEmpty()) throw IOException("Leeres Set")
             return Contents(set.name, brushes)
         }
-        return Contents(null, listOf(readBrush(entries)))
+        return Contents(null, listOf(readBrush(entries, budget)))
     }
 
-    private fun readBrush(entries: Map<String, ByteArray>): Entry {
+    private fun readBrush(entries: Map<String, ByteArray>, budget: ImageBudget): Entry {
         val data = entries[BRUSH_JSON] ?: throw IOException("Keine Pinseldatei (brush.json fehlt)")
         val file = parse(data, BrushFile.serializer())
         if (file.format != BRUSH_FORMAT || file.version > VERSION) throw IOException("Unbekanntes Pinselformat ${file.format} ${file.version}")
-        val images = Slot.entries.mapNotNull { slot -> entries[slot.file]?.let { slot to GrayPng.decode(it) } }.toMap()
+        val images = Slot.entries.mapNotNull { slot -> entries[slot.file]?.let { slot to budget.decode(it) } }.toMap()
         return Entry(file.brush, images)
+    }
+
+    /** Alle Bilder einer Datei liegen bis zum Ablegen im Speicher; zusammen dürfen sie ihn nicht füllen. */
+    internal class ImageBudget {
+        private var used = 0L
+
+        fun decode(png: ByteArray): BrushImage = GrayPng.decode(png).also {
+            used += it.gray.size
+            ReadGuard.bytes(used * 2)
+        }
     }
 
     private fun <T> parse(data: ByteArray, serializer: kotlinx.serialization.KSerializer<T>): T = try {
@@ -194,7 +209,7 @@ object BrushArchive {
                         if (n < 0) break
                         size += n
                         total += n
-                        if (size > MAX_ENTRY_BYTES || total > MAX_TOTAL_BYTES) throw IOException("Pinseldatei zu groß")
+                        if (size > MAX_ENTRY_BYTES || total > MAX_TOTAL_BYTES) throw TooLargeException("Pinseldatei zu groß")
                         buffer.write(chunk, 0, n)
                     }
                     out[entry.name.substringAfterLast('/')] = buffer.toByteArray()

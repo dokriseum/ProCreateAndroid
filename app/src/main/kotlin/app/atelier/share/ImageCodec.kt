@@ -1,5 +1,6 @@
 package app.atelier.share
 
+import app.atelier.core.io.formats.TooLargeException
 import android.content.ContentResolver
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -108,7 +109,7 @@ object ImageCodec {
                 if (width != info.size.width || height != info.size.height) decoder.setTargetSize(width, height)
             }
         } catch (e: OutOfMemoryError) {
-            throw IOException("Bild zu groß", e)
+            throw TooLargeException("Bild zu groß")
         } catch (e: IllegalArgumentException) {
             throw IOException("Bild unlesbar", e)
         }

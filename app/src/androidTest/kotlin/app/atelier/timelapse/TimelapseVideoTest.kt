@@ -1,5 +1,8 @@
 package app.atelier.timelapse
 
+import org.junit.Assert.assertThrows
+import app.atelier.core.io.WorkStep
+import kotlin.coroutines.cancellation.CancellationException
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.media.MediaMetadataRetriever
@@ -94,6 +97,17 @@ class TimelapseVideoTest {
         val small = TimelapseMeta(width = 128, height = 96, segments = listOf(segment("c.mp4", 5)))
         assertTrue(TimelapseExporter.short(store, small, File(dir, "small.mp4")))
         assertEquals(5, frameCount(File(dir, "small.mp4")))
+    }
+
+    @Test
+    fun abbrechenHinterlaesstKeineDatei() {
+        val meta = TimelapseMeta(width = 128, height = 96, segments = listOf(segment("a.mp4", 600), segment("b.mp4", 450)))
+        val stop = WorkStep { if (it > 0f) throw CancellationException("Test") }
+        val out = File(dir, "abbruch.mp4")
+        assertThrows(CancellationException::class.java) { TimelapseExporter.merge(store, meta, out, stop) }
+        assertTrue(!out.exists())
+        assertThrows(CancellationException::class.java) { TimelapseExporter.short(store, meta, out, stop) }
+        assertTrue(!out.exists())
     }
 
     @Test

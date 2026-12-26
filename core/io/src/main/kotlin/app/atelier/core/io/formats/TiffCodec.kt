@@ -1,5 +1,6 @@
 package app.atelier.core.io.formats
 
+import app.atelier.core.io.WorkStep
 import java.io.ByteArrayOutputStream
 import java.util.zip.Deflater
 import java.util.zip.Inflater
@@ -22,6 +23,9 @@ class TiffPage(val width: Int, val height: Int, val pixels: ByteArray)
 object TiffCodec {
 
     private const val ROWS_PER_STRIP = 64
+
+    /** So viele Einzelwerte darf eine Seite in ihren Tags haben (Streifen, Palette). */
+    private const val MAX_TAG_VALUES = 4_000_000L
 
     // ---------------------------------------------------------------- Schreiben
 
@@ -172,20 +176,28 @@ object TiffCodec {
     private class Ifd(val tags: Map<Int, LongArray>, val next: Long)
 
     /** Größe der ersten Seite, ohne Pixel zu lesen. */
-    fun size(data: ByteArray): Pair<Int, Int> {
+    fun size(data: ByteArray): Pair<Int, Int> = ReadGuard.run("TIFF") {
         val r = reader(data)
-        val ifd = readIfd(r, r.u32())
-        return dims(ifd)
+        dims(readIfd(r, r.u32()))
     }
 
     /** Alle Seiten, höchstens [maxPages]. */
-    fun read(data: ByteArray, maxPages: Int = 64): List<TiffPage> {
+    fun read(data: ByteArray, maxPages: Int = 64, step: WorkStep = WorkStep.None): List<TiffPage> =
+        ReadGuard.run("TIFF") { readPages(data, maxPages, step) }
+
+    private fun readPages(data: ByteArray, maxPages: Int, step: WorkStep): List<TiffPage> {
         val r = reader(data)
+        var used = 0L
         var offset = r.u32()
         val pages = ArrayList<TiffPage>()
         val seen = HashSet<Long>()
         while (offset != 0L && pages.size < maxPages && seen.add(offset)) {
             val ifd = readIfd(r, offset)
+            // Die Zahl der Seiten steht nirgends: der Fortschritt nähert sich dem Ende nur an.
+            step.at(pages.size / (pages.size + 4f))
+            val (w, h) = dims(ifd)
+            used += w.toLong() * h * 4
+            ReadGuard.bytes(used)
             pages += decode(data, ifd, r.littleEndian)
             offset = ifd.next
         }
@@ -210,15 +222,17 @@ object TiffCodec {
         r.pos = offset.toInt()
         val n = r.u16()
         val tags = HashMap<Int, LongArray>()
+        var values = 0L
         repeat(n) {
             val tag = r.u16()
             val type = r.u16()
             val count = r.len32()
-            val size = when (type) { 1, 2, 6, 7 -> 1; 3, 8 -> 2; 4, 9, 13 -> 4; 5, 10, 12 -> 8; 16, 17, 18 -> 8; else -> 1 } * count
+            val size = count * when (type) { 3, 8 -> 2L; 4, 9, 13 -> 4L; 5, 10, 12, 16, 17, 18 -> 8L; else -> 1L }
             val valuePos = r.pos
             val at = if (size <= 4) valuePos else r.len32()
             r.pos = valuePos + 4
-            if (count in 1..1_000_000 && at.toLong() + size <= r.data.size) {
+            values += count
+            if (count in 1..1_000_000 && values <= MAX_TAG_VALUES && at + size <= r.data.size) {
                 val v = ByteReader(r.data, at, r.littleEndian)
                 tags[tag] = LongArray(count) {
                     when (type) {
@@ -258,6 +272,8 @@ object TiffCodec {
             throw UnsupportedImageException("Farbauszüge ohne CMYK")
         }
         if (compression !in listOf(1, 5, 8, 32946, 32773)) throw UnsupportedImageException("Kompression $compression")
+        if (samples !in 1..64) throw UnsupportedImageException("$samples Kanäle")
+        if (photometric == 2 && samples < 3) throw UnsupportedImageException("$samples Kanäle")
         val bps = bits / 8
         val pixelBytes = samples * bps
 
@@ -266,6 +282,10 @@ object TiffCodec {
         val blockH = if (tiled) (t[323]?.first()?.toInt() ?: height) else (t[278]?.first()?.toInt() ?: height).coerceIn(1, height)
         val offsets = (if (tiled) t[324] else t[273]) ?: throw UnsupportedImageException("Keine Bilddaten")
         val counts = (if (tiled) t[325] else t[279]) ?: throw UnsupportedImageException("Keine Bilddaten")
+        if (blockW !in 1..65536 || blockH !in 1..65536) throw UnsupportedImageException("Kachelgröße ${blockW}x$blockH")
+        ReadGuard.buffers(width, height, pixelBytes)
+        ReadGuard.buffers(blockW, blockH, pixelBytes)
+        ReadGuard.buffers(width, height, 4)
         val across = (width + blockW - 1) / blockW
         val raw = ByteArray(width * height * pixelBytes)
         val blockRowBytes = blockW * pixelBytes
@@ -312,8 +332,8 @@ object TiffCodec {
                 2 -> for (c in 0..2) out[o + c] = sample(i, c).toByte()
                 5 -> {
                     // Ohne eingebettetes Profil mit dem Druckmodell der App (wie die Druckvorschau).
-                    val rgb = CmykModel.Coated.print(sample(i, 0) / 255f, sample(i, 1) / 255f, sample(i, 2) / 255f, sample(i, 3) / 255f)
-                    for (c in 0..2) out[o + c] = Math.round(rgb[c].coerceIn(0f, 1f) * 255f).toByte()
+                    val rgb = CmykModel.Coated.print8(sample(i, 0), sample(i, 1), sample(i, 2), sample(i, 3))
+                    out[o] = (rgb shr 16).toByte(); out[o + 1] = (rgb shr 8).toByte(); out[o + 2] = rgb.toByte()
                 }
                 3 -> {
                     val idx = if (bps == 1) raw[i * pixelBytes].toInt() and 0xFF else sample(i, 0)

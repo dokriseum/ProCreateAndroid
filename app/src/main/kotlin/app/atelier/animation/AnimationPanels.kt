@@ -1,5 +1,6 @@
 package app.atelier.animation
 
+import app.atelier.share.MediaSaver
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -185,6 +186,7 @@ fun AnimationExportDialog(
     busy: Boolean,
     onShare: (AnimationExportOptions) -> Unit,
     onSave: (AnimationExportOptions) -> Unit,
+    onGallery: (AnimationExportOptions) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var format by rememberSaveable { mutableStateOf(formats.first()) }
@@ -264,6 +266,11 @@ fun AnimationExportDialog(
         },
         dismissButton = {
             Row {
+                if (MediaSaver.supports(format.mimeType)) {
+                    TextButton(onClick = { onGallery(options) }, enabled = !busy, modifier = Modifier.testTag("animation-export-gallery")) {
+                        Text(stringResource(R.string.actions_gallery_short))
+                    }
+                }
                 OutlinedButton(onClick = { onSave(options) }, enabled = !busy, modifier = Modifier.testTag("animation-export-save")) {
                     Text(stringResource(R.string.actions_save_short))
                 }

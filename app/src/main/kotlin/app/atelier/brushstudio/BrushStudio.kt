@@ -118,7 +118,9 @@ fun BrushStudio(
     secondaryArgb: Int = 0xFFFFFFFF.toInt(),
     /** Eigene Bilder (importiert, BrushImageStore) zusätzlich zu den eingebauten. */
     customImages: List<String> = emptyList(),
-    testpad: @Composable (Brush, Modifier) -> Unit = { b, m -> Testpad(b, colorArgb, images, m, secondaryArgb) },
+    /** Eigenes Bild von der Platte, wenn das Testpad es braucht. */
+    loadImage: suspend (String) -> BrushImage? = { null },
+    testpad: @Composable (Brush, Modifier) -> Unit = { b, m -> Testpad(b, colorArgb, images, m, secondaryArgb, loadImage) },
 ) {
     var brush by remember(initial.id) { mutableStateOf(initial) }
     var category by rememberSaveable { mutableStateOf(StudioCategory.StrokePath) }
@@ -424,12 +426,13 @@ private fun ShapeSettings(
     fun style(change: BrushStyle.() -> BrushStyle) = edit(brush.copy(style = s.change()))
     ImageChoice(
         stringResource(R.string.studio_shape_source),
-        BrushTextures.shapeNames + customImages.filter(BrushTextures::isShape),
+        BrushTextures.shapeNames,
         brush.shape,
         { edit(brush.copy(shape = it)) },
         thumbnail,
         stringResource(R.string.studio_shape_round),
         "shape",
+        custom = customImages.filter(BrushTextures::isShape),
     )
     ToggleRow(stringResource(R.string.studio_invert), s.invertShape, { style { copy(invertShape = it) } }, "invert-shape", enabled = brush.shape != null)
     ParamSlider(
@@ -469,12 +472,13 @@ private fun GrainSettings(
     val moving = s.grainMode == GrainMode.Moving
     ImageChoice(
         stringResource(R.string.studio_grain_source),
-        BrushTextures.grainNames + customImages.filter(BrushTextures::isGrain),
+        BrushTextures.grainNames,
         brush.grain,
         { edit(brush.copy(grain = it)) },
         thumbnail,
         stringResource(R.string.studio_grain_none),
         "grain",
+        custom = customImages.filter(BrushTextures::isGrain),
     )
     ChoiceRow(
         stringResource(R.string.studio_grain_mode),

@@ -52,9 +52,9 @@ class ProcreateDocumentTest {
     private fun color(vararg c: Float): ByteArray =
         ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN).apply { c.forEach { putFloat(it) } }.array()
 
-    private class Built(val entries: Map<String, ByteArray>)
+    internal class Built(val entries: Map<String, ByteArray>)
 
-    private fun build(
+    internal fun build(
         bottomRows: Boolean = false,
         flipTiles: Boolean = false,
         bottomFirst: Boolean = false,

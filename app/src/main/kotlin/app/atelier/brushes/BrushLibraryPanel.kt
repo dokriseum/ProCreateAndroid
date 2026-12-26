@@ -1,5 +1,10 @@
 package app.atelier.brushes
 
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -263,22 +268,24 @@ fun BrushLibraryPanel(
                             RECENT_SET -> library.recentEntries
                             else -> library.set(openSet)?.brushIds.orEmpty()
                         }
-                        Column(
+                        // Nur die sichtbaren Zeilen entstehen, mit ihnen die Vorschauen (Spec 13 §1.5: 3000 Pinsel).
+                        val rows = rememberSaveable(openSet, saver = LazyListState.Saver) { LazyListState() }
+                        LazyColumn(
+                            state = rows,
                             modifier = Modifier
                                 .weight(1f)
                                 .nestedScroll(pullToSearch)
-                                .verticalScroll(rememberScrollState())
                                 .testTag("brush-rows"),
                         ) {
-                            if (ids.isEmpty()) {
+                            if (ids.isEmpty()) item {
                                 Text(
                                     stringResource(R.string.brushes_empty_set),
                                     style = MaterialTheme.typography.bodySmall,
                                     modifier = Modifier.padding(16.dp),
                                 )
                             }
-                            for (id in ids) {
-                                val brush = library.brush(id) ?: continue
+                            items(ids, key = { it }) { id ->
+                                val brush = library.brush(id) ?: return@items
                                 Box {
                                     BrushRow(
                                         brush = brush,
@@ -368,7 +375,8 @@ fun BrushLibraryPanel(
                                     }
                                     // Dual Brush: zweiter Teil aus demselben Set; der neue Pinsel heißt wie dieser (R02 §5).
                                     DropdownMenu(expanded = combining == id, onDismissRequest = { combining = null }) {
-                                        for (partner in library.findSet(id)?.brushIds.orEmpty().filter { library.canCombine(id, it) }) {
+                                        val partners = library.findSet(id)?.brushIds.orEmpty().filter { library.canCombine(id, it) }
+                                        MenuList(partners) { partner ->
                                             DropdownMenuItem(
                                                 text = { Text(library.brush(partner)?.name.orEmpty()) },
                                                 onClick = {
@@ -406,7 +414,7 @@ fun BrushLibraryPanel(
                                     }
                                 }
                             }
-                            if (!recent && openSet != null) {
+                            if (!recent && openSet != null) item {
                                 TextButton(
                                     onClick = { onNewBrush(openSet) },
                                     modifier = Modifier.testTag("brush-add"),
@@ -486,14 +494,13 @@ fun BrushLibraryPanel(
                         ) { Text(stringResource(R.string.brushes_cancel)) }
                     }
                     val result = remember(library, query) { library.search(query) }
-                    Column(
+                    LazyColumn(
                         modifier = Modifier
                             .weight(1f, fill = false)
                             .padding(top = 8.dp)
-                            .verticalScroll(rememberScrollState())
                             .testTag("brush-search-results"),
                     ) {
-                        if (query.isNotBlank() && result.isEmpty) {
+                        if (query.isNotBlank() && result.isEmpty) item {
                             Text(
                                 stringResource(R.string.brushes_search_none),
                                 style = MaterialTheme.typography.bodySmall,
@@ -534,17 +541,17 @@ fun BrushLibraryPanel(
                             }
                         }
                         if (result.here.isNotEmpty()) {
-                            SectionTitle(stringResource(R.string.brushes_search_here))
-                            result.here.forEach { hit(it, true) }
+                            item { SectionTitle(stringResource(R.string.brushes_search_here)) }
+                            items(result.here) { hit(it, true) }
                         }
                         for ((shelf, hits) in result.elsewhere) {
-                            SectionTitle(shelf.name)
-                            hits.forEach { hit(it, false) }
+                            item { SectionTitle(shelf.name) }
+                            items(hits) { hit(it, false) }
                         }
                         if (result.sets.isNotEmpty()) {
-                            SectionTitle(stringResource(R.string.brushes_search_sets))
-                            for (setId in result.sets) {
-                                val set = library.set(setId) ?: continue
+                            item { SectionTitle(stringResource(R.string.brushes_search_sets)) }
+                            items(result.sets) { setId ->
+                                val set = library.set(setId) ?: return@items
                                 SetRow(
                                     name = targetLabel(set),
                                     icon = set.displayIcon,
@@ -694,6 +701,18 @@ private sealed interface Deleting {
     data class Set(override val id: String, override val name: String) : Deleting
     data class Shelf(override val id: String, override val name: String) : Deleting
 }
+
+/** Einträge eines Menüs; viele in einer Liste fester Größe, damit nur die sichtbaren entstehen. */
+@Composable
+private fun MenuList(ids: List<String>, item: @Composable (String) -> Unit) {
+    if (ids.size <= MENU_LIMIT) {
+        for (id in ids) item(id)
+    } else {
+        LazyColumn(modifier = Modifier.size(width = 280.dp, height = 400.dp)) { items(ids) { item(it) } }
+    }
+}
+
+private const val MENU_LIMIT = 40
 
 @Composable
 private fun SectionTitle(text: String) {

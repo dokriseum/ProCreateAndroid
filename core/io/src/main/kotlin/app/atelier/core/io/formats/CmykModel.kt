@@ -60,6 +60,33 @@ class CmykModel private constructor(
         return FloatArray(3) { ch -> toSrgb((q[ch] * (1f + k * (blackYn[ch] - 1f))).pow(n)) }
     }
 
+    /** Volltöne nebeneinander und die Tonwertkurve als Tabelle, für [print8]. */
+    private val tones: ByteArray by lazy {
+        ByteArray(TONES + 1) { Math.round(toSrgb((it / TONES.toFloat()).pow(n)).coerceIn(0f, 1f) * 255f).toByte() }
+    }
+
+    /** Wie [print] für 8-Bit-Werte (0 = keine Farbe) als 0xRRGGBB, schnell genug für ganze Bilder. */
+    fun print8(c: Int, m: Int, y: Int, k: Int): Int {
+        val fc = c / 255f
+        val fm = m / 255f
+        val fy = y / 255f
+        val fk = k / 255f
+        var rgb = 0
+        for (ch in 0 until 3) {
+            fun row(at: Int): Float {
+                val a = primariesYn[at][ch]
+                val b = primariesYn[at + 2][ch]
+                val p = a + (primariesYn[at + 1][ch] - a) * fc
+                val q = b + (primariesYn[at + 3][ch] - b) * fc
+                return p + (q - p) * fm
+            }
+            val paper = row(0)
+            val v = (paper + (row(4) - paper) * fy) * (1f + fk * (blackYn[ch] - 1f))
+            rgb = (rgb shl 8) or (tones[Math.round(v.coerceIn(0f, 1f) * TONES)].toInt() and 0xFF)
+        }
+        return rgb
+    }
+
     /** Druckvorschau einer Farbe: [print] nach [separate]. */
     fun proof(r: Float, g: Float, b: Float): FloatArray {
         val cmyk = separate(r, g, b)
@@ -67,6 +94,8 @@ class CmykModel private constructor(
     }
 
     companion object {
+        private const val TONES = 8192
+
         /** Generisches CMYK, gestrichenes Papier (Druckmodell 1). */
         val Coated = CmykModel(
             arrayOf(

@@ -1,6 +1,7 @@
 package app.atelier.core.io.formats
 
 import app.atelier.core.document.BlendMode
+import app.atelier.core.io.WorkStep
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -13,6 +14,7 @@ object ZipEntries {
     fun read(bytes: ByteArray, maxEntryBytes: Long = 256L shl 20, maxTotalBytes: Long = 2048L shl 20, maxEntries: Int = 200_000): Map<String, ByteArray> {
         val out = LinkedHashMap<String, ByteArray>()
         var total = 0L
+        val most = minOf(maxTotalBytes, ReadGuard.limit())
         try {
             ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
                 val chunk = ByteArray(64 * 1024)
@@ -27,7 +29,7 @@ object ZipEntries {
                         if (n < 0) break
                         size += n
                         total += n
-                        if (size > maxEntryBytes || total > maxTotalBytes) throw IOException("ZIP zu groß")
+                        if (size > maxEntryBytes || total > most) throw TooLargeException("ZIP zu groß")
                         buffer.write(chunk, 0, n)
                     }
                     out[normalize(entry.name)] = buffer.toByteArray()
@@ -35,6 +37,8 @@ object ZipEntries {
             }
         } catch (e: ZipException) {
             throw IOException("Kein gültiges ZIP", e)
+        } catch (e: IllegalArgumentException) {
+            throw IOException("Kein gültiges ZIP", e)  // unlesbarer Eintragsname
         }
         return out
     }
@@ -52,7 +56,9 @@ object ZipEntries {
             }
             names
         }
-    } catch (e: ZipException) {
+    } catch (e: IOException) {
+        emptyList()
+    } catch (e: IllegalArgumentException) {
         emptyList()
     }
 }
@@ -86,17 +92,29 @@ object ProcreateDocument {
     fun isProcreate(names: Collection<String>): Boolean = names.any { it == ARCHIVE }
 
     /** Leinwandgröße aus dem Archiv (wie gespeichert, vor einer Drehung). */
-    fun size(archive: ByteArray): Pair<Int, Int> {
+    fun size(archive: ByteArray): Pair<Int, Int> = ReadGuard.run("Procreate") {
         val a = KeyedArchive(Plist.parse(archive))
         val doc = a.root() ?: throw UnsupportedImageException("Procreate: Archiv ohne Dokument")
-        return parseSize(a.string(doc["size"])) ?: throw UnsupportedImageException("Procreate: Größe fehlt")
+        parseSize(a.string(doc["size"])) ?: throw UnsupportedImageException("Procreate: Größe fehlt")
     }
 
     /**
      * Liest Ebenen, Gruppen, Masken, Füllmethoden, Deckkraft, Sichtbarkeit, Clipping und die Hintergrundfarbe (als
      * unterste Ebene [backgroundName], wenn sie nicht ausgeblendet ist).
      */
-    fun read(entries: Map<String, ByteArray>, decodePng: ((ByteArray) -> RgbaImage?)?, backgroundName: String): LayeredImage {
+    fun read(
+        entries: Map<String, ByteArray>,
+        decodePng: ((ByteArray) -> RgbaImage?)?,
+        backgroundName: String,
+        step: WorkStep = WorkStep.None,
+    ): LayeredImage = ReadGuard.run("Procreate") { readAll(entries, decodePng, backgroundName, step) }
+
+    private fun readAll(
+        entries: Map<String, ByteArray>,
+        decodePng: ((ByteArray) -> RgbaImage?)?,
+        backgroundName: String,
+        step: WorkStep,
+    ): LayeredImage {
         val archiveBytes = entries[ARCHIVE] ?: throw UnsupportedImageException("Keine Procreate-Datei")
         val a = try {
             KeyedArchive(Plist.parse(archiveBytes))
@@ -113,7 +131,7 @@ object ProcreateDocument {
             val m = CHUNK.find(name) ?: continue
             val folder = name.substringBeforeLast('/', "")
             if (folder.isEmpty()) continue
-            tilesByFolder.getOrPut(folder.substringAfterLast('/')) { HashMap() }[m.groupValues[1].toInt() to m.groupValues[2].toInt()] = data
+            tilesByFolder.getOrPut(folder.substringAfterLast('/')) { HashMap() }[(m.groupValues[1].toIntOrNull() ?: continue) to (m.groupValues[2].toIntOrNull() ?: continue)] = data
         }
         val grid = Grid(width, height, tileSize)
 
@@ -121,6 +139,7 @@ object ProcreateDocument {
         val nodes = a.list(doc["layers"]).mapNotNull { node(a, it as? Map<*, *>, tilesByFolder, grid, 0) }
         if (nodes.isEmpty()) throw UnsupportedImageException("Procreate: keine Ebenen")
         if (count(nodes) > MAX_LAYERS) throw UnsupportedImageException("Procreate: zu viele Ebenen")
+        ReadGuard.buffers(width, height, 4, buffers(nodes))
 
         val background = if (a.bool(doc["backgroundHidden"]) == true) null else backgroundColor(a.data(doc["backgroundColor"]))
 
@@ -134,7 +153,9 @@ object ProcreateDocument {
             for (i in px.indices step 4) { px[i] = c[0]; px[i + 1] = c[1]; px[i + 2] = c[2]; px[i + 3] = c[3] }
             layers.add(ImageLayer(backgroundName, px))
         }
-        emit(nodes, -1, layers, grid, choice, choice.bottomFirst)
+        val total = count(nodes)
+        var done = 0
+        emit(nodes, -1, layers, grid, choice, choice.bottomFirst) { step.at(done++.toFloat() / total) }
         val composite = a.obj(doc["composite"])?.let { c ->
             a.string(c["UUID"])?.let(tilesByFolder::get)?.let { assemble(it, grid, choice) }
         }
@@ -176,6 +197,10 @@ object ProcreateDocument {
 
     private fun count(nodes: List<Node>): Int = nodes.sumOf { 1 + (it.children?.let(::count) ?: 0) }
 
+    /** Bilder in Leinwandgröße, die das Lesen braucht: Ebenen und Masken. */
+    private fun buffers(nodes: List<Node>): Int =
+        nodes.sumOf { n -> n.children?.let(::buffers) ?: (if (n.mask == null) 1 else 2) }
+
     private fun node(
         a: KeyedArchive,
         o: Map<*, *>?,
@@ -204,12 +229,13 @@ object ProcreateDocument {
     }
 
     /** Ebenen von unten nach oben anfügen; Gruppen über ihrem Inhalt. */
-    private fun emit(nodes: List<Node>, parent: Int, out: MutableList<ImageLayer>, grid: Grid, layout: Layout, bottomFirst: Boolean) {
+    private fun emit(nodes: List<Node>, parent: Int, out: MutableList<ImageLayer>, grid: Grid, layout: Layout, bottomFirst: Boolean, each: () -> Unit) {
         val ordered = if (bottomFirst) nodes else nodes.asReversed()
         for (n in ordered) {
+            each()
             if (n.group) {
                 val start = out.size
-                emit(n.children.orEmpty(), -2, out, grid, layout, bottomFirst)
+                emit(n.children.orEmpty(), -2, out, grid, layout, bottomFirst, each)
                 val index = out.size
                 // Kinder zeigen vorerst auf -2: jetzt auf die Gruppe (nur die direkten, tiefere haben ihre eigene).
                 for (i in start until index) if (out[i].parent == -2) out[i] = out[i].withParent(index)

@@ -79,6 +79,8 @@ history/                             # optional: Undo-Historie (nicht persistier
 
 > **Stand M3-IO-07:** `.abr` über „Importieren" in der Pinselbibliothek (erkannt an der Version im Kopf; bei 6, 7 und 10 zusätzlich am ersten `8BIM`). Version 1/2: Einträge vom Typ 2 (Spitze) mit Abstand und – ab 2 – Unicode-Namen; berechnete Spitzen (Typ 1) werden übergangen. Version 6/7/10 (Unterversion 1 oder 2): Spitzen aus dem Abschnitt `samp`, Name und Abstand je Spitze aus `desc` über die Schlüssel `Nm  `, `Spcn` und `sampledData` (erster Name und letzter Abstand eines Blocks); andere Abschnitte (`patt` usw.) bleiben unbeachtet. Bilder 8 oder 16 Bit (oberes Byte), roh oder PackBits; 255 deckt voll (wie Weiß in eigenen Formbildern); lange Kante höchstens 2048 px (flächengemittelt verkleinert), höchstens 1000 Spitzen. Jede Spitze wird ein Pinsel mit Standardwerten und dieser Form (eigenes Bild); ohne Namen „Spitze N". Eine Spitze landet im Set „Importiert", mehrere in einem neuen Set mit dem Dateinamen. Nicht übernommen: Pinselvoreinstellungen (Dynamik, Streuung, Struktur, Dual Brush, Farbe), Muster. Nicht an echten Dateien geprüft; die Tests nutzen selbst gebaute Dateien nach öffentlichen Beschreibungen.
 
+> **Stand M4-IO-03:** PSD-Import liest auch CMYK und übernimmt einfache Textebenen als Text, wenn die Schrift da ist. Bilder, Pinsel und Paletten lassen sich mehrfach auswählen, PNG, JPEG, GIF und MP4 in die Gerätegalerie sichern, lange Aufträge abbrechen. Einzelheiten in Spec 13 §1.5.
+
 ## 4. Pinsel-, Paletten-, Verlaufsformat
 - `.atbrush`: ZIP mit `brush.json` (alle Parameter aus Spec 03, Schema versioniert) + `shape.png`, `grain.png`, `preview.png`, optional `signature.png`
 - `.atbrushset`: ZIP mit mehreren `.atbrush` + `set.json`

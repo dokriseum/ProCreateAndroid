@@ -22,15 +22,15 @@ object Lzo1x {
             return src[ip++].toInt() and 0xFF
         }
         fun literals(n: Int) {
-            if (n < 0 || ip + n > src.size) throw DecompressException("LZO: Literale außerhalb")
-            if (op + n > out.size) throw DecompressException("LZO: Ausgabe zu groß")
+            if (n < 0 || n > src.size - ip) throw DecompressException("LZO: Literale außerhalb")
+            if (n > out.size - op) throw DecompressException("LZO: Ausgabe zu groß")
             System.arraycopy(src, ip, out, op, n)
             ip += n
             op += n
         }
         fun copyMatch(pos: Int, n: Int) {
             if (pos < 0 || pos >= op) throw DecompressException("LZO: Rückverweis außerhalb")
-            if (op + n > out.size) throw DecompressException("LZO: Ausgabe zu groß")
+            if (n > out.size - op) throw DecompressException("LZO: Ausgabe zu groß")
             // Überlappend Byte für Byte (Wiederholungen).
             for (k in 0 until n) out[op + k] = out[pos + k]
             op += n
@@ -119,6 +119,7 @@ object Lzo1x {
 /** LZ4-Entpacken: Blockformat und Rahmenformat (Magie 0x184D2204), ohne Prüfsummen zu prüfen. */
 object Lz4 {
     private const val FRAME_MAGIC = 0x184D2204
+    private const val MAX_LENGTH = 1 shl 30
 
     fun isFrame(src: ByteArray): Boolean = src.size >= 7 && le32(src, 0) == FRAME_MAGIC
 
@@ -137,10 +138,10 @@ object Lz4 {
             if (raw == 0) break
             val uncompressed = raw and Int.MIN_VALUE != 0
             val size = raw and Int.MAX_VALUE
-            if (size < 0 || ip + size > src.size) throw DecompressException("LZ4: Block außerhalb")
+            if (size > src.size - ip) throw DecompressException("LZ4: Block außerhalb")
             val block = src.copyOfRange(ip, ip + size)
             val data = if (uncompressed) block else decompressBlock(block, maxOut - out.size())
-            if (out.size() + data.size > maxOut) throw DecompressException("LZ4: Ausgabe zu groß")
+            if (data.size > maxOut - out.size()) throw DecompressException("LZ4: Ausgabe zu groß")
             out.write(data)
             ip += size + if (blockChecksum) 4 else 0
         }
@@ -158,6 +159,7 @@ object Lz4 {
                     if (ip >= src.size) throw DecompressException("LZ4: Länge zu Ende")
                     val b = src[ip++].toInt() and 0xFF
                     len += b
+                    if (len > MAX_LENGTH) throw DecompressException("LZ4: Länge zu groß")
                     if (b != 255) break
                 }
             }
@@ -166,7 +168,7 @@ object Lz4 {
         while (ip < src.size) {
             val token = src[ip++].toInt() and 0xFF
             val lit = length(token shr 4)
-            if (ip + lit > src.size || op + lit > out.size) throw DecompressException("LZ4: Literale außerhalb")
+            if (lit > src.size - ip || lit > out.size - op) throw DecompressException("LZ4: Literale außerhalb")
             System.arraycopy(src, ip, out, op, lit)
             ip += lit
             op += lit
@@ -177,7 +179,7 @@ object Lz4 {
             val len = length(token and 0xF) + 4
             val pos = op - offset
             if (offset == 0 || pos < 0) throw DecompressException("LZ4: Rückverweis außerhalb")
-            if (op + len > out.size) throw DecompressException("LZ4: Ausgabe zu groß")
+            if (len > out.size - op) throw DecompressException("LZ4: Ausgabe zu groß")
             for (k in 0 until len) out[op + k] = out[pos + k]
             op += len
         }

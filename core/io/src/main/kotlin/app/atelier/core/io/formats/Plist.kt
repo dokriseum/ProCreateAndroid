@@ -19,7 +19,13 @@ object Plist {
     private const val MAX_OBJECTS = 4_000_000
     private const val MAX_DEPTH = 256
 
-    fun parse(bytes: ByteArray): Any? = when {
+    fun parse(bytes: ByteArray): Any? = try {
+        ReadGuard.run("Plist") { parseAny(bytes) }
+    } catch (e: UnsupportedImageException) {
+        throw PlistException(e.message.orEmpty())
+    }
+
+    private fun parseAny(bytes: ByteArray): Any? = when {
         bytes.size >= 8 && String(bytes, 0, 6, Charsets.US_ASCII) == "bplist" -> Binary(bytes).top()
         else -> Xml(String(bytes, Charsets.UTF_8)).document()
     }
@@ -33,6 +39,7 @@ object Plist {
         private val topIndex: Int
         private val offsets: IntArray
         private val cache = HashMap<Int, Any?>()
+        private val open = HashSet<Int>()
 
         init {
             if (b.size < 40) throw PlistException("Binäre Plist zu kurz")
@@ -45,7 +52,7 @@ object Plist {
             if (offsetSize !in 1..8 || refSize !in 1..8 || n <= 0 || n > MAX_OBJECTS || top !in 0 until n) {
                 throw PlistException("Binäre Plist: ungültiger Anhang")
             }
-            if (table < 8 || table + n * offsetSize > t) throw PlistException("Binäre Plist: Versatztabelle außerhalb")
+            if (table < 8 || table > t || table + n * offsetSize > t) throw PlistException("Binäre Plist: Versatztabelle außerhalb")
             count = n.toInt()
             topIndex = top.toInt()
             offsets = IntArray(count) { i ->
@@ -68,9 +75,11 @@ object Plist {
             if (index !in 0 until count) throw PlistException("Binäre Plist: Verweis außerhalb")
             if (depth > MAX_DEPTH) throw PlistException("Binäre Plist zu tief verschachtelt")
             if (cache.containsKey(index)) return cache[index]
+            // Verweise im Kreis: sonst vervielfachen sie sich mit jeder Stufe.
+            if (!open.add(index)) throw PlistException("Binäre Plist verweist auf sich selbst")
             val v = read(offsets[index], depth)
-            // Nur einfache Werte zwischenspeichern; Sammlungen sind selten mehrfach verwiesen.
-            if (v !is List<*> && v !is Map<*, *>) cache[index] = v
+            open.remove(index)
+            cache[index] = v
             return v
         }
 

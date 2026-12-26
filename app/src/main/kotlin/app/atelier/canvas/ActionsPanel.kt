@@ -1,5 +1,6 @@
 package app.atelier.canvas
 
+import app.atelier.share.MediaSaver
 import app.atelier.spokenAs
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
@@ -116,6 +117,9 @@ interface CanvasActions {
     /** Video › Zeitraffer exportieren: volle Länge oder auf 30 Sekunden gekürzt. */
     fun exportTimelapse(short: Boolean) {}
 
+    /** Video › Zeitraffer in die Galerie des Geräts sichern. */
+    fun timelapseToGallery(short: Boolean) {}
+
     fun setTimelapseRecording(on: Boolean) {}
 
     fun setTimelapseQuality(quality: TimelapseQuality) {}
@@ -134,6 +138,12 @@ interface CanvasActions {
 
     /** Teilen › 3D: Modell, Bild der Ansicht, Rundumansicht oder Textur; mit [save] über „Speichern unter". */
     fun share3D(kind: app.atelier.model3d.Share3D, save: Boolean) {}
+
+    /** Teilen › 3D: Bilder und Videos in die Galerie des Geräts (Spec 13 §1.5). */
+    fun share3DToGallery(kind: app.atelier.model3d.Share3D) {}
+
+    /** Teilen › In Galerie sichern: PNG und JPEG (Spec 13 §1.5). */
+    fun saveToGallery(options: ExportOptions) {}
 
     /** Hilfe › Erweiterte Einstellungen (R01 §8.3). */
     fun advancedSettings() {}
@@ -387,6 +397,8 @@ fun ActionsPanel(
                     ActionRow(stringResource(R.string.timelapse_replay), "timelapse-replay", actions::playTimelapse)
                     ActionRow(stringResource(R.string.timelapse_export_full), "timelapse-export-full") { actions.exportTimelapse(short = false) }
                     ActionRow(stringResource(R.string.timelapse_export_short), "timelapse-export-short") { actions.exportTimelapse(short = true) }
+                    ActionRow(stringResource(R.string.timelapse_gallery_full), "timelapse-gallery-full") { actions.timelapseToGallery(short = false) }
+                    ActionRow(stringResource(R.string.timelapse_gallery_short), "timelapse-gallery-short") { actions.timelapseToGallery(short = true) }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             stringResource(R.string.timelapse_record),
@@ -486,7 +498,7 @@ fun ActionsPanel(
                     if (busy) {
                         Text(stringResource(R.string.actions_busy), style = MaterialTheme.typography.bodyMedium)
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             onClick = { actions.share(options) },
                             enabled = !busy,
@@ -497,6 +509,13 @@ fun ActionsPanel(
                             enabled = !busy,
                             modifier = Modifier.testTag("actions-save"),
                         ) { Text(stringResource(R.string.actions_save_as)) }
+                        if (MediaSaver.supports(format.mimeType)) {
+                            OutlinedButton(
+                                onClick = { actions.saveToGallery(options) },
+                                enabled = !busy,
+                                modifier = Modifier.testTag("actions-gallery"),
+                            ) { Text(stringResource(R.string.actions_save_gallery)) }
+                        }
                     }
                     Text(
                         stringResource(R.string.actions_share_layers),
@@ -546,6 +565,13 @@ fun ActionsPanel(
                                     enabled = !busy,
                                     modifier = Modifier.testTag("actions-3d-${kind.name}-save"),
                                 ) { Text(stringResource(R.string.actions_save_short)) }
+                                if (MediaSaver.supports(kind.mimeType)) {
+                                    TextButton(
+                                        onClick = { actions.share3DToGallery(kind) },
+                                        enabled = !busy,
+                                        modifier = Modifier.testTag("actions-3d-${kind.name}-gallery"),
+                                    ) { Text(stringResource(R.string.actions_gallery_short)) }
+                                }
                             }
                         }
                     }

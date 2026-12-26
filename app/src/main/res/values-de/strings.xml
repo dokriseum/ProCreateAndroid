@@ -316,7 +316,6 @@
     <string name="actions_share_title">Bild teilen</string>
     <string name="actions_saved">Bild gespeichert.</string>
     <string name="actions_export_error">Das Bild konnte nicht erstellt werden.</string>
-    <string name="actions_import_error">Das Bild konnte nicht gelesen werden.</string>
     <string name="layer_inserted_image">Eingefügtes Bild</string>
     <string name="gallery_import">Importieren</string>
     <string name="gallery_photo">Foto</string>
@@ -486,7 +485,6 @@
     <string name="brushes_import">Importieren</string>
     <string name="brushes_share">Teilen</string>
     <string name="brushes_share_title">Pinsel teilen</string>
-    <string name="brushes_import_failed">Die Datei ließ sich nicht als Pinsel oder Pinselset lesen.</string>
     <string name="brushes_imported_set">Importiert</string>
     <string name="studio_custom_image">Eigenes Bild</string>
     <plurals name="brushes_imported">
@@ -929,7 +927,6 @@
     <string name="gallery_sort_name">Name</string>
     <string name="gallery_sort_modified">Zuletzt geändert</string>
     <string name="gallery_sort_created">Erstellt</string>
-    <string name="gallery_importing">%1$d Dateien werden importiert …</string>
     <plurals name="gallery_import_some_failed">
         <item quantity="one">%1$d Datei konnte nicht importiert werden.</item>
         <item quantity="other">%1$d Dateien konnten nicht importiert werden.</item>
@@ -1115,7 +1112,6 @@
     <string name="animation_export_alpha">Alpha-Schwelle</string>
     <string name="animation_export_summary">%1$d Frames · %2$s s · %3$d × %4$d px</string>
     <string name="animation_exporting">Animation wird exportiert …</string>
-    <string name="animation_export_failed">Die Animation ließ sich nicht exportieren</string>
     <string name="quick_action_animation_assist">Animationsassistent</string>
     <string name="actions_tab_help">Hilfe</string>
     <string name="help_advanced">Erweiterte Einstellungen</string>
@@ -1156,7 +1152,6 @@
     <string name="model3d_part_selected">Malen nur auf „%1$s\"</string>
     <string name="model3d_part_cleared">Malen auf dem ganzen Modell</string>
     <string name="model3d_flat_for_tool">Dieses Werkzeug arbeitet auf der flachen Textur</string>
-    <string name="model3d_import_failed">Das 3D-Modell ließ sich nicht lesen</string>
     <string name="light_studio">Lichtstudio</string>
     <string name="light_lights">Lichter</string>
     <string name="light_name">Licht %1$d</string>
@@ -1214,4 +1209,40 @@
     <string name="pressure_offset_none">Berühre die Leinwand erst mit dem Stift. Der Versatz wird je Stift gespeichert.</string>
     <string name="pressure_offset_x">Nach rechts: %1$.1f mm</string>
     <string name="pressure_offset_y">Nach unten: %1$.1f mm</string>
+    <!-- Import und Export (Spec 13 §1.5) -->
+    <string name="work_cancel">Abbrechen</string>
+    <string name="work_canceling">Wird abgebrochen …</string>
+    <string name="work_percent">%1$d %%</string>
+    <string name="work_importing">Dateien werden importiert …</string>
+    <string name="work_saving">Wird gespeichert …</string>
+    <string name="work_busy">Es läuft noch ein Import oder Export.</string>
+    <string name="actions_save_gallery">In Galerie sichern</string>
+    <string name="actions_gallery_short">In Galerie</string>
+    <string name="actions_saved_gallery">In der Galerie gesichert.</string>
+    <string name="timelapse_gallery_full">In Galerie sichern, volle Länge</string>
+    <string name="timelapse_gallery_short">In Galerie sichern, 30 Sekunden</string>
+    <string name="brushes_exporting">Pinseldatei wird erstellt …</string>
+    <string name="brushes_export_failed">Die Pinseldatei konnte nicht erstellt werden.</string>
+    <string name="import_problem_unreadable">Datei nicht lesbar oder kein Zugriff.</string>
+    <string name="import_problem_too_large">Zu groß für dieses Gerät.</string>
+    <string name="import_problem_damaged">Beschädigt oder in einem unbekannten Format.</string>
+    <string name="import_problem_device_full">Kein Speicherplatz mehr auf dem Gerät.</string>
+    <string name="import_problem_layers">Diese Leinwand kann nicht mehr Ebenen aufnehmen.</string>
+    <string name="import_problem_failed">Konnte nicht angelegt werden.</string>
+    <plurals name="import_text_as_image">
+        <item quantity="one">%1$d Textebene als Bild übernommen</item>
+        <item quantity="other">%1$d Textebenen als Bild übernommen</item>
+    </plurals>
+    <plurals name="import_text_font_missing">
+        <item quantity="one">%1$d Textebene als Bild übernommen, Schrift fehlt: %2$s</item>
+        <item quantity="other">%1$d Textebenen als Bild übernommen, Schrift fehlt: %2$s</item>
+    </plurals>
+    <plurals name="palettes_imported">
+        <item quantity="one">%1$d Palette hinzugefügt</item>
+        <item quantity="other">%1$d Paletten hinzugefügt</item>
+    </plurals>
+    <plurals name="gallery_share_some_failed">
+        <item quantity="one">%1$d Leinwand konnte nicht exportiert werden.</item>
+        <item quantity="other">%1$d Leinwände konnten nicht exportiert werden.</item>
+    </plurals>
 </resources>
