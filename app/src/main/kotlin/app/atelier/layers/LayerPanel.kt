@@ -1,5 +1,6 @@
 package app.atelier.layers
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -26,9 +27,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
+import app.atelier.core.ui.AlertDialog
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenu
+import app.atelier.core.ui.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -220,6 +221,10 @@ fun LayerPanel(
     var blendFor by remember { mutableStateOf<LayerId?>(null) }
     var renaming by remember { mutableStateOf<LayerId?>(null) }
     var bulkOpen by remember { mutableStateOf(false) }
+
+    // Zurück schließt das Innerste zuerst (Spec 13 §8.1): aufgezogene Zeile, dann die Mehrfachauswahl, dann das Panel.
+    BackHandler(enabled = selection.isNotEmpty()) { selection = emptySet() }
+    BackHandler(enabled = revealed != null) { revealed = null }
 
     val rows = rowsOf(document)
     // Ausgewählt (Sammelmenü): aktive und sekundäre Ebenen, von unten nach oben; Gelöschtes fällt heraus.

@@ -139,7 +139,7 @@ private fun keyLabel(e: KeyboardShortcuts.Entry): String {
 }
 
 @Composable
-private fun PanelFrame(title: Int, tag: String, onClose: () -> Unit, modifier: Modifier, content: @Composable () -> Unit) {
+internal fun PanelFrame(title: Int, tag: String, onClose: () -> Unit, modifier: Modifier, content: @Composable () -> Unit) {
     Surface(
         modifier = modifier.width(560.dp).testTag(tag),
         shape = RoundedCornerShape(12.dp),
@@ -158,7 +158,7 @@ private fun PanelFrame(title: Int, tag: String, onClose: () -> Unit, modifier: M
 }
 
 @Composable
-private fun Setting(title: Int, hint: Int, tag: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun Setting(title: Int, hint: Int, tag: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
             Text(stringResource(title), style = MaterialTheme.typography.bodyLarge)

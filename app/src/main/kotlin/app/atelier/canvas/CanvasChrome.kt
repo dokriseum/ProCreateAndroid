@@ -65,7 +65,9 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.coerceIn
 import androidx.compose.ui.unit.dp
 import app.atelier.R
 import kotlinx.coroutines.delay
@@ -76,7 +78,6 @@ import kotlin.math.roundToInt
 private const val BUBBLE_LINGER_MS = 1500L
 
 private val BarHeight = 52.dp
-private val SliderLength = 180.dp
 private val SliderWidth = 36.dp
 
 /** Ziehen der Farbe vom Farbknopf (ColorDrop, Spec 05 §3); Punkte in Root-Koordinaten. */
@@ -374,6 +375,7 @@ fun CanvasSidebar(
     onModifyTap: () -> Unit = {},
     onModifyHold: (Boolean) -> Unit = {},
     repeatDelayMs: Long = REPEAT_DELAY_MS,
+    sliderLength: Dp = SidebarLayout.SLIDER_LENGTH,
 ) {
     val values = tools.current
     Box(
@@ -401,6 +403,7 @@ fun CanvasSidebar(
                     preview = { v, color -> drawCircle(color, radius = min(size.minDimension / 2f,
                         size.minDimension / 2f * (ToolState.brushDiameter(v) / 120f).coerceIn(0.06f, 1f))) },
                     onRight = onRight,
+                    length = sliderLength,
                     modifier = Modifier.testTag("sidebar-size"),
                 )
                 ModifyButton(eyedropperArmed, onModifyTap, onModifyHold)
@@ -412,6 +415,7 @@ fun CanvasSidebar(
                     onToggleMark = onToggleOpacityMark,
                     preview = { v, color -> drawCircle(color.copy(alpha = v)) },
                     onRight = onRight,
+                    length = sliderLength,
                     modifier = Modifier.testTag("sidebar-opacity"),
                 )
                 RepeatingButton("↶", stringResource(R.string.history_undo), canUndo, onUndo,
@@ -494,6 +498,7 @@ fun SidebarSlider(
     preview: DrawScope.(Float, Color) -> Unit,
     modifier: Modifier = Modifier,
     onRight: Boolean = false,
+    length: Dp = SidebarLayout.SLIDER_LENGTH,
 ) {
     val change by rememberUpdatedState(onValueChange)
     val currentMarks by rememberUpdatedState(marks)
@@ -521,7 +526,7 @@ fun SidebarSlider(
         Canvas(
             modifier = modifier
                 .width(SliderWidth)
-                .height(SliderLength)
+                .height(length)
                 .semantics {
                     contentDescription = description
                     stateDescription = percentText
@@ -665,4 +670,19 @@ fun ViewportHud(viewport: CanvasViewport, modifier: Modifier = Modifier) {
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
         )
     }
+}
+
+/** Höhe der Seitenleiste: die Regler geben nach, Tasten und Abstände bleiben. */
+object SidebarLayout {
+    val SLIDER_LENGTH = 180.dp
+    private val MIN_SLIDER = 48.dp
+
+    /** Griff, □, zwei Tasten und Abstände. */
+    private val FIXED = 220.dp
+    private val MARGIN = 8.dp
+
+    /** Reglerlänge, mit der die Leiste in [free] passt. */
+    fun sliderLength(free: Dp): Dp = ((free - FIXED - MARGIN * 2) / 2).coerceIn(MIN_SLIDER, SLIDER_LENGTH)
+
+    fun height(sliderLength: Dp): Dp = FIXED + sliderLength * 2
 }

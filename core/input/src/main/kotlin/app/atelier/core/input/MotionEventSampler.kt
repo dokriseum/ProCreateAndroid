@@ -51,6 +51,9 @@ class MotionEventSampler(
     /** Der Zeiger hat einen begonnenen, noch offenen Strich. */
     fun isStroking(pointerId: Int): Boolean = contacts.isOpen(pointerId)
 
+    /** Irgendein Strich ist begonnen und noch offen. */
+    val isStroking: Boolean get() = contacts.anyOpen
+
     /** Verwirft den Strich eines Zeigers, etwa wenn seine Berührung zur Geste wird oder ein Handballen ist. */
     fun cancelPointer(pointerId: Int, tool: ToolType, timestampNanos: Long) {
         contacts.close(pointerId)

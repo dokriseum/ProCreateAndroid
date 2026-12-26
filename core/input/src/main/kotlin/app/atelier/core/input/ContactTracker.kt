@@ -113,6 +113,8 @@ class ContactTracker {
 
     fun isOpen(id: Int): Boolean = contacts.getOrNull(id)?.state == OPEN
 
+    val anyOpen: Boolean get() = contacts.any { it.state == OPEN }
+
     /**
      * Schließt noch offene Kontakte und meldet jeden begonnenen Strich an [end]: alle, oder nur die von [device] und mit
      * [stylusOnly] nur die eines Stifts. Rückgabe: Anzahl der Striche.

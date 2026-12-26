@@ -52,7 +52,9 @@ Lange drücken auf Wischen/Radieren → „Mit aktuellem Pinsel" übernehmen.
 - Vier-Finger-Tipp oder Button in Aktionen → alle UI-Elemente ausblenden
 - Erneut Vier-Finger-Tipp → einblenden
 
-> **Stand M2-UI-03:** Zusätzlich Aktionen › Leinwand › Vollbild, als Auslöser auch Tippen auf □ und als QuickMenu-Aktion; der Vier-Finger-Tipp lässt sich in der Gestensteuerung abschalten. Automatisches Vollbild beim Malen folgt.
+> **Stand M2-UI-03:** Zusätzlich Aktionen › Leinwand › Vollbild, als Auslöser auch Tippen auf □ und als QuickMenu-Aktion; der Vier-Finger-Tipp lässt sich in der Gestensteuerung abschalten.
+
+> **Stand M4-UI-06:** Automatisches Vollbild umgesetzt (Standard an): Leisten, die die Leinwand verdecken, treten während des Strichs zurück und kommen nach 0,7 s (einstellbar) wieder; Einzelheiten in Spec 13 §8.1.
 
 ## 2. Leinwand-Navigation
 
@@ -170,7 +172,7 @@ Oben mittig, kurz (1,2 s): „Rückgängig: Pinselstrich", „Ebene 3 geleert", 
 ## Ergänzungen aus dem Handbuch (siehe referenz/R01)
 - [ ] Slider: Tippen auf eine Stelle springt zum Wert; Seitenleiste herausziehbar und verschiebbar; Seitenleiste ausblendbar
 - [ ] **Größen-/Deckkraft-Marken:** bis 4 + 4 pro Pinsel und Werkzeug (R02 §1)
-- [ ] Vollbild-Indikator oben links zum Zurückkehren; **Automatisches Vollbild** beim Malen
+- [x] Vollbild-Indikator oben links zum Zurückkehren; **Automatisches Vollbild** beim Malen
 - [ ] QuickMenu: standardmäßig **aus**; Standardbelegung Neue Ebene, Horizontal spiegeln, Kopieren, Nach unten zusammenführen, Ebene leeren, Vertikal spiegeln; **59 Aktionen** (R01 §7); **unbegrenzte Profile**
 - [ ] Kopieren-&-Einfügen-Menü mit Nummern 1–6 (Zifferntasten)
 - [ ] **Ebenenauswahl per Berührung** mit Popup bei Überlappung

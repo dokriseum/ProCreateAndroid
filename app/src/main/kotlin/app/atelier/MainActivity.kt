@@ -21,12 +21,22 @@ import app.atelier.share.ImageShare
 import androidx.activity.compose.BackHandler
 import androidx.lifecycle.Lifecycle
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.AlertDialog
+import app.atelier.core.ui.AlertDialog
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
+import app.atelier.canvas.BarRetreat
+import app.atelier.canvas.SidebarLayout
+import app.atelier.canvas.RetreatBar
+import app.atelier.canvas.retreating
+import app.atelier.prefs.DEFAULT_WORKSPACE
+import app.atelier.prefs.InterfacePanel
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.LaunchedEffect
@@ -219,6 +229,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.testTag
@@ -413,9 +424,9 @@ class MainActivity : ComponentActivity() {
         cropTool = CropTool(CropModel(doc.width, doc.height)).also { it.dpi = canvasDpi }
         // Ganze Leinwand zwischen oberer Leiste und Bedienfeld zeigen, damit alle Griffe erreichbar sind.
         viewBeforeCrop = viewport
-        val density = resources.displayMetrics.density
+        val density = uiDensity
         val top = barHeightPx + CROP_MARGIN_DP * density
-        val bottom = surfaceHeight - CROP_PANEL_DP * density
+        val bottom = surfaceHeight - safeEdges.bottom - CROP_PANEL_DP * density
         if (surfaceWidth > 0 && bottom - top > 100f) {
             val area = CanvasViewport.fit(surfaceWidth, (bottom - top).toInt(), doc.width, doc.height)
             showView(area.copy(originY = area.originY + top, fitted = false))
@@ -729,6 +740,11 @@ class MainActivity : ComponentActivity() {
         override fun gestureControls() {
             actionsOpen = false
             gestureSettingsOpen = true
+        }
+
+        override fun interfaceSettings() {
+            actionsOpen = false
+            interfaceOpen = true
         }
 
         override fun pressureSettings() {
@@ -1402,6 +1418,128 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Größe der Oberfläche eingerechnet: Pixel je dp der Bedienelemente, für Maße außerhalb von Compose. */
+    private val uiDensity: Float get() = resources.displayMetrics.density * prefs.interfaceScale
+
+    /**
+     * Ränder der Oberfläche, die Kameraausschnitt und Systemleisten verdecken, in Pixeln. Null, wenn schon die ganze
+     * Fläche Abstand hält („Rand frei halten").
+     */
+    private var safeEdges by mutableStateOf(androidx.compose.ui.geometry.Rect.Zero)
+
+    private var interfaceOpen by mutableStateOf(false)
+
+    /** Automatisches Vollbild (Spec 13 §8.1). */
+    private val barRetreat = BarRetreat()
+    private var barReturn: Job? = null
+    private var retreatFrom: Offset? = null
+    private var lastStrokeStylus = false
+
+    /** Nach jedem Event an den Kern: läuft ein Strich, treten verdeckende Leisten zurück, sonst kommen sie nach der Pause. */
+    private fun retreatBars(event: MotionEvent, slop: Int) {
+        val stroking = inputListener?.isStroking == true
+        if (!stroking) {
+            retreatFrom = null
+            if (barRetreat.hidden.isNotEmpty() && barReturn == null) {
+                barReturn = lifecycleScope.launch {
+                    delay(prefs.autoHidePauseMs.toLong())
+                    barRetreat.showAll()
+                    barReturn = null
+                }
+            }
+            return
+        }
+        val stylus = (0 until event.pointerCount).firstOrNull { isStylus(event.getToolType(it)) }
+        val p = Offset(event.getX(stylus ?: 0), event.getY(stylus ?: 0))
+        lastStrokeStylus = stylus != null
+        // Schon zurückgetretene Leisten bleiben weg, wenn der nächste Strich vor Ablauf der Pause beginnt.
+        barReturn?.cancel()
+        barReturn = null
+        val from = retreatFrom ?: p.also { retreatFrom = it }
+        // Erst eine echte Bewegung zählt: Tippen und beginnende Fingergesten lassen die Leisten stehen.
+        if (!prefs.autoHideBars || (p - from).getDistance() <= slop) return
+        val doc = document ?: return
+        val mapping = if (is3DShown) null else canvasMapping()
+        val w = doc.width.toFloat()
+        val h = doc.height.toFloat()
+        barRetreat.strokeRunning(mapping?.let { m -> listOf(Offset(0f, 0f), Offset(w, 0f), Offset(w, h), Offset(0f, h)).map(m::toScreen) })
+    }
+
+    private fun showBars() {
+        barReturn?.cancel()
+        barReturn = null
+        barRetreat.showAll()
+    }
+
+    /**
+     * Zurück-Geste (Spec 13 §8.1): immer das Innerste zuerst – Menü, Panel, Werkzeug, Vollbild, zuletzt die Leinwand.
+     * Innere Ansichten eines Panels fangen die Geste selbst ab. Ein Werkzeug wird dabei wie beim Werkzeugwechsel
+     * übernommen (Rückgängig nimmt es zurück); nur Zuschneiden wird verworfen.
+     */
+    private fun goBack() {
+        when {
+            cropBusy || closing -> Unit
+            quickMenuAt != null -> closeQuickMenu()
+            layerPick != null -> layerPick = null
+            copyMenuOpen -> copyMenuOpen = false
+            interfaceOpen -> interfaceOpen = false
+            pressureOpen -> pressureOpen = false
+            gestureSettingsOpen -> gestureSettingsOpen = false
+            advancedOpen -> advancedOpen = false
+            shortcutsOpen -> shortcutsOpen = false
+            logOpen -> logOpen = false
+            referenceOpen && referenceWindow.fullscreen && referenceWindow.mode == ReferenceMode.Face ->
+                referenceWindow = referenceWindow.copy(fullscreen = false)
+            layerOpacityOpen -> layerOpacityOpen = false
+            animationSettingsOpen -> animationSettingsOpen = false
+            !fullscreen && actionsOpen -> actionsOpen = false
+            !fullscreen && colorOpen -> colorOpen = false
+            !fullscreen && libraryOpen -> libraryOpen = false
+            !fullscreen && layersOpen -> layersOpen = false
+            lightStudioOpen -> lightStudioOpen = false
+            animationJob != null -> stopAnimation()
+            textEditing != null -> endTextEdit(apply = true)
+            guideEditing -> endGuideEdit(apply = true)
+            cropTool != null -> cancelCrop()
+            adjustSettings != null -> finishAdjust(apply = true)
+            transformTool != null -> finishTransform()
+            selecting -> {
+                selecting = false
+                selectionTool.reset()
+            }
+            recolor.active || continueFill || continueOffer -> endContinueFill()
+            shapeEditing -> dismissShape()
+            eyedropperArmed -> eyedropperArmed = false
+            fullscreen -> fullscreen = false
+            else -> closeToGallery()
+        }
+    }
+
+    /** Menüs schließt jede Berührung der Leinwand; Panels nur, wenn sie beim Malen nicht offen bleiben sollen. */
+    private fun touchCloses(): Boolean = actionsOpen || copyMenuOpen || layerPick != null || (
+        !prefs.keepPanelsOpen && (
+            layersOpen || libraryOpen || colorOpen || gestureSettingsOpen || pressureOpen || interfaceOpen || layerOpacityOpen
+            )
+        )
+
+    /** Schließt, was [touchCloses] meint; true, wenn etwas offen war (dann malt die Berührung nicht). */
+    private fun closeByTouch(): Boolean {
+        if (!touchCloses()) return false
+        actionsOpen = false
+        copyMenuOpen = false
+        layerPick = null
+        if (!prefs.keepPanelsOpen) {
+            layersOpen = false
+            libraryOpen = false
+            colorOpen = false
+            gestureSettingsOpen = false
+            pressureOpen = false
+            interfaceOpen = false
+            layerOpacityOpen = false
+        }
+        return true
+    }
+
     /** Druckkurve und Spitzen-Anbindung an die Eingabe, Sichtbarkeit der Auswahlmaske an die Engine. */
     private fun applyPrefs() {
         inputListener?.pressure?.let {
@@ -1415,10 +1553,12 @@ class MainActivity : ComponentActivity() {
         if (!engine.isClosed) {
             engine.setSelectionVisibility(prefs.selectionMaskVisibility)
             engine.setSpeedDistance(prefs.speedDistancePx.toFloat())
+            engine.setWorkspaceColor(prefs.workspaceColor ?: DEFAULT_WORKSPACE)
         }
         controller.simplifiedUndo = prefs.simplifiedUndo
         timelapse?.globallyDisabled = prefs.timelapseDisabled
         projectCanvas.enabled = prefs.projectCanvas
+        if (!prefs.autoHideBars) showBars()
         restoreView()
     }
 
@@ -1859,6 +1999,7 @@ class MainActivity : ComponentActivity() {
         actionsOpen = false
         copyMenuOpen = false
         pressureOpen = false
+        interfaceOpen = false
         advancedOpen = false
         shortcutsOpen = false
         logOpen = false
@@ -1869,8 +2010,11 @@ class MainActivity : ComponentActivity() {
     private fun openQuickMenu(x: Float, y: Float, glide: Boolean) {
         closePanels()
         endContinueFill()
-        val outer = with(androidx.compose.ui.unit.Density(this)) { (QUICK_MENU_RADIUS + QUICK_MENU_SLOT / 2).toPx() }
-        quickMenuAt = QuickMenuMath.clampCenter(Offset(x, y), outer, surfaceWidth.toFloat(), surfaceHeight.toFloat())
+        val outer = (QUICK_MENU_RADIUS + QUICK_MENU_SLOT / 2).value * uiDensity
+        val edge = safeEdges
+        quickMenuAt = QuickMenuMath.clampCenter(
+            Offset(x - edge.left, y - edge.top), outer, surfaceWidth - edge.left - edge.right, surfaceHeight - edge.top - edge.bottom,
+        ) + Offset(edge.left, edge.top)
         quickMenuGlide = glide
         quickMenuHighlight = null
     }
@@ -2745,12 +2889,13 @@ class MainActivity : ComponentActivity() {
         if (surfaceWidth <= 0 || surfaceHeight <= 0) return null
         if (!prefs.fitWithinInterface || fullscreen) return CanvasViewport.fit(surfaceWidth, surfaceHeight, doc.width, doc.height)
         // Erweiterte Einstellungen: zwischen oberer Leiste und Seitenleiste einpassen.
-        val side = SIDEBAR_INSET.value * resources.displayMetrics.density
+        val side = SIDEBAR_INSET.value * uiDensity
         return CanvasViewport.fit(
             surfaceWidth, surfaceHeight, doc.width, doc.height,
-            left = if (prefs.rightHandedInterface) 0f else side,
+            left = safeEdges.left + if (prefs.rightHandedInterface) 0f else side,
             top = barHeightPx,
-            right = if (prefs.rightHandedInterface) side else 0f,
+            right = safeEdges.right + if (prefs.rightHandedInterface) side else 0f,
+            bottom = safeEdges.bottom,
         )
     }
 
@@ -3186,19 +3331,44 @@ class MainActivity : ComponentActivity() {
         // Diagnose-Overlay nur in debugfähigen Builds (Spec 10 §2, M0-QA-01).
         val showLatency = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
         setContent {
-            AtelierTheme(lightInterface = prefs.lightInterface) {
-                Scaffold { padding ->
+            AtelierTheme(lightInterface = prefs.lightInterface, interfaceScale = prefs.interfaceScale) {
+                // Bereich, den Kameraausschnitt und Systemleisten verdecken (Spec 13 §8.1): Bedienelemente halten immer
+                // Abstand, die Leinwand nur mit „Rand frei halten".
+                val safe = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+                val around = prefs.workspaceColor?.let { Color(it) } ?: MaterialTheme.colorScheme.background
+                val behindBars = if (prefs.keepEdgesFree) around else Color(prefs.workspaceColor ?: DEFAULT_WORKSPACE)
+                LaunchedEffect(behindBars) {
+                    androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
+                        isAppearanceLightStatusBars = behindBars.luminance() > 0.5f
+                        isAppearanceLightNavigationBars = isAppearanceLightStatusBars
+                    }
+                }
+                // Vor allen anderen angemeldet: innere Ansichten kommen bei der Zurück-Geste zuerst dran.
+                BackHandler(onBack = ::goBack)
+                Scaffold(containerColor = around, contentColor = MaterialTheme.colorScheme.onBackground, contentWindowInsets = WindowInsets(0)) { padding ->
                     BoxWithConstraints(
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(padding)
+                            .then(if (prefs.keepEdgesFree) Modifier.windowInsetsPadding(safe) else Modifier)
                             .onGloballyPositioned { boxOrigin = it.positionInRoot() }
                             .dragAndDropTarget(
                                 shouldStartDragAndDrop = { event -> event.mimeTypes().any(CanvasDrop::accepts) },
                                 target = canvasDropTarget,
                             ),
                     ) {
-                        barHeightPx = with(LocalDensity.current) { BAR_HEIGHT.toPx() }
+                        val edges = if (prefs.keepEdgesFree) {
+                            androidx.compose.ui.geometry.Rect.Zero
+                        } else {
+                            val density = LocalDensity.current
+                            val direction = androidx.compose.ui.platform.LocalLayoutDirection.current
+                            androidx.compose.ui.geometry.Rect(
+                                safe.getLeft(density, direction).toFloat(), safe.getTop(density).toFloat(),
+                                safe.getRight(density, direction).toFloat(), safe.getBottom(density).toFloat(),
+                            )
+                        }
+                        androidx.compose.runtime.SideEffect { safeEdges = edges }
+                        barHeightPx = edges.top + with(LocalDensity.current) { BAR_HEIGHT.toPx() }
                         val canvasDescription = stringResource(R.string.canvas_description)
                         // Leinwand-Oberfläche des Native-Kerns: zeichnet und nimmt Stift-/Touch-Eingabe an.
                         AndroidView(
@@ -3365,7 +3535,12 @@ class MainActivity : ComponentActivity() {
                         }
                         historyVersion  // liest den Zähler: Pfeile nach jeder Änderung neu bewerten
                         if (!fullscreen) {
-                            val sidebarRange = ((maxHeight - SIDEBAR_HEIGHT) / 2).coerceAtLeast(0.dp)
+                            // Niedrige Fenster und große Oberfläche: kürzere Regler, und die Leiste bleibt unter der oberen.
+                            val free = maxHeight - with(LocalDensity.current) { (edges.top + edges.bottom).toDp() }
+                            val sliderLength = SidebarLayout.sliderLength(free - BAR_HEIGHT)
+                            val sidebarHeight = SidebarLayout.height(sliderLength)
+                            val belowBar = sidebarHeight > free - BAR_HEIGHT * 2
+                            val sidebarRange = (((if (belowBar) free - BAR_HEIGHT else free) - sidebarHeight) / 2).coerceAtLeast(0.dp)
                             val sidebarLimit = with(LocalDensity.current) { sidebarRange.toPx() }
                             CanvasSidebar(
                                 tools = tools,
@@ -3382,9 +3557,13 @@ class MainActivity : ComponentActivity() {
                                 eyedropperArmed = eyedropperArmed,
                                 onModifyTap = ::modifyTap,
                                 onModifyHold = { modifyHeld = it },
-                                modifier = Modifier.align(if (prefs.rightHandedInterface) Alignment.CenterEnd else Alignment.CenterStart),
+                                modifier = Modifier.align(if (prefs.rightHandedInterface) Alignment.CenterEnd else Alignment.CenterStart)
+                                    .windowInsetsPadding(safe)
+                                    .padding(top = if (belowBar) BAR_HEIGHT else 0.dp)
+                                    .retreating(barRetreat, RetreatBar.Side, { boxOrigin }, { sidebarOffset }),
                                 onRight = prefs.rightHandedInterface,
                                 repeatDelayMs = prefs.rapidUndoDelayMs.toLong(),
+                                sliderLength = sliderLength,
                             )
                             CanvasTopBar(
                                 tools = tools,
@@ -3439,7 +3618,8 @@ class MainActivity : ComponentActivity() {
                                     }
                                 },
                                 onColorHold = { updateColors(colors.swapPrevious()) },
-                                modifier = Modifier.align(Alignment.TopCenter),
+                                modifier = Modifier.align(Alignment.TopCenter).windowInsetsPadding(safe)
+                                    .retreating(barRetreat, RetreatBar.Top, { boxOrigin }),
                                 libraryOpen = libraryOpen,
                                 onHoldTool = ::onToolHold,
                             )
@@ -3470,7 +3650,7 @@ class MainActivity : ComponentActivity() {
                                     onPreview = { controller.previewAdjust(it) },
                                     onCancel = { finishAdjust(apply = false) },
                                     onApply = { finishAdjust(apply = true) },
-                                    modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 16.dp),
+                                    modifier = Modifier.align(Alignment.BottomCenter).windowInsetsPadding(safe).padding(bottom = 16.dp),
                                 )
                             }
                             val activeCrop = cropTool
@@ -3482,7 +3662,7 @@ class MainActivity : ComponentActivity() {
                                     busy = cropBusy,
                                     onCancel = ::cancelCrop,
                                     onApply = ::applyCrop,
-                                    modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 16.dp),
+                                    modifier = Modifier.align(Alignment.BottomCenter).windowInsetsPadding(safe).padding(bottom = 16.dp),
                                 )
                             }
                             if (activeTransform != null && mapping != null && doc0 != null) {
@@ -3493,7 +3673,7 @@ class MainActivity : ComponentActivity() {
                                     onInterpolation = { transformInterpolation = it },
                                     onFit = { activeTransform.apply { it.fittedTo(doc0.width, doc0.height) } },
                                     onReset = { activeTransform.apply { TransformModel.initial(it.source) } },
-                                    modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 16.dp),
+                                    modifier = Modifier.align(Alignment.BottomCenter).windowInsetsPadding(safe).padding(bottom = 16.dp),
                                 )
                             }
                             if (selecting) {
@@ -3505,7 +3685,7 @@ class MainActivity : ComponentActivity() {
                                     colorFill = selectionColorFill,
                                     onColorFill = { selectionColorFill = it },
                                     hasSelection = document?.selectionActive == true,
-                                    modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 16.dp),
+                                    modifier = Modifier.align(Alignment.BottomCenter).windowInsetsPadding(safe).padding(bottom = 16.dp),
                                 )
                             }
                             if (actionsOpen) {
@@ -3529,7 +3709,7 @@ class MainActivity : ComponentActivity() {
                                             softProof = softProof,
                                         )
                                     } ?: app.atelier.canvas.CanvasColorState(),
-                                    modifier = Modifier.align(Alignment.TopStart).padding(top = BAR_HEIGHT + 8.dp, start = 72.dp),
+                                    modifier = Modifier.align(Alignment.TopStart).windowInsetsPadding(safe).padding(top = BAR_HEIGHT + 8.dp, start = 72.dp),
                                 )
                             }
                             if (colorOpen) {
@@ -3545,7 +3725,7 @@ class MainActivity : ComponentActivity() {
                                         companionAt = rootTopLeft - boxOrigin
                                     },
                                     modifier = Modifier
-                                        .align(Alignment.TopEnd)
+                                        .align(Alignment.TopEnd).windowInsetsPadding(safe)
                                         .padding(top = BAR_HEIGHT + 8.dp, end = 12.dp)
                                         .alpha(if (colorPanelHidden) 0f else 1f),
                                 )
@@ -3559,7 +3739,7 @@ class MainActivity : ComponentActivity() {
                                     preview = { previews.get(it, previewArgb) },
                                     onSelect = { id -> updateLibrary(lib.select(tools.tool.brushTool, id)) },
                                     onChange = ::updateLibrary,
-                                    modifier = Modifier.align(Alignment.TopEnd).padding(top = BAR_HEIGHT + 8.dp, end = 12.dp),
+                                    modifier = Modifier.align(Alignment.TopEnd).windowInsetsPadding(safe).padding(top = BAR_HEIGHT + 8.dp, end = 12.dp),
                                     onOpenStudio = { id ->
                                         libraryOpen = false
                                         studioBrushId = id
@@ -3584,13 +3764,13 @@ class MainActivity : ComponentActivity() {
                                     thumbnails = thumbnails,
                                     actions = layerActions,
                                     fillColor = colors.primary.argb,
-                                    modifier = Modifier.align(Alignment.TopEnd).padding(top = BAR_HEIGHT + 8.dp, end = 12.dp),
+                                    modifier = Modifier.align(Alignment.TopEnd).windowInsetsPadding(safe).padding(top = BAR_HEIGHT + 8.dp, end = 12.dp),
                                 )
                             }
                         } else {
                             FullscreenExitButton(
                                 onClick = { fullscreen = false },
-                                modifier = Modifier.align(Alignment.TopStart).padding(12.dp),
+                                modifier = Modifier.align(Alignment.TopStart).windowInsetsPadding(safe).padding(12.dp),
                             )
                         }
                         if (colorDrop.dragging) {
@@ -3609,7 +3789,7 @@ class MainActivity : ComponentActivity() {
                         if (colorDrop.adjusting) {
                             ThresholdBar(
                                 colorDrop.threshold,
-                                Modifier.align(Alignment.TopCenter).padding(top = BAR_HEIGHT + 12.dp),
+                                Modifier.align(Alignment.TopCenter).windowInsetsPadding(safe).padding(top = BAR_HEIGHT + 12.dp),
                             )
                         }
                         val companion = companionAt
@@ -3624,10 +3804,10 @@ class MainActivity : ComponentActivity() {
                                 floating = true,
                                 onMoveBy = { d ->
                                     val at = (companionAt ?: Offset.Zero) + d
-                                    companionAt = Offset(at.x.coerceAtLeast(0f), at.y.coerceAtLeast(0f))
+                                    companionAt = Offset(at.x.coerceAtLeast(edges.left), at.y.coerceAtLeast(edges.top))
                                 },
                                 onClose = { companionAt = null },
-                                modifier = Modifier.offset { IntOffset(companion.x.roundToInt(), companion.y.roundToInt()) },
+                                modifier = Modifier.offset { IntOffset(maxOf(companion.x, edges.left).roundToInt(), maxOf(companion.y, edges.top).roundToInt()) },
                             )
                         }
                         if (swatchDrop.dragging) {
@@ -3646,7 +3826,7 @@ class MainActivity : ComponentActivity() {
                         if (swatchDrop.adjusting) {
                             ThresholdBar(
                                 swatchDrop.threshold,
-                                Modifier.align(Alignment.TopCenter).padding(top = BAR_HEIGHT + 12.dp),
+                                Modifier.align(Alignment.TopCenter).windowInsetsPadding(safe).padding(top = BAR_HEIGHT + 12.dp),
                             )
                         }
                         if (recolor.active) {
@@ -3660,7 +3840,7 @@ class MainActivity : ComponentActivity() {
                                 flood = recolor.flood,
                                 onFlood = recolor::changeFlood,
                                 onDone = ::finishRecolor,
-                                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp),
+                                modifier = Modifier.align(Alignment.BottomCenter).windowInsetsPadding(safe).padding(bottom = 24.dp),
                             )
                         }
                         val guideDoc = document
@@ -3695,7 +3875,7 @@ class MainActivity : ComponentActivity() {
                                 colorArgb = editingText.color,
                                 onCancel = { endTextEdit(apply = false) },
                                 onDone = { endTextEdit(apply = true) },
-                                modifier = Modifier.align(Alignment.TopCenter).padding(top = BAR_HEIGHT + 8.dp),
+                                modifier = Modifier.align(Alignment.TopCenter).windowInsetsPadding(safe).padding(top = BAR_HEIGHT + 8.dp),
                             )
                         }
                         // Ebenenoption „Zeichenhilfe" eingeschaltet: die letzte Hilfe der Leinwand kommt wieder.
@@ -3711,7 +3891,7 @@ class MainActivity : ComponentActivity() {
                                 onAssisted = { controller.setAssisted(guideDoc.activeLayerId, it) },
                                 onCancel = { endGuideEdit(apply = false) },
                                 onDone = { endGuideEdit(apply = true) },
-                                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 16.dp),
+                                modifier = Modifier.align(Alignment.BottomCenter).windowInsetsPadding(safe).padding(bottom = 16.dp),
                             )
                         }
                         // 3D-Malen (Spec 08 §8): Szene an den Kern; Werkzeuge mit Rahmen und Griffen arbeiten flach.
@@ -3737,7 +3917,7 @@ class MainActivity : ComponentActivity() {
                                 scene = scene3D,
                                 onChange = controller::setScene3D,
                                 onDone = { lightStudioOpen = false },
-                                modifier = Modifier.align(Alignment.TopEnd).padding(top = BAR_HEIGHT + 8.dp, end = 72.dp),
+                                modifier = Modifier.align(Alignment.TopEnd).windowInsetsPadding(safe).padding(top = BAR_HEIGHT + 8.dp, end = 72.dp),
                             )
                         }
                         // Andere Werkzeug-Modi beenden das Angebot (sie ändern die Ebene unabhängig davon).
@@ -3760,7 +3940,7 @@ class MainActivity : ComponentActivity() {
                                 onEdit = { shapeEditing = true },
                                 onPerfect = { if (!engine.isClosed) engine.perfectShape(shape.record) },
                                 onDone = ::dismissShape,
-                                modifier = Modifier.align(Alignment.TopCenter).padding(top = BAR_HEIGHT + 12.dp),
+                                modifier = Modifier.align(Alignment.TopCenter).windowInsetsPadding(safe).padding(top = BAR_HEIGHT + 12.dp),
                             )
                         }
                         if (continueOffer || continueFill) {
@@ -3771,7 +3951,7 @@ class MainActivity : ComponentActivity() {
                                     continueOffer = false
                                 },
                                 onEnd = ::endContinueFill,
-                                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp),
+                                modifier = Modifier.align(Alignment.BottomCenter).windowInsetsPadding(safe).padding(bottom = 24.dp),
                             )
                         }
                         if (eyedropper.active) {
@@ -3790,63 +3970,65 @@ class MainActivity : ComponentActivity() {
                                     if (eyedropper.activeLayerOnly) R.string.color_eyedropper_layer else R.string.color_eyedropper_canvas,
                                 ),
                                 style = MaterialTheme.typography.labelMedium,
-                                modifier = Modifier.align(Alignment.TopCenter).padding(top = BAR_HEIGHT + 16.dp),
+                                modifier = Modifier.align(Alignment.TopCenter).windowInsetsPadding(safe).padding(top = BAR_HEIGHT + 16.dp),
                             )
                         }
                         val view = viewport
                         if (viewportHudVisible && view != null) {
                             ViewportHud(
                                 view,
-                                modifier = Modifier.align(Alignment.TopCenter).padding(top = BAR_HEIGHT + 64.dp),
+                                modifier = Modifier.align(Alignment.TopCenter).windowInsetsPadding(safe).padding(top = BAR_HEIGHT + 64.dp),
                             )
                         }
                         bannerStep?.let { (step, undone) ->
                             HistoryBanner(
                                 text = historyBannerText(step.label, undone),
-                                modifier = Modifier.align(Alignment.TopCenter).padding(top = BAR_HEIGHT + 16.dp),
+                                modifier = Modifier.align(Alignment.TopCenter).windowInsetsPadding(safe).padding(top = BAR_HEIGHT + 16.dp),
                             )
                         }
                         bannerMessage?.let {
-                            HistoryBanner(text = it, modifier = Modifier.align(Alignment.TopCenter).padding(top = BAR_HEIGHT + 16.dp))
+                            HistoryBanner(text = it, modifier = Modifier.align(Alignment.TopCenter).windowInsetsPadding(safe).padding(top = BAR_HEIGHT + 16.dp))
                         }
                         if (showLatency) {
                             LatencyOverlay(
                                 engineVersion = engineVersion,
                                 stats = { if (engine.isClosed) null else engine.latencyStats() },
-                                modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp),
+                                modifier = Modifier.align(Alignment.BottomEnd).windowInsetsPadding(safe).padding(12.dp),
                             )
                         }
                         if (referenceOpen) {
                             LaunchedEffect(referenceWindow.mode) { requestReferencePreview() }
-                            ReferenceWindow(
-                                state = referenceWindow,
-                                onState = { referenceWindow = it },
-                                canvasPreview = referencePreview,
-                                image = referenceImage,
-                                imageView = referenceView,
-                                onImageView = { referenceView = it },
-                                onPickImage = {
-                                    pickReferenceImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                                },
-                                onPickColor = { argb -> updateColors(colors.pick(Hsb.of(argb, colors.primary.h))) },
-                                onClose = { referenceOpen = false },
-                                face = {
-                                    LaunchedEffect(Unit) { loadFaceUv() }
-                                    app.atelier.reference.FacePaint(
-                                        hasPermission = cameraAllowed,
-                                        onRequestPermission = { requestCamera.launch(android.Manifest.permission.CAMERA) },
-                                        canvas = referencePreview,
-                                        background = document?.background?.color ?: 0xFF202020.toInt(),
-                                        options = faceOptions,
-                                        onOptions = { faceOptions = it },
-                                        fullscreen = referenceWindow.fullscreen,
-                                        onFullscreen = { referenceWindow = referenceWindow.copy(fullscreen = it) },
-                                        guidesKnown = faceUv != null,
-                                        onUv = ::rememberFaceUv,
-                                        onPhoto = ::shareFacePhoto,
-                                    )
-                                },
-                            )
+                            Box(Modifier.fillMaxSize().windowInsetsPadding(safe)) {
+                                ReferenceWindow(
+                                    state = referenceWindow,
+                                    onState = { referenceWindow = it },
+                                    canvasPreview = referencePreview,
+                                    image = referenceImage,
+                                    imageView = referenceView,
+                                    onImageView = { referenceView = it },
+                                    onPickImage = {
+                                        pickReferenceImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                    },
+                                    onPickColor = { argb -> updateColors(colors.pick(Hsb.of(argb, colors.primary.h))) },
+                                    onClose = { referenceOpen = false },
+                                    face = {
+                                        LaunchedEffect(Unit) { loadFaceUv() }
+                                        app.atelier.reference.FacePaint(
+                                            hasPermission = cameraAllowed,
+                                            onRequestPermission = { requestCamera.launch(android.Manifest.permission.CAMERA) },
+                                            canvas = referencePreview,
+                                            background = document?.background?.color ?: 0xFF202020.toInt(),
+                                            options = faceOptions,
+                                            onOptions = { faceOptions = it },
+                                            fullscreen = referenceWindow.fullscreen,
+                                            onFullscreen = { referenceWindow = referenceWindow.copy(fullscreen = it) },
+                                            guidesKnown = faceUv != null,
+                                            onUv = ::rememberFaceUv,
+                                            onPhoto = ::shareFacePhoto,
+                                        )
+                                    },
+                                )
+                            }
                         }
                         if (layerOpacityOpen) {
                             document?.activeLayer?.let { active ->
@@ -3854,7 +4036,7 @@ class MainActivity : ComponentActivity() {
                                     layer = active,
                                     onOpacity = { controller.setOpacity(active.id, it) },
                                     onDone = { layerOpacityOpen = false },
-                                    modifier = Modifier.align(Alignment.TopCenter).padding(top = BAR_HEIGHT + 12.dp),
+                                    modifier = Modifier.align(Alignment.TopCenter).windowInsetsPadding(safe).padding(top = BAR_HEIGHT + 12.dp),
                                 )
                             }
                         }
@@ -3862,7 +4044,7 @@ class MainActivity : ComponentActivity() {
                             CopyPasteMenu(
                                 canPaste = true,
                                 onAction = ::copyPaste,
-                                modifier = Modifier.align(Alignment.TopCenter).padding(top = BAR_HEIGHT + 8.dp),
+                                modifier = Modifier.align(Alignment.TopCenter).windowInsetsPadding(safe).padding(top = BAR_HEIGHT + 8.dp),
                             )
                         }
                         quickMenuAt?.let { at ->
@@ -3899,7 +4081,7 @@ class MainActivity : ComponentActivity() {
                                 dropLabel = R.string.carry_drop_canvas,
                                 onDrop = if (load.source != document?.id) ::dropCarried else null,
                                 onDiscard = LayerCarry::clear,
-                                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp),
+                                modifier = Modifier.align(Alignment.BottomCenter).windowInsetsPadding(safe).padding(bottom = 24.dp),
                             )
                         }
                         if (gestureSettingsOpen) {
@@ -3908,7 +4090,7 @@ class MainActivity : ComponentActivity() {
                                 onChange = ::updateGestures,
                                 onClose = { gestureSettingsOpen = false },
                                 onScreenshotHint = { screenshotHintOpen = true },
-                                modifier = Modifier.align(Alignment.Center),
+                                modifier = Modifier.align(Alignment.Center).windowInsetsPadding(safe),
                             )
                         }
                         if (advancedOpen) {
@@ -3916,11 +4098,11 @@ class MainActivity : ComponentActivity() {
                                 settings = prefs,
                                 onChange = ::updatePrefs,
                                 onClose = { advancedOpen = false },
-                                modifier = Modifier.align(Alignment.Center),
+                                modifier = Modifier.align(Alignment.Center).windowInsetsPadding(safe),
                             )
                         }
                         if (shortcutsOpen) {
-                            ShortcutOverview(onClose = { shortcutsOpen = false }, modifier = Modifier.align(Alignment.Center))
+                            ShortcutOverview(onClose = { shortcutsOpen = false }, modifier = Modifier.align(Alignment.Center).windowInsetsPadding(safe))
                         }
                         if (logOpen) {
                             var text by remember { mutableStateOf<String?>(null) }
@@ -3937,7 +4119,7 @@ class MainActivity : ComponentActivity() {
                                     text = ""
                                 },
                                 onClose = { logOpen = false },
-                                modifier = Modifier.align(Alignment.Center),
+                                modifier = Modifier.align(Alignment.Center).windowInsetsPadding(safe),
                             )
                         }
                         if (screenshotHintOpen) {
@@ -3984,7 +4166,7 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                         // Leinwand neu einpassen, wenn sich die Ränder ändern (Vollbild, Seitenleiste, Einstellung).
-                        LaunchedEffect(fullscreen, prefs.fitWithinInterface, prefs.rightHandedInterface) {
+                        LaunchedEffect(fullscreen, prefs.fitWithinInterface, prefs.rightHandedInterface, prefs.interfaceScale, edges) {
                             if (viewport == null) fitCanvas()
                         }
                         // Untere Leisten (Anpassen, Auswahl, Transformieren …) haben unten Vorrang.
@@ -3996,6 +4178,7 @@ class MainActivity : ComponentActivity() {
                         // Zeitleiste des Animationsassistenten (Spec 08 §6), mit Einstellungen darüber.
                         val animationShown = pageDoc != null && pageDoc.animationAssist && !fullscreen && !bottomBarOpen
                         val pageBarShown = pageAssistShown || animationShown
+                        if (!pageBarShown) LaunchedEffect(Unit) { barRetreat.remove(RetreatBar.Bottom) }
                         if (animationShown && pageDoc != null) {
                             AnimationAssistBar(
                                 document = pageDoc,
@@ -4003,14 +4186,15 @@ class MainActivity : ComponentActivity() {
                                 actions = animationActions,
                                 canDelete = controller::canDelete,
                                 playing = animationFrame,
-                                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
-                                    .padding(start = 80.dp, end = 80.dp, bottom = 12.dp),
+                                modifier = Modifier.align(Alignment.BottomCenter).windowInsetsPadding(safe)
+                                    .padding(start = 80.dp, end = 80.dp, bottom = 12.dp)
+                                    .retreating(barRetreat, RetreatBar.Bottom, { boxOrigin }),
                             )
                             if (animationSettingsOpen) {
                                 AnimationSettingsPanel(
                                     settings = pageDoc.animation,
                                     onChange = controller::setAnimationSettings,
-                                    modifier = Modifier.align(Alignment.BottomStart).navigationBarsPadding()
+                                    modifier = Modifier.align(Alignment.BottomStart).windowInsetsPadding(safe)
                                         .padding(start = 80.dp, bottom = 12.dp + PAGE_BAR_HEIGHT),
                                 )
                             }
@@ -4032,22 +4216,23 @@ class MainActivity : ComponentActivity() {
                                 thumbnails = ::pageThumbnail,
                                 actions = pageActions,
                                 canDelete = controller::canDelete,
-                                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
-                                    .padding(start = 80.dp, end = 80.dp, bottom = 12.dp),
+                                modifier = Modifier.align(Alignment.BottomCenter).windowInsetsPadding(safe)
+                                    .padding(start = 80.dp, end = 80.dp, bottom = 12.dp)
+                                    .retreating(barRetreat, RetreatBar.Bottom, { boxOrigin }),
                             )
                         }
                         // Bei offenen Panels und unteren Leisten ausgeblendet, damit der Begleiter keine Bedienelemente
                         // verdeckt.
                         val panelOpen = actionsOpen || layersOpen || libraryOpen || colorOpen ||
-                            pressureOpen || advancedOpen || shortcutsOpen || logOpen || bottomBarOpen
+                            pressureOpen || interfaceOpen || advancedOpen || shortcutsOpen || logOpen || bottomBarOpen
                         if (prefs.singleTouchCompanion && !panelOpen) {
                             val density = LocalDensity.current
                             val at = companionOffset
                                 ?: prefs.companionX?.let { x -> prefs.companionY?.let { y -> Offset(x, y) } }
-                                ?: with(density) { Offset(surfaceWidth / 2f - COMPANION_HALF_WIDTH.toPx(), surfaceHeight - COMPANION_BOTTOM.toPx()) }
+                                ?: with(density) { Offset(surfaceWidth / 2f - COMPANION_HALF_WIDTH.toPx(), surfaceHeight - edges.bottom - COMPANION_BOTTOM.toPx()) }
                             // Über der Zeitleiste des Seitenassistenten bleiben.
                             val shown = if (!pageBarShown) at else {
-                                at.copy(y = minOf(at.y, surfaceHeight - with(density) { (COMPANION_BOTTOM + PAGE_BAR_HEIGHT).toPx() }))
+                                at.copy(y = minOf(at.y, surfaceHeight - edges.bottom - with(density) { (COMPANION_BOTTOM + PAGE_BAR_HEIGHT).toPx() }))
                             }
                             SingleTouchCompanion(
                                 mode = singleTouchMode,
@@ -4063,8 +4248,8 @@ class MainActivity : ComponentActivity() {
                                 onMoveBy = { d ->
                                     val p = (companionOffset?.let { if (pageBarShown) shown else it } ?: shown) + d
                                     companionOffset = Offset(
-                                        p.x.coerceIn(0f, maxOf(0f, surfaceWidth - with(density) { COMPANION_GRIP.toPx() })),
-                                        p.y.coerceIn(0f, maxOf(0f, surfaceHeight - with(density) { COMPANION_GRIP.toPx() })),
+                                        p.x.coerceIn(edges.left, maxOf(edges.left, surfaceWidth - edges.right - with(density) { COMPANION_GRIP.toPx() })),
+                                        p.y.coerceIn(edges.top, maxOf(edges.top, surfaceHeight - edges.bottom - with(density) { COMPANION_GRIP.toPx() })),
                                     )
                                 },
                                 onMoved = { companionOffset?.let { updatePrefs(prefs.copy(companionX = it.x, companionY = it.y)) } },
@@ -4078,7 +4263,16 @@ class MainActivity : ComponentActivity() {
                                 onCalibrate = { calibrationOpen = true },
                                 onClose = { pressureOpen = false },
                                 stylus = stylusId,
-                                modifier = Modifier.align(Alignment.Center),
+                                modifier = Modifier.align(Alignment.Center).windowInsetsPadding(safe),
+                            )
+                        }
+                        if (interfaceOpen) {
+                            InterfacePanel(
+                                settings = prefs,
+                                onChange = ::updatePrefs,
+                                currentArgb = colors.primary.argb,
+                                onClose = { interfaceOpen = false },
+                                modifier = Modifier.align(Alignment.Center).windowInsetsPadding(safe),
                             )
                         }
                         if (calibrationOpen) {
@@ -4096,27 +4290,31 @@ class MainActivity : ComponentActivity() {
                         // Zeitraffer-Wiedergabe im Vollbild (Spec 08 §7); Zurück schließt sie.
                         timelapseVideo?.let { video ->
                             BackHandler { timelapseVideo = null }
-                            TimelapsePlayer(video, onClose = { timelapseVideo = null })
+                            Box(Modifier.fillMaxSize().background(Color.Black).windowInsetsPadding(safe)) {
+                                TimelapsePlayer(video, onClose = { timelapseVideo = null })
+                            }
                         }
                         // Pinselstudio als Vollbild über allem (Spec 03 §3); Zurück verwirft wie „Abbrechen".
                         val studioLib = library
                         val studioBrush = studioBrushId?.let { studioLib?.brush(it) }
                         if (studioLib != null && studioBrush != null) {
                             BackHandler { studioBrushId = null }
-                            BrushStudio(
-                                initial = studioBrush,
-                                original = studioLib.original(studioBrush.id),
-                                colorArgb = tools.colorArgb,
-                                images = brushImageMap,
-                                secondaryArgb = colors.secondary.argb,
-                                customImages = customImageNames,
-                                thumbnail = ::brushThumbnail,
-                                onDone = { edited ->
-                                    library?.let { updateLibrary(it.update(edited)) }
-                                    studioBrushId = null
-                                },
-                                onCancel = { studioBrushId = null },
-                            )
+                            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).windowInsetsPadding(safe)) {
+                                BrushStudio(
+                                    initial = studioBrush,
+                                    original = studioLib.original(studioBrush.id),
+                                    colorArgb = tools.colorArgb,
+                                    images = brushImageMap,
+                                    secondaryArgb = colors.secondary.argb,
+                                    customImages = customImageNames,
+                                    thumbnail = ::brushThumbnail,
+                                    onDone = { edited ->
+                                        library?.let { updateLibrary(it.update(edited)) }
+                                        studioBrushId = null
+                                    },
+                                    onCancel = { studioBrushId = null },
+                                )
+                            }
                         }
                     }
                 }
@@ -4270,11 +4468,7 @@ class MainActivity : ComponentActivity() {
             val settings = adjustSettings ?: return true
             val p = Offset(event.getX(0), event.getY(0))
             if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-                closingPanel = layersOpen || libraryOpen || colorOpen || actionsOpen
-                layersOpen = false
-                libraryOpen = false
-                colorOpen = false
-                actionsOpen = false
+                closingPanel = closeByTouch()
             }
             if (closingPanel || event.pointerCount > 1) return true
             if (adjustMarkerTouch(event, settings, p)) return true
@@ -4339,7 +4533,7 @@ class MainActivity : ComponentActivity() {
             val doc = controller.document
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    val grab = ADJUST_MARKER_RADIUS.value * resources.displayMetrics.density * 1.5f
+                    val grab = ADJUST_MARKER_RADIUS.value * uiDensity * 1.5f
                     val focusKind = settings.kind == AdjustmentKind.PerspectiveBlur ||
                         (settings.kind == AdjustmentKind.ChromaticAberration && !settings.chromaDisplace)
                     adjustMarkerDrag = when {
@@ -4396,11 +4590,7 @@ class MainActivity : ComponentActivity() {
             fun at(i: Int) = Offset(event.getX(i), event.getY(i))
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    closingPanel = layersOpen || libraryOpen || colorOpen || actionsOpen
-                    actionsOpen = false
-                    layersOpen = false
-                    libraryOpen = false
-                    colorOpen = false
+                    closingPanel = closeByTouch()
                     if (!closingPanel) tool.onDown(at(0), mapping)
                 }
                 MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_MOVE -> if (!closingPanel) {
@@ -4415,11 +4605,7 @@ class MainActivity : ComponentActivity() {
         private fun selectionTouch(event: MotionEvent): Boolean {
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    closingPanel = layersOpen || libraryOpen || colorOpen || actionsOpen
-                    actionsOpen = false
-                    layersOpen = false
-                    libraryOpen = false
-                    colorOpen = false
+                    closingPanel = closeByTouch()
                     if (!closingPanel) selectionTool.onDown(event.x, event.y)
                 }
                 MotionEvent.ACTION_POINTER_DOWN -> if (!closingPanel) selectionTool.onSecondPointer()
@@ -4543,7 +4729,7 @@ class MainActivity : ComponentActivity() {
         /** QuickMenu per Halten geöffnet: der Finger wählt ein Feld, Loslassen führt es aus (Spec 02 §5). */
         private fun glide(event: MotionEvent): Boolean {
             val center = quickMenuAt ?: return true
-            val dead = QUICK_MENU_RADIUS.value * resources.displayMetrics.density * 0.45f
+            val dead = QUICK_MENU_RADIUS.value * uiDensity * 0.45f
             when (event.actionMasked) {
                 MotionEvent.ACTION_MOVE -> quickMenuHighlight = QuickMenuMath.slotAt(center, Offset(event.x, event.y), dead)
                 MotionEvent.ACTION_UP -> {
@@ -4601,12 +4787,16 @@ class MainActivity : ComponentActivity() {
             return true
         }
 
-        /** Offene Panels schließt die nächste Berührung der Leinwand, ohne zu malen. */
-        private fun panelOpen() = layersOpen || libraryOpen || colorOpen || actionsOpen || copyMenuOpen || gestureSettingsOpen ||
-            pressureOpen || layerOpacityOpen || layerPick != null
-
         private fun handle(view: View, event: MotionEvent): Boolean {
             if (quickMenuAt != null && quickMenuGlide) return glide(event)
+            // Nach einem Stiftstrich greift der Finger nach einer Leiste, die noch weg ist: sie kommt sofort, statt dass er malt.
+            if (event.actionMasked == MotionEvent.ACTION_DOWN && lastStrokeStylus && !isStylus(event.getToolType(0)) &&
+                inputListener?.isStroking != true && barRetreat.hiddenAt(Offset(event.x, event.y))
+            ) {
+                showBars()
+                shapeTouchFinished = true
+                return true
+            }
             if (layerPicking) return layerPickTouch(event)
             if (adjustSettings != null) return adjustTouch(event)
             if (cropTool != null) return cropTouch(event)
@@ -4623,7 +4813,7 @@ class MainActivity : ComponentActivity() {
                 return true
             }
             // QuickShape über Stifttaste oder □ + Berühren: wirkt auf den letzten Strich, die Berührung selbst malt nicht.
-            if (event.actionMasked == MotionEvent.ACTION_DOWN && !panelOpen() &&
+            if (event.actionMasked == MotionEvent.ACTION_DOWN && !touchCloses() &&
                 downTrigger(isStylus(event.getToolType(0)), event.buttonState)?.let(gestureSettings::functionFor) == GestureFunction.QuickShape
             ) {
                 shapeLastStroke()
@@ -4631,7 +4821,7 @@ class MainActivity : ComponentActivity() {
                 return true
             }
             // Seitentaste mit sofortiger Wirkung: die Berührung selbst malt nicht (beim Schweben gedrückt zählt sie nur einmal).
-            if (event.actionMasked == MotionEvent.ACTION_DOWN && !panelOpen() && isStylus(event.getToolType(0)) &&
+            if (event.actionMasked == MotionEvent.ACTION_DOWN && !touchCloses() && isStylus(event.getToolType(0)) &&
                 downTrigger(true, event.buttonState)?.let(gestureSettings::functionFor)?.onPress == true
             ) {
                 stylusButtons.update(MotionEventSampler.buttonFlags(event.buttonState), event.eventTime)
@@ -4641,16 +4831,7 @@ class MainActivity : ComponentActivity() {
             // Weitermalen verwirft das Angebot „Form bearbeiten".
             if (event.actionMasked == MotionEvent.ACTION_DOWN && shapeOffer != null) dismissShape()
             if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-                closingPanel = panelOpen()
-                layerOpacityOpen = false
-                layerPick = null
-                pressureOpen = false
-                actionsOpen = false
-                layersOpen = false
-                libraryOpen = false
-                colorOpen = false
-                copyMenuOpen = false
-                gestureSettingsOpen = false
+                closingPanel = closeByTouch()
                 val stylus = isStylus(event.getToolType(0))
                 val pressed = downTrigger(stylus, event.buttonState)?.let(gestureSettings::functionFor)
                 if (!closingPanel && pressed == GestureFunction.QuickMenu) {
@@ -4750,7 +4931,9 @@ class MainActivity : ComponentActivity() {
                 calibrationOffered = true
                 calibrationOpen = true
             }
-            return input.onTouch(view, event)
+            return input.onTouch(view, event).also {
+                retreatBars(event, android.view.ViewConfiguration.get(view.context).scaledTouchSlop)
+            }
         }
 
         private var orbitPointer = -1
@@ -4822,6 +5005,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun showBanner(step: HistoryStep, undone: Boolean) {
+        if (!prefs.undoHints) return
         bannerStep = step to undone
         bannerToken++
     }
@@ -4966,9 +5150,6 @@ class MainActivity : ComponentActivity() {
 
         /** Höhe der oberen Leiste; Panels und Banner beginnen darunter. */
         val BAR_HEIGHT = 52.dp
-
-        /** Ungefähre Höhe der Seitenleiste, begrenzt ihr Verschieben. */
-        val SIDEBAR_HEIGHT = 560.dp
     }
 
     /** Vorschaubild (RGBA8 premultiplied wie Bitmap intern) als WebP für die Galerie. */

@@ -276,6 +276,8 @@ public:
     /// Geschwindigkeit in Leinwandpixeln pro Sekunde, die als 100 % gilt; gilt ab dem nächsten Strich.
     void setSpeedDistance(float pxPerSecond) { filter_.setFastSpeed(pxPerSecond); }
     float selectionVisibility() const { return selectionVisibility_; }
+    /// Farbe der Arbeitsfläche um die Leinwand (Spec 13 §8.1); gilt ab dem nächsten Frame.
+    void setWorkspaceColor(rhi::Color color);
     /// Läuft eine ColorDrop-Vorschau?
     bool fillPreviewActive() const { return fill_.has_value(); }
     /// Seitenlänge der Wisch-Textur (0 = noch nicht angelegt).
@@ -785,6 +787,7 @@ private:
     SurfaceSize lastSurface_;  ///< zuletzt gemeldete Oberflächengröße (für Punkte aus Dokument-Befehlen)
     bool lastFramePreserved_ = false;
     bool fullRedraw_ = true;
+    rhi::Color workspaceColor_ = kWorkspaceColor;
 
     // 3D-Malen
     /// Abbildung der Eingabe auf die Textur: Bildschirm → Leinwand über den Strahltest. Fehlschüsse und Sprünge über

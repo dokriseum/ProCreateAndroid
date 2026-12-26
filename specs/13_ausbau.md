@@ -215,6 +215,14 @@ Diese Spec beschreibt, was nach M3 dazukommt. Die Pakete stehen in `android/12_r
 - Zurück-Geste schließt immer das Innerste zuerst: Farbwähler im Panel, Panel, Werkzeug, erst dann die Leinwand.
 - Farbe um die Leinwand herum und Größe der Oberfläche (80–130 %) einstellbar; Rückgängig-Hinweise abschaltbar, Fehlermeldungen nie.
 
+> **Stand M4-UI-06:** Alles unter Aktionen › Einstellungen › Oberfläche, gespeichert in `einstellungen.json`.
+> - **Automatisches Vollbild** (Standard an, Pause 0,2–3 s): entschieden wird je Leiste (oben, Seite, Zeitleiste unten), ob die Leinwand unter ihr liegt, auch gedreht. Erst eine echte Bewegung löst aus, Tippen und Fingergesten nicht. Eine Leiste, auf der ein Finger liegt (□ halten, Regler), bleibt stehen. Zurückgetretene Leisten nehmen keine Berührung an; tippt nach einem Stiftstrich ein Finger auf ihre Stelle, kommt sie sofort, statt dass er malt.
+> - **Panels offen lassen** (Standard aus): gilt für Ebenen, Pinsel, Farbe, Druck und Glättung, Gestensteuerung, Oberfläche und Ebenendeckkraft. Menüs (Aktionen, Kopieren & Einfügen, Ebenenauswahl) schließt weiterhin jede Berührung.
+> - **Rand frei halten** (Standard an): Bedienelemente halten immer Abstand zu Ausschnitt und Systemleisten, auch in der Galerie. Ausgeschaltet reicht nur die Leinwand bis an den Bildschirmrand.
+> - **Zurück:** innere Ansicht eines Panels, Menü, Panel, Werkzeug, Vollbild, Leinwand (mit Speichern). Ein Werkzeug wird wie beim Werkzeugwechsel übernommen und lässt sich rückgängig machen; Zuschneiden wird verworfen. Schwebendes Farbpanel und Referenzfenster bleiben stehen.
+> - **Größe 80–130 %** in Schritten von 5 %, auch für Galerie, Menüs und Dialoge; der Kalibrierungsassistent behält die Systemgröße. Reicht die Höhe nicht, werden die Regler der Seitenleiste kürzer. **Farbe um die Leinwand:** fünf Vorgaben oder die aktuelle Farbe; die 3D-Ansicht behält ihren Hintergrund.
+> - Tests: `CanvasSpaceTest` mit simuliertem Kameraausschnitt in Hoch- und Querformat, mit und ohne „Rand frei halten".
+
 ### 8.2 Bewegliche Panels (M4-UI-05)
 - Ebenen, Pinsel und Farbe zuerst, dann der Rest. Am Griff herausziehen, an Kanten und aneinander einrasten, einklappen, schließen.
 - Angedockte Panels machen der Leinwand Platz, ohne dass das Bild springt.

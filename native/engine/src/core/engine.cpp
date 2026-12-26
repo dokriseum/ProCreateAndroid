@@ -375,6 +375,14 @@ void Engine::setSelectionVisibility(float visibility) {
     wake_.notify_all();
 }
 
+void Engine::setWorkspaceColor(uint32_t argb) {
+    {
+        std::lock_guard lock(mutex_);
+        workspaceColor_ = argb;
+    }
+    wake_.notify_all();
+}
+
 void Engine::defineBrushImage(int32_t id, BrushImage image) {
     {
         std::lock_guard lock(mutex_);
@@ -632,7 +640,7 @@ void Engine::renderLoop() {
             // Während eines Oberflächenwechsels nur die Freigabe bestätigen, nichts erzeugen.
             if (surfaceChanging_) return !deviceReleased_;
             return memoryBudget_ || pressure_ || !commands_.empty() || inputPending_ || brushPending_ || guidePending_ || viewPending_ ||
-                   modelPending_ || scenePending_ || !brushImages_.empty() ||
+                   modelPending_ || scenePending_ || !brushImages_.empty() || workspaceColor_.has_value() ||
                    recordStart_ || recordStop_ || exportRequest_.has_value() || imageRequest_ || finishRequest_ ||
                    (surface_ && ((renderRequested_ && Clock::now() >= heldUntilLocked()) || generation_ != deviceGeneration));
         };
@@ -817,6 +825,15 @@ void Engine::renderLoop() {
         if (selectionVisibilityPending_) {
             renderer.setSelectionVisibility(selectionVisibility_);
             selectionVisibilityPending_ = false;
+        }
+
+        if (workspaceColor_) {
+            const auto channel = [argb = *workspaceColor_](int shift) {
+                return static_cast<float>((argb >> shift) & 0xFFu) / 255.0f;
+            };
+            renderer.setWorkspaceColor({channel(16), channel(8), channel(0), 1.0f});
+            workspaceColor_.reset();
+            if (surface_) renderRequested_ = true;
         }
 
         if (guidePending_) {

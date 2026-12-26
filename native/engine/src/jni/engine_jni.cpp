@@ -1019,6 +1019,13 @@ Java_app_atelier_engine_JniEngineNative_nativeSetSpeedDistance(JNIEnv* /* env */
     fromHandle(handle)->setSpeedDistance(pxPerSecond);
 }
 
+// Farbe der Arbeitsfläche um die Leinwand (Spec 13 §8.1).
+JNIEXPORT void JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeSetWorkspaceColor(JNIEnv* /* env */, jobject /* this */, jlong handle,
+                                                                jint argb) {
+    fromHandle(handle)->setWorkspaceColor(static_cast<uint32_t>(argb));
+}
+
 // Sichtbarkeit der Auswahlmaske 0..1 (Spec 02 §4).
 JNIEXPORT void JNICALL
 Java_app_atelier_engine_JniEngineNative_nativeSetSelectionVisibility(JNIEnv* /* env */, jobject /* this */,

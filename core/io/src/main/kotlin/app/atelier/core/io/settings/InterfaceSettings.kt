@@ -81,6 +81,20 @@ data class InterfaceSettings(
     val timelapseDisabled: Boolean = false,
     /** Projekt-Leinwand (Spec 08 §9): an einem externen Display nur das Kunstwerk zeigen. */
     val projectCanvas: Boolean = true,
+    /** Malfläche frei halten (Spec 13 §8.1): Leisten über der Leinwand treten während des Strichs zurück … */
+    val autoHideBars: Boolean = true,
+    /** … und kommen so lange nach dem Absetzen wieder. */
+    val autoHidePauseMs: Int = DEFAULT_HIDE_PAUSE_MS,
+    /** Malen neben einem offenen Panel schließt es nicht. */
+    val keepPanelsOpen: Boolean = false,
+    /** Auch die Leinwand hält Abstand zu Kameraausschnitt und Systemleisten (Bedienelemente tun es immer). */
+    val keepEdgesFree: Boolean = true,
+    /** Farbe um die Leinwand herum (0xAARRGGBB); null = Standard. */
+    val workspaceColor: Int? = null,
+    /** Größe der Oberfläche; 1 = wie vom System vorgegeben. */
+    val interfaceScale: Float = 1f,
+    /** Kurzer Hinweis, welcher Schritt zurückgenommen oder wiederholt wurde. */
+    val undoHints: Boolean = true,
 ) {
     fun withRapidUndoDelay(ms: Int): InterfaceSettings = copy(rapidUndoDelayMs = ms.coerceIn(MIN_RAPID_UNDO_MS, MAX_RAPID_UNDO_MS))
 
@@ -112,6 +126,8 @@ data class InterfaceSettings(
         swatchDropThreshold = swatchDropThreshold.unit(),
         recolorFlood = recolorFlood.unit(),
         speedDistancePx = speedDistancePx.coerceIn(MIN_SPEED_DISTANCE, MAX_SPEED_DISTANCE),
+        autoHidePauseMs = autoHidePauseMs.coerceIn(MIN_HIDE_PAUSE_MS, MAX_HIDE_PAUSE_MS),
+        interfaceScale = if (interfaceScale.isFinite()) interfaceScale.coerceIn(MIN_SCALE, MAX_SCALE) else 1f,
         companionX = companionX?.takeIf { it.isFinite() },
         companionY = companionY?.takeIf { it.isFinite() },
     )
@@ -124,6 +140,11 @@ data class InterfaceSettings(
         const val DEFAULT_FILL_THRESHOLD = 0.25f
         const val MIN_RAPID_UNDO_MS = 150
         const val MAX_RAPID_UNDO_MS = 1500
+        const val DEFAULT_HIDE_PAUSE_MS = 700
+        const val MIN_HIDE_PAUSE_MS = 200
+        const val MAX_HIDE_PAUSE_MS = 3000
+        const val MIN_SCALE = 0.8f
+        const val MAX_SCALE = 1.3f
         const val DEFAULT_SPEED_DISTANCE = 2500
         const val MIN_SPEED_DISTANCE = 250
         const val MAX_SPEED_DISTANCE = 10000

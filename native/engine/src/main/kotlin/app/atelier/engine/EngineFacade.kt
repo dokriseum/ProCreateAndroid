@@ -349,6 +349,12 @@ class EngineFacade internal constructor(
         native.setSpeedDistance(handle, pxPerSecond)
     }
 
+    /** Farbe der Arbeitsfläche um die Leinwand (Spec 13 §8.1), immer deckend. */
+    fun setWorkspaceColor(argb: Int) {
+        checkUsable()
+        native.setWorkspaceColor(handle, argb)
+    }
+
     fun setSelectionVisibility(visibility: Float) {
         checkUsable()
         native.setSelectionVisibility(handle, visibility.coerceIn(0f, 1f))

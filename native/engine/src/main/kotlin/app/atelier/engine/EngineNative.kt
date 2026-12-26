@@ -81,6 +81,9 @@ internal interface EngineNative {
     /** Sichtbarkeit der Auswahlmaske 0..1 (Spec 02 §4). */
     fun setSelectionVisibility(handle: Long, visibility: Float) {}
     fun setSpeedDistance(handle: Long, pxPerSecond: Float) {}
+
+    /** Farbe der Arbeitsfläche um die Leinwand (Spec 13 §8.1). */
+    fun setWorkspaceColor(handle: Long, argb: Int) {}
     /** Object[3] = { long[], int[], byte[][] } oder null bei Zeitüberschreitung. */
     fun exportTiles(handle: Long, fullLayers: LongArray, thumbnailSide: Int): Array<Any>?
     fun importTiles(handle: Long, layers: LongArray, tiles: IntArray, data: Array<ByteArray>)
@@ -242,6 +245,8 @@ internal object JniEngineNative : EngineNative {
     override fun setSelectionVisibility(handle: Long, visibility: Float) = nativeSetSelectionVisibility(handle, visibility)
     override fun setSpeedDistance(handle: Long, pxPerSecond: Float) = nativeSetSpeedDistance(handle, pxPerSecond)
     private external fun nativeSetSpeedDistance(handle: Long, pxPerSecond: Float)
+    override fun setWorkspaceColor(handle: Long, argb: Int) = nativeSetWorkspaceColor(handle, argb)
+    private external fun nativeSetWorkspaceColor(handle: Long, argb: Int)
     private external fun nativeSetSelectionVisibility(handle: Long, visibility: Float)
     override fun exportTiles(handle: Long, fullLayers: LongArray, thumbnailSide: Int): Array<Any>? =
         nativeExportTiles(handle, fullLayers, thumbnailSide)

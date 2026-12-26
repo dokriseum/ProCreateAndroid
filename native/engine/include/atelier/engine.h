@@ -141,6 +141,8 @@ public:
 
     /// Sichtbarkeit der Auswahlmaske 0..1 (Spec 02 §4); gilt ab dem nächsten Frame.
     void setSelectionVisibility(float visibility);
+    /// Farbe der Arbeitsfläche um die Leinwand als 0xAARRGGBB, immer deckend (Spec 13 §8.1).
+    void setWorkspaceColor(uint32_t argb);
     void setSpeedDistance(float pxPerSecond);
 
     /// Form- oder Körnungsbild für Pinsel (Renderer::defineBrushImage); wird vor dem nächsten Pinsel übernommen.
@@ -320,6 +322,7 @@ private:
     float speedDistance_ = 0.0f;
     bool speedDistancePending_ = false;
     bool selectionVisibilityPending_ = false;
+    std::optional<uint32_t> workspaceColor_;  ///< noch nicht an den Renderer übergeben
     std::vector<std::pair<int32_t, BrushImage>> brushImages_;  ///< noch nicht an den Renderer übergeben
     std::optional<ViewTransform> view_;
     bool viewPending_ = false;

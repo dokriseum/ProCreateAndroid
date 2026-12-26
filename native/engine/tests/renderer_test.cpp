@@ -1860,6 +1860,15 @@ TEST(Renderer, MaskeUndClippingNutzenEigeneZwischenziele) {
     EXPECT_TRUE(clipped);
 }
 
+TEST(Renderer, FarbeDerArbeitsflaecheGiltAbDemNaechstenFrame) {
+    Fixture f;
+    f.renderer.renderFrame(f.device, kSurface);
+    const atelier::rhi::Color light{0.8f, 0.8f, 0.8f, 1.0f};
+    f.renderer.setWorkspaceColor(light);
+    f.renderer.renderFrame(f.device, kSurface);
+    EXPECT_EQ(f.device.lastClear, light);
+}
+
 TEST(Renderer, AuswahlmaskenSichtbarkeitSkaliertDieStreifen) {
     const float full = atelier::selectionShade(0, 0, 0, 1.0f);
     EXPECT_GT(full, 0.0f);

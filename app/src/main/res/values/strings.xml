@@ -761,6 +761,25 @@
     <!-- Gestensteuerung, QuickMenu, Kopieren & Einfügen (Spec 02 §3–6) -->
     <string name="actions_tab_prefs">Prefs</string>
     <string name="actions_gestures">Gesture controls</string>
+    <string name="actions_interface">Interface</string>
+    <string name="interface_auto_hide">Clear the canvas while painting</string>
+    <string name="interface_auto_hide_hint">Bars covering the canvas step aside during a stroke.</string>
+    <string name="interface_pause">Bars return after %1$.1f s</string>
+    <string name="interface_keep_panels">Keep panels open</string>
+    <string name="interface_keep_panels_hint">Painting next to an open panel does not close it.</string>
+    <string name="interface_edges">Keep edges clear</string>
+    <string name="interface_edges_hint">The canvas also stays clear of the camera cutout and system bars. Controls always do.</string>
+    <string name="interface_undo_hints">Undo hints</string>
+    <string name="interface_undo_hints_hint">Shows briefly which step was undone or redone. Error messages always appear.</string>
+    <string name="interface_scale">Interface size: %1$d %%</string>
+    <string name="interface_color">Color around the canvas</string>
+    <string name="interface_color_default">Default</string>
+    <string name="interface_color_black">Black</string>
+    <string name="interface_color_grey">Grey</string>
+    <string name="interface_color_light_grey">Light grey</string>
+    <string name="interface_color_white">White</string>
+    <string name="interface_color_own">Own color</string>
+    <string name="interface_color_current">Use current color</string>
     <string name="actions_pressure">Pressure and smoothing</string>
     <string name="prefs_light">Light interface</string>
     <string name="prefs_right_handed">Right-hand interface</string>

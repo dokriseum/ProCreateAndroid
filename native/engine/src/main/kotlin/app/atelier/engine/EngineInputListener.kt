@@ -76,6 +76,9 @@ class EngineInputListener(
         if (!engine.isClosed) router?.takeOver()
     }
 
+    /** Gerade läuft ein Strich (Gesten und verworfene Berührungen zählen nicht). */
+    val isStroking: Boolean get() = sampler.isStroking
+
     /** Ein Stift hat die Leinwand berührt (für den Kalibrierungsassistenten beim ersten Stiftkontakt). */
     val stylusSeen: Boolean get() = router?.stylusSeen == true
 

@@ -87,6 +87,12 @@ class CanvasGesturesTest {
         inject(down, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, listOf(x1 to y))
     }
 
+    /** Nach einem Strich kommen die zurückgetretenen Leisten erst nach einer Pause wieder (Spec 13 §8.1). */
+    private fun awaitBars() {
+        SystemClock.sleep(300)
+        compose.waitUntil(3000) { compose.onAllNodesWithTag("topbar").fetchSemanticsNodes().any { it.layoutInfo.isPlaced } }
+    }
+
     private fun screenshot(name: String) {
         compose.waitForIdle()
         SystemClock.sleep(300)
@@ -161,7 +167,7 @@ class CanvasGesturesTest {
         compose.waitForIdle()
         SystemClock.sleep(1500)
         drawFingerStroke(900f, 600f, 1300f)
-        SystemClock.sleep(300)
+        awaitBars()
         compose.onNodeWithTag("topbar-transform").performClick()
         compose.waitUntil(5000) { compose.onAllNodesWithTag("transform-bar").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("transform-overlay").assertExists()
@@ -202,7 +208,7 @@ class CanvasGesturesTest {
         compose.waitForIdle()
         SystemClock.sleep(1500)
         drawFingerStroke(900f, 600f, 1500f)
-        SystemClock.sleep(300)
+        awaitBars()
         compose.onNodeWithTag("topbar-adjust").performClick()
         compose.onNodeWithTag("adjust-GaussianBlur").performClick()
         compose.onNodeWithTag("adjust-panel").assertExists()
@@ -220,7 +226,7 @@ class CanvasGesturesTest {
         compose.waitForIdle()
         SystemClock.sleep(1500)
         drawFingerStroke(900f, 600f, 1500f)
-        SystemClock.sleep(300)
+        awaitBars()
         compose.onNodeWithTag("topbar-adjust").performClick()
         compose.onNodeWithTag("adjust-Liquify").performScrollTo().performClick()
         compose.onNodeWithTag("adjust-panel").assertExists()

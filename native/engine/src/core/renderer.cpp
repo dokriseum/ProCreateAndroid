@@ -3137,6 +3137,12 @@ void Renderer::setSelectionVisibility(float visibility) {
     if (!selection_.empty()) selectionDirty_ = true;
 }
 
+void Renderer::setWorkspaceColor(rhi::Color color) {
+    if (color == workspaceColor_) return;
+    workspaceColor_ = color;
+    fullRedraw_ = true;
+}
+
 void Renderer::uploadSelection(rhi::Device& device) {
     if (!selectionDirty_) return;
     selectionDirty_ = false;
@@ -4057,7 +4063,7 @@ rhi::Rect Renderer::overlayBounds(const CanvasLayout& layout) const {
 }
 
 void Renderer::drawScene(rhi::Device& device, const CanvasLayout& layout) {
-    device.clear(kWorkspaceColor);
+    device.clear(workspaceColor_);
     // Leinwand in Leinwandpixeln, die Abbildung übernimmt Zoom, Drehung und Lage. Benachbarte Tiles teilen so
     // exakt dieselbe Kante.
     const rhi::Transform2D transform = layout.transform();

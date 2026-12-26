@@ -19,6 +19,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
 import app.atelier.layers.CarryBar
 import app.atelier.layers.LayerCarry
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -52,6 +56,7 @@ import app.atelier.core.io.formats.ImageFileKind
 import app.atelier.core.io.formats.ImageLayer
 import app.atelier.core.io.formats.LayeredDocument
 import app.atelier.core.io.formats.LayeredImage
+import app.atelier.core.io.settings.InterfaceSettings
 import app.atelier.core.io.settings.InterfaceStore
 import app.atelier.core.io.gallery.GalleryLayout
 import app.atelier.core.io.gallery.GalleryLayoutStore
@@ -104,17 +109,15 @@ class GalleryActivity : ComponentActivity() {
     /** Teilen bzw. Import im Hintergrund läuft; weitere Aufträge warten nicht, sondern entfallen. */
     private var busy = false
 
-    /** Helle Oberfläche (Spec 02 §4) gilt auch für die Galerie; beim Zurückkehren neu lesen. */
-    private var lightInterface by mutableStateOf(false)
+    /** Helle Oberfläche und Größe (Spec 02 §4, 13 §8.1) gelten auch für die Galerie; beim Zurückkehren neu lesen. */
+    private var prefs by mutableStateOf(InterfaceSettings())
     private val thumbnails = mutableStateMapOf<String, ImageBitmap>()
     private val loading = mutableSetOf<String>()
 
     override fun onStart() {
         super.onStart()
         lifecycleScope.launch {
-            lightInterface = withContext(Dispatchers.IO) {
-                InterfaceStore(File(filesDir, MainActivity.SETTINGS_FILE)).load().lightInterface
-            }
+            prefs = withContext(Dispatchers.IO) { InterfaceStore(File(filesDir, MainActivity.SETTINGS_FILE)).load() }
         }
     }
 
@@ -130,8 +133,8 @@ class GalleryActivity : ComponentActivity() {
             minOf(metrics.widthPixels, metrics.heightPixels),
         )
         setContent {
-            AtelierTheme(lightInterface = lightInterface) {
-                Scaffold { padding ->
+            AtelierTheme(lightInterface = prefs.lightInterface, interfaceScale = prefs.interfaceScale) {
+                Scaffold(contentWindowInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout)) { padding ->
                     Box(modifier = Modifier.fillMaxSize().padding(padding)) {
                         GalleryScreen(
                             canvases = canvases,

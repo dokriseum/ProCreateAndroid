@@ -759,6 +759,25 @@
     <!-- Gestensteuerung, QuickMenu, Kopieren & Einfügen (Spec 02 §3–6) -->
     <string name="actions_tab_prefs">Einstellungen</string>
     <string name="actions_gestures">Gestensteuerung</string>
+    <string name="actions_interface">Oberfläche</string>
+    <string name="interface_auto_hide">Malfläche beim Malen frei halten</string>
+    <string name="interface_auto_hide_hint">Leisten, die die Leinwand verdecken, treten während des Strichs zurück.</string>
+    <string name="interface_pause">Leisten kommen nach %1$.1f s wieder</string>
+    <string name="interface_keep_panels">Panels offen lassen</string>
+    <string name="interface_keep_panels_hint">Malen neben einem offenen Panel schließt es nicht.</string>
+    <string name="interface_edges">Rand frei halten</string>
+    <string name="interface_edges_hint">Auch die Leinwand hält Abstand zu Kameraausschnitt und Systemleisten. Bedienelemente tun es immer.</string>
+    <string name="interface_undo_hints">Hinweise beim Rückgängigmachen</string>
+    <string name="interface_undo_hints_hint">Zeigt kurz, welcher Schritt zurückgenommen oder wiederholt wurde. Fehlermeldungen erscheinen immer.</string>
+    <string name="interface_scale">Größe der Oberfläche: %1$d %%</string>
+    <string name="interface_color">Farbe um die Leinwand</string>
+    <string name="interface_color_default">Standard</string>
+    <string name="interface_color_black">Schwarz</string>
+    <string name="interface_color_grey">Grau</string>
+    <string name="interface_color_light_grey">Hellgrau</string>
+    <string name="interface_color_white">Weiß</string>
+    <string name="interface_color_own">Eigene Farbe</string>
+    <string name="interface_color_current">Aktuelle Farbe nehmen</string>
     <string name="actions_pressure">Druck und Glättung</string>
     <string name="prefs_light">Helle Oberfläche</string>
     <string name="prefs_right_handed">Rechtshändige Oberfläche</string>

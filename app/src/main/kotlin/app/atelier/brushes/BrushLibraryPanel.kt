@@ -1,5 +1,6 @@
 package app.atelier.brushes
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -20,8 +21,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
+import app.atelier.core.ui.AlertDialog
+import app.atelier.core.ui.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -138,6 +139,13 @@ fun BrushLibraryPanel(
     val setDefault = stringResource(R.string.brushes_set_default_name)
     val pullPx = with(LocalDensity.current) { PullToSearchDistance.toPx() }
     val pullToSearch = remember(pullPx) { PullToSearch(pullPx) { view = PanelView.Search } }
+
+    // Zurück schließt das Innerste zuerst (Spec 13 §8.1): aufgezogene Zeile, dann Suche oder Regal, dann das Panel.
+    BackHandler(enabled = view != PanelView.Brushes) {
+        query = ""
+        view = PanelView.Brushes
+    }
+    BackHandler(enabled = revealed != null) { revealed = null }
 
     /** Öffnet ein Set, auch in einer anderen Bibliothek. */
     fun goTo(setId: String) {

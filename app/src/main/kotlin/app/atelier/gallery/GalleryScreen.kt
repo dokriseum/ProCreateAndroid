@@ -31,8 +31,8 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
+import app.atelier.core.ui.AlertDialog
+import app.atelier.core.ui.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState

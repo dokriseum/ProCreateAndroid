@@ -54,6 +54,23 @@ class InterfaceSettingsTest {
     }
 
     @Test
+    fun `Malflaeche frei halten hat Standards, wird gemerkt und begrenzt`() {
+        val standard = InterfaceSettings()
+        assertTrue(standard.autoHideBars && standard.keepEdgesFree && standard.undoHints)
+        assertFalse(standard.keepPanelsOpen)
+        assertEquals(700, standard.autoHidePauseMs)
+        val file = File(dir, "einstellungen.json")
+        val s = InterfaceSettings(keepPanelsOpen = true, workspaceColor = -0x7f7f80, interfaceScale = 1.2f, undoHints = false)
+        InterfaceStore(file).save(s)
+        assertEquals(s, InterfaceStore(file).load())
+
+        file.writeText("""{"format":"atelier.settings","version":1,"autoHidePauseMs":1,"interfaceScale":9}""")
+        val limited = InterfaceStore(file).load()
+        assertEquals(InterfaceSettings.MIN_HIDE_PAUSE_MS, limited.autoHidePauseMs)
+        assertEquals(InterfaceSettings.MAX_SCALE, limited.interfaceScale)
+    }
+
+    @Test
     fun `Schwellwerte von ColorDrop und SwatchDrop und die Flut werden gemerkt`() {
         assertEquals(0.25f, InterfaceSettings().colorDropThreshold)
         val file = File(dir, "einstellungen.json")
