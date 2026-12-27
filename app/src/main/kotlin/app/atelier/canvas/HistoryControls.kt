@@ -137,6 +137,7 @@ fun historyBannerText(label: HistoryLabel, undone: Boolean): String {
             HistoryLabel.Lock -> R.string.history_lock
             HistoryLabel.Rename -> R.string.history_rename
             HistoryLabel.Background -> R.string.history_background
+            HistoryLabel.Paper -> R.string.history_paper
             HistoryLabel.InsertImage -> R.string.history_insert_image
             HistoryLabel.Group -> R.string.history_group
             HistoryLabel.Flatten -> R.string.history_flatten

@@ -114,7 +114,7 @@ Diese Spec beschreibt, was nach M3 dazukommt. Die Pakete stehen in `android/12_r
 - Kein QuickShape währenddessen, nicht auf 3D-Modellen, nicht beim Wischen.
 - **Abnahme:** Kosten je Bild hängen vom Zuwachs ab, nicht von der ganzen Fläche; schrittweise und in einem Zug gefüllt ergibt dasselbe Bild.
 
-> **Stand M4-BR-01:** Umgesetzt bis auf das Papier, das erst mit M4-BR-02 kommt. Schalter für alle Pinsel: QuickMenu-Aktion „Lasso-Füllung an/aus" (Gruppe Pinsel und Farbe) oder Aktionen › Einstellungen; dort auch „bis zum Absetzen nur eine Linie zeigen". Je Pinsel: Pinselstudio › Eigenschaften › Lasso-Füllung. Beide Schalter der App bleiben gespeichert.
+> **Stand M4-BR-01:** Umgesetzt; das Papier kam mit M4-BR-02 dazu (die Linie „bis zum Absetzen" bleibt ohne). Schalter für alle Pinsel: QuickMenu-Aktion „Lasso-Füllung an/aus" (Gruppe Pinsel und Farbe) oder Aktionen › Einstellungen; dort auch „bis zum Absetzen nur eine Linie zeigen". Je Pinsel: Pinselstudio › Eigenschaften › Lasso-Füllung. Beide Schalter der App bleiben gespeichert.
 >
 > - **Rechenweg (`LassoFill`):** Jeder neue Punkt ändert die Fläche um das Dreieck Anfang – voriger Punkt – neuer Punkt. Je Pixel steht die Umlaufzahl mal Deckung in 1/128, in ganzen Zahlen; gemeinsame Kanten heben sich exakt auf. Nur berührte Zellen von 64 × 64 Pixeln belegen Speicher, gehen an die GPU und lassen ihre Tiles neu zusammensetzen. Jede Symmetrie-Kopie zählt für sich, gezeigt wird die Vereinigung.
 > - Größe, Form, Körnung, Rendering-Modus, Nassmischung und Dual Brush haben keine Wirkung; Stabilisierung schon. Die Fläche hängt dem Stift um das noch offene Kurvenstück nach, eine dünne Linie zeigt es.
@@ -126,6 +126,16 @@ Diese Spec beschreibt, was nach M3 dazukommt. Die Pakete stehen in `android/12_r
 - Wirkt zusätzlich zur Körnung des Pinsels und liegt fest auf der Leinwand. Wischen nimmt kein Papier an.
 - Was gemalt ist, bleibt, auch wenn das Papier später wechselt. Bei ausgeblendetem Hintergrund ist kein Papier zu sehen.
 - Ein eigenes Foto wird zu einer nahtlosen Kachel in Graustufen, Tonwerte gespreizt.
+
+> **Stand M4-BR-02:** Umgesetzt. Aktionen › Leinwand › Papier öffnet das Panel: Textur (eingebaute und eigene Körnungen), eigenes Foto, Größe 25–400 %, Stärke, Zahnung, Sichtbarkeit und Farbe. Die Farbe ist die Hintergrundfarbe der Leinwand. Jede Änderung lässt sich rückgängig machen, ein Reglerzug ist ein Schritt.
+>
+> - **Wer es annimmt:** Malen mit jedem Pinsel und die Lasso-Füllung, auch auf Masken. Ausnehmen im Pinselstudio › Eigenschaften › „Papier der Leinwand annehmen". Wischen, Radieren, ColorDrop und Ebenenfüllung nehmen keins an; der Radierer soll alles wegnehmen können.
+> - **Rechenweg:** Die Kachel wird einmal in Leinwandauflösung gerechnet (höchstens 2048 Pixel), mit Stärke und Zahnung schon darin. Gesammelte Striche begrenzt sie als Ganzes, zusammen mit der Auswahl. „Gleichmäßig mischen" und „Intensiv mischen" malen direkt auf die Ebene, dort wirkt sie je Dab: mehrfaches Übermalen füllt bei Stärke unter 100 % die Vertiefungen nach und nach.
+> - **Anzeige:** heller Grund bekommt Schatten in den Vertiefungen, dunkler Licht auf den Erhebungen. Sichtbarkeit 0 lässt nur die Wirkung auf die Pinsel.
+> - **Foto:** mittleres Quadrat, Kachel bis 512 Pixel, ungleichmäßige Beleuchtung wird herausgerechnet, Ränder überblendet. Es liegt bei den eigenen Pinselbildern der App, die Leinwand speichert nur den Namen. Fehlt das Bild, malt die Leinwand ohne Papier.
+> - **Export:** Schalter „Mit Papier" bei Bild und PDF, auch wenn das Papier nur dort weg soll; PSD immer ohne. Teilen aus der Galerie, Animation und Seiten zeigen es wie auf der Leinwand. Was das Papier an Farbe abgewiesen hat, fehlt in jedem Export.
+> - Auf 3D-Leinwänden gibt es kein Papier.
+> - Offen: Messung auf echten Geräten.
 
 ### 3.3 Studio und Bibliothek (M4-BR-04, M4-BR-05)
 - **Zufall:** ein Tipp würfelt die Einstellungen in Grenzen, in denen der Pinsel noch sichtbar malt. Abbrechen stellt alles wieder her.

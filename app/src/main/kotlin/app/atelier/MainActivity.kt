@@ -181,6 +181,9 @@ import app.atelier.core.io.settings.InterfaceSettings
 import app.atelier.core.io.settings.InterfaceStore
 import app.atelier.core.document.backgroundPage
 import app.atelier.core.document.pages
+import app.atelier.paper.PaperPanel
+import app.atelier.paper.luminance
+import app.atelier.paper.showPaper
 import app.atelier.pages.PageActions
 import app.atelier.pages.PageAssistBar
 import app.atelier.animation.AnimationActions
@@ -199,6 +202,7 @@ import app.atelier.animation.AnimationExporter
 import app.atelier.animation.AnimationFormat
 import app.atelier.animation.AnimationSettingsPanel
 import app.atelier.animation.VideoEncoders
+import app.atelier.core.document.Paper
 import app.atelier.core.document.PlaybackMode
 import app.atelier.core.document.frameForOutput
 import app.atelier.core.document.frameSequence
@@ -302,6 +306,7 @@ import app.atelier.core.brushes.BrushArchive
 import app.atelier.core.brushes.BrushLibrary
 import app.atelier.core.brushes.BrushLibraryStore
 import app.atelier.core.brushes.BrushTextures
+import app.atelier.core.brushes.PaperPhoto
 import app.atelier.core.brushes.engineDual
 import app.atelier.core.brushes.engineStyle
 import androidx.compose.material3.MaterialTheme
@@ -705,6 +710,11 @@ class MainActivity : ComponentActivity() {
         override fun setDrawingGuide(on: Boolean) = updateGuide(guide.copy(enabled = on))
 
         override fun editDrawingGuide() = startGuideEdit()
+
+        override fun openPaper() {
+            closePanels()
+            paperOpen = true
+        }
 
         override fun setReference(on: Boolean) = showReference(on)
 
@@ -1495,6 +1505,7 @@ class MainActivity : ComponentActivity() {
             layerPick != null -> layerPick = null
             copyMenuOpen -> copyMenuOpen = false
             interfaceOpen -> interfaceOpen = false
+            paperOpen -> paperOpen = false
             pressureOpen -> pressureOpen = false
             gestureSettingsOpen -> gestureSettingsOpen = false
             advancedOpen -> advancedOpen = false
@@ -1530,7 +1541,7 @@ class MainActivity : ComponentActivity() {
     /** Menüs schließt jede Berührung der Leinwand; Panels nur, wenn sie beim Malen nicht offen bleiben sollen. */
     private fun touchCloses(): Boolean = actionsOpen || copyMenuOpen || layerPick != null || (
         !prefs.keepPanelsOpen && (
-            layersOpen || libraryOpen || colorOpen || gestureSettingsOpen || pressureOpen || interfaceOpen || layerOpacityOpen
+            layersOpen || libraryOpen || colorOpen || paperOpen || gestureSettingsOpen || pressureOpen || interfaceOpen || layerOpacityOpen
             )
         )
 
@@ -1544,6 +1555,7 @@ class MainActivity : ComponentActivity() {
             layersOpen = false
             libraryOpen = false
             colorOpen = false
+            paperOpen = false
             gestureSettingsOpen = false
             pressureOpen = false
             interfaceOpen = false
@@ -1984,6 +1996,7 @@ class MainActivity : ComponentActivity() {
         colorOpen = false
         actionsOpen = false
         copyMenuOpen = false
+        paperOpen = false
         pressureOpen = false
         interfaceOpen = false
         advancedOpen = false
@@ -2693,6 +2706,35 @@ class MainActivity : ComponentActivity() {
         }
     }
     private var guideEditing by mutableStateOf(false)
+
+    /** Papier der Leinwand (Spec 13 §3.2). */
+    private var paperOpen by mutableStateOf(false)
+    private val pickPaperPhoto = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        uri?.let(::paperFromPhoto)
+    }
+
+    /** Foto → nahtlose Kachel in der Bildablage, dann als Papier wählen. */
+    private fun paperFromPhoto(uri: Uri) {
+        lifecycleScope.launch {
+            val name = withContext(Dispatchers.IO) {
+                try {
+                    val bitmap = ImageCodec.decode(contentResolver, uri, PAPER_PHOTO_SIDE)
+                    if (minOf(bitmap.width, bitmap.height) < PaperPhoto.MIN_SIDE) null
+                    else brushImageStore.save(PaperPhoto.tile(bitmap.luminance(), bitmap.width, bitmap.height), shape = false)
+                } catch (e: IOException) {
+                    null
+                } catch (e: SecurityException) {
+                    null
+                }
+            }
+            if (name == null) {
+                Toast.makeText(this@MainActivity, R.string.paper_photo_error, Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            customImageNames = (customImageNames + name).distinct().sorted()
+            controller.setPaper(controller.document.paper?.copy(texture = name) ?: Paper(name))
+        }
+    }
     private var guideBeforeEdit: DrawingGuide? = null
     private var lastAssisted = false
 
@@ -3682,6 +3724,7 @@ class MainActivity : ComponentActivity() {
                                             softProof = softProof,
                                         )
                                     } ?: app.atelier.canvas.CanvasColorState(),
+                                    paperVisible = document?.let { it.background.visible && (it.paper?.visibility ?: 0f) > 0f } == true,
                                     modifier = Modifier.align(Alignment.TopStart).windowInsetsPadding(safe).padding(top = BAR_HEIGHT + 8.dp, start = 72.dp),
                                 )
                             }
@@ -3822,6 +3865,23 @@ class MainActivity : ComponentActivity() {
                         LaunchedEffect(guide, activeAssisted, guideDoc?.width, guideDoc?.height) {
                             if (guideDoc != null && !engine.isClosed) {
                                 engine.setGuide(guide, activeAssisted, guideDoc.width, guideDoc.height)
+                            }
+                        }
+                        // Papier (Spec 13 §3.2), auch nach Rückgängig und Laden: erst das Bild, dann die Einstellungen.
+                        val paper = guideDoc?.paper
+                        LaunchedEffect(paper) {
+                            if (paper != null && BrushTextures.isCustom(paper.texture) && paper.texture !in engineImages) {
+                                val image = brushImages.load(paper.texture)
+                                withContext(Dispatchers.Main.immediate) {
+                                    if (image != null && !engine.isClosed) {
+                                        engine.defineBrushImage(BrushImageIds.idOf(paper.texture), image)
+                                        engineImages += paper.texture
+                                    }
+                                }
+                            }
+                            // Der Kern gehört zum Hauptthread, auch nach dem Nachladen.
+                            withContext(Dispatchers.Main.immediate) {
+                                if (!engine.isClosed) engine.showPaper(paper)
                             }
                         }
                         // Textebenen: Pixel aus dem Inhalt (auch nach Rückgängig, Wiederholen und Laden).
@@ -4198,7 +4258,7 @@ class MainActivity : ComponentActivity() {
                         // Bei offenen Panels und unteren Leisten ausgeblendet, damit der Begleiter keine Bedienelemente
                         // verdeckt.
                         val panelOpen = actionsOpen || layersOpen || libraryOpen || colorOpen ||
-                            pressureOpen || interfaceOpen || advancedOpen || shortcutsOpen || logOpen || bottomBarOpen
+                            paperOpen || pressureOpen || interfaceOpen || advancedOpen || shortcutsOpen || logOpen || bottomBarOpen
                         if (prefs.singleTouchCompanion && !panelOpen) {
                             val density = LocalDensity.current
                             val at = companionOffset
@@ -4228,6 +4288,20 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onMoved = { companionOffset?.let { updatePrefs(prefs.copy(companionX = it.x, companionY = it.y)) } },
                                 modifier = Modifier.offset { IntOffset(shown.x.roundToInt(), shown.y.roundToInt()) },
+                            )
+                        }
+                        if (paperOpen && guideDoc != null) {
+                            PaperPanel(
+                                paper = guideDoc.paper,
+                                background = guideDoc.background,
+                                currentArgb = colors.primary.argb,
+                                thumbnail = brushThumbnails::get,
+                                onPaper = controller::setPaper,
+                                onColor = controller::setBackgroundColor,
+                                onPhoto = { pickPaperPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                                onClose = { paperOpen = false },
+                                modifier = Modifier.align(Alignment.TopStart).windowInsetsPadding(safe).padding(top = BAR_HEIGHT + 8.dp, start = 72.dp, bottom = 8.dp),
+                                custom = customImageNames,
                             )
                         }
                         if (pressureOpen) {
@@ -5085,7 +5159,10 @@ class MainActivity : ComponentActivity() {
         const val MAX_PALETTE_FILE = 4 * 1024 * 1024
         /** Lange Kante, auf die Fotos für die Farbextraktion verkleinert werden. */
         const val PALETTE_IMAGE_SIDE = 400
-        const val BRUSH_IMAGE_DIR = "pinsel/bilder"
+
+        /** Größte Kante beim Laden eines Papierfotos; die Kachel ist höchstens [PaperPhoto.SIDE] groß. */
+        const val PAPER_PHOTO_SIDE = 1600
+        const val BRUSH_IMAGE_DIR = AtelierApplication.BRUSH_IMAGE_DIR
         private const val BRUSH_MIME = "application/octet-stream"
         /** Bildauswahl im Studio: Kante der Vorschau und wie viele davon im Speicher bleiben. */
         private const val BRUSH_THUMBNAIL_SIDE = 160

@@ -17,6 +17,7 @@ enum class HistoryLabel {
     Lock,
     Rename,
     Background,
+    Paper,
     InsertImage,
     Group,
     Flatten,

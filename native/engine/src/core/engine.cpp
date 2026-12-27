@@ -366,6 +366,19 @@ std::optional<Engine::Image> Engine::readImageNative(int timeoutMillis) {
     return result;
 }
 
+std::optional<Engine::Image> Engine::readImagePlain(bool native, int timeoutMillis) {
+    {
+        std::lock_guard lock(mutex_);
+        imagePlain_ = true;
+        imageNative_ = native;
+    }
+    auto result = readImage(timeoutMillis);
+    std::lock_guard lock(mutex_);
+    imagePlain_ = false;
+    imageNative_ = false;
+    return result;
+}
+
 void Engine::setSelectionVisibility(float visibility) {
     {
         std::lock_guard lock(mutex_);
@@ -387,6 +400,14 @@ void Engine::defineBrushImage(int32_t id, BrushImage image) {
     {
         std::lock_guard lock(mutex_);
         brushImages_.emplace_back(id, std::move(image));
+    }
+    wake_.notify_all();
+}
+
+void Engine::setPaper(const Paper& paper) {
+    {
+        std::lock_guard lock(mutex_);
+        paper_ = paper;
     }
     wake_.notify_all();
 }
@@ -640,7 +661,7 @@ void Engine::renderLoop() {
             // Während eines Oberflächenwechsels nur die Freigabe bestätigen, nichts erzeugen.
             if (surfaceChanging_) return !deviceReleased_;
             return memoryBudget_ || pressure_ || !commands_.empty() || inputPending_ || brushPending_ || guidePending_ || viewPending_ ||
-                   modelPending_ || scenePending_ || !brushImages_.empty() || workspaceColor_.has_value() ||
+                   modelPending_ || scenePending_ || !brushImages_.empty() || paper_ || workspaceColor_.has_value() ||
                    recordStart_ || recordStop_ || exportRequest_.has_value() || imageRequest_ || finishRequest_ ||
                    (surface_ && ((renderRequested_ && Clock::now() >= heldUntilLocked()) || generation_ != deviceGeneration));
         };
@@ -698,7 +719,7 @@ void Engine::renderLoop() {
         // Mit Oberfläche muss auch das Gerät dazu stehen: sonst warten Striche noch auf ihr Zeichnen und ein Export
         // käme ohne sie (die Geräteerzeugung kann dauern, z. B. Vulkan-Swapchain).
         const bool settled = !inputPending_ && commands_.empty() && !brushPending_ && !viewPending_ &&
-                             brushImages_.empty() && !(surface_ && generation_ != deviceGeneration);
+                             brushImages_.empty() && !paper_ && !(surface_ && generation_ != deviceGeneration);
         if (recordStart_ && settled) {
             recordStart_ = false;
             recorder_.start(renderer);
@@ -745,6 +766,7 @@ void Engine::renderLoop() {
             const bool transform = imageTransform_;
             const int64_t layer = imageLayer_;
             const bool native = imageNative_;
+            const auto canvasView = imagePlain_ ? Renderer::CanvasView::Plain : Renderer::CanvasView::Document;
             const auto view3D = view3DRequest_;
             lock.unlock();
             Image result;
@@ -774,8 +796,8 @@ void Engine::renderLoop() {
                     }
                 } else if (device) {
                     result.half = native && renderer.deepColor();
-                    result.rgba = native ? renderer.readCanvasNative(*device, Renderer::CanvasView::Document)
-                                         : renderer.readCanvas(*device, Renderer::CanvasView::Document);
+                    result.rgba = native ? renderer.readCanvasNative(*device, canvasView)
+                                         : renderer.readCanvas(*device, canvasView);
                     result.width = renderer.canvasSize().width;
                     result.height = renderer.canvasSize().height;
                 }
@@ -811,6 +833,16 @@ void Engine::renderLoop() {
                 renderer.defineBrushImage(id, std::move(image));
             }
             brushImages_.clear();
+            if (surface_) renderRequested_ = true;  // das Papier kann eins davon zeigen
+        }
+
+        if (paper_) {
+            // Wartende Striche gehören noch auf das alte Papier.
+            if (device) guarded([&] { renderer.finishWork(*device); });
+            recorder_.paper(*paper_);
+            renderer.setPaper(*paper_);
+            paper_.reset();
+            if (surface_) renderRequested_ = true;
         }
 
         if (speedDistancePending_) {

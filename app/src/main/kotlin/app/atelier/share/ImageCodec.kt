@@ -46,6 +46,8 @@ data class ExportOptions(
     val sixteenBit: Boolean = false,
     val pdfQuality: PdfQuality = PdfQuality.Best,
     val printModel: Int = 0,
+    /** Papier unter dem Bild mitnehmen (Spec 13 §3.2). */
+    val paper: Boolean = true,
 ) {
     companion object {
         const val DEFAULT_QUALITY = 90

@@ -1252,4 +1252,27 @@
         <item quantity="one">%1$d canvas could not be exported.</item>
         <item quantity="other">%1$d canvases could not be exported.</item>
     </plurals>
+    <string name="history_paper">Paper</string>
+    <string name="actions_paper">Paper…</string>
+    <string name="actions_with_paper">Include paper</string>
+    <string name="studio_paper">Use canvas paper</string>
+    <string name="paper_title">Paper</string>
+    <string name="paper_close">Close</string>
+    <string name="paper_texture">Texture</string>
+    <string name="paper_none">None</string>
+    <string name="paper_photo">Your own photo…</string>
+    <string name="paper_photo_error">This picture can’t be used as paper.</string>
+    <string name="paper_scale">Size</string>
+    <string name="paper_strength">Strength</string>
+    <string name="paper_tooth">Tooth</string>
+    <string name="paper_visibility">Visibility</string>
+    <string name="paper_color">Paper colour</string>
+    <string name="paper_color_white">White</string>
+    <string name="paper_color_cream">Cream</string>
+    <string name="paper_color_gray">Grey</string>
+    <string name="paper_color_kraft">Kraft</string>
+    <string name="paper_color_black">Black</string>
+    <string name="paper_color_current">Current colour</string>
+    <string name="paper_background_hidden">The background is hidden: paper and colour can’t be seen, but brushes still pick up the texture.</string>
+    <string name="paper_hint">Applies to new strokes; existing paint stays. Erasing and smudging ignore paper, and you can exclude any brush in Brush Studio under Properties.</string>
 </resources>

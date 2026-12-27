@@ -1250,4 +1250,27 @@
         <item quantity="one">%1$d Leinwand konnte nicht exportiert werden.</item>
         <item quantity="other">%1$d Leinwände konnten nicht exportiert werden.</item>
     </plurals>
+    <string name="history_paper">Papier</string>
+    <string name="actions_paper">Papier …</string>
+    <string name="actions_with_paper">Mit Papier</string>
+    <string name="studio_paper">Papier der Leinwand annehmen</string>
+    <string name="paper_title">Papier</string>
+    <string name="paper_close">Schließen</string>
+    <string name="paper_texture">Textur</string>
+    <string name="paper_none">Ohne</string>
+    <string name="paper_photo">Eigenes Foto …</string>
+    <string name="paper_photo_error">Aus diesem Bild lässt sich kein Papier machen.</string>
+    <string name="paper_scale">Größe</string>
+    <string name="paper_strength">Stärke</string>
+    <string name="paper_tooth">Zahnung</string>
+    <string name="paper_visibility">Sichtbarkeit</string>
+    <string name="paper_color">Farbe des Papiers</string>
+    <string name="paper_color_white">Weiß</string>
+    <string name="paper_color_cream">Creme</string>
+    <string name="paper_color_gray">Grau</string>
+    <string name="paper_color_kraft">Packpapier</string>
+    <string name="paper_color_black">Schwarz</string>
+    <string name="paper_color_current">Aktuelle Farbe</string>
+    <string name="paper_background_hidden">Der Hintergrund ist ausgeblendet: Papier und Farbe sind nicht zu sehen, Pinsel nehmen die Struktur trotzdem an.</string>
+    <string name="paper_hint">Gilt für neue Striche; Gemaltes bleibt. Radieren und Wischen nehmen kein Papier an, und jeder Pinsel lässt sich im Pinselstudio unter Eigenschaften ausnehmen.</string>
 </resources>

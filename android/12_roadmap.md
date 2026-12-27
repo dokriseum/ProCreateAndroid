@@ -123,7 +123,7 @@ Reihenfolge nach Nutzen und Aufwand: zuerst Stufe A (von oben nach unten), dann 
 | M4-IO-04 | Rückgängig über Sitzungen hinweg | Nach Prozessende zehn Schritte zurück und vor, pixelgleich | M | 09, 13 §1.4 |
 | M4-BR-05 | Pinselstudio: Form- und Körnungseditor, Texturen in voller Auflösung, Cursor in echter Pinselform | Stempel mit 1000 px ohne sichtbare Pixelstufen (Golden-Test) | M | 03, 13 §3.3 |
 | M4-TL-07 | 3D-Malen: Metallisch und Rauheit malen, USDZ, Teile ausblenden und sperren, GLB-Export, Drehvideo | Kanäle einzeln exportierbar, erneuter Import des GLB sieht gleich aus | L | 08 §8, 13 §7.5 |
-| M4-BR-02 | Papier je Leinwand: gemeinsame Körnung für alle Pinsel, sichtbar unter dem Bild in wählbarer Farbe; eigene Texturen und eigenes Foto | Pinsel können sich ausnehmen; Export mit und ohne Papier | M | 03 |
+| M4-BR-02 ✅ | Papier je Leinwand: gemeinsame Körnung für alle Pinsel, sichtbar unter dem Bild in wählbarer Farbe; eigene Texturen und eigenes Foto | Pinsel können sich ausnehmen; Export mit und ohne Papier | M | 03 |
 | M4-BR-03 | Pinselimport aus weiteren Programmen: GIMP (`.gbr`, `.gih`), Krita (`.kpp`, `.bundle`), Clip Studio Paint (`.sut`). Spitze, Abstand und Dynamik, soweit abbildbar | Leser nach öffentlicher Beschreibung selbst geschrieben, Fuzz-Test, Hinweis auf nicht übernommene Werte. `.sut` erst nach juristischer Prüfung | M | 09 |
 | M4-BR-04 | Pinselkomfort: Zufallswerte im Pinselstudio und Vorschaustriche in der aktuellen Farbe | Alles abschaltbar, Standard aus; Zufallswerte per Abbrechen zurück | S | 03 |
 | M4-CL-02 | Farbmodelle im Farbpanel: HSL und OKLCh neben HSB; Dreieck statt Quadrat in Klassisch | Umschalten ändert die gewählte Farbe nicht; Umrechnung mit Unit-Tests | S | 05 |

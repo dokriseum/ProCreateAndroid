@@ -14,6 +14,7 @@ import app.atelier.core.document.DrawingGuide
 import app.atelier.core.document.GuidePoint
 import app.atelier.core.document.GuideType
 import app.atelier.core.document.LayerId
+import app.atelier.core.document.Paper
 import app.atelier.core.document.SymmetryMode
 import app.atelier.core.document.TextAlign
 import app.atelier.core.document.TextContent
@@ -65,6 +66,21 @@ class CanvasStoreTest {
             loaded.tiles.toSet(),
         )
         assertEquals(listOf("1_1-1.lz4", "2_1-1.lz4"), tileFiles(doc, 2), "Tile 4 = (1, 1), Tile 5 = (2, 1)")
+    }
+
+    @Test
+    fun `Papier wird gespeichert, unbrauchbare Werte werden begrenzt`() {
+        val doc = document().setPaper(Paper("korn-abc", 2f, 0.7f, 0.2f, 0.4f))
+        store.save(doc, "", null, emptyList(), now = 1000)
+        assertEquals(doc, store.load(doc.id).document)
+        assertEquals(Paper("papier", Paper.MAX_SCALE, 1f, 0f, 0.5f), ManifestPaper("papier", 99f, 7f, -1f, 0.5f).toPaper())
+        assertEquals(null, ManifestPaper("papier", Float.NaN).toPaper())
+        assertEquals(null, ManifestPaper("").toPaper())
+
+        val plain = document()
+        store.save(plain, "", null, emptyList(), now = 1000)
+        assertEquals(null, store.load(plain.id).document.paper)
+        assertFalse(File(store.directory(plain.id), "manifest.json").readText().contains("\"paper\""))
     }
 
     @Test

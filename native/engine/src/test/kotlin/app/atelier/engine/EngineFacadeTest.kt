@@ -160,6 +160,13 @@ class EngineFacadeTest {
             calls += "place($layer,${rgba.size})"
         }
         override fun readImage(handle: Long): Array<Any>? = imageReply
+        override fun readImagePlain(handle: Long, deep: Boolean): Array<Any>? {
+            calls += "plain($deep)"
+            return imageReply
+        }
+        override fun setPaper(handle: Long, image: Int, scale: Float, strength: Float, tooth: Float, visibility: Float) {
+            calls += "paper($image,$scale,$strength,$tooth,$visibility)"
+        }
 
         var layerRead = 0L
 
@@ -569,6 +576,24 @@ class EngineFacadeTest {
         assertEquals(1, export.thumbnail!!.height)
         native.exportReply = arrayOf(LongArray(0), IntArray(0), arrayOf<ByteArray>(), intArrayOf(0, 0), ByteArray(0))
         assertEquals(null, engine.exportForSave(emptyList(), 512)!!.thumbnail, "ohne GPU kein Vorschaubild")
+    }
+
+    @Test
+    fun `Papier geht begrenzt an den Kern, Bild lesen auch ohne Papier`() {
+        val native = FakeNative()
+        val engine = EngineFacade(native, 4, 2)
+        engine.setPaper(3, 2f, 1.5f, 0.25f, -1f)
+        engine.setPaper(0)
+        assertEquals(listOf("paper(3,2.0,1.0,0.25,0.0)", "paper(0,1.0,0.0,0.0,0.0)"), native.calls.filter { it.startsWith("paper") })
+        assertThrows<IllegalArgumentException> { engine.setPaper(-1) }
+        assertThrows<IllegalArgumentException> { engine.setPaper(1, 0f) }
+        native.imageReply = arrayOf(intArrayOf(4, 2), ByteArray(32) { 7 })
+        assertEquals(4, engine.readImage(paper = false)!!.width)
+        engine.readImageDeep(paper = false)
+        engine.readImage()
+        assertEquals(listOf("plain(false)", "plain(false)"), native.calls.filter { it.startsWith("plain") })
+        engine.setBrush(20f, 1f, 0, BrushStyle(ignorePaper = true))
+        assertEquals(64, native.brushInts[5])
     }
 
     @Test

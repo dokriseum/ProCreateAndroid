@@ -9,6 +9,7 @@ import app.atelier.core.document.History
 import app.atelier.core.document.HistoryLabel
 import app.atelier.core.document.HistoryStep
 import app.atelier.core.document.LayerId
+import app.atelier.core.document.Paper
 import app.atelier.core.document.Placement
 import app.atelier.core.document.SelectionOp
 import app.atelier.core.document.StrokeStep
@@ -202,6 +203,14 @@ class CanvasController(
 
     override fun setBackgroundVisible(visible: Boolean) =
         change(HistoryLabel.Background, document.setBackgroundVisible(visible))
+
+    fun setBackgroundColor(argb: Int) = change(HistoryLabel.Background, document.setBackgroundColor(argb))
+
+    /** Papier (Spec 13 §3.2); Regler ziehen ergibt einen Schritt, eine andere Textur einen eigenen. */
+    fun setPaper(paper: Paper?) {
+        val key = paper?.takeIf { it.texture == document.paper?.texture }?.let { HistoryLabel.Paper to it.texture }
+        change(HistoryLabel.Paper, document.setPaper(paper), coalesceKey = key)
+    }
 
     override fun move(id: LayerId, anchor: LayerId, placement: Placement) =
         change(HistoryLabel.MoveLayer, document.moveLayer(id, anchor, placement))

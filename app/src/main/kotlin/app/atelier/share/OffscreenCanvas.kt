@@ -12,7 +12,11 @@ import app.atelier.core.document.TileBlob
 import app.atelier.core.document.Mesh3D
 import app.atelier.core.document.frameForOutput
 import app.atelier.core.document.frameRuns
+import app.atelier.core.brushes.BrushImageIds
+import app.atelier.core.brushes.BrushTextures
+import app.atelier.engine.BrushImage
 import app.atelier.engine.CanvasImage
+import app.atelier.paper.showPaper
 import app.atelier.engine.Scene3DState
 import app.atelier.engine.EngineFacade
 import app.atelier.engine.SaveExport
@@ -37,6 +41,10 @@ object OffscreenCanvas {
     @Volatile
     var prepareEngine: (EngineFacade) -> Unit = {}
 
+    /** Bild zum Namen einer Papiertextur; die App ergänzt die eigenen Bilder. */
+    @Volatile
+    var paperImage: (String) -> BrushImage? = BrushTextures::generate
+
     private suspend fun <T> withEngine(document: Document, block: (EngineFacade) -> T): T? = withContext(dispatcher) {
         val texture = SurfaceTexture(false).apply { setDefaultBufferSize(SURFACE_SIDE, SURFACE_SIDE) }
         val surface = Surface(texture)
@@ -46,6 +54,10 @@ object OffscreenCanvas {
             engine.resize(SURFACE_SIDE, SURFACE_SIDE)
             prepareEngine(engine)
             engine.setDocument(document)
+            document.paper?.let { paper ->
+                paperImage(paper.texture)?.let { engine.defineBrushImage(BrushImageIds.register(paper.texture), it) }
+                engine.showPaper(paper)
+            }
             block(engine)
         } finally {
             engine?.close()

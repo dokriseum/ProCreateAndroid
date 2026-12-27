@@ -82,8 +82,9 @@ struct DabParams {
     int32_t harden;
     int32_t pass;
     float grade;
+    int32_t hasPaper;
 };
-static_assert(sizeof(DabParams) == 120 && offsetof(DabParams, viewport) == 80 && offsetof(DabParams, grade) == 116,
+static_assert(sizeof(DabParams) == 124 && offsetof(DabParams, viewport) == 80 && offsetof(DabParams, hasPaper) == 120,
               "Layout wie dab.glsl");
 
 struct CompositeParams {
@@ -1917,6 +1918,7 @@ void VulkanDevice::drawDabs(const rhi::DabInstance* dabs, size_t count, const rh
     p.harden = style.harden ? 1 : 0;
     p.grade = std::clamp(style.grade, 0.0f, 1.0f);
     p.hasGrain = style.grain != nullptr ? 1 : 0;
+    p.hasPaper = style.paper != nullptr ? 1 : 0;
     if (style.grain != nullptr) {
         p.grainSize[0] = static_cast<float>(style.grain->desc().width) * style.grainScale;
         p.grainSize[1] = static_cast<float>(style.grain->desc().height) * style.grainScale;
@@ -1937,11 +1939,13 @@ void VulkanDevice::drawDabs(const rhi::DabInstance* dabs, size_t count, const rh
 
     const auto* shape = static_cast<const VulkanTexture*>(style.shape);
     const auto* grain = static_cast<const VulkanTexture*>(style.grain);
+    const auto* paper = static_cast<const VulkanTexture*>(style.paper);
     const auto* smudgeTexture = smudge ? static_cast<const VulkanTexture*>(style.smudge) : nullptr;
-    const std::array<const VulkanTexture*, kTextureSlots> textures = {shape, grain, smudgeTexture};
+    const std::array<const VulkanTexture*, kTextureSlots> textures = {shape, grain, smudgeTexture, paper};
     const std::array<VkSampler, kTextureSlots> samplers = {shape != nullptr ? samplerFor(*shape) : VK_NULL_HANDLE,
                                                grain != nullptr ? samplerFor(*grain) : VK_NULL_HANDLE,
-                                               smudgeTexture != nullptr ? samplerFor(*smudgeTexture) : VK_NULL_HANDLE};
+                                               smudgeTexture != nullptr ? samplerFor(*smudgeTexture) : VK_NULL_HANDLE,
+                                               paper != nullptr ? samplerFor(*paper) : VK_NULL_HANDLE};
     Blend blend = Blend::Over;
     if (style.accumulate == rhi::DabAccumulate::Max) blend = Blend::Max;
     if (style.accumulate == rhi::DabAccumulate::Add) blend = Blend::Add;

@@ -402,7 +402,9 @@ bool GlesDevice::initPipelines() {
     dabToSmudgeY_ = glGetUniformLocation(dabProgram_, "uToSmudgeY");
     dabSmudgeSize_ = glGetUniformLocation(dabProgram_, "uSmudgeSize");
     dabGrade_ = glGetUniformLocation(dabProgram_, "uGrade");
+    dabHasPaper_ = glGetUniformLocation(dabProgram_, "uHasPaper");
     glUseProgram(dabProgram_);
+    glUniform1i(glGetUniformLocation(dabProgram_, "uPaper"), 3);  // Textureinheit 3
     glUniform1i(glGetUniformLocation(dabProgram_, "uSmudge"), 2);  // Textureinheit 2
     glUniform1i(glGetUniformLocation(dabProgram_, "uShape"), 0);  // Textureinheit 0
     glUniform1i(glGetUniformLocation(dabProgram_, "uGrain"), 1);  // Textureinheit 1
@@ -757,6 +759,12 @@ void GlesDevice::drawDabs(const rhi::DabInstance* dabs, size_t count, const rhi:
                     static_cast<float>(d.height) * style.grainScale);
         glActiveTexture(GL_TEXTURE1);
         glBindTexture(GL_TEXTURE_2D, static_cast<const GlesTexture*>(style.grain)->id());
+        glActiveTexture(GL_TEXTURE0);
+    }
+    glUniform1i(dabHasPaper_, style.paper != nullptr ? 1 : 0);
+    if (style.paper != nullptr) {
+        glActiveTexture(GL_TEXTURE3);
+        glBindTexture(GL_TEXTURE_2D, static_cast<const GlesTexture*>(style.paper)->id());
         glActiveTexture(GL_TEXTURE0);
     }
     const bool smudge = style.accumulate == rhi::DabAccumulate::Smudge && style.smudge != nullptr;

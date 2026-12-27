@@ -7,6 +7,7 @@
 //
 // uShapeMode: 0 = rund mit weichem Rand ab uHardness des Radius (mindestens 1 px, Kantenglättung), 1 = Formbild,
 // 2 = Formbild umgekehrt. Körnung wirkt als mix(1, Körnung, Tiefe), uGrade macht die Deckung klumpiger.
+// uHasPaper: die Deckung wird zuletzt mit dem Alpha von uPaper abgeschwächt, ein Texel je Leinwandpixel.
 // Ausgabe premultiplied. uPass beim Wischen:
 // 1 = nur Deckung (Ziel wird abgeschwächt), 2 = Wisch-Quelle mal Deckung (wird addiert).
 
@@ -27,6 +28,7 @@ PARAMS
     PARAM int uHarden;
     PARAM int uPass;
     PARAM float uGrade;
+    PARAM int uHasPaper;
 END_PARAMS
 
 LOC(0) VARYING vec2 vLocal;
@@ -38,6 +40,7 @@ LOC(5) VARYING float vDepth;
 LOC(6) VARYING vec4 vTint;
 LOC(7) VARYING float vBlur;
 LOC(8) VARYING vec2 vMix;
+LOC(9) VARYING vec2 vCanvas;
 
 #ifdef VERTEX
 layout(location = 0) in vec2 aCorner;
@@ -64,12 +67,14 @@ void main() {
     vTint = aTint;
     vBlur = aGrain.w;
     vMix = aWet.xy;
+    vCanvas = vec2(dot(uToCanvasX, vec3(p, 1.0)), dot(uToCanvasY, vec3(p, 1.0)));
     vSmudge = vec2(dot(uToSmudgeX, vec3(p, 1.0)), dot(uToSmudgeY, vec3(p, 1.0))) / uSmudgeSize;
 }
 #else
 SAMPLER(0) uniform sampler2D uShape;
 SAMPLER(1) uniform sampler2D uGrain;
 SAMPLER(2) uniform sampler2D uSmudge;
+SAMPLER(3) uniform sampler2D uPaper;
 layout(location = 0) out vec4 outColor;
 void main() {
     float coverage;
@@ -85,6 +90,7 @@ void main() {
     }
     if (uGrade > 0.0) coverage = smoothstep(0.4 * uGrade, 1.0 - 0.4 * uGrade, coverage);
     if (uHarden != 0) coverage = smoothstep(0.0, 1.0, coverage);
+    if (uHasPaper != 0) coverage *= texture(uPaper, vCanvas / vec2(textureSize(uPaper, 0))).a;
     float alpha = coverage * vOpacity * uColor.a;
     vec3 rgb = vTint.w > 0.5 ? vTint.rgb : uColor.rgb;
     if (uPass == 2) {

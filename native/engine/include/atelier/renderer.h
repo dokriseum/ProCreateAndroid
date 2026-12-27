@@ -16,6 +16,7 @@
 #include "atelier/input.h"
 #include "atelier/guides.h"
 #include "atelier/lasso_fill.h"
+#include "atelier/paper.h"
 #include "atelier/layer_stack.h"
 #include "atelier/model3d.h"
 #include "atelier/quickshape.h"
@@ -216,6 +217,7 @@ public:
         Display,   ///< wie angezeigt (mit Solo)
         Document,  ///< Export: Sichtbarkeit vor Solo
         Preview,   ///< Galerie-Vorschaubild und Zeitraffer: wie Document, ohne private Ebenen
+        Plain,     ///< Export ohne Papier: wie Document, der Hintergrund einfarbig
     };
     /// Vorschaubild für die Galerie: das fertige Bild, flächengemittelt verkleinert auf höchstens maxSide (lange
     /// Kante), RGBA8 premultiplied, Zeile 0 oben.
@@ -262,6 +264,10 @@ public:
     /// ungültiges Bild entfernt die Id. Das Bild bleibt auf der CPU und übersteht so Gerätewechsel; auf die GPU kommt
     /// es erst, wenn ein Strich es braucht. Pinsel mit unbekannter Id malen rund bzw. ohne Körnung.
     void defineBrushImage(int32_t id, BrushImage image);
+    /// Papier der Leinwand (Spec 13 §3.2) für folgende Striche und die Anzeige unter dem Bild; schon Gemaltes bleibt.
+    /// Ohne hinterlegtes Bild und auf 3D-Modellen wirkt es nicht.
+    void setPaper(const Paper& paper);
+    const Paper& paper() const { return paper_; }
     size_t brushImageCount() const { return brushImages_.size(); }
     /// Hinterlegte Bild-Ids, aufsteigend; brushImage liefert nullptr für unbekannte Ids.
     std::vector<int32_t> brushImageIds() const;
@@ -431,6 +437,17 @@ private:
     void uploadSelection(rhi::Device& device);
     void markSelectionChanged();
     rhi::CompositeInput selectionInput(size_t tile) const;
+    /// Was den Strich im Strich-Puffer begrenzt: Auswahl mal Papier. Zeichnet dafür in limitScratch_, also vor
+    /// setRenderTarget des Verbrauchers rufen.
+    rhi::CompositeInput strokeLimit(rhi::Device& device, size_t tile);
+    /// Papiertexturen bei Bedarf rechnen; nullptr ohne Papier.
+    const rhi::Texture* paperTexture(rhi::Device& device);
+    const rhi::Texture* paperView(rhi::Device& device);
+    /// Nimmt ein Strich mit brush das Papier an?
+    bool paperApplies(const BrushParams& brush) const;
+    /// Ausschnitt der Papierkachel für ein Tile.
+    rhi::Rect paperRect(const rhi::Texture& texture, size_t tile) const;
+    void markPaperChanged();
     /// Tiles vor einer Pixel-Operation unter record sichern (record 0: nichts).
     void recordTiles(rhi::Device& device, TileLayer& layer, const std::vector<size_t>& tiles, uint64_t record);
     /// Alpha-Sperre beim direkten Malen: Deckung des Tiles auf den Stand vor dem Strich zurücksetzen.
@@ -673,6 +690,13 @@ private:
     };
     std::unordered_map<int32_t, BrushTexture> brushImages_;
 
+    Paper paper_;
+    bool paperHidden_ = false;       ///< Export ohne Papier (CanvasView::Plain)
+    BrushImage paperHeights_;        ///< Höhenkarte in Leinwandauflösung; leer = neu rechnen
+    std::unique_ptr<rhi::Texture> paperTexture_;  ///< Alpha = angenommener Anteil der Farbe
+    std::unique_ptr<rhi::Texture> paperView_;     ///< Schattierung unter dem Bild
+    bool lassoLine_ = false;         ///< Lasso zeigt gerade nur seine Linie: die bleibt ohne Papier
+
     struct Hover {
         bool visible = false;
         float x = 0.0f;
@@ -695,6 +719,7 @@ private:
     /// Zwischenziele für isolierte Gruppen, je Schachtelungstiefe ab 1.
     std::vector<std::array<std::unique_ptr<rhi::Texture>, 2>> groupScratch_;
     std::unique_ptr<rhi::Texture> maskScratch_;  ///< Maske mit laufendem Strich
+    std::unique_ptr<rhi::Texture> limitScratch_;  ///< Auswahl mal Papier (strokeLimit)
     std::unique_ptr<rhi::Texture> clipScratch_;  ///< Deckung der Clipping-Basis
     // Auswahl (Spec 06 §1): auf der CPU maßgeblich, auf der GPU als Maske (Alpha) und als Streifen-Anzeige.
     std::vector<uint8_t> selection_;

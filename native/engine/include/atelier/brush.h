@@ -193,6 +193,7 @@ struct BrushParams {
     SpeedDynamics speed;                    ///< §3.9
     WetMix wetMix;                          ///< §3.7
     LassoMode lasso = LassoMode::Off;       ///< nur beim Malen und Radieren
+    bool paper = true;                      ///< nimmt das Papier der Leinwand an (Spec 13 §3.2); nur beim Malen
 
     /// Dual Brush (§3.14): zweiter Pinsel entlang desselben Pfads, mit combineMode auf den ersten gelegt. Größe,
     /// Deckkraft, Farben und Werkzeug kommen vom ersten (secondaryFor). Nur beim Malen.

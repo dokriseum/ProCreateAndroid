@@ -48,7 +48,7 @@ enum BrushFloat {
     kBrushFloatCount = kWetMix + atelier::kWetMixFloats
 };
 enum BrushInt { kShape, kGrain, kShapeInput, kGrainMode, kCount, kFlags, kRenderMode, kBrushIntCount };
-enum BrushFlag { kInvertShape = 1, kRandomized = 2, kFlipX = 4, kFlipY = 8, kLasso = 16, kLassoOutline = 32 };
+enum BrushFlag { kInvertShape = 1, kRandomized = 2, kFlipX = 4, kFlipY = 8, kLasso = 16, kLassoOutline = 32, kIgnorePaper = 64 };
 
 /// Pinsel aus den Werten von EngineFacade.setBrush bzw. BrushPreviewRenderer.render.
 atelier::BrushParams brushFromJava(JNIEnv* env, jfloat diameter, jfloat opacity, jint argb, jint tool,
@@ -120,6 +120,7 @@ atelier::BrushParams brushFromJava(JNIEnv* env, jfloat diameter, jfloat opacity,
         brush.randomized = (i[kFlags] & kRandomized) != 0;
         brush.flipX = (i[kFlags] & kFlipX) != 0;
         brush.flipY = (i[kFlags] & kFlipY) != 0;
+        brush.paper = (i[kFlags] & kIgnorePaper) == 0;
         if ((i[kFlags] & kLasso) != 0) {
             brush.lasso = (i[kFlags] & kLassoOutline) != 0 ? atelier::LassoMode::Outline : atelier::LassoMode::Area;
         }
@@ -741,6 +742,13 @@ Java_app_atelier_engine_JniEngineNative_nativeReadImageNative(JNIEnv* env, jobje
     return imageArray(env, fromHandle(handle)->readImageNative());
 }
 
+// Export ohne Papier (Spec 13 §3.2): wie nativeReadImageNative; deep = im Speicherformat der Ebenen.
+JNIEXPORT jobjectArray JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeReadImagePlain(JNIEnv* env, jobject /* this */, jlong handle,
+                                                             jboolean deep) {
+    return imageArray(env, fromHandle(handle)->readImagePlain(deep == JNI_TRUE));
+}
+
 // Teilen (Spec 09 §3): Object[]{int[]{Breite, Höhe}, byte[] RGBA}; null ohne Antwort.
 JNIEXPORT jobjectArray JNICALL
 Java_app_atelier_engine_JniEngineNative_nativeReadImage(JNIEnv* env, jobject /* this */, jlong handle) {
@@ -904,6 +912,12 @@ JNIEXPORT void JNICALL
 Java_app_atelier_engine_JniEngineNative_nativeDefineBrushImage(JNIEnv* env, jobject /* this */, jlong handle, jint id,
                                                                jint width, jint height, jbyteArray gray) {
     fromHandle(handle)->defineBrushImage(id, imageFromJava(env, width, height, gray));  // ungültig = Id entfernen
+}
+
+JNIEXPORT void JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeSetPaper(JNIEnv* /* env */, jobject /* this */, jlong handle, jint image,
+                                                       jfloat scale, jfloat strength, jfloat tooth, jfloat visibility) {
+    fromHandle(handle)->setPaper({image, scale, strength, tooth, visibility});
 }
 
 JNIEXPORT void JNICALL

@@ -18,6 +18,9 @@ internal interface EngineNative {
     fun setColorProof(handle: Long, model: Int) {}
     /** Wie [readImage] im Speicherformat der Ebenen; int[]{Breite, Höhe, 1 = RGBA16F}. */
     fun readImageNative(handle: Long): Array<Any>? = null
+    /** Wie [readImageNative] ohne sichtbares Papier; [deep] = im Speicherformat der Ebenen. */
+    fun readImagePlain(handle: Long, deep: Boolean): Array<Any>? = null
+    fun setPaper(handle: Long, image: Int, scale: Float, strength: Float, tooth: Float, visibility: Float) = Unit
     fun destroy(handle: Long)
     fun attachSurface(handle: Long, surface: Surface): Boolean
     fun detachSurface(handle: Long)
@@ -189,6 +192,9 @@ internal object JniEngineNative : EngineNative {
     override fun deepColor(handle: Long): Boolean = nativeDeepColor(handle)
     override fun setColorProof(handle: Long, model: Int) = nativeSetColorProof(handle, model)
     override fun readImageNative(handle: Long): Array<Any>? = nativeReadImageNative(handle)
+    override fun readImagePlain(handle: Long, deep: Boolean): Array<Any>? = nativeReadImagePlain(handle, deep)
+    override fun setPaper(handle: Long, image: Int, scale: Float, strength: Float, tooth: Float, visibility: Float) =
+        nativeSetPaper(handle, image, scale, strength, tooth, visibility)
     override fun destroy(handle: Long) = nativeDestroy(handle)
     override fun attachSurface(handle: Long, surface: Surface): Boolean = nativeAttachSurface(handle, surface)
     override fun detachSurface(handle: Long) = nativeDetachSurface(handle)
@@ -325,6 +331,8 @@ internal object JniEngineNative : EngineNative {
     private external fun nativeDeepColor(handle: Long): Boolean
     private external fun nativeSetColorProof(handle: Long, model: Int)
     private external fun nativeReadImageNative(handle: Long): Array<Any>?
+    private external fun nativeReadImagePlain(handle: Long, deep: Boolean): Array<Any>?
+    private external fun nativeSetPaper(handle: Long, image: Int, scale: Float, strength: Float, tooth: Float, visibility: Float)
     private external fun nativeDestroy(handle: Long)
     private external fun nativeAttachSurface(handle: Long, surface: Surface): Boolean
     private external fun nativeDetachSurface(handle: Long)

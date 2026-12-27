@@ -172,6 +172,8 @@ Implementierung: Pinsel hat einen „Reservoir"-Farbzustand, der pro Dab mit dem
 > **Stand M2-BR-07:** Pinselverhalten als Anteile der vollen Skala; die Seitenleiste bildet ihren Slider linear auf den Ausschnitt ab (vertauschte Grenzen gelten als Bereich dazwischen), danach die übliche quadratische Größenkurve. Dazu die Startwerte von Größe und Deckkraft. Stempelvorschau, An Bildschirm ausrichten und Wisch-Zug folgen.
 
 > **Stand M4-BR-01:** Dazu kommt der Schalter Lasso-Füllung: der Strich füllt die umfahrene Fläche, statt Dabs zu setzen (Spec 13 §3.1).
+>
+> **Stand M4-BR-02:** Ebenso der Schalter „Papier der Leinwand annehmen" (Standard an, Spec 13 §3.2).
 
 ### 3.12 Materialien (3D)
 - Metallisch (Menge, Skalierung, Grain-Quelle), Rauheit (Menge, Skalierung, Grain-Quelle)

@@ -19,7 +19,7 @@
 namespace atelier {
 
 struct RecordedEvent {
-    enum class Kind { Samples, Brush, View, Image };
+    enum class Kind { Samples, Brush, View, Image, Paper };
     Kind kind = Kind::Samples;
     SurfaceSize surface;                // Samples: Größe der Oberfläche, auf die sich die Koordinaten beziehen
     std::vector<InputSample> samples;  // Samples
@@ -27,6 +27,7 @@ struct RecordedEvent {
     std::optional<ViewTransform> view;  // View: nullopt = eingepasst
     int32_t imageId = 0;                // Image
     BrushImage image;                   // Image (ungültig = entfernt)
+    atelier::Paper paper;               // Paper
 };
 
 struct Recording {
@@ -60,6 +61,7 @@ public:
     void brush(const BrushParams& brush);
     void view(const std::optional<ViewTransform>& view);
     void image(int32_t id, const BrushImage& image);
+    void paper(const Paper& paper);
 
     /// Beendet die Aufzeichnung und gibt sie zurück.
     Recording stop();

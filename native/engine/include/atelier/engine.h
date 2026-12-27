@@ -147,6 +147,8 @@ public:
 
     /// Form- oder Körnungsbild für Pinsel (Renderer::defineBrushImage); wird vor dem nächsten Pinsel übernommen.
     void defineBrushImage(int32_t id, BrushImage image);
+    /// Papier der Leinwand (Renderer::setPaper); gilt für Striche, die danach beginnen.
+    void setPaper(const Paper& paper);
 
     /// Beginnt eine Strich-Aufzeichnung (Spec 10 §4) mit dem aktuellen Pinsel, der Ansicht und den Pinselbildern.
     /// Eine laufende Aufzeichnung beginnt von vorn. Blockiert, bis alles vorher Übergebene angewendet ist; was danach
@@ -201,6 +203,8 @@ public:
     /// Wie readImage, aber im Speicherformat der Ebenen (Renderer::readCanvasNative): half = true heißt RGBA16F,
     /// 8 Byte je Pixel (16-Bit-Export).
     std::optional<Image> readImageNative(int timeoutMillis = 15000);
+    /// Wie readImage bzw. readImageNative, aber ohne das sichtbare Papier (Renderer::CanvasView::Plain).
+    std::optional<Image> readImagePlain(bool native, int timeoutMillis = 15000);
     /// Liegen die Ebenen in 16 Bit? Gewünscht beim Erzeugen; nach dem ersten Gerät das tatsächliche Ergebnis.
     bool deepColor() const { return deepColor_.load(std::memory_order_relaxed); }
     /// Druckvorschau (ColorProof); 0 = aus.
@@ -324,6 +328,7 @@ private:
     bool selectionVisibilityPending_ = false;
     std::optional<uint32_t> workspaceColor_;  ///< noch nicht an den Renderer übergeben
     std::vector<std::pair<int32_t, BrushImage>> brushImages_;  ///< noch nicht an den Renderer übergeben
+    std::optional<Paper> paper_;                               ///< ebenso
     std::optional<ViewTransform> view_;
     bool viewPending_ = false;
     struct SampleRequest {
@@ -354,6 +359,7 @@ private:
     bool imageTransform_ = false;  ///< readTransformBounds statt readImage
     int64_t imageLayer_ = 0;       ///< readLayer statt readImage (0 = keine)
     bool imageNative_ = false;     ///< readImageNative statt readImage
+    bool imagePlain_ = false;      ///< readImagePlain statt readImage
     int32_t colorProof_ = 0;
     bool colorProofPending_ = false;
     bool imageDone_ = false;

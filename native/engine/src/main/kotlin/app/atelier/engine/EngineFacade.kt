@@ -310,10 +310,11 @@ class EngineFacade internal constructor(
     /**
      * Das fertige Bild in voller Größe zum Teilen (Spec 09 §3), sobald alles vorher Übergebene angewendet ist.
      * Blockiert – nicht auf dem Main-Thread aufrufen. null ohne Antwort oder ohne GPU (App im Hintergrund).
+     * Ohne [paper] fehlt das Papier unter dem Bild (Spec 13 §3.2); was es an Farbe abgewiesen hat, bleibt.
      */
-    fun readImage(): CanvasImage? {
+    fun readImage(paper: Boolean = true): CanvasImage? {
         if (isClosed) return null
-        val result = native.readImage(handle) ?: return null
+        val result = (if (paper) native.readImage(handle) else native.readImagePlain(handle, deep = false)) ?: return null
         val size = result[0] as IntArray
         val rgba = result[1] as ByteArray
         if (size[0] <= 0 || size[1] <= 0 || rgba.size != size[0] * size[1] * 4) return null
@@ -324,10 +325,10 @@ class EngineFacade internal constructor(
      * Wie [readImage]; von einer 16-Bit-Leinwand mit dem Bild in voller Tiefe ([CanvasImage.half], 16-Bit-Export).
      * Blockiert wie [readImage].
      */
-    fun readImageDeep(): CanvasImage? {
+    fun readImageDeep(paper: Boolean = true): CanvasImage? {
         if (isClosed) return null
-        if (!deepColor) return readImage()
-        val result = native.readImageNative(handle) ?: return null
+        if (!deepColor) return readImage(paper)
+        val result = (if (paper) native.readImageNative(handle) else native.readImagePlain(handle, deep = true)) ?: return null
         val size = result[0] as IntArray
         val pixels = result[1] as ByteArray
         if (size.size < 3 || size[0] <= 0 || size[1] <= 0) return null
@@ -477,6 +478,16 @@ class EngineFacade internal constructor(
         checkUsable()
         require(id > 0) { "Bild-Ids beginnen bei 1" }
         native.defineBrushImage(handle, id, image.width, image.height, image.gray)
+    }
+
+    /**
+     * Papier der Leinwand (Spec 13 §3.2) für folgende Striche und die Anzeige: [image] ist eine Id von
+     * [defineBrushImage] (0 = kein Papier), [scale] Leinwandpixel je Bildpixel, der Rest Anteile 0..1.
+     */
+    fun setPaper(image: Int, scale: Float = 1f, strength: Float = 0f, tooth: Float = 0f, visibility: Float = 0f) {
+        checkUsable()
+        require(image >= 0 && scale > 0f) { "Bild-Id nicht negativ, Größe positiv" }
+        native.setPaper(handle, image, scale, strength.coerceIn(0f, 1f), tooth.coerceIn(0f, 1f), visibility.coerceIn(0f, 1f))
     }
 
     /**

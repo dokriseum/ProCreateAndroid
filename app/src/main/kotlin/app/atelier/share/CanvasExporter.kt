@@ -18,10 +18,10 @@ object CanvasExporter {
     fun build(engine: EngineFacade, doc: Document, options: ExportOptions, dpi: Int, backgroundName: String, step: WorkStep = WorkStep.None): ByteArray? =
         when (options.format) {
             ExportFormat.Psd -> psd(engine, doc, backgroundName, step.part(0, 2))?.let { PsdCodec.write(it, step.part(1, 2)) }
-            ExportFormat.Pdf -> engine.readImage()?.let { DocumentFiles.writePdf(listOf(it), dpi, options.pdfQuality) }
+            ExportFormat.Pdf -> engine.readImage(options.paper)?.let { DocumentFiles.writePdf(listOf(it), dpi, options.pdfQuality) }
             else -> {
                 // 16-Bit-Leinwand: für 16-Bit-Dateien das Bild in voller Tiefe; CMYK-Leinwand: TIFF in CMYK.
-                val image = if (doc.deepColor && options.sixteenBit) engine.readImageDeep() else engine.readImage()
+                val image = if (doc.deepColor && options.sixteenBit) engine.readImageDeep(options.paper) else engine.readImage(options.paper)
                 step.at(0.4f)  // nach dem Lesen, vor dem Packen
                 image?.let { ImageCodec.encode(it, options.copy(printModel = doc.colorProfile.proofModel), dpi) }
             }
@@ -29,10 +29,10 @@ object CanvasExporter {
 
     /**
      * PSD aus dem Dokument: jede Ebene mit ihren Pixeln aus dem Kern, Masken als Graustufe, Gruppen mit Füllmethode;
-     * ein sichtbarer Hintergrund wird zur untersten Ebene in seiner Farbe.
+     * ein sichtbarer Hintergrund wird zur untersten Ebene in seiner Farbe. Papier hat dort keine Entsprechung und fehlt.
      */
     fun psd(engine: EngineFacade, doc: Document, backgroundName: String, step: WorkStep = WorkStep.None): LayeredImage? {
-        val composite = engine.readImage() ?: return null
+        val composite = engine.readImage(paper = false) ?: return null
         val offset = if (doc.background.visible) 1 else 0
         val index = doc.layers.withIndex().associate { (i, l) -> l.id to i + offset }
         val layers = ArrayList<ImageLayer>()

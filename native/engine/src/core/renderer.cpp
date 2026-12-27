@@ -31,6 +31,9 @@ constexpr float kScreenPadding = 2.0f;
 
 /// Schachbrett bei ausgeblendetem Hintergrund (Transparenz): Kantenlänge eines Felds in Leinwandpixeln.
 constexpr float kCheckerCell = 32.0f;
+/// Papier unter dem Bild (Spec 13 §3.2): dunkelster Schatten auf hellem, hellstes Licht auf dunklem Grund.
+constexpr float kPaperShadow = 0.35f;
+constexpr float kPaperLight = 0.25f;
 
 /// Anzeige der Auswahl: nicht Ausgewähltes mit diagonalen Streifen abgedunkelt (Spec 06 §1).
 constexpr int32_t kSelectionStripe = 12;
@@ -283,6 +286,9 @@ void Renderer::release(rhi::Device* device) {
     scratch_[1].reset();
     maskScratch_.reset();
     clipScratch_.reset();
+    limitScratch_.reset();
+    paperTexture_.reset();
+    paperView_.reset();
     groupScratch_.clear();
     selectionTexture_.reset();
     selectionOverlay_.reset();
@@ -387,6 +393,7 @@ void Renderer::syncLayers(const LayerStack& stack) {
     if (stack.background != background_ || stack.backgroundVisible != backgroundVisible_) {
         background_ = stack.background;
         backgroundVisible_ = stack.backgroundVisible;
+        paperView_.reset();  // Schattierung hängt von der Helligkeit der Farbe ab
         markAll(belowDirty_);  // der Hintergrund ist der Ausgangspunkt jedes Tiles unten
         markAll(finalDirty_);
         fullRedraw_ = true;
@@ -1168,10 +1175,10 @@ void Renderer::commitStroke(rhi::Device& device) {
     before.reserve(touched.size());
     for (size_t tile : touched) before.push_back(snapshotTile(device, layer, tile));
     for (size_t tile : touched) {
-        if (layer.alphaLock || hasSelection()) {
+        if (layer.alphaLock || hasSelection() || paperApplies(drawnBrush_)) {
             rhi::CompositeOptions options;
             options.overlayKeepsAlpha = layer.alphaLock;
-            options.selection = selectionInput(tile);
+            options.selection = strokeLimit(device, tile);
             device.setRenderTarget(scratch_[0].get());
             device.drawComposite(scratchRect(tile), layerInput(layer, layerPages_, tile), {}, strokeInput(tile),
                                  BlendMode::Normal, 1.0f, options);
@@ -1312,6 +1319,7 @@ void Renderer::executeStep(rhi::Device& device, const Op& op) {
         case OpType::BeginStroke:
             drawnBrush_ = op.brush;
             strokeBounds_ = {};
+            lassoLine_ = op.brush.lasso == LassoMode::Outline;
             if (op.brush.lasso != LassoMode::Off) {
                 lasso_.begin(canvasSize(), op.copies, op.origin.x, op.origin.y);
                 // Die Linie soll auch bei schwacher Deckkraft zu sehen sein; die eigene gilt erst für die Fläche.
@@ -1404,6 +1412,7 @@ void Renderer::executeStep(rhi::Device& device, const Op& op) {
                 dirtyCanvas_ = rhi::unite(dirtyCanvas_, strokeBounds_);
                 strokeBounds_ = {};
                 drawnBrush_.opacity = op.brush.opacity;
+                lassoLine_ = false;
             }
             lasso_.add(op.path);
             break;
@@ -1509,6 +1518,8 @@ void Renderer::drawDirect(rhi::Device& device, size_t first, size_t count, const
         }
         rhi::DabStyle tileStyle = style;
         tileStyle.toCanvas = {1.0f, 0.0f, 0.0f, 1.0f, -dx, -dy};
+        // Ohne Strich-Puffer nimmt jeder Dab das Papier für sich an.
+        if (paperApplies(drawnBrush_)) tileStyle.paper = paperTexture(device);
         device.setRenderTarget(page);
         device.setScissor(&region);
         device.drawDabs(tileDabs_.data(), tileDabs_.size(), tileStyle);
@@ -1797,7 +1808,7 @@ rhi::CompositeInput Renderer::maskInput(rhi::Device& device, size_t tile, size_t
         // Malen auf der Maske: Maske und Strich erst zusammenlegen.
         const rhi::Rect area = scratchRect(tile);
         rhi::CompositeOptions options;
-        options.selection = selectionInput(tile);
+        options.selection = strokeLimit(device, tile);
         device.setRenderTarget(maskScratch_.get());
         device.drawComposite(area, layerInput(mask, layerPages_, tile), {}, strokeInput(tile), BlendMode::Normal, 1.0f,
                              options);
@@ -1822,7 +1833,7 @@ void Renderer::drawLayer(rhi::Device& device, size_t tile, size_t index, rhi::Co
     options.mask = maskInput(device, tile, index, ctx);
     options.clip = clip;
     options.overlayKeepsAlpha = stroke && layer.alphaLock;
-    if (stroke) options.selection = selectionInput(tile);
+    if (stroke) options.selection = strokeLimit(device, tile);
     applyTint(layer, options);
     draw(device, tile, target, layerInput(layer, layerPages_, tile), stroke ? strokeInput(tile) : rhi::CompositeInput{},
          layer.blendMode, layer.opacity, options);
@@ -1875,7 +1886,7 @@ void Renderer::composeNode(rhi::Device& device, size_t tile, const ComposeNode& 
     rhi::CompositeOptions baseOptions;
     baseOptions.mask = maskInput(device, tile, node.layer, ctx);
     baseOptions.overlayKeepsAlpha = stroke && layer.alphaLock;
-    if (stroke) baseOptions.selection = selectionInput(tile);
+    if (stroke) baseOptions.selection = strokeLimit(device, tile);
     const rhi::Rect area = scratchRect(tile);
     device.setRenderTarget(clipScratch_.get());
     device.drawComposite(area, layerInput(layer, layerPages_, tile), {}, stroke ? strokeInput(tile) : rhi::CompositeInput{},
@@ -1951,8 +1962,12 @@ void Renderer::rebuildBelow(rhi::Device& device, size_t tile) {
     if (!hasContent && !below_.has(tile)) return;  // war und bleibt leer
 
     Target target;
+    const rhi::Texture* view = paperView(device);
     device.setRenderTarget(scratch_[0].get());
     device.clear(backgroundVisible_ ? premultiplied(background_) : kTransparent);
+    if (view != nullptr) {
+        device.drawTexturedQuad(*view, scratchRect(tile), paperRect(*view, tile), std::clamp(paper_.visibility, 0.0f, 1.0f));
+    }
     composeUnits(device, tile, 0, activeUnit_, target, ctx);
     storeScratch(device, below_, tile, target.current, hasContent);
     ++cacheTilesRebuilt_;
@@ -3001,7 +3016,9 @@ std::vector<uint8_t> Renderer::readCanvasNativeOr8(rhi::Device& device, CanvasVi
         const bool want = layer.docVisible && !(view == CanvasView::Preview && layer.privateLayer);
         differs = differs || want != layer.visible || layer.opacity != layer.docOpacity || layer.tinted;
     }
-    if (!differs) return readCanvasImpl(device, native);
+    const bool hidePaper = view == CanvasView::Plain && backgroundVisible_ && paper_.image != 0 && paper_.visibility > 0.0f;
+    if (!differs && !hidePaper) return readCanvasImpl(device, native);
+    paperHidden_ = hidePaper;
     const auto recompose = [this] {
         markAll(belowDirty_);
         markAll(aboveDirty_);
@@ -3020,6 +3037,7 @@ std::vector<uint8_t> Renderer::readCanvasNativeOr8(rhi::Device& device, CanvasVi
         layers_[i].opacity = shown[i].opacity;
         layers_[i].tinted = shown[i].tinted;
     }
+    paperHidden_ = false;
     recompose();
     return out;
 }
@@ -4018,8 +4036,101 @@ void Renderer::renderThumbnails(rhi::Device& device) {
 
 // --- Pinselbilder ----------------------------------------------------------------
 
+void Renderer::setPaper(const Paper& paper) {
+    if (paper == paper_) return;
+    const bool sameTile = paper.image == paper_.image && paper.scale == paper_.scale;
+    const bool sameView = sameTile && paper.visibility == paper_.visibility;
+    paper_ = paper;
+    paperTexture_.reset();
+    if (!sameTile) {
+        paperHeights_ = {};
+        paperView_.reset();
+    }
+    if (!sameView) markPaperChanged();
+}
+
+void Renderer::markPaperChanged() {
+    if (!backgroundVisible_) return;  // dann ist kein Papier zu sehen
+    markAll(belowDirty_);
+    markAll(finalDirty_);
+    fullRedraw_ = true;
+}
+
+bool Renderer::paperApplies(const BrushParams& brush) const {
+    return paper_.image != 0 && paper_.strength > 0.0f && brush.paper && brush.tool == BrushTool::Paint && !model_ &&
+           brushImages_.find(paper_.image) != brushImages_.end();
+}
+
+const rhi::Texture* Renderer::paperTexture(rhi::Device& device) {
+    if (paperTexture_) return paperTexture_.get();
+    const BrushImage* image = brushImage(paper_.image);
+    if (image == nullptr) return nullptr;
+    if (!paperHeights_.valid()) paperHeights_ = scalePaper(*image, paper_.scale);
+    const BrushImage limit = paperLimit(paperHeights_, paper_.strength, paper_.tooth);
+    std::vector<uint8_t> rgba(limit.gray.size() * 4);
+    for (size_t i = 0; i < limit.gray.size(); ++i) std::fill_n(&rgba[i * 4], 4, limit.gray[i]);
+    rhi::TextureDesc desc{limit.width, limit.height};
+    desc.repeat = true;
+    desc.mipmaps = true;  // die Vorhersage zeichnet in Bildschirmpixeln
+    paperTexture_ = device.createTexture(desc, rgba.data());
+    return paperTexture_.get();
+}
+
+const rhi::Texture* Renderer::paperView(rhi::Device& device) {
+    if (paperHidden_ || !backgroundVisible_ || paper_.visibility <= 0.0f || model_) return nullptr;
+    if (paperView_) return paperView_.get();
+    const BrushImage* image = brushImage(paper_.image);
+    if (image == nullptr) return nullptr;
+    if (!paperHeights_.valid()) paperHeights_ = scalePaper(*image, paper_.scale);
+    // Auf hellem Grund werfen die Vertiefungen Schatten, auf dunklem fangen die Erhebungen Licht.
+    const bool light = 0.299f * background_.r + 0.587f * background_.g + 0.114f * background_.b >= 0.5f;
+    std::vector<uint8_t> rgba(paperHeights_.gray.size() * 4, 0);
+    for (size_t i = 0; i < paperHeights_.gray.size(); ++i) {
+        const float height = static_cast<float>(paperHeights_.gray[i]) / 255.0f;
+        const float amount = light ? (1.0f - height) * kPaperShadow : height * kPaperLight;
+        const auto alpha = static_cast<uint8_t>(std::lround(amount * 255.0f));
+        if (!light) std::fill_n(&rgba[i * 4], 3, alpha);
+        rgba[i * 4 + 3] = alpha;
+    }
+    rhi::TextureDesc desc{paperHeights_.width, paperHeights_.height};
+    desc.repeat = true;
+    paperView_ = device.createTexture(desc, rgba.data());
+    return paperView_.get();
+}
+
+rhi::Rect Renderer::paperRect(const rhi::Texture& texture, size_t tile) const {
+    const rhi::Rect rect = grid_.tileRect(tile);
+    return {std::fmod(rect.x, static_cast<float>(texture.desc().width)),
+            std::fmod(rect.y, static_cast<float>(texture.desc().height)), rect.width, rect.height};
+}
+
+rhi::CompositeInput Renderer::strokeLimit(rhi::Device& device, size_t tile) {
+    const rhi::CompositeInput selection = selectionInput(tile);
+    if (!paperApplies(drawnBrush_) || lassoLine_) return selection;
+    const rhi::Texture* paper = paperTexture(device);
+    if (paper == nullptr) return selection;
+    if (!limitScratch_) {
+        rhi::TextureDesc desc = scratchDesc();
+        desc.format = rhi::TextureFormat::RGBA8;
+        limitScratch_ = device.createTexture(desc, nullptr);
+        if (!limitScratch_) return selection;
+    }
+    const rhi::Rect area = scratchRect(tile);
+    rhi::CompositeOptions options;
+    options.clip = selection;
+    device.setRenderTarget(limitScratch_.get());
+    device.drawComposite(area, {paper, paperRect(*paper, tile)}, {}, {}, BlendMode::Normal, 1.0f, options);
+    return {limitScratch_.get(), area};
+}
+
 void Renderer::defineBrushImage(int32_t id, BrushImage image) {
     if (id <= 0) return;
+    if (id == paper_.image) {
+        paperHeights_ = {};
+        paperTexture_.reset();
+        paperView_.reset();
+        markPaperChanged();
+    }
     if (!image.valid()) {
         brushImages_.erase(id);
         return;
@@ -4206,6 +4317,7 @@ void Renderer::drawScene(rhi::Device& device, const CanvasLayout& layout) {
         }
         rhi::DabStyle style = dabStyle(device, stroke_.brush());
         style.toCanvas = layout.inverse();
+        if (paperApplies(stroke_.brush()) && stroke_.brush().lasso != LassoMode::Outline) style.paper = paperTexture(device);
         device.drawDabs(screenDabs_.data(), screenDabs_.size(), style);
     }
     if (hover_.visible) {

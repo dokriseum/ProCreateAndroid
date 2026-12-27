@@ -441,8 +441,14 @@ object BrushImageIds {
         return if (index >= 0) index + 1 else custom[name] ?: 0
     }
 
-    /** Eigenes Bild (BrushImageStore) anmelden; gleiche Namen behalten ihre Id für die Laufzeit des Prozesses. */
-    fun register(name: String): Int = custom.computeIfAbsent(name) { next.getAndIncrement() }
+    /**
+     * Eigenes Bild (BrushImageStore) anmelden; gleiche Namen behalten ihre Id für die Laufzeit des Prozesses, eingebaute
+     * ihre feste.
+     */
+    fun register(name: String): Int {
+        val index = BrushTextures.names.indexOf(name)
+        return if (index >= 0) index + 1 else custom.computeIfAbsent(name) { next.getAndIncrement() }
+    }
 
     /** Alle eingebauten Bilder mit ihren Ids. */
     fun all(): Map<Int, String> = BrushTextures.names.withIndex().associate { (i, name) -> i + 1 to name }

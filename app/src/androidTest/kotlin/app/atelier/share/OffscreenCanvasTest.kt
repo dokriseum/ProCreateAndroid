@@ -4,9 +4,11 @@ import android.graphics.BitmapFactory
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.atelier.core.document.Document
 import app.atelier.core.document.DocumentId
+import app.atelier.core.document.Paper
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -26,5 +28,22 @@ class OffscreenCanvasTest {
         val bitmap = BitmapFactory.decodeByteArray(png, 0, png!!.size)
         assertEquals(300, bitmap.width)
         assertEquals(0xFFFF0000.toInt(), bitmap.getPixel(150, 100))
+    }
+
+    /** Papier (Spec 13 §3.2): unter dem Bild sichtbar, im Export abschaltbar, Farbe deckt es zu. */
+    @Test
+    fun papierKommtMitOderNicht() = runBlocking {
+        val doc = Document.create(DocumentId.random(), 300, 200, "Ebene 1").setPaper(Paper("raster", visibility = 1f))
+        // Obere Hälfte rot, untere leer.
+        val half = ByteArray(300 * 200 * 4) { i -> if (i < 300 * 100 * 4 && (i % 4 == 0 || i % 4 == 3)) 0xFF.toByte() else 0 }
+        val saved = OffscreenCanvas.compose(doc, listOf(doc.activeLayerId to half), 128)!!
+        suspend fun shades(paper: Boolean, y: Int): Set<Int> {
+            val png = OffscreenCanvas.export(doc, saved.tiles, ExportOptions(ExportFormat.Png, paper = paper), 132, "Hintergrund")!!
+            val bitmap = BitmapFactory.decodeByteArray(png, 0, png.size)
+            return (0 until 300).map { bitmap.getPixel(it, y) }.toSet()
+        }
+        assertTrue("Struktur sichtbar", shades(true, 150).size > 1)
+        assertEquals(setOf(0xFFFFFFFF.toInt()), shades(false, 150))
+        assertEquals("Farbe deckt", setOf(0xFFFF0000.toInt()), shades(true, 50))
     }
 }

@@ -72,6 +72,9 @@ interface CanvasActions {
     /** Leinwand › Zeichenhilfe bearbeiten. */
     fun editDrawingGuide() {}
 
+    /** Leinwand › Papier (Spec 13 §3.2). */
+    fun openPaper() {}
+
     /** Leinwand › Referenz (Spec 08 §5). */
     fun setReference(on: Boolean) {}
 
@@ -195,13 +198,16 @@ fun ActionsPanel(
     animationAssist: Boolean = false,
     model3D: Model3DActionsState? = null,
     color: CanvasColorState = CanvasColorState(),
+    /** Unter dem Bild ist Papier zu sehen: der Export fragt, ob es mitkommt. */
+    paperVisible: Boolean = false,
 ) {
     var tab by rememberSaveable { mutableStateOf(ActionsTab.Add) }
     var format by rememberSaveable { mutableStateOf(ExportFormat.Png) }
     var quality by rememberSaveable { mutableIntStateOf(DEFAULT_JPEG_QUALITY) }
     var sixteenBit by rememberSaveable { mutableStateOf(false) }
     var pdfQuality by rememberSaveable { mutableStateOf(PdfQuality.Best) }
-    val options = ExportOptions(format, quality, sixteenBit, pdfQuality)
+    var withPaper by rememberSaveable { mutableStateOf(true) }
+    val options = ExportOptions(format, quality, sixteenBit, pdfQuality, paper = withPaper)
     Surface(
         modifier = modifier.width(480.dp).testTag("actions-panel"),
         shape = RoundedCornerShape(12.dp),
@@ -267,6 +273,7 @@ fun ActionsPanel(
                         )
                     }
                     ActionRow(stringResource(R.string.actions_edit_drawing_guide), "actions-edit-drawing-guide", actions::editDrawingGuide)
+                    if (model3D == null) ActionRow(stringResource(R.string.actions_paper), "actions-paper", actions::openPaper)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             stringResource(R.string.actions_reference),
@@ -500,6 +507,9 @@ fun ActionsPanel(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         ExportFormat.Png -> Unit
+                    }
+                    if (paperVisible && format != ExportFormat.Psd) {
+                        PrefSwitch(stringResource(R.string.actions_with_paper), "actions-with-paper", withPaper) { withPaper = it }
                     }
                     if (busy) {
                         Text(stringResource(R.string.actions_busy), style = MaterialTheme.typography.bodyMedium)

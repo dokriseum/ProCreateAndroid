@@ -6,6 +6,7 @@ import app.atelier.core.document.DocumentId
 import app.atelier.core.document.DocumentRenderer
 import app.atelier.core.document.HistoryLabel
 import app.atelier.core.document.LayerId
+import app.atelier.core.document.Paper
 import app.atelier.core.document.StrokeStep
 import app.atelier.core.document.currentPage
 import app.atelier.core.document.pages
@@ -101,6 +102,25 @@ class CanvasControllerTest {
         onHistoryChange = { historyChanges++ },
         capacity = capacity,
     )
+
+    @Test
+    fun `Papier - Regler ziehen ist ein Schritt, neue Textur ein eigener`() {
+        val c = controller()
+        c.setPaper(Paper("papier"))
+        for (s in listOf(0.7f, 0.8f, 0.9f)) c.setPaper(Paper("papier", strength = s))
+        c.setPaper(Paper("leinwand"))
+        c.setPaper(null)
+        assertNull(c.document.paper)
+        c.undo()
+        assertEquals("leinwand", c.document.paper?.texture)
+        c.undo()
+        assertEquals(0.9f, c.document.paper?.strength)
+        c.undo()
+        assertEquals(0.6f, c.document.paper?.strength)
+        c.undo()
+        assertNull(c.document.paper)
+        assertFalse(c.canUndo)
+    }
 
     @Test
     fun `Startdokument wird sofort uebergeben`() {

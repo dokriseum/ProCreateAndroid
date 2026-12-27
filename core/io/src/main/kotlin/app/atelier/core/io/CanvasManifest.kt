@@ -17,6 +17,7 @@ import app.atelier.core.document.Layer
 import app.atelier.core.document.LayerId
 import app.atelier.core.document.LayerKind
 import app.atelier.core.document.LayerMask
+import app.atelier.core.document.Paper
 import app.atelier.core.document.PlaybackMode
 import app.atelier.core.document.SymmetryMode
 import app.atelier.core.document.TextAlign
@@ -76,6 +77,8 @@ data class CanvasManifest(
     val colorProfile: String = ColorProfile.Srgb.code,
     /** Bit je Kanal der Ebenen: 8 oder 16 (Tiles dann RGBA16F, siehe tile_codec.h). */
     val bitDepth: Int = 8,
+    /** Papier (Spec 13 §3.2); null = keins. */
+    val paper: ManifestPaper? = null,
 ) {
     fun toDocument(): Document = Document(
         id = DocumentId(id),
@@ -95,6 +98,7 @@ data class CanvasManifest(
         scene3D = scene3D?.toSettings(),
         colorProfile = ColorProfile.of(colorProfile),
         deepColor = bitDepth == 16,
+        paper = paper?.toPaper(),
     )
 
     companion object {
@@ -108,6 +112,22 @@ data class CanvasManifest(
 
 @Serializable
 data class ManifestBackground(val color: Int = Background.WHITE, val visible: Boolean = true)
+
+/** Papier: [texture] ist der Name einer Körnung, eigene Bilder liegen in der Bildablage der App. */
+@Serializable
+data class ManifestPaper(
+    val texture: String,
+    val scale: Float = 1f,
+    val strength: Float = 0.6f,
+    val tooth: Float = 0.3f,
+    val visibility: Float = 0.5f,
+) {
+    fun toPaper(): Paper? = Paper.of(texture, scale, strength, tooth, visibility)
+
+    companion object {
+        fun of(p: Paper) = ManifestPaper(p.texture, p.scale, p.strength, p.tooth, p.visibility)
+    }
+}
 
 @Serializable
 data class ManifestLayer(

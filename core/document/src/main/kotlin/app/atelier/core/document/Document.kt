@@ -85,6 +85,8 @@ data class Document(
     val colorProfile: ColorProfile = ColorProfile.Srgb,
     /** 16-Bit-Leinwand (Spec 01 §2): Ebenen in RGBA16F; beim Erstellen festgelegt. */
     val deepColor: Boolean = false,
+    /** Papier (Spec 13 §3.2); null = glatte Leinwand. */
+    val paper: Paper? = null,
 ) {
     init {
         require(width > 0 && height > 0) { "Leinwandgröße muss positiv sein: ${width}x$height" }
@@ -472,6 +474,8 @@ data class Document(
     }
 
     fun setBackgroundVisible(visible: Boolean): Document = copy(background = background.copy(visible = visible))
+
+    fun setPaper(paper: Paper?): Document = copy(paper = paper)
 
     fun setBackgroundColor(argb: Int): Document = copy(background = background.copy(color = argb))
 

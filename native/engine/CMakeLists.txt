@@ -34,6 +34,7 @@ add_library(atelier_core STATIC
     src/core/brush_preview.cpp
     src/core/flood_fill.cpp
     src/core/lasso_fill.cpp
+    src/core/paper.cpp
     src/core/modulation.cpp
     src/core/latency.cpp
     src/core/tiles.cpp
@@ -109,6 +110,7 @@ if(ATELIER_BUILD_TESTS)
         tests/modulation_test.cpp
         tests/flood_fill_test.cpp
         tests/lasso_fill_test.cpp
+        tests/paper_test.cpp
         tests/tile_codec_test.cpp
         tests/tile_store_test.cpp
         tests/half_test.cpp
@@ -144,6 +146,7 @@ if(ATELIER_BUILD_TESTS)
             tests/gpu_color_test.cpp
             tests/gpu_fill_test.cpp
             tests/gpu_lasso_test.cpp
+            tests/gpu_paper_test.cpp
             tests/gpu_save_test.cpp
             tests/gpu_deep_color_test.cpp
             tests/gpu_erase_smudge_test.cpp

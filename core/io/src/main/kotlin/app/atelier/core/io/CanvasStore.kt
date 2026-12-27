@@ -266,6 +266,7 @@ class CanvasStore(
             scene3D = document.scene3D?.let(ManifestScene3D::of),
             colorProfile = document.colorProfile.code,
             bitDepth = if (document.deepColor) 16 else 8,
+            paper = document.paper?.let(ManifestPaper::of),
         )
         val changed = previous != null && picture(previous) != picture(manifest)
         val keep = keepPrevious && changed && pixelTiles(previous).any { it.second.isNotEmpty() }

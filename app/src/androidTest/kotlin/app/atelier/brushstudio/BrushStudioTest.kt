@@ -89,6 +89,8 @@ class BrushStudioTest {
         slide("max-size", 0.5f)
         compose.onNodeWithTag("studio-lasso-fill").performScrollTo().performClick()
         assertTrue(shown!!.style.lassoFill)
+        compose.onNodeWithTag("studio-paper").performScrollTo().performClick()
+        assertTrue(shown!!.style.ignorePaper)
         compose.onNodeWithTag("studio-done").performClick()
         assertNotNull(done)
         assertTrue(done!!.style.lassoFill)

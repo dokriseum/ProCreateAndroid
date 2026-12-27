@@ -165,6 +165,7 @@ Json brushToJson(const BrushParams& b) {
         pack(b.wetMix, v);
         group("wetMix", v, kWetMixFloats);
     }
+    if (!b.paper) json.object()["paper"] = false;
     if (b.lasso != standard.lasso) json.object()["lasso"] = static_cast<int32_t>(b.lasso);
     if (b.secondary) {
         json.object()["secondary"] = brushToJson(*b.secondary);
@@ -225,6 +226,7 @@ BrushParams brushFromJson(const Json& json) {
             std::clamp(i("combineMode", 0), 0, static_cast<int32_t>(BlendMode::Luminosity)));
     }
     b.lasso = static_cast<LassoMode>(std::clamp(i("lasso", 0), 0, static_cast<int32_t>(LassoMode::Outline)));
+    b.paper = json["paper"].boolean(b.paper);
     b.shape = i("shape", b.shape);
     b.invertShape = json["invertShape"].boolean(b.invertShape);
     b.shapeInput = static_cast<ShapeInput>(i("shapeInput", static_cast<int32_t>(b.shapeInput)));
@@ -282,6 +284,14 @@ Json Recording::toJson() const {
                                                  {"height", e.image.height},
                                                  {"gray", base64Encode(e.image.gray)}}));
                 break;
+            case RecordedEvent::Kind::Paper:
+                list.push_back(Json(Json::Object{{"type", "paper"},
+                                                 {"image", e.paper.image},
+                                                 {"scale", e.paper.scale},
+                                                 {"strength", e.paper.strength},
+                                                 {"tooth", e.paper.tooth},
+                                                 {"visibility", e.paper.visibility}}));
+                break;
         }
     }
     return Json(Json::Object{
@@ -334,6 +344,13 @@ bool Recording::fromJson(const Json& json, Recording& out, std::string* error) {
             event.image.width = static_cast<int32_t>(e.get("width", 0));
             event.image.height = static_cast<int32_t>(e.get("height", 0));
             if (!base64Decode(e["gray"].string(), event.image.gray)) return fail("Bilddaten beschädigt");
+        } else if (type == "paper") {
+            event.kind = RecordedEvent::Kind::Paper;
+            event.paper.image = static_cast<int32_t>(e.get("image", 0));
+            event.paper.scale = static_cast<float>(e.get("scale", event.paper.scale));
+            event.paper.strength = static_cast<float>(e.get("strength", event.paper.strength));
+            event.paper.tooth = static_cast<float>(e.get("tooth", event.paper.tooth));
+            event.paper.visibility = static_cast<float>(e.get("visibility", event.paper.visibility));
         } else {
             continue;  // unbekannte Ereignisse späterer Versionen überspringen
         }
@@ -348,6 +365,7 @@ void StrokeRecorder::start(const Renderer& renderer) {
     recording_ = Recording{};
     recording_.canvas = renderer.canvasSize();
     for (int32_t id : renderer.brushImageIds()) image(id, *renderer.brushImage(id));
+    if (!(renderer.paper() == Paper{})) paper(renderer.paper());
     view(renderer.view());
     brush(renderer.brush());
 }
@@ -389,6 +407,14 @@ void StrokeRecorder::image(int32_t id, const BrushImage& image) {
     recording_.events.push_back(std::move(event));
 }
 
+void StrokeRecorder::paper(const Paper& paper) {
+    if (!active_) return;
+    RecordedEvent event;
+    event.kind = RecordedEvent::Kind::Paper;
+    event.paper = paper;
+    recording_.events.push_back(std::move(event));
+}
+
 Recording StrokeRecorder::stop() {
     active_ = false;
     return std::move(recording_);
@@ -409,6 +435,9 @@ void replay(const Recording& recording, Renderer& renderer, rhi::Device& device)
                 break;
             case RecordedEvent::Kind::Image:
                 renderer.defineBrushImage(e.imageId, e.image);
+                break;
+            case RecordedEvent::Kind::Paper:
+                renderer.setPaper(e.paper);
                 break;
         }
     }

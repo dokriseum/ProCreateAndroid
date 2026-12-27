@@ -560,6 +560,7 @@ private fun PropertiesSettings(brush: Brush, edit: (Brush) -> Unit) {
     SectionTitle(stringResource(R.string.studio_behavior))
     ToggleRow(stringResource(R.string.studio_lasso_fill), brush.style.lassoFill, { edit(brush.copy(style = brush.style.copy(lassoFill = it))) }, "lasso-fill")
     Hint(stringResource(R.string.studio_lasso_fill_hint))
+    ToggleRow(stringResource(R.string.studio_paper), !brush.style.ignorePaper, { edit(brush.copy(style = brush.style.copy(ignorePaper = !it))) }, "paper")
     ParamSlider(stringResource(R.string.studio_max_size), l.maxSize, { edit(brush.copy(limits = l.copy(maxSize = it))) }, "max-size")
     ParamSlider(stringResource(R.string.studio_min_size), l.minSize, { edit(brush.copy(limits = l.copy(minSize = it))) }, "min-size")
     ParamSlider(stringResource(R.string.studio_max_opacity), l.maxOpacity, { edit(brush.copy(limits = l.copy(maxOpacity = it))) }, "max-opacity")

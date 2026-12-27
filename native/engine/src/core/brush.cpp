@@ -135,6 +135,7 @@ BrushParams lassoBrush(const BrushParams& brush, float lineWidth) {
     line.tool = brush.tool;
     line.smoothing = brush.smoothing;
     line.lasso = brush.lasso;
+    line.paper = brush.paper;
     return line;
 }
 

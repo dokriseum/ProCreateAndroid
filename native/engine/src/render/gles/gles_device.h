@@ -127,6 +127,7 @@ private:
     GLint dabToSmudgeY_ = -1;
     GLint dabSmudgeSize_ = -1;
     GLint dabGrade_ = -1;
+    GLint dabHasPaper_ = -1;
     bool halfFloatTargets_ = false;  ///< RGBA16F als Zeichenziel (Strich-Puffer der Rendering-Modi)
 
     /// Ausschnitt eines Zeichenziels als Halbfloat (8 Byte je Pixel) lesen; nur RGBA16F.

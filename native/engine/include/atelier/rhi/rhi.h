@@ -165,6 +165,9 @@ struct DabStyle {
     Transform2D toSmudge;             ///< nur Smudge: Zielpixel → Pixel in smudge
     /// Abstufung (Nassmischung): Deckung über smoothstep(0.4·grade, 1 − 0.4·grade) klumpiger; 0 = aus.
     float grade = 0.0f;
+    /// Papier (Spec 13 §3.2): Alpha je Leinwandpixel (repeat), schwächt die Deckung jedes Dabs ab; liegt über toCanvas
+    /// fest auf der Leinwand. nullptr = ohne.
+    const Texture* paper = nullptr;
 };
 
 struct CompositeInput {

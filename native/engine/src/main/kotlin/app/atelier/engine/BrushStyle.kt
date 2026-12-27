@@ -290,6 +290,8 @@ data class BrushStyle(
     val lassoFill: Boolean = false,
     /** Dabei nur eine Linie zeigen und erst beim Absetzen füllen: Einstellung der App, nicht des Pinsels. */
     @Transient val lassoOutline: Boolean = false,
+    /** Nimmt das Papier der Leinwand nicht an (Spec 13 §3.2). */
+    val ignorePaper: Boolean = false,
 ) {
     init {
         require(shape >= 0 && grain >= 0) { "Bild-Ids sind nicht negativ" }
@@ -339,6 +341,7 @@ data class BrushStyle(
         if (flipY) flags = flags or FLAG_FLIP_Y
         if (lassoFill) flags = flags or FLAG_LASSO
         if (lassoOutline) flags = flags or FLAG_LASSO_OUTLINE
+        if (ignorePaper) flags = flags or FLAG_IGNORE_PAPER
         return intArrayOf(shape, grain, shapeInput.ordinal, grainMode.ordinal, count, flags, renderMode.ordinal)
     }
 
@@ -352,6 +355,7 @@ data class BrushStyle(
         private const val FLAG_FLIP_Y = 8
         private const val FLAG_LASSO = 16
         private const val FLAG_LASSO_OUTLINE = 32
+        private const val FLAG_IGNORE_PAPER = 64
     }
 }
 

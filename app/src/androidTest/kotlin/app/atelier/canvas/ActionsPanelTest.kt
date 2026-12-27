@@ -25,9 +25,10 @@ class ActionsPanelTest {
     private val actions = object : CanvasActions {
         override fun insertFile() { calls += "file" }
         override fun insertPhoto() { calls += "photo" }
-        override fun share(options: ExportOptions) { calls += "share:${options.format}:${options.quality}" }
+        override fun share(options: ExportOptions) { calls += "share:${options.format}:${options.quality}" + if (options.paper) "" else ":plain" }
         override fun saveAs(options: ExportOptions) { calls += "save:${options.format}:${options.quality}" }
         override fun openLightStudio() { calls += "light" }
+        override fun openPaper() { calls += "paper" }
         override fun setView3D(on: Boolean) { calls += "view:$on" }
         override fun setFingerPainting3D(on: Boolean) { calls += "finger:$on" }
         override fun resetView3D() { calls += "reset" }
@@ -46,6 +47,20 @@ class ActionsPanelTest {
         compose.onNodeWithTag("actions-quality").performSemanticsAction(SemanticsActions.SetProgress) { it(70f) }
         compose.onNodeWithTag("actions-save").performClick()
         assertEquals(listOf("file", "photo", "share:Png:90", "save:Jpeg:70"), calls)
+    }
+
+    @Test
+    fun papierOeffnenUndImExportWeglassen() {
+        compose.setContent { ActionsPanel(actions, busy = false, paperVisible = true) }
+        compose.onNodeWithTag("actions-tab-Canvas").performClick()
+        compose.onNodeWithTag("actions-paper").performScrollTo().performClick()
+        compose.onNodeWithTag("actions-tab-Share").performClick()
+        compose.onNodeWithTag("actions-share").performScrollTo().performClick()
+        compose.onNodeWithTag("actions-with-paper").performScrollTo().performClick()
+        compose.onNodeWithTag("actions-share").performScrollTo().performClick()
+        compose.onNodeWithTag("actions-format-Psd").performScrollTo().performClick()
+        compose.onNodeWithTag("actions-with-paper").assertDoesNotExist()
+        assertEquals(listOf("paper", "share:Png:90", "share:Png:90:plain"), calls)
     }
 
     @Test
