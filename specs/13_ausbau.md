@@ -156,6 +156,13 @@ Diese Spec beschreibt, was nach M3 dazukommt. Die Pakete stehen in `android/12_r
 - Mit Symmetrie füllt ein Tropfen auch die gespiegelten Stellen (Option).
 - Große Flächen rechnen im Hintergrund mit Abbrechen; die Füllung breitet sich sichtbar vom Tropfen her aus.
 
+> **Stand M4-CL-01:** Umgesetzt. Panel „Füllen" unter Aktionen › Einstellungen › Füllen oder über „Optionen" neben „Füllung fortsetzen": Grenze (Standard: Referenz-Ebene, ohne eine die aktive Ebene), Lücken schließen (Standard aus) und „Auch gespiegelte Stellen füllen". Gilt app-weit für ColorDrop, SwatchDrop und „Füllung fortsetzen"; Umfärben und die automatische Auswahl nutzen es nicht.
+> - **Alles Sichtbare:** das Bild wie angezeigt samt Hintergrund, auch mit Solo, aber ohne Papier und Zwiebelhaut.
+> - **Lückenschluss:** Die Gebiete jenseits der Lücken wachsen gleich schnell zurück, deshalb endet die Füllung mitten in der Lücke und reicht trotzdem bis in die Ecken. Der Bildrand zählt als Linie. Ist die getroffene Stelle selbst enger als die Lücke, gilt dort eine kleinere.
+> - **Symmetrie:** braucht eine Symmetrie-Hilfe und Assistiertes Zeichnen auf der Ebene; jede Stelle sucht mit ihrer eigenen Farbe.
+> - **Hintergrund:** Die Fläche rechnet in einem eigenen Thread, das Zeichnen läuft weiter. Beim Ziehen des Schwellwerts zählt die jüngste Stellung. Die Ausbreitung dauert 80–320 ms. Rechnet eine übernommene Füllung länger als 0,4 s, erscheint „Abbrechen"; sie verschwindet dann auch aus dem Verlauf. Ein neuer Strich und Rückgängig warten auf ihr Ende.
+> - **Rechenzeit** der Flächensuche (Release, Emulator mit 4 Kernen) bei 4096 × 4096: 28 ms ohne, 78 ms mit 8 px und 138 ms mit 32 px Lückenschluss. So oft kommt bei dieser Größe eine neue Vorschau; die Messung auf echten Geräten steht aus.
+
 ### 4.2 Farbpanel (M4-CL-02)
 - Modelle HSB, HSL und OKLCh für Scheibe, Klassisch und Werte. Umschalten ändert die Farbe nicht.
 - Klassisch wahlweise als Dreieck, auf Wunsch mit Farbton als Ring.

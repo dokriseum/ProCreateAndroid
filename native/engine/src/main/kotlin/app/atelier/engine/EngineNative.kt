@@ -94,9 +94,10 @@ internal interface EngineNative {
     fun placeImage(handle: Long, layer: Long, rgba: ByteArray)
     /** Object[2] = { int[]{Breite, Höhe}, byte[] RGBA } oder null ohne Antwort. */
     fun readImage(handle: Long): Array<Any>?
-    fun fillPreview(handle: Long, layer: Long, x: Float, y: Float, argb: Int, threshold: Float, recolor: Boolean)
+    fun fillPreview(handle: Long, layer: Long, x: Float, y: Float, argb: Int, threshold: Float, recolor: Boolean, boundary: Int, gapPx: Int, mirror: Boolean)
     fun fillCommit(handle: Long, record: Long)
-    fun fillCancel(handle: Long)
+    fun fillCancel(handle: Long, record: Long)
+    fun fillCommitting(handle: Long): Boolean
     fun setBrush(
         handle: Long, diameter: Float, opacity: Float, argb: Int, tool: Int, floats: FloatArray, ints: IntArray,
         secondaryArgb: Int, dualFloats: FloatArray?, dualInts: IntArray?, combineMode: Int,
@@ -260,10 +261,11 @@ internal object JniEngineNative : EngineNative {
         nativeImportTiles(handle, layers, tiles, data)
     override fun placeImage(handle: Long, layer: Long, rgba: ByteArray) = nativePlaceImage(handle, layer, rgba)
     override fun readImage(handle: Long): Array<Any>? = nativeReadImage(handle)
-    override fun fillPreview(handle: Long, layer: Long, x: Float, y: Float, argb: Int, threshold: Float, recolor: Boolean) =
-        nativeFillPreview(handle, layer, x, y, argb, threshold, recolor)
+    override fun fillPreview(handle: Long, layer: Long, x: Float, y: Float, argb: Int, threshold: Float, recolor: Boolean, boundary: Int, gapPx: Int, mirror: Boolean) =
+        nativeFillPreview(handle, layer, x, y, argb, threshold, recolor, boundary, gapPx, mirror)
     override fun fillCommit(handle: Long, record: Long) = nativeFillCommit(handle, record)
-    override fun fillCancel(handle: Long) = nativeFillCancel(handle)
+    override fun fillCancel(handle: Long, record: Long) = nativeFillCancel(handle, record)
+    override fun fillCommitting(handle: Long): Boolean = nativeFillCommitting(handle)
     override fun setView(handle: Long, fit: Boolean, scale: Float, rotation: Float, originX: Float, originY: Float) =
         nativeSetView(handle, fit, scale, rotation, originX, originY)
     override fun setBrush(
@@ -386,9 +388,10 @@ internal object JniEngineNative : EngineNative {
     private external fun nativeReadImage(handle: Long): Array<Any>?
 
     private external fun nativeReadLayer(handle: Long, layer: Long): Array<Any>?
-    private external fun nativeFillPreview(handle: Long, layer: Long, x: Float, y: Float, argb: Int, threshold: Float, recolor: Boolean)
+    private external fun nativeFillPreview(handle: Long, layer: Long, x: Float, y: Float, argb: Int, threshold: Float, recolor: Boolean, boundary: Int, gapPx: Int, mirror: Boolean)
     private external fun nativeFillCommit(handle: Long, record: Long)
-    private external fun nativeFillCancel(handle: Long)
+    private external fun nativeFillCancel(handle: Long, record: Long)
+    private external fun nativeFillCommitting(handle: Long): Boolean
     private external fun nativeRequestColorSample(
         handle: Long, x: Float, y: Float, activeLayerOnly: Boolean, size: Int,
     ): Long

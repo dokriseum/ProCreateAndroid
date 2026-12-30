@@ -270,6 +270,35 @@ TEST(GpuLayers, ColorDropFuelltNachDerReferenzEbene) {
     EXPECT_EQ(layerPixel(g, 1, 100, 100)[3], 0) << "die Referenz bleibt unberührt";
 }
 
+TEST(GpuLayers, ColorDropGrenzeIstWaehlbar) {
+    GpuRenderer g;
+    ASSERT_TRUE(g.device);
+    brush(g, kBlack, 12.0f);
+    g.stroke(200, -20, 200, 540);  // Wand auf Ebene 1
+    LayerStack s = stackOf({raster(1), raster(2), raster(3)}, 2);
+    g.submit(DocumentCommand::sync(s));
+    brush(g, kBlack, 12.0f);
+    g.stroke(400, -20, 400, 540);  // Wand auf Ebene 2, der aktiven
+    const auto filledAt = [&](atelier::FillBoundary boundary) {
+        g.submit(DocumentCommand::fillPreview(3, g.sx(300), g.sy(100), kRed, 0.1f, false, {boundary, 0, false}));
+        std::array<bool, 3> out{};
+        for (int i = 0; i < 3; ++i) out[static_cast<size_t>(i)] = layerPixel(g, 3, 100 + i * 200, 300)[3] == 255;
+        g.submit(DocumentCommand::fillCancel());
+        return out;
+    };
+    using Filled = std::array<bool, 3>;
+    EXPECT_EQ(filledAt(atelier::FillBoundary::Layer), (Filled{true, true, true})) << "Ebene 3 ist leer";
+    EXPECT_EQ(filledAt(atelier::FillBoundary::Reference), (Filled{true, true, true})) << "ohne Referenz die Ebene selbst";
+    EXPECT_EQ(filledAt(atelier::FillBoundary::Visible), (Filled{false, true, false})) << "beide Linien begrenzen";
+    s.layers[0].reference = true;
+    g.submit(DocumentCommand::sync(s));
+    EXPECT_EQ(filledAt(atelier::FillBoundary::Reference), (Filled{false, true, true}));
+    EXPECT_EQ(filledAt(atelier::FillBoundary::Layer), (Filled{true, true, true})) << "die Referenz zählt nicht";
+    s.layers[0].visible = false;
+    g.submit(DocumentCommand::sync(s));
+    EXPECT_EQ(filledAt(atelier::FillBoundary::Visible), (Filled{true, true, false})) << "Ausgeblendetes begrenzt nicht";
+}
+
 TEST(GpuLayers, UmkehrenUndFuellen) {
     GpuRenderer g;
     ASSERT_TRUE(g.device);

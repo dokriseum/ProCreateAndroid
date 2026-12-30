@@ -124,6 +124,14 @@ class History(val capacity: Int = DEFAULT_CAPACITY) {
         undoGroups.addLast(redoGroups.removeLast())
     }
 
+    /** Jüngster Schritt, den Rückgängig zurücknähme. */
+    val latest: HistoryStep? get() = undo.lastOrNull()
+
+    /** Verwirft den jüngsten Schritt, ohne dass er wiederholbar wird (abgebrochene Füllung). */
+    fun dropLatest() {
+        if (undo.removeLastOrNull() != null) undoGroups.removeLast()
+    }
+
     /** Verwirft den ältesten Schritt (Speicherbudget); false, wenn höchstens einer übrig ist. */
     fun dropOldest(): Boolean {
         if (undo.size <= 1) return false

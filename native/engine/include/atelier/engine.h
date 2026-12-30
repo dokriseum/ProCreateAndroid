@@ -259,6 +259,8 @@ public:
     void trimMemory(Renderer::Pressure pressure);
 
     size_t historyBytes() const { return historyBytes_.load(std::memory_order_relaxed); }
+    /// Eine übernommene Füllung rechnet oder wächst noch (Spec 13 §4.1).
+    bool fillCommitting() const { return fillCommitting_.load(std::memory_order_relaxed); }
 
     /// Anzahl der Ebenen nach dem letzten angewendeten Abgleich (Diagnose und Tests).
     size_t appliedLayerCount() const { return appliedLayers_.load(std::memory_order_relaxed); }
@@ -391,6 +393,7 @@ private:
     std::atomic<bool> deepColor_{false};
     std::atomic<size_t> appliedLayers_{1};
     std::atomic<size_t> historyBytes_{0};
+    std::atomic<bool> fillCommitting_{false};
     mutable std::mutex eventMutex_;
     std::vector<StrokeEvent> strokeEvents_;
     std::optional<Renderer::ShapeEvent> shapeEvent_;  ///< unter eventMutex_

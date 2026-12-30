@@ -3,6 +3,7 @@
 // ColorDrop (Spec 05 §3): Flächenfüllung auf der CPU. Reine Logik auf einem RGBA8-Bild (premultiplied, Zeile 0
 // oben), unabhängig von Tiles und GPU.
 
+#include <atomic>
 #include <cstdint>
 #include <vector>
 
@@ -32,6 +33,35 @@ float pixelDistance(const uint8_t* a, const uint8_t* b);
 /// wird hinter vorhandene Pixel gefüllt, so bleiben keine hellen Ränder an weichen Linien). Außerhalb des Bilds:
 /// leere Maske.
 FillMask floodFill(const uint8_t* rgba, int32_t width, int32_t height, int32_t x, int32_t y, float threshold);
+
+/// Größte Lücke in Pixeln, die sich schließen lässt (Spec 13 §4.1).
+inline constexpr int32_t kMaxFillGap = 32;
+
+/// Startpunkt einer Füllung in Pixeln.
+struct FillSeed {
+    int32_t x = 0;
+    int32_t y = 0;
+};
+
+/// Eine Flächensuche mit allem, was sie braucht. rgba gehört dem Aufrufer und muss so lange leben.
+struct FillRequest {
+    const uint8_t* rgba = nullptr;
+    int32_t width = 0;
+    int32_t height = 0;
+    /// Jeder Startpunkt sucht seine eigene Fläche mit seiner eigenen Farbe (Symmetrie); das Ergebnis vereint sie.
+    std::vector<FillSeed> seeds;
+    float threshold = 0.0f;
+    /// Lückenschluss: Öffnungen bis zu dieser Breite halten die Füllung auf (0 = aus, höchstens kMaxFillGap).
+    int32_t gap = 0;
+    /// Von einem anderen Thread gesetzt: die Suche endet bald mit einer leeren Maske.
+    const std::atomic<bool>* cancel = nullptr;
+};
+
+/// Wie floodFill unten, mit Lückenschluss: die Füllung breitet sich nur dort aus, wo der Abstand zur nächsten Linie
+/// größer als die halbe Lücke ist, und wächst danach bis an die Linien heran. Dabei wachsen die Flächen jenseits der
+/// Lücken mit, so endet die Füllung mitten in der Lücke. Der Bildrand zählt dabei als Linie. Ist die Stelle selbst enger als die Lücke, gilt dort eine
+/// kleinere.
+FillMask floodFill(const FillRequest& request);
 
 /// Umfärben (R03 §1.9): zusammenhängende Fläche (4er-Nachbarschaft) um (x, y) aus Pixeln mit Deckung, deren Farbe
 /// (ohne Deckung, nicht premultiplied) höchstens threshold (0..1, begrenzt auf kMaxFillThreshold) vom Startpixel

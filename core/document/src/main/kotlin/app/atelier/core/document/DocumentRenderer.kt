@@ -26,13 +26,16 @@ interface DocumentRenderer {
      * eine weitere ersetzt sie (z. B. mit anderem Schwellwert 0..1). Mit [recolor] (Umfärben, R03 §1.9) wird statt
      * dessen die zusammenhängende ähnliche Farbe unter dem Punkt in [argb] umgefärbt, die Deckung bleibt.
      */
-    fun fillPreview(id: LayerId, x: Float, y: Float, argb: Int, threshold: Float, recolor: Boolean = false) {}
+    fun fillPreview(id: LayerId, x: Float, y: Float, argb: Int, threshold: Float, recolor: Boolean = false, options: FillOptions = FillOptions()) {}
 
     /** Vorschau übernehmen; den Inhalt davor unter [record] sichern. */
     fun fillCommit(record: Long) {}
 
-    /** Vorschau verwerfen. */
-    fun fillCancel() {}
+    /**
+     * Vorschau verwerfen ([record] 0) oder die unter [record] schon übernommene Füllung abbrechen: rechnet sie noch,
+     * endet sie ohne Wirkung; ist sie gerade fertig geworden, kehrt der Inhalt davor zurück.
+     */
+    fun fillCancel(record: Long = 0) {}
 
     /**
      * Bild einfügen (Spec 09 §2): [canvasPixels] (RGBA8 premultiplied in Leinwandgröße, Zeile 0 oben) ersetzen den

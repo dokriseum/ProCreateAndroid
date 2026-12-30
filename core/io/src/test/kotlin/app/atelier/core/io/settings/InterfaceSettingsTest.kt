@@ -1,5 +1,7 @@
 package app.atelier.core.io.settings
 
+import app.atelier.core.document.FillBoundary
+import app.atelier.core.document.FillOptions
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -81,6 +83,17 @@ class InterfaceSettingsTest {
         val loaded = InterfaceStore(file).load()
         assertEquals(1f, loaded.swatchDropThreshold)
         assertEquals(0f, loaded.recolorFlood)
+    }
+
+    @Test
+    fun `Grenze, Lueckenschluss und Symmetrie der Fuellung werden gemerkt und begrenzt`() {
+        assertEquals(FillOptions(FillBoundary.Reference, 0, false), InterfaceSettings().fillOptions)
+        val file = File(dir, "einstellungen.json")
+        val s = InterfaceSettings(fillBoundary = FillBoundary.Visible, fillGapPx = 12, fillMirror = true)
+        InterfaceStore(file).save(s)
+        assertEquals(FillOptions(FillBoundary.Visible, 12, true), InterfaceStore(file).load().fillOptions)
+        file.writeText("""{"format":"atelier.settings","version":1,"fillBoundary":"Unbekannt","fillGapPx":400}""")
+        assertEquals(FillOptions(FillBoundary.Reference, 32, false), InterfaceStore(file).load().fillOptions)
     }
 
     @Test

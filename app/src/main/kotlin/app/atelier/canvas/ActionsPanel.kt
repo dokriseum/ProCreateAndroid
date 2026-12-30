@@ -111,6 +111,9 @@ interface CanvasActions {
     /** Einstellungen › Oberfläche (Spec 13 §8.1). */
     fun interfaceSettings() {}
 
+    /** Füllen: Grenze, Lückenschluss, Symmetrie (Spec 13 §4.1). */
+    fun fillOptions() {}
+
     /** Einstellungen ändern (Spec 02 §4): helle Oberfläche, Seitenleiste rechts, Pinselcursor usw. */
     fun updatePrefs(prefs: InterfaceSettings) {}
 
@@ -339,6 +342,7 @@ fun ActionsPanel(
                     PrefSwitch(stringResource(R.string.prefs_project_canvas), "prefs-project-canvas", prefs.projectCanvas) {
                         actions.updatePrefs(prefs.copy(projectCanvas = it))
                     }
+                    ActionRow(stringResource(R.string.actions_fill), "actions-fill", actions::fillOptions)
                     ActionRow(stringResource(R.string.actions_interface), "actions-interface", actions::interfaceSettings)
                     ActionRow(stringResource(R.string.actions_pressure), "actions-pressure", actions::pressureSettings)
                     ActionRow(stringResource(R.string.actions_gestures), "actions-gestures", actions::gestureControls)

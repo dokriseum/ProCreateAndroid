@@ -10,6 +10,7 @@
 #include <array>
 #include <cmath>
 #include <chrono>
+#include <cstring>
 #include <functional>
 
 namespace atelier {
@@ -570,6 +571,7 @@ void Renderer::applyInput(const InputSample* samples, size_t count, SurfaceSize 
                 // Ein weiterer Finger während eines Strichs malt nicht mit (Gesten folgen in M1-IN-02);
                 // auf eine ausgeblendete Ebene wird nicht gemalt.
                 if (stroke_.active() || !paintable(active_)) break;
+                if (fillCommitting() && device_ != nullptr) advanceFill(*device_, true);  // der Strich gehört obendrauf
             {
                 BrushParams brush = brush_;
                 if (s.tool == ToolType::Eraser) brush.tool = BrushTool::Erase;  // Stift-Rückseite radiert (Spec 02 §3)
@@ -1303,10 +1305,15 @@ double Renderer::executeOps(rhi::Device& device, double limit) {
     return spent;
 }
 
-void Renderer::finishWork(rhi::Device& device) {
+void Renderer::finishStrokes(rhi::Device& device) {
     if (ops_.empty() || strokeTexture_ == nullptr) return;
     uploadSelection(device);
     executeOps(device);
+}
+
+void Renderer::finishWork(rhi::Device& device) {
+    finishStrokes(device);
+    if (fill_) advanceFill(device, true);
 }
 
 void Renderer::dropOpenOps() {
@@ -2079,7 +2086,7 @@ bool Renderer::needsFinishedWork(const DocumentCommand& command) {
 void Renderer::submit(DocumentCommand command, rhi::Device* device) {
     const bool gpuReady = device != nullptr && strokeTexture_ != nullptr;
     // Wartende Striche gehören zum Stand vor dem Befehl (aktive Ebene, Auswahl, Pixel): erst fertig zeichnen.
-    if (gpuReady && pendingCommands_.empty() && needsFinishedWork(command)) finishWork(*device);
+    if (gpuReady && pendingCommands_.empty() && needsFinishedWork(command)) finishStrokes(*device);
     if (pendingCommands_.empty() && (!needsDevice(command) || gpuReady)) {
         execute(command, device);
         if (gpuReady) trimLayers(*device);
@@ -2101,6 +2108,11 @@ void Renderer::execute(const DocumentCommand& command, rhi::Device* device) {
     if (command.type != DocumentCommand::Type::SyncLayers && command.type != DocumentCommand::Type::RetainHistory &&
         command.type != DocumentCommand::Type::ShapeEdit) {
         lastShape_.reset();
+    }
+    // Ebenso eine Füllung, die noch rechnet oder wächst; ihre eigenen Befehle regeln das selbst.
+    if (fill_ && device != nullptr && needsFinishedWork(command) && command.type != DocumentCommand::Type::FillPreview &&
+        command.type != DocumentCommand::Type::FillCommit && command.type != DocumentCommand::Type::FillCancel) {
+        advanceFill(*device, true);
     }
     switch (command.type) {
         case DocumentCommand::Type::SyncLayers:
@@ -2128,7 +2140,7 @@ void Renderer::execute(const DocumentCommand& command, rhi::Device* device) {
             fillCommit(command.record);
             break;
         case DocumentCommand::Type::FillCancel:
-            if (device != nullptr) fillCancel(*device);
+            if (device != nullptr) fillCancel(*device, command.record);
             break;
         case DocumentCommand::Type::ImportTiles:
             if (command.tiles) importTiles(*command.tiles);
@@ -2451,18 +2463,22 @@ void Renderer::clearLayer(rhi::Device* device, int64_t layer, uint64_t record) {
 // --- ColorDrop (Spec 05 §3) -----------------------------------------------------
 
 void Renderer::writeCanvasTile(rhi::Device& device, size_t index, size_t tile, const std::vector<uint8_t>& canvas) {
-    TileLayer& layer = layers_[index];
     const rhi::Rect rect = grid_.tileRect(tile);
     const auto w = static_cast<size_t>(rect.width);
     const auto h = static_cast<size_t>(rect.height);
     const auto stride = static_cast<size_t>(canvasSize().width) * 4;
     tilePixels_.resize(w * h * 4);
-    bool any = false;
     for (size_t y = 0; y < h; ++y) {
         const uint8_t* src = canvas.data() + (static_cast<size_t>(rect.y) + y) * stride + static_cast<size_t>(rect.x) * 4;
         std::copy_n(src, w * 4, tilePixels_.begin() + static_cast<std::ptrdiff_t>(y * w * 4));
-        for (size_t x = 0; x < w && !any; ++x) any = src[x * 4 + 3] != 0;
     }
+    writeTilePixels(device, index, tile);
+}
+
+void Renderer::writeTilePixels(rhi::Device& device, size_t index, size_t tile) {
+    TileLayer& layer = layers_[index];
+    bool any = false;
+    for (size_t i = 3; i < tilePixels_.size() && !any; i += 4) any = tilePixels_[i] != 0;
     if (!any) {
         dropTile(layer, tile);
     } else {
@@ -2475,89 +2491,249 @@ void Renderer::writeCanvasTile(rhi::Device& device, size_t index, size_t tile, c
 void Renderer::fillPreview(rhi::Device& device, const DocumentCommand& command) {
     const size_t index = layerIndex(command.target);
     if (!paintable(index)) return;
+    if (fillCommitting()) advanceFill(device, true);
     if (fill_ && fill_->layer != command.target) fillCancel(device);
     const SurfaceSize canvas = canvasSize();
-    const auto stride = static_cast<size_t>(canvas.width) * 4;
     if (!fill_) {
         // Inhalt davor einmal zurücklesen: jede weitere Vorschau rechnet von hier aus neu.
+        const size_t bytes = static_cast<size_t>(canvas.width) * static_cast<size_t>(canvas.height) * 4;
         FillState state;
         state.layer = command.target;
-        state.base.assign(stride * static_cast<size_t>(canvas.height), 0);
         state.baseEmpty.assign(grid_.tileCount(), true);
-        readLayerCanvas(device, layers_[index], state.base, &state.baseEmpty);
-        // ColorDrop auf eine andere Ebene sucht die Fläche in der Referenz-Ebene.
-        for (const TileLayer& other : layers_) {
-            if (other.reference && other.kind == LayerKind::Raster && other.id != command.target) {
-                state.reference.assign(state.base.size(), 0);
-                readLayerCanvas(device, other, state.reference, nullptr);
+        std::vector<uint8_t> base(bytes, 0);
+        readLayerCanvas(device, layers_[index], base, &state.baseEmpty);
+        state.base = std::make_shared<const std::vector<uint8_t>>(std::move(base));
+        state.source = state.base;
+        if (!command.recolor && command.fill.boundary == FillBoundary::Visible) {
+            state.source = std::make_shared<const std::vector<uint8_t>>(readCanvas(device, CanvasView::Boundary));
+        } else if (!command.recolor && command.fill.boundary == FillBoundary::Reference) {
+            for (const TileLayer& other : layers_) {
+                if (!other.reference || other.kind != LayerKind::Raster || other.id == command.target) continue;
+                std::vector<uint8_t> reference(bytes, 0);
+                readLayerCanvas(device, other, reference, nullptr);
+                state.source = std::make_shared<const std::vector<uint8_t>>(std::move(reference));
                 break;
             }
         }
-        fill_ = std::move(state);
+        fill_.emplace(std::move(state));
+        device.setRenderTarget(nullptr);
     }
+    // Beim Ziehen des Schwellwerts zählt nur die jüngste Vorschau; die laufende rechnet zu Ende, damit sich auch bei
+    // großen Leinwänden laufend etwas tut.
+    fill_->next = command;
+    startFillJob();
+}
+
+void Renderer::startFillJob() {
+    if (!fill_ || fill_->job || !fill_->next) return;
+    const DocumentCommand command = *std::exchange(fill_->next, std::nullopt);
+    const SurfaceSize canvas = canvasSize();
     // Oberflächen- → Leinwandpunkt wie bei der Eingabe: mit der zuletzt gemeldeten Oberflächengröße.
     const rhi::Transform2D toCanvas = layoutFor(lastSurface_.isEmpty() ? canvas : lastSurface_).inverse();
-    const auto cx = static_cast<int32_t>(std::floor(toCanvas.mapX(command.x, command.y)));
-    const auto cy = static_cast<int32_t>(std::floor(toCanvas.mapY(command.x, command.y)));
-    std::vector<uint8_t> result = fill_->base;
-    const rhi::Color c = command.color;
-    const auto to8 = [](float v) { return static_cast<uint8_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
-    FillMask mask;
-    if (command.recolor) {
-        // Umfärben: nur in der Ebene selbst, die Deckung jedes Pixels bleibt.
-        mask = recolorMask(fill_->base.data(), canvas.width, canvas.height, cx, cy, command.threshold);
-        const uint8_t rgb[3] = {to8(c.r), to8(c.g), to8(c.b)};
-        applyRecolor(result.data(), mask, rgb);
-    } else {
-        const std::vector<uint8_t>& regionSource = fill_->reference.empty() ? fill_->base : fill_->reference;
-        mask = floodFill(regionSource.data(), canvas.width, canvas.height, cx, cy, command.threshold);
-        const float a = std::clamp(c.a, 0.0f, 1.0f);
-        const uint8_t color[4] = {to8(c.r * a), to8(c.g * a), to8(c.b * a), to8(a)};
-        applyFill(result.data(), mask, color);
-    }
-    if (!command.recolor && layers_[index].alphaLock && !mask.empty()) {
-        // Alpha-Sperre: neue Farbe, aber die Deckung von vorher.
-        for (int32_t y = mask.top; y < mask.bottom; ++y) {
-            for (int32_t x = mask.left; x < mask.right; ++x) {
-                const size_t i = static_cast<size_t>(y) * stride + static_cast<size_t>(x) * 4;
-                uint8_t* p = result.data() + i;
-                const uint8_t keep = fill_->base[i + 3];
-                if (p[3] == 0 || keep == 0) {
-                    p[0] = p[1] = p[2] = p[3] = 0;
-                    continue;
-                }
-                for (int c = 0; c < 3; ++c) p[c] = static_cast<uint8_t>(std::min<int>(keep, p[c] * keep / p[3]));
-                p[3] = keep;
-            }
+    const float cx = toCanvas.mapX(command.x, command.y);
+    const float cy = toCanvas.mapY(command.x, command.y);
+    const auto seedAt = [](float x, float y) {
+        return FillSeed{static_cast<int32_t>(std::floor(x)), static_cast<int32_t>(std::floor(y))};
+    };
+    FillJob job;
+    job.command = command;
+    job.seeds.push_back(seedAt(cx, cy));
+    if (command.fill.mirror && !command.recolor && guide_.mirrors()) {
+        for (const SymmetryCopy& copy : symmetryCopies(guide_)) {
+            const float dx = cx - guide_.originX, dy = cy - guide_.originY;
+            job.seeds.push_back(seedAt(guide_.originX + copy.a * dx + copy.c * dy, guide_.originY + copy.b * dx + copy.d * dy));
         }
     }
+    job.cancel = std::make_shared<std::atomic<bool>>(false);
+    job.mask = std::async(std::launch::async, [source = fill_->source, canvas, seeds = job.seeds, threshold = command.threshold,
+                                               gap = command.fill.gap, recolor = command.recolor, cancel = job.cancel] {
+        if (recolor) {
+            // Umfärben: nur in der Ebene selbst, die Deckung jedes Pixels bleibt.
+            return recolorMask(source->data(), canvas.width, canvas.height, seeds[0].x, seeds[0].y, threshold);
+        }
+        return floodFill(FillRequest{source->data(), canvas.width, canvas.height, seeds, threshold, gap, cancel.get()});
+    });
+    fill_->job.emplace(std::move(job));
+}
 
-    if (hasSelection() && !mask.empty()) {
-        // Nur innerhalb der Auswahl: zwischen vorher und Füllung nach dem Auswahlwert.
-        for (int32_t y = mask.top; y < mask.bottom; ++y) {
-            for (int32_t x = mask.left; x < mask.right; ++x) {
-                const size_t i = static_cast<size_t>(y) * stride + static_cast<size_t>(x) * 4;
-                const float sel = selectionAt(static_cast<size_t>(x), static_cast<size_t>(y));
-                for (int c = 0; c < 4; ++c) {
-                    result[i + c] = static_cast<uint8_t>(std::lround(fill_->base[i + c] + (result[i + c] - fill_->base[i + c]) * sel));
+int64_t Renderer::fillSpreadMillis(float distance) {
+    return static_cast<int64_t>(std::clamp(distance / 6.0f, 80.0f, 320.0f));
+}
+
+namespace {
+
+/// Kleinste und größte Entfernung eines Rechtecks zum nächsten der Punkte (größte: höchstens, nicht genau).
+std::pair<float, float> seedDistance(const rhi::Rect& rect, const std::vector<FillSeed>& seeds) {
+    float nearest = std::numeric_limits<float>::infinity();
+    float farthest = nearest;
+    for (const FillSeed& s : seeds) {
+        const auto x = static_cast<float>(s.x), y = static_cast<float>(s.y);
+        const float right = rect.x + rect.width, bottom = rect.y + rect.height;
+        nearest = std::min(nearest, std::hypot(std::max({rect.x - x, x - right, 0.0f}), std::max({rect.y - y, y - bottom, 0.0f})));
+        farthest = std::min(farthest, std::hypot(std::max(x - rect.x, right - x), std::max(y - rect.y, bottom - y)));
+    }
+    return {nearest, farthest};
+}
+
+}  // namespace
+
+void Renderer::adoptFill(FillMask mask, const DocumentCommand& command, std::vector<FillSeed> seeds) {
+    FillState& fill = *fill_;
+    const rhi::Color& c = command.color;
+    const bool sameLook = fill.recolor == command.recolor && fill.color.r == c.r && fill.color.g == c.g &&
+                          fill.color.b == c.b && fill.color.a == c.a;
+    const auto width = static_cast<size_t>(canvasSize().width);
+    const auto touched = [this](const FillMask& m) {
+        if (m.empty()) return std::vector<size_t>{};
+        return grid_.tilesIn({static_cast<float>(m.left), static_cast<float>(m.top), static_cast<float>(m.right - m.left),
+                              static_cast<float>(m.bottom - m.top)});
+    };
+    const auto cellsDiffer = [&](size_t tile) {
+        if (fill.mask.empty() || mask.empty() || !sameLook) return true;
+        const rhi::Rect rect = grid_.tileRect(tile);
+        for (size_t y = 0; y < static_cast<size_t>(rect.height); ++y) {
+            const size_t at = (static_cast<size_t>(rect.y) + y) * width + static_cast<size_t>(rect.x);
+            if (std::memcmp(&fill.mask.cells[at], &mask.cells[at], static_cast<size_t>(rect.width)) != 0) return true;
+        }
+        return false;
+    };
+    // Auch Tiles der vorigen Vorschau, die jetzt nicht mehr betroffen sind: sie kehren zum Inhalt davor zurück.
+    for (const FillMask* m : {static_cast<const FillMask*>(&fill.mask), static_cast<const FillMask*>(&mask)}) {
+        for (size_t tile : touched(*m)) {
+            if (cellsDiffer(tile)) fill.open.insert(tile);
+        }
+    }
+    fill.mask = std::move(mask);
+    fill.color = c;
+    fill.recolor = command.recolor;
+    fill.seeds = std::move(seeds);
+    fill.spreadStart = 0;
+    if (!fill.shown && !fill.recolor) {
+        fill.spreadStart = nowMillis();
+        fill.spreadEnd = 0.0f;
+        for (size_t tile : fill.open) {
+            fill.spreadEnd = std::max(fill.spreadEnd, seedDistance(grid_.tileRect(tile), fill.seeds).second);
+        }
+    }
+    fill.shown = true;
+}
+
+void Renderer::writeFillTile(rhi::Device& device, size_t index, size_t tile, float radius) {
+    const FillState& fill = *fill_;
+    const rhi::Rect rect = grid_.tileRect(tile);
+    const auto x0 = static_cast<size_t>(rect.x), y0 = static_cast<size_t>(rect.y);
+    const auto w = static_cast<size_t>(rect.width), h = static_cast<size_t>(rect.height);
+    const auto width = static_cast<size_t>(canvasSize().width);
+    tilePixels_.resize(w * h * 4);
+    for (size_t y = 0; y < h; ++y) {
+        std::copy_n(fill.base->data() + ((y0 + y) * width + x0) * 4, w * 4, tilePixels_.data() + y * w * 4);
+    }
+    if (!fill.mask.empty()) {
+        FillMask part;
+        part.width = part.right = static_cast<int32_t>(w);
+        part.height = part.bottom = static_cast<int32_t>(h);
+        part.cells.resize(w * h);
+        const bool whole = seedDistance(rect, fill.seeds).second <= radius;
+        for (size_t y = 0; y < h; ++y) {
+            uint8_t* row = part.cells.data() + y * w;
+            std::copy_n(fill.mask.cells.data() + (y0 + y) * width + x0, w, row);
+            if (whole) continue;
+            for (size_t x = 0; x < w; ++x) {
+                bool reached = false;
+                for (const FillSeed& s : fill.seeds) {
+                    const float dx = static_cast<float>(x0 + x) - static_cast<float>(s.x);
+                    const float dy = static_cast<float>(y0 + y) - static_cast<float>(s.y);
+                    reached = reached || dx * dx + dy * dy <= radius * radius;
+                }
+                if (!reached) row[x] = 0;
+            }
+        }
+        const std::vector<uint8_t> before = tilePixels_;
+        const auto to8 = [](float v) { return static_cast<uint8_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
+        const rhi::Color& c = fill.color;
+        if (fill.recolor) {
+            const uint8_t rgb[3] = {to8(c.r), to8(c.g), to8(c.b)};
+            applyRecolor(tilePixels_.data(), part, rgb);
+        } else {
+            const float a = std::clamp(c.a, 0.0f, 1.0f);
+            const uint8_t color[4] = {to8(c.r * a), to8(c.g * a), to8(c.b * a), to8(a)};
+            applyFill(tilePixels_.data(), part, color);
+        }
+        const bool keepAlpha = !fill.recolor && layers_[index].alphaLock;
+        if (keepAlpha || hasSelection()) {
+            for (size_t i = 0; i < w * h; ++i) {
+                if (part.cells[i] == 0) continue;
+                uint8_t* p = tilePixels_.data() + i * 4;
+                const uint8_t* old = before.data() + i * 4;
+                if (keepAlpha) {
+                    // Alpha-Sperre: neue Farbe, aber die Deckung von vorher.
+                    const uint8_t keep = old[3];
+                    if (p[3] == 0 || keep == 0) {
+                        p[0] = p[1] = p[2] = p[3] = 0;
+                    } else {
+                        for (int k = 0; k < 3; ++k) p[k] = static_cast<uint8_t>(std::min<int>(keep, p[k] * keep / p[3]));
+                        p[3] = keep;
+                    }
+                }
+                if (hasSelection()) {
+                    // Nur innerhalb der Auswahl: zwischen vorher und Füllung nach dem Auswahlwert.
+                    const float sel = selectionAt(x0 + i % w, y0 + i / w);
+                    for (int k = 0; k < 4; ++k) p[k] = static_cast<uint8_t>(std::lround(old[k] + (p[k] - old[k]) * sel));
                 }
             }
         }
     }
-    std::set<size_t> changed;
-    if (!mask.empty()) {
-        const rhi::Rect area{static_cast<float>(mask.left), static_cast<float>(mask.top),
-                             static_cast<float>(mask.right - mask.left), static_cast<float>(mask.bottom - mask.top)};
-        for (size_t tile : grid_.tilesIn(area)) changed.insert(tile);
+    writeTilePixels(device, index, tile);
+}
+
+void Renderer::advanceFill(rhi::Device& device, bool finish) {
+    while (fill_ && (fill_->job || fill_->next)) {
+        if (finish && fill_->next) fill_->job.reset();  // überholt: gleich die jüngste rechnen
+        startFillJob();
+        // Beim Zeichnen nur kurz warten: so dreht die Schleife nicht leer, und kleine Flächen erscheinen sofort.
+        if (!finish && fill_->job->mask.wait_for(std::chrono::milliseconds(4)) != std::future_status::ready) break;
+        FillJob done = std::move(*fill_->job);
+        fill_->job.reset();
+        FillMask mask;
+        try {
+            mask = done.mask.get();
+        } catch (...) {
+            fillCancel(device, fill_->record);  // zu wenig Speicher: nichts Halbes stehen lassen
+            throw;
+        }
+        adoptFill(std::move(mask), done.command, std::move(done.seeds));
+        if (!finish) {
+            startFillJob();
+            break;
+        }
     }
-    // Tiles der vorigen Vorschau, die jetzt nicht mehr betroffen sind, kehren zum Inhalt davor zurück.
-    for (size_t tile : fill_->written) {
-        if (changed.count(tile) == 0) writeCanvasTile(device, index, tile, fill_->base);
+    if (!fill_) return;
+    const size_t index = layerIndex(fill_->layer);
+    if (index >= layers_.size()) {
+        fill_.reset();
+        return;
     }
-    for (size_t tile : changed) writeCanvasTile(device, index, tile, result);
-    fill_->written.insert(changed.begin(), changed.end());
-    thumbnailsDirty_.insert(command.target);
-    device.setRenderTarget(nullptr);
+    if (!fill_->open.empty()) {
+        float radius = std::numeric_limits<float>::infinity();
+        if (!finish && fill_->spreadStart != 0) {
+            const float done = static_cast<float>(nowMillis() - fill_->spreadStart + 16) /
+                               static_cast<float>(fillSpreadMillis(fill_->spreadEnd));
+            if (done < 1.0f) radius = fill_->spreadEnd * done;
+        }
+        for (auto it = fill_->open.begin(); it != fill_->open.end();) {
+            const auto [nearest, farthest] = seedDistance(grid_.tileRect(*it), fill_->seeds);
+            if (nearest > radius) {
+                ++it;
+                continue;
+            }
+            writeFillTile(device, index, *it, radius);
+            fill_->written.insert(*it);
+            it = farthest <= radius ? fill_->open.erase(it) : std::next(it);
+        }
+        if (fill_->open.empty()) thumbnailsDirty_.insert(fill_->layer);
+        device.setRenderTarget(nullptr);
+    }
+    if (fill_->committed && !fillWorking()) finishFill();
 }
 
 void Renderer::readLayerCanvas(rhi::Device& device, const TileLayer& layer, std::vector<uint8_t>& out,
@@ -2583,7 +2759,13 @@ void Renderer::readLayerCanvas(rhi::Device& device, const TileLayer& layer, std:
 }
 
 void Renderer::fillCommit(uint64_t record) {
-    if (!fill_) return;
+    if (!fill_ || fill_->committed) return;
+    fill_->committed = true;
+    fill_->record = record;
+    if (!fillWorking()) finishFill();  // sonst, sobald sie fertig ist
+}
+
+void Renderer::finishFill() {
     // Rückgängig: der Inhalt davor der beschriebenen Tiles, komprimiert wie zurückgelesene Strich-Snapshots.
     std::vector<TileSnapshot> before;
     const auto stride = static_cast<size_t>(canvasSize().width) * 4;
@@ -2597,7 +2779,7 @@ void Renderer::fillCommit(uint64_t record) {
             const auto w = static_cast<size_t>(rect.width);
             std::vector<uint8_t> pixels(w * static_cast<size_t>(rect.height) * 4);
             for (size_t y = 0; y < static_cast<size_t>(rect.height); ++y) {
-                std::copy_n(fill_->base.begin() + static_cast<std::ptrdiff_t>((static_cast<size_t>(rect.y) + y) * stride +
+                std::copy_n(fill_->base->begin() + static_cast<std::ptrdiff_t>((static_cast<size_t>(rect.y) + y) * stride +
                                                                              static_cast<size_t>(rect.x) * 4),
                             w * 4, pixels.begin() + static_cast<std::ptrdiff_t>(y * w * 4));
             }
@@ -2605,15 +2787,21 @@ void Renderer::fillCommit(uint64_t record) {
         }
         before.push_back(std::move(snapshot));
     }
-    if (record != 0) records_.put(record, std::move(before));
+    if (fill_->record != 0) records_.put(fill_->record, std::move(before));
     fill_.reset();
 }
 
-void Renderer::fillCancel(rhi::Device& device) {
+void Renderer::fillCancel(rhi::Device& device, uint64_t record) {
+    const uint64_t running = fill_ && fill_->committed ? fill_->record : 0;
+    if (record != running) {
+        if (record != 0) swapRecord(device, record);  // schon fertig: wie Rückgängig
+        return;
+    }
     if (!fill_) return;
+    fill_->job.reset();
     const size_t index = layerIndex(fill_->layer);
     if (index < layers_.size()) {
-        for (size_t tile : fill_->written) writeCanvasTile(device, index, tile, fill_->base);
+        for (size_t tile : fill_->written) writeCanvasTile(device, index, tile, *fill_->base);
         thumbnailsDirty_.insert(fill_->layer);
     }
     fill_.reset();
@@ -2629,6 +2817,7 @@ std::vector<TileData> Renderer::exportTiles(rhi::Device* device, const std::vect
     if (device != nullptr && strokeTexture_) {
         flushCommands(*device);
         executeOps(*device);
+        if (fillWorking()) advanceFill(*device, true);
     }
     std::vector<TileData> out;
     bool complete = true;
@@ -2793,7 +2982,7 @@ void Renderer::releaseGpuSnapshot(TileSnapshot& snapshot) {
 }
 
 bool Renderer::idleForSpill() const {
-    return !stroke_.active() && ops_.empty() && nowMillis() - lastInputMillis_ >= kSpillIdleMillis;
+    return !stroke_.active() && !workPending() && nowMillis() - lastInputMillis_ >= kSpillIdleMillis;
 }
 
 size_t Renderer::spillSnapshots(rhi::Device& device, size_t maxTiles) {
@@ -2902,6 +3091,7 @@ void Renderer::retainHistory(const std::vector<int64_t>& layers, const std::vect
 }
 
 std::vector<uint8_t> Renderer::readLayerTile(rhi::Device& device, int64_t layerId, size_t tile) {
+    if (fillWorking()) advanceFill(device, true);
     size_t index = 0;
     TileLayer* layer = findLayer(layerId, index);
     if (layer == nullptr || !layer->has(tile)) return {};
@@ -2966,6 +3156,7 @@ std::vector<uint8_t> Renderer::readLayer(rhi::Device& device, int64_t layerId) {
 std::vector<uint8_t> Renderer::readCanvas(rhi::Device& device) { return readCanvasImpl(device, false); }
 
 std::vector<uint8_t> Renderer::readCanvasImpl(rhi::Device& device, bool native) {
+    if (fillWorking()) advanceFill(device, true);
     compose(device);
     const SurfaceSize canvas = canvasSize();
     const auto width = static_cast<size_t>(canvas.width);
@@ -3009,14 +3200,18 @@ std::vector<uint8_t> Renderer::readCanvasNativeOr8(rhi::Device& device, CanvasVi
         float opacity;
         bool tinted;
     };
+    const auto wanted = [view](const TileLayer& layer) {
+        if (view == CanvasView::Boundary) return layer.visible && !layer.tinted;
+        return layer.docVisible && !(view == CanvasView::Preview && layer.privateLayer);
+    };
     std::vector<Shown> shown;
     bool differs = false;
     for (const TileLayer& layer : layers_) {
         shown.push_back({layer.visible, layer.opacity, layer.tinted});
-        const bool want = layer.docVisible && !(view == CanvasView::Preview && layer.privateLayer);
+        const bool want = wanted(layer);
         differs = differs || want != layer.visible || layer.opacity != layer.docOpacity || layer.tinted;
     }
-    const bool hidePaper = view == CanvasView::Plain && backgroundVisible_ && paper_.image != 0 && paper_.visibility > 0.0f;
+    const bool hidePaper = (view == CanvasView::Plain || view == CanvasView::Boundary) && backgroundVisible_ && paper_.image != 0 && paper_.visibility > 0.0f;
     if (!differs && !hidePaper) return readCanvasImpl(device, native);
     paperHidden_ = hidePaper;
     const auto recompose = [this] {
@@ -3026,7 +3221,7 @@ std::vector<uint8_t> Renderer::readCanvasNativeOr8(rhi::Device& device, CanvasVi
         fullRedraw_ = true;
     };
     for (TileLayer& layer : layers_) {
-        layer.visible = layer.docVisible && !(view == CanvasView::Preview && layer.privateLayer);
+        layer.visible = wanted(layer);
         layer.opacity = layer.docOpacity;
         layer.tinted = false;
     }
@@ -4340,6 +4535,7 @@ SurfaceSize Renderer::renderFrame(rhi::Device& device, SurfaceSize requested, do
         flushCommands(device);
         uploadSelection(device);
         lastWork_ = executeOps(device, workLimit);
+        if (fill_) advanceFill(device, false);
         compose(device);
         renderThumbnails(device);
     }

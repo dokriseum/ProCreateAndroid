@@ -1,5 +1,7 @@
 package app.atelier.engine
 
+import app.atelier.core.document.FillBoundary
+import app.atelier.core.document.FillOptions
 import app.atelier.core.document.addPage
 import app.atelier.core.document.frameForOutput
 import app.atelier.core.document.setAnimationSettings
@@ -134,15 +136,19 @@ class EngineFacadeTest {
         override fun clearLayer(handle: Long, layer: Long, record: Long) {
             calls += "clear($layer#$record)"
         }
-        override fun fillPreview(handle: Long, layer: Long, x: Float, y: Float, argb: Int, threshold: Float, recolor: Boolean) {
+        override fun fillPreview(handle: Long, layer: Long, x: Float, y: Float, argb: Int, threshold: Float, recolor: Boolean, boundary: Int, gapPx: Int, mirror: Boolean) {
             calls += (if (recolor) "recolor" else "fill") + "($layer,$x,$y,${Integer.toHexString(argb)},$threshold)"
+            fillOptions = Triple(boundary, gapPx, mirror)
         }
         override fun fillCommit(handle: Long, record: Long) {
             calls += "fillCommit($record)"
         }
-        override fun fillCancel(handle: Long) {
-            calls += "fillCancel"
+        var fillOptions: Triple<Int, Int, Boolean>? = null
+        var committing = false
+        override fun fillCancel(handle: Long, record: Long) {
+            calls += if (record == 0L) "fillCancel" else "fillCancel($record)"
         }
+        override fun fillCommitting(handle: Long) = committing
         var exportReply: Array<Any>? = null
         var exportedFull: List<Long> = emptyList()
         override fun exportTiles(handle: Long, fullLayers: LongArray, thumbnailSide: Int): Array<Any>? {
@@ -645,6 +651,26 @@ class EngineFacadeTest {
         assertEquals(listOf("fill(3,10.0,20.0,ff102030,1.0)", "fillCommit(42)", "fillCancel"), native.calls.takeLast(3))
         engine.fillPreview(app.atelier.core.document.LayerId(3), 1f, 2f, 0xFF102030.toInt(), 0.3f, recolor = true)
         assertEquals("recolor(3,1.0,2.0,ff102030,0.3)", native.calls.last())
+    }
+
+    @Test
+    fun `Grenze, Lücke und Symmetrie der Füllung kommen an`() {
+        val native = FakeNative()
+        val engine = EngineFacade(native)
+        val id = app.atelier.core.document.LayerId(3)
+        engine.fillPreview(id, 1f, 2f, 0, 0.3f)
+        assertEquals(Triple(1, 0, false), native.fillOptions, "Standard: Referenz-Ebene, keine Lücken")
+        engine.fillPreview(id, 1f, 2f, 0, 0.3f, options = FillOptions(FillBoundary.Visible, gapPx = 99, mirror = true))
+        assertEquals(Triple(2, 32, true), native.fillOptions, "Lücke begrenzt")
+        engine.fillPreview(id, 1f, 2f, 0, 0.3f, options = FillOptions(FillBoundary.Layer, gapPx = -1))
+        assertEquals(Triple(0, 0, false), native.fillOptions)
+        assertEquals(false, engine.fillCommitting())
+        native.committing = true
+        assertEquals(true, engine.fillCommitting())
+        engine.fillCancel(42L)
+        assertEquals("fillCancel(42)", native.calls.last())
+        engine.close()
+        assertEquals(false, engine.fillCommitting(), "nach dem Schließen nicht mehr fragen")
     }
 
     @Test

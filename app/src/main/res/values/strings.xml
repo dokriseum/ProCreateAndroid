@@ -256,6 +256,23 @@
     <string name="colordrop_continue">Continue filling</string>
     <string name="colordrop_continuing">Tap to fill</string>
     <string name="colordrop_end">Done</string>
+    <!-- Füllen: Grenze, Lückenschluss, Symmetrie (M4-CL-01) -->
+    <string name="fill_title">Filling</string>
+    <string name="fill_close">Close</string>
+    <string name="fill_boundary">What limits the fill</string>
+    <string name="fill_boundary_layer">Active layer</string>
+    <string name="fill_boundary_reference">Reference layer</string>
+    <string name="fill_boundary_visible">Everything visible</string>
+    <string name="fill_no_reference">No layer is marked as reference; until then the active layer limits the fill.</string>
+    <string name="fill_gap">Close gaps</string>
+    <string name="fill_gap_off">Off</string>
+    <string name="fill_gap_hint">Openings in lines up to this width stop the fill.</string>
+    <string name="fill_mirror">Fill mirrored areas too</string>
+    <string name="fill_mirror_hint">Applies when a symmetry guide is active on the layer.</string>
+    <string name="fill_options_button">Options</string>
+    <string name="fill_busy">Filling…</string>
+    <string name="fill_cancel">Cancel</string>
+    <string name="actions_fill">Filling</string>
     <!-- Gallery (M1-IO-02) -->
     <string name="gallery_title">Gallery</string>
     <string name="gallery_untitled">Untitled Artwork</string>

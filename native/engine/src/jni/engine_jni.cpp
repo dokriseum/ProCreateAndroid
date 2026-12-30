@@ -832,12 +832,14 @@ Java_app_atelier_engine_JniEngineNative_nativeReadView3D(JNIEnv* env, jobject /*
 JNIEXPORT void JNICALL
 Java_app_atelier_engine_JniEngineNative_nativeFillPreview(JNIEnv* /* env */, jobject /* this */, jlong handle,
                                                           jlong layer, jfloat x, jfloat y, jint argb,
-                                                          jfloat threshold, jboolean recolor) {
+                                                          jfloat threshold, jboolean recolor, jint boundary,
+                                                          jint gapPx, jboolean mirror) {
     const auto channel = [argb](int shift) {
         return static_cast<float>((static_cast<uint32_t>(argb) >> shift) & 0xFFu) / 255.0f;
     };
     fromHandle(handle)->submit(atelier::DocumentCommand::fillPreview(
-        layer, x, y, atelier::rhi::Color{channel(16), channel(8), channel(0), 1.0f}, threshold, recolor == JNI_TRUE));
+        layer, x, y, atelier::rhi::Color{channel(16), channel(8), channel(0), 1.0f}, threshold, recolor == JNI_TRUE,
+        atelier::FillOptions{static_cast<atelier::FillBoundary>(std::clamp(boundary, 0, 2)), gapPx, mirror == JNI_TRUE}));
 }
 
 JNIEXPORT void JNICALL
@@ -847,8 +849,14 @@ Java_app_atelier_engine_JniEngineNative_nativeFillCommit(JNIEnv* /* env */, jobj
 }
 
 JNIEXPORT void JNICALL
-Java_app_atelier_engine_JniEngineNative_nativeFillCancel(JNIEnv* /* env */, jobject /* this */, jlong handle) {
-    fromHandle(handle)->submit(atelier::DocumentCommand::fillCancel());
+Java_app_atelier_engine_JniEngineNative_nativeFillCancel(JNIEnv* /* env */, jobject /* this */, jlong handle,
+                                                         jlong record) {
+    fromHandle(handle)->submit(atelier::DocumentCommand::fillCancel(static_cast<uint64_t>(record)));
+}
+
+JNIEXPORT jboolean JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeFillCommitting(JNIEnv* /* env */, jobject /* this */, jlong handle) {
+    return fromHandle(handle)->fillCommitting() ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT void JNICALL

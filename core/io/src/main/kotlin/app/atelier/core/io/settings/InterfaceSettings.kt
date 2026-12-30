@@ -1,5 +1,7 @@
 package app.atelier.core.io.settings
 
+import app.atelier.core.document.FillBoundary
+import app.atelier.core.document.FillOptions
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -62,6 +64,10 @@ data class InterfaceSettings(
     val colorDropThreshold: Float = DEFAULT_FILL_THRESHOLD,
     val swatchDropThreshold: Float = DEFAULT_FILL_THRESHOLD,
     val recolorFlood: Float = DEFAULT_FILL_THRESHOLD,
+    /** Füllen (Spec 13 §4.1): was begrenzt, Lückenschluss in Leinwandpixeln, mit Symmetrie auch gespiegelt. */
+    val fillBoundary: FillBoundary = FillBoundary.Reference,
+    val fillGapPx: Int = 0,
+    val fillMirror: Boolean = false,
     /** Barrierefreiheit (R01 §3): Einzelfinger-Begleiter einblenden. */
     val singleTouchCompanion: Boolean = false,
     /** Lage des Begleiters (Oberflächenpixel, links oben); null = Standardlage. */
@@ -100,6 +106,8 @@ data class InterfaceSettings(
     /** Kurzer Hinweis, welcher Schritt zurückgenommen oder wiederholt wurde. */
     val undoHints: Boolean = true,
 ) {
+    val fillOptions: FillOptions get() = FillOptions(fillBoundary, fillGapPx, fillMirror)
+
     fun withRapidUndoDelay(ms: Int): InterfaceSettings = copy(rapidUndoDelayMs = ms.coerceIn(MIN_RAPID_UNDO_MS, MAX_RAPID_UNDO_MS))
 
     /** „Alles zurücksetzen" in Druck & Glättung. */
@@ -129,6 +137,7 @@ data class InterfaceSettings(
         colorDropThreshold = colorDropThreshold.unit(),
         swatchDropThreshold = swatchDropThreshold.unit(),
         recolorFlood = recolorFlood.unit(),
+        fillGapPx = fillGapPx.coerceIn(0, FillOptions.MAX_GAP_PX),
         speedDistancePx = speedDistancePx.coerceIn(MIN_SPEED_DISTANCE, MAX_SPEED_DISTANCE),
         autoHidePauseMs = autoHidePauseMs.coerceIn(MIN_HIDE_PAUSE_MS, MAX_HIDE_PAUSE_MS),
         interfaceScale = if (interfaceScale.isFinite()) interfaceScale.coerceIn(MIN_SCALE, MAX_SCALE) else 1f,

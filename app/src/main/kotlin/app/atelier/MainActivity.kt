@@ -234,6 +234,8 @@ import app.atelier.color.RecolorReticle
 import app.atelier.color.RETICLE_SIZE
 import app.atelier.color.ColorPanel
 import app.atelier.color.ContinueFillBanner
+import app.atelier.color.FillBusyBanner
+import app.atelier.color.FillOptionsPanel
 import app.atelier.color.ThresholdBar
 import app.atelier.canvas.ColorDrag
 import androidx.compose.foundation.background
@@ -715,6 +717,8 @@ class MainActivity : ComponentActivity() {
             closePanels()
             paperOpen = true
         }
+
+        override fun fillOptions() = openFillOptions()
 
         override fun setReference(on: Boolean) = showReference(on)
 
@@ -1506,6 +1510,7 @@ class MainActivity : ComponentActivity() {
             copyMenuOpen -> copyMenuOpen = false
             interfaceOpen -> interfaceOpen = false
             paperOpen -> paperOpen = false
+            fillOptionsOpen -> fillOptionsOpen = false
             pressureOpen -> pressureOpen = false
             gestureSettingsOpen -> gestureSettingsOpen = false
             advancedOpen -> advancedOpen = false
@@ -1541,7 +1546,7 @@ class MainActivity : ComponentActivity() {
     /** Menüs schließt jede Berührung der Leinwand; Panels nur, wenn sie beim Malen nicht offen bleiben sollen. */
     private fun touchCloses(): Boolean = actionsOpen || copyMenuOpen || layerPick != null || (
         !prefs.keepPanelsOpen && (
-            layersOpen || libraryOpen || colorOpen || paperOpen || gestureSettingsOpen || pressureOpen || interfaceOpen || layerOpacityOpen
+            layersOpen || libraryOpen || colorOpen || paperOpen || fillOptionsOpen || gestureSettingsOpen || pressureOpen || interfaceOpen || layerOpacityOpen
             )
         )
 
@@ -1556,6 +1561,7 @@ class MainActivity : ComponentActivity() {
             libraryOpen = false
             colorOpen = false
             paperOpen = false
+            fillOptionsOpen = false
             gestureSettingsOpen = false
             pressureOpen = false
             interfaceOpen = false
@@ -1997,6 +2003,7 @@ class MainActivity : ComponentActivity() {
         actionsOpen = false
         copyMenuOpen = false
         paperOpen = false
+        fillOptionsOpen = false
         pressureOpen = false
         interfaceOpen = false
         advancedOpen = false
@@ -2709,6 +2716,13 @@ class MainActivity : ComponentActivity() {
 
     /** Papier der Leinwand (Spec 13 §3.2). */
     private var paperOpen by mutableStateOf(false)
+
+    /** Panel „Füllen" (Spec 13 §4.1). */
+    private var fillOptionsOpen by mutableStateOf(false)
+
+    /** Zählt übernommene Füllungen; rechnet eine danach noch länger, erscheint „Abbrechen". */
+    private var fillToken by mutableIntStateOf(0)
+    private var fillBusy by mutableStateOf(false)
     private val pickPaperPhoto = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         uri?.let(::paperFromPhoto)
     }
@@ -3060,6 +3074,17 @@ class MainActivity : ComponentActivity() {
         continueOfferToken++
     }
 
+    private fun commitFill() {
+        controller.commitFill()
+        fillToken++
+    }
+
+    private fun openFillOptions() {
+        closePanels()
+        endContinueFill()
+        fillOptionsOpen = true
+    }
+
     /** Umfärben beginnen: Fadenkreuz in der Mitte der Leinwand-Box. */
     private fun startRecolor() {
         endContinueFill()
@@ -3294,18 +3319,18 @@ class MainActivity : ComponentActivity() {
         tools = tools.copy(colorArgb = colors.primary.argb)
         colorDrop = ColorDrop(object : ColorDrop.Actions {
             override fun preview(x: Float, y: Float, threshold: Float) =
-                !engine.isClosed && flatPoint(x, y)?.let { controller.previewFill(it.x, it.y, colors.primary.argb, threshold) } == true
+                !engine.isClosed && flatPoint(x, y)?.let { controller.previewFill(it.x, it.y, colors.primary.argb, threshold, options = prefs.fillOptions) } == true
             override fun commit() {
-                controller.commitFill()
+                commitFill()
                 updateColors(colors.used(colors.primary.argb))
             }
             override fun cancel() = controller.cancelFill()
         })
         swatchDrop = ColorDrop(object : ColorDrop.Actions {
             override fun preview(x: Float, y: Float, threshold: Float) =
-                !engine.isClosed && flatPoint(x, y)?.let { controller.previewFill(it.x, it.y, swatchArgb, threshold) } == true
+                !engine.isClosed && flatPoint(x, y)?.let { controller.previewFill(it.x, it.y, swatchArgb, threshold, options = prefs.fillOptions) } == true
             override fun commit() {
-                controller.commitFill()
+                commitFill()
                 updateColors(colors.used(swatchArgb))
             }
             override fun cancel() = controller.cancelFill()
@@ -3314,7 +3339,7 @@ class MainActivity : ComponentActivity() {
             override fun preview(x: Float, y: Float, flood: Float) =
                 !engine.isClosed && flatPoint(x, y)?.let { controller.previewFill(it.x, it.y, colors.primary.argb, flood, recolor = true) } == true
             override fun commit() {
-                controller.commitFill()
+                commitFill()
                 updateColors(colors.used(colors.primary.argb))
             }
             override fun cancel() = controller.cancelFill()
@@ -3480,6 +3505,18 @@ class MainActivity : ComponentActivity() {
                                 delay(AUTOSAVE_MS)
                                 if (persistence.dirty) saveCanvas()
                                 logFrames()
+                            }
+                        }
+                        LaunchedEffect(fillToken) {
+                            fillBusy = false
+                            if (fillToken == 0) return@LaunchedEffect
+                            delay(FILL_BUSY_AFTER_MS)
+                            withContext(Dispatchers.Main.immediate) {
+                                while (engine.fillCommitting()) {
+                                    fillBusy = true
+                                    delay(100)
+                                }
+                                fillBusy = false
                             }
                         }
                         LaunchedEffect(continueOfferToken) {
@@ -3976,6 +4013,15 @@ class MainActivity : ComponentActivity() {
                                 modifier = Modifier.align(Alignment.TopCenter).windowInsetsPadding(safe).padding(top = BAR_HEIGHT + 12.dp),
                             )
                         }
+                        if (fillBusy) {
+                            FillBusyBanner(
+                                onCancel = {
+                                    if (!engine.isClosed) controller.abortFill()
+                                    fillBusy = false
+                                },
+                                modifier = Modifier.align(Alignment.TopCenter).windowInsetsPadding(safe).padding(top = BAR_HEIGHT + 12.dp),
+                            )
+                        }
                         if (continueOffer || continueFill) {
                             ContinueFillBanner(
                                 active = continueFill,
@@ -3984,6 +4030,7 @@ class MainActivity : ComponentActivity() {
                                     continueOffer = false
                                 },
                                 onEnd = ::endContinueFill,
+                                onOptions = ::openFillOptions,
                                 modifier = Modifier.align(Alignment.BottomCenter).windowInsetsPadding(safe).padding(bottom = 24.dp),
                             )
                         }
@@ -4258,7 +4305,7 @@ class MainActivity : ComponentActivity() {
                         // Bei offenen Panels und unteren Leisten ausgeblendet, damit der Begleiter keine Bedienelemente
                         // verdeckt.
                         val panelOpen = actionsOpen || layersOpen || libraryOpen || colorOpen ||
-                            paperOpen || pressureOpen || interfaceOpen || advancedOpen || shortcutsOpen || logOpen || bottomBarOpen
+                            paperOpen || fillOptionsOpen || pressureOpen || interfaceOpen || advancedOpen || shortcutsOpen || logOpen || bottomBarOpen
                         if (prefs.singleTouchCompanion && !panelOpen) {
                             val density = LocalDensity.current
                             val at = companionOffset
@@ -4288,6 +4335,15 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onMoved = { companionOffset?.let { updatePrefs(prefs.copy(companionX = it.x, companionY = it.y)) } },
                                 modifier = Modifier.offset { IntOffset(shown.x.roundToInt(), shown.y.roundToInt()) },
+                            )
+                        }
+                        if (fillOptionsOpen) {
+                            FillOptionsPanel(
+                                settings = prefs,
+                                hasReference = guideDoc?.layers?.any { it.reference } == true,
+                                onChange = ::updatePrefs,
+                                onClose = { fillOptionsOpen = false },
+                                modifier = Modifier.align(Alignment.Center).windowInsetsPadding(safe),
                             )
                         }
                         if (paperOpen && guideDoc != null) {
@@ -4928,9 +4984,9 @@ class MainActivity : ComponentActivity() {
                 if (event.actionMasked == MotionEvent.ACTION_UP &&
                     kotlin.math.hypot(event.x - downX, event.y - downY) <
                     android.view.ViewConfiguration.get(view.context).scaledTouchSlop &&
-                    controller.previewFill(event.x, event.y, continueArgb, continueThreshold)
+                    controller.previewFill(event.x, event.y, continueArgb, continueThreshold, options = prefs.fillOptions)
                 ) {
-                    controller.commitFill()
+                    commitFill()
                     updateColors(colors.used(continueArgb))
                 }
                 return true
@@ -5063,6 +5119,9 @@ class MainActivity : ComponentActivity() {
         /** Lupe: Größe und Abstand über dem Finger, damit er sie nicht verdeckt. */
         val LOUPE_SIZE = 110.dp
         val LOUPE_LIFT = 90.dp
+
+        /** Rechnet eine Füllung länger als das, lässt sie sich abbrechen. */
+        private const val FILL_BUSY_AFTER_MS = 400L
 
         /** ColorDrop: Größe des gezogenen Farbtropfens; so lange bleibt „Füllung fortsetzen" stehen. */
         val DROP_SIZE = 34.dp

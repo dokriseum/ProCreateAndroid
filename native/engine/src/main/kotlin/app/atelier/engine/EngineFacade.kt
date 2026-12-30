@@ -10,6 +10,7 @@ import app.atelier.core.document.pageOf
 import app.atelier.core.document.DocumentRenderer
 import app.atelier.core.document.DrawingGuide
 import app.atelier.core.document.Interpolation
+import app.atelier.core.document.FillOptions
 import app.atelier.core.document.LayerId
 import app.atelier.core.document.Mesh3D
 import app.atelier.core.document.SelectionOp
@@ -410,9 +411,12 @@ class EngineFacade internal constructor(
         return CanvasImage(size[0], size[1], rgba)
     }
 
-    override fun fillPreview(id: LayerId, x: Float, y: Float, argb: Int, threshold: Float, recolor: Boolean) {
+    override fun fillPreview(id: LayerId, x: Float, y: Float, argb: Int, threshold: Float, recolor: Boolean, options: FillOptions) {
         checkUsable()
-        native.fillPreview(handle, id.value, x, y, argb, threshold.coerceIn(0f, 1f), recolor)
+        native.fillPreview(
+            handle, id.value, x, y, argb, threshold.coerceIn(0f, 1f), recolor,
+            options.boundary.code, options.gapPx.coerceIn(0, FillOptions.MAX_GAP_PX), options.mirror,
+        )
     }
 
     override fun fillCommit(record: Long) {
@@ -420,10 +424,13 @@ class EngineFacade internal constructor(
         native.fillCommit(handle, record)
     }
 
-    override fun fillCancel() {
+    override fun fillCancel(record: Long) {
         checkUsable()
-        native.fillCancel(handle)
+        native.fillCancel(handle, record)
     }
+
+    /** Rechnet oder wächst eine übernommene Füllung noch? Dann lässt sie sich mit [fillCancel] abbrechen. */
+    fun fillCommitting(): Boolean = !isClosed && native.fillCommitting(handle)
 
     override fun clearLayerPixels(id: LayerId, record: Long) {
         checkUsable()

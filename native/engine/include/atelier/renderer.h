@@ -1,10 +1,12 @@
 #pragma once
 
+#include <atomic>
 #include <array>
 #include <cstdint>
 #include <deque>
 #include <functional>
 #include <limits>
+#include <future>
 #include <map>
 #include <memory>
 #include <optional>
@@ -13,6 +15,7 @@
 #include <vector>
 
 #include "atelier/brush.h"
+#include "atelier/flood_fill.h"
 #include "atelier/input.h"
 #include "atelier/guides.h"
 #include "atelier/lasso_fill.h"
@@ -114,11 +117,11 @@ public:
     /// dasselbe. Ein Schritt geht immer, damit es weitergeht.
     SurfaceSize renderFrame(rhi::Device& device, SurfaceSize requested, double workLimit = kUnlimitedWork);
     static constexpr double kUnlimitedWork = std::numeric_limits<double>::infinity();
-    /// Wartet noch Stricharbeit auf die GPU?
-    bool workPending() const { return !ops_.empty(); }
+    /// Wartet noch Stricharbeit auf die GPU, oder rechnet bzw. wächst eine Füllung?
+    bool workPending() const { return !ops_.empty() || fillWorking(); }
     /// Stricharbeit des letzten Frames.
     double lastWork() const { return lastWork_; }
-    /// Arbeitet alle wartenden Striche sofort ab (vor Lesen, Speichern und Dokument-Befehlen).
+    /// Arbeitet alle wartenden Striche und eine laufende Füllung sofort ab (vor Lesen, Speichern und Dokument-Befehlen).
     void finishWork(rhi::Device& device);
 
     /// Leinwand eingepasst und zentriert auf einer Oberfläche der Größe surface.
@@ -217,6 +220,7 @@ public:
         Display,   ///< wie angezeigt (mit Solo)
         Document,  ///< Export: Sichtbarkeit vor Solo
         Preview,   ///< Galerie-Vorschaubild und Zeitraffer: wie Document, ohne private Ebenen
+        Boundary,  ///< Grenze der Füllung: was gerade zu sehen ist (mit Solo), ohne Zwiebelhaut und Papier
         Plain,     ///< Export ohne Papier: wie Document, der Hintergrund einfarbig
     };
     /// Vorschaubild für die Galerie: das fertige Bild, flächengemittelt verkleinert auf höchstens maxSide (lange
@@ -291,6 +295,12 @@ public:
     void setWorkspaceColor(rhi::Color color);
     /// Läuft eine ColorDrop-Vorschau?
     bool fillPreviewActive() const { return fill_.has_value(); }
+    /// Rechnet die Füllung noch, oder breitet sie sich gerade aus?
+    bool fillWorking() const { return fill_ && (fill_->job || fill_->next || !fill_->open.empty()); }
+    /// Eine schon übernommene Füllung ist noch nicht fertig (die Oberfläche bietet dann Abbrechen an).
+    bool fillCommitting() const { return fill_ && fill_->committed; }
+    /// So lange breitet sich eine neue Füllung vom Tropfen her aus, bis sie distance Leinwandpixel weit reicht.
+    static int64_t fillSpreadMillis(float distance);
     /// Seitenlänge der Wisch-Textur (0 = noch nicht angelegt).
     int32_t smudgeTextureSize() const { return smudgeTexture_ ? smudgeTexture_->desc().width : 0; }
     /// Strich-Puffer in 16-Bit-Gleitkomma (sonst RGBA8, wenn das Gerät nicht in Gleitkomma zeichnen kann).
@@ -457,7 +467,18 @@ private:
     /// ColorDrop: Vorschau rechnen und in die Tiles schreiben; Übernehmen sichert den Inhalt davor.
     void fillPreview(rhi::Device& device, const DocumentCommand& command);
     void fillCommit(uint64_t record);
-    void fillCancel(rhi::Device& device);
+    void fillCancel(rhi::Device& device, uint64_t record = 0);
+    void startFillJob();
+    /// Übernimmt fertige Ergebnisse und schreibt die Tiles, die die Ausbreitung erreicht hat; mit finish alles sofort.
+    void advanceFill(rhi::Device& device, bool finish);
+    void adoptFill(FillMask mask, const DocumentCommand& command, std::vector<FillSeed> seeds);
+    /// Tile aus Inhalt davor und Maske, soweit sie höchstens radius vom Tropfen weg ist.
+    void writeFillTile(rhi::Device& device, size_t layerIndex, size_t tile, float radius);
+    /// Übernommene Füllung ist geschrieben: Inhalt davor sichern, Zustand freigeben.
+    void finishFill();
+    void finishStrokes(rhi::Device& device);
+    /// Schreibt tilePixels_ in das Tile; ganz leere werden frei.
+    void writeTilePixels(rhi::Device& device, size_t layerIndex, size_t tile);
     /// RGBA8 der ganzen Leinwand aus den Tiles einer Ebene; empty markiert je Tile, ob es unbelegt war.
     void readLayerCanvas(rhi::Device& device, const TileLayer& layer, std::vector<uint8_t>& out,
                          std::vector<bool>* empty);
@@ -669,14 +690,41 @@ private:
     std::map<size_t, TileSnapshot> directSnapshots_;  ///< Tile → Stand vor dem ersten direkten Dab
     std::vector<rhi::DabInstance> tileDabs_;          ///< wiederverwendeter Zwischenspeicher
     std::optional<rhi::DabInstance> smudgePrev_;      ///< Wischen: voriger Dab des Strichs
-    /// ColorDrop-Vorschau: Ebene, ihr Inhalt davor (RGBA8 der ganzen Leinwand) und die bisher beschriebenen Tiles.
+    /// Flächensuche in einem eigenen Thread. Verwerfen bricht sie ab und wartet kurz auf ihr Ende.
+    struct FillJob {
+        FillJob() = default;
+        FillJob(FillJob&&) = default;
+        FillJob& operator=(FillJob&&) = delete;
+        ~FillJob() {
+            if (cancel) cancel->store(true, std::memory_order_relaxed);
+        }
+        std::shared_ptr<std::atomic<bool>> cancel;
+        DocumentCommand command;
+        std::vector<FillSeed> seeds;
+        std::future<FillMask> mask;  ///< zuletzt angelegt, also zuerst zerstört: nach cancel
+    };
+    /// ColorDrop: Ebene, ihr Inhalt davor (RGBA8 der ganzen Leinwand) und die gezeigte Maske. Tiles entstehen erst beim
+    /// Schreiben aus Inhalt und Maske.
     struct FillState {
         int64_t layer = 0;
-        std::vector<uint8_t> base;
+        std::shared_ptr<const std::vector<uint8_t>> base;
         std::vector<bool> baseEmpty;  ///< je Tile: vorher nicht belegt
-        std::set<size_t> written;
-        /// Inhalt der Referenz-Ebene (Spec 04 §2), deren Linien die Fläche begrenzen; leer = die Ebene selbst.
-        std::vector<uint8_t> reference;
+        /// Bild, dessen Linien die Fläche begrenzen; ohne eigene Grenze dasselbe wie base.
+        std::shared_ptr<const std::vector<uint8_t>> source;
+        std::optional<FillJob> job;
+        std::optional<DocumentCommand> next;  ///< jüngste Vorschau, die auf den Thread wartet
+        // Gezeigte Füllung
+        FillMask mask;
+        rhi::Color color;
+        bool recolor = false;
+        std::vector<FillSeed> seeds;
+        std::set<size_t> open;     ///< Tiles, die der Maske noch nicht (ganz) entsprechen
+        std::set<size_t> written;  ///< je beschriebene Tiles
+        bool shown = false;        ///< es gab schon ein Ergebnis: weitere erscheinen ohne Ausbreitung
+        int64_t spreadStart = 0;   ///< Beginn der Ausbreitung, 0 = keine
+        float spreadEnd = 0.0f;    ///< Entfernung des fernsten Pixels vom Tropfen
+        bool committed = false;    ///< übernommen; endet, sobald alles geschrieben ist
+        uint64_t record = 0;
     };
     std::optional<FillState> fill_;
     std::unordered_map<int64_t, std::set<size_t>> unsaved_;  ///< Ebene → seit dem letzten Speichern geänderte Tiles

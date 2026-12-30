@@ -1,5 +1,7 @@
 package app.atelier.canvas
 
+import app.atelier.core.document.FillBoundary
+import app.atelier.core.document.FillOptions
 import app.atelier.core.document.BlendMode
 import app.atelier.core.document.Document
 import app.atelier.core.document.DocumentId
@@ -42,14 +44,16 @@ class CanvasControllerTest {
             val local = if (record >= CanvasController.FIRST_DOCUMENT_RECORD) "#${record - CanvasController.FIRST_DOCUMENT_RECORD}" else "s$record"
             calls += "swap($local)"
         }
-        override fun fillPreview(id: LayerId, x: Float, y: Float, argb: Int, threshold: Float, recolor: Boolean) {
+        override fun fillPreview(id: LayerId, x: Float, y: Float, argb: Int, threshold: Float, recolor: Boolean, options: FillOptions) {
+            fillOptions = options
             calls += (if (recolor) "recolor" else "fill") + "($id,$x,$y,$threshold)"
         }
         override fun fillCommit(record: Long) {
             calls += "fillCommit(#${record - CanvasController.FIRST_DOCUMENT_RECORD})"
         }
-        override fun fillCancel() {
-            calls += "fillCancel"
+        var fillOptions = FillOptions()
+        override fun fillCancel(record: Long) {
+            calls += if (record == 0L) "fillCancel" else "fillCancel(#${record - CanvasController.FIRST_DOCUMENT_RECORD})"
         }
         override fun applyMaskPixels(owner: LayerId, record: Long) {
             calls += "applyMask($owner#${record - CanvasController.FIRST_DOCUMENT_RECORD})"
@@ -189,6 +193,30 @@ class CanvasControllerTest {
         c.setVisible(LayerId(1), false)
         assertFalse(c.previewFill(1f, 1f, 0, 0f), "ausgeblendete Ebene")
         assertTrue(renderer.calls.none { it.startsWith("fill") })
+    }
+
+    @Test
+    fun `Uebernommene Fuellung laesst sich abbrechen und verschwindet aus der Historie`() {
+        val c = controller()
+        assertFalse(c.abortFill(), "noch nichts gefüllt")
+        val options = FillOptions(FillBoundary.Visible, 8, true)
+        c.previewFill(10f, 20f, 0xFFFF0000.toInt(), 0.2f, options = options)
+        assertEquals(options, renderer.fillOptions)
+        assertFalse(c.abortFill(), "eine Vorschau verwirft cancelFill")
+        c.commitFill()
+        renderer.calls.clear()
+        assertTrue(c.abortFill())
+        assertEquals("fillCancel(#0)", renderer.calls.first())
+        assertFalse(c.canUndo)
+        assertFalse(c.canRedo, "kein Wiederholen einer halben Füllung")
+        assertTrue(renderer.retainedRecords.isEmpty())
+
+        // Inzwischen ist etwas anderes geschehen: dieser Schritt bleibt.
+        c.previewFill(10f, 20f, 0xFFFF0000.toInt(), 0.2f)
+        c.commitFill()
+        c.addLayer()
+        assertFalse(c.abortFill())
+        assertTrue(c.canUndo)
     }
 
     @Test

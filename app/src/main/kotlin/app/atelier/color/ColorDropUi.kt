@@ -92,7 +92,13 @@ val RETICLE_SIZE = 56.dp
 
 /** „Füllung fortsetzen" nach einem ColorDrop; ist der Modus aktiv, füllt jeder Tipp auf die Leinwand. */
 @Composable
-fun ContinueFillBanner(active: Boolean, onContinue: () -> Unit, onEnd: () -> Unit, modifier: Modifier = Modifier) {
+fun ContinueFillBanner(
+    active: Boolean,
+    onContinue: () -> Unit,
+    onEnd: () -> Unit,
+    modifier: Modifier = Modifier,
+    onOptions: () -> Unit = {},
+) {
     Surface(
         modifier = modifier.testTag("colordrop-continue"),
         shape = RoundedCornerShape(20.dp),
@@ -109,6 +115,27 @@ fun ContinueFillBanner(active: Boolean, onContinue: () -> Unit, onEnd: () -> Uni
                 TextButton(onClick = onContinue, modifier = Modifier.testTag("colordrop-continue-button")) {
                     Text(stringResource(R.string.colordrop_continue))
                 }
+            }
+            TextButton(onClick = onOptions, modifier = Modifier.testTag("colordrop-options")) {
+                Text(stringResource(R.string.fill_options_button))
+            }
+        }
+    }
+}
+
+/** Eine große Fläche rechnet noch (Spec 13 §4.1): abbrechen lässt sie samt Rückgängig-Schritt verschwinden. */
+@Composable
+fun FillBusyBanner(onCancel: () -> Unit, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier.testTag("fill-busy"),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
+        tonalElevation = 4.dp,
+    ) {
+        Row(modifier = Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.fill_busy), modifier = Modifier.padding(horizontal = 12.dp))
+            TextButton(onClick = onCancel, modifier = Modifier.testTag("fill-cancel")) {
+                Text(stringResource(R.string.fill_cancel))
             }
         }
     }

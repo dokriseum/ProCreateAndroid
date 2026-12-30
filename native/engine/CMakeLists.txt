@@ -26,6 +26,9 @@ add_library(atelier_lz4 STATIC ${lz4_SOURCE_DIR}/lib/lz4.c)
 target_include_directories(atelier_lz4 PUBLIC ${lz4_SOURCE_DIR}/lib)
 set_target_properties(atelier_lz4 PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
+# Flächensuche über Millionen Pixel: auch im Debug-Build optimiert, sonst ruckelt die Vorschau beim Ausprobieren.
+set_source_files_properties(src/core/flood_fill.cpp PROPERTIES COMPILE_OPTIONS "$<$<CONFIG:Debug>:-O2>")
+
 # Plattformunabhängiger Kern: wird für Android und für die Host-Tests gebaut.
 add_library(atelier_core STATIC
     src/core/backend.cpp

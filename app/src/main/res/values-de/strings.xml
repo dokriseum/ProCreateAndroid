@@ -254,6 +254,23 @@
     <string name="colordrop_continue">Füllung fortsetzen</string>
     <string name="colordrop_continuing">Tippen füllt</string>
     <string name="colordrop_end">Beenden</string>
+    <!-- Füllen: Grenze, Lückenschluss, Symmetrie (M4-CL-01) -->
+    <string name="fill_title">Füllen</string>
+    <string name="fill_close">Schließen</string>
+    <string name="fill_boundary">Was die Füllung begrenzt</string>
+    <string name="fill_boundary_layer">Aktive Ebene</string>
+    <string name="fill_boundary_reference">Referenz-Ebene</string>
+    <string name="fill_boundary_visible">Alles Sichtbare</string>
+    <string name="fill_no_reference">Keine Ebene ist als Referenz markiert; solange begrenzt die aktive Ebene.</string>
+    <string name="fill_gap">Lücken schließen</string>
+    <string name="fill_gap_off">Aus</string>
+    <string name="fill_gap_hint">Öffnungen in Linien bis zu dieser Breite halten die Füllung auf.</string>
+    <string name="fill_mirror">Auch gespiegelte Stellen füllen</string>
+    <string name="fill_mirror_hint">Gilt, wenn auf der Ebene eine Symmetrie-Hilfe aktiv ist.</string>
+    <string name="fill_options_button">Optionen</string>
+    <string name="fill_busy">Füllt …</string>
+    <string name="fill_cancel">Abbrechen</string>
+    <string name="actions_fill">Füllen</string>
     <!-- Galerie (M1-IO-02) -->
     <string name="gallery_title">Galerie</string>
     <string name="gallery_untitled">Unbenanntes Kunstwerk</string>

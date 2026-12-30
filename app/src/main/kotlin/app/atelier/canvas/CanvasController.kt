@@ -5,6 +5,7 @@ import app.atelier.core.document.BlendMode
 import app.atelier.core.document.Document
 import app.atelier.core.document.DocumentRenderer
 import app.atelier.core.document.DocumentStep
+import app.atelier.core.document.FillOptions
 import app.atelier.core.document.History
 import app.atelier.core.document.HistoryLabel
 import app.atelier.core.document.HistoryStep
@@ -287,9 +288,9 @@ class CanvasController(
      * Vorschau einer Füllung der aktiven Ebene am Oberflächenpunkt; ersetzt eine laufende. false (und nichts
      * geschieht), wenn die Ebene gesperrt oder ausgeblendet ist. Mit [recolor] wird umgefärbt (R03 §1.9).
      */
-    fun previewFill(x: Float, y: Float, argb: Int, threshold: Float, recolor: Boolean = false): Boolean {
+    fun previewFill(x: Float, y: Float, argb: Int, threshold: Float, recolor: Boolean = false, options: FillOptions = FillOptions()): Boolean {
         if (!canPaint()) return false
-        renderer.fillPreview(document.paintTargetId, x, y, paintColor(argb), threshold, recolor)
+        renderer.fillPreview(document.paintTargetId, x, y, paintColor(argb), threshold, recolor, options)
         fillActive = true
         fillRecolor = recolor
         return true
@@ -308,6 +309,21 @@ class CanvasController(
         if (!fillActive) return
         fillActive = false
         renderer.fillCancel()
+    }
+
+    /**
+     * Die eben übernommene Füllung abbrechen, solange der Kern sie noch rechnet (Spec 13 §4.1). Sie verschwindet auch
+     * aus der Historie. false, wenn inzwischen etwas anderes geschehen ist.
+     */
+    fun abortFill(): Boolean {
+        val step = history.latest as? DocumentStep ?: return false
+        val record = step.record ?: return false
+        if (fillActive || (step.label != HistoryLabel.Fill && step.label != HistoryLabel.Recolor)) return false
+        renderer.fillCancel(record)
+        history.dropLatest()
+        retain()
+        onHistoryChange()
+        return true
     }
 
     override fun canMergeDown(id: LayerId): Boolean {

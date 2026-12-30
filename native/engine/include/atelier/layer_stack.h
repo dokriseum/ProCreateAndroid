@@ -83,6 +83,19 @@ struct TransformMesh {
     int32_t interpolation = 1;  ///< 0 nächster Nachbar, 1 bilinear, 2 bikubisch
 };
 
+/// Was die Füllung begrenzt (Spec 13 §4.1). Werte sind Teil der JNI-Grenze (app.atelier.core.document.FillBoundary).
+enum class FillBoundary : int32_t {
+    Layer = 0,      ///< die Ebene, in die gefüllt wird
+    Reference = 1,  ///< die Referenz-Ebene; ohne eine wie Layer
+    Visible = 2,    ///< alles Sichtbare samt Hintergrund, ohne Papier und Zwiebelhaut
+};
+
+struct FillOptions {
+    FillBoundary boundary = FillBoundary::Reference;
+    int32_t gap = 0;      ///< Lückenschluss in Leinwandpixeln, 0..kMaxFillGap
+    bool mirror = false;  ///< mit Symmetrie auch die gespiegelten Stellen füllen
+};
+
 struct DocumentCommand {
     enum class Type {
         SyncLayers,   ///< stack übernehmen (Architektur §5)
@@ -153,6 +166,7 @@ struct DocumentCommand {
     float y = 0.0f;
     float threshold = 0.0f;  ///< nur FillPreview: 0..1
     bool recolor = false;    ///< nur FillPreview: Umfärben (R03 §1.9) statt ColorDrop
+    FillOptions fill;        ///< nur FillPreview: Grenze, Lückenschluss, Symmetrie
     rhi::Color color;        ///< nur FillPreview und FillLayer: nicht premultiplied
     std::shared_ptr<const std::vector<TileData>> tiles;  ///< nur ImportTiles
     std::shared_ptr<const std::vector<uint8_t>> pixels;  ///< nur PlaceImage und Select (Load)
@@ -175,10 +189,11 @@ struct DocumentCommand {
     }
     static DocumentCommand swap(uint64_t record) { return {Type::SwapPixels, {}, {}, 0, record, {}}; }
     static DocumentCommand fillPreview(int64_t layer, float x, float y, rhi::Color color, float threshold,
-                                       bool recolor = false) {
+                                       bool recolor = false, FillOptions options = {}) {
         DocumentCommand c;
         c.type = Type::FillPreview;
         c.recolor = recolor;
+        c.fill = options;
         c.target = layer;
         c.x = x;
         c.y = y;
@@ -205,9 +220,12 @@ struct DocumentCommand {
         c.record = record;
         return c;
     }
-    static DocumentCommand fillCancel() {
+    /// record 0: laufende Vorschau verwerfen. Sonst die unter record übernommene Füllung: rechnet sie noch, endet sie
+    /// ohne Wirkung; ist sie schon fertig, kehrt der Inhalt davor zurück.
+    static DocumentCommand fillCancel(uint64_t record = 0) {
         DocumentCommand c;
         c.type = Type::FillCancel;
+        c.record = record;
         return c;
     }
     static DocumentCommand applyMask(int64_t owner, uint64_t record) {

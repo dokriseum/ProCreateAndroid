@@ -898,6 +898,7 @@ void Engine::renderLoop() {
             guarded([&] {
                 for (auto& command : commands) renderer.submit(std::move(command), device.get());
             });
+            fillCommitting_.store(renderer.fillCommitting(), std::memory_order_relaxed);
             appliedLayers_.store(renderer.layerCount(), std::memory_order_relaxed);
             historyBytes_.store(renderer.historyBytes(), std::memory_order_relaxed);
             lock.lock();
@@ -994,6 +995,7 @@ void Engine::renderLoop() {
                 if (!gpuTimed && deviceFrames > 8) budget.add(renderer.lastWork(), frameNanos);
             }
             const bool more = renderer.workPending();
+            fillCommitting_.store(renderer.fillCommitting(), std::memory_order_relaxed);
             if (sample) {
                 // Pipette nach dem Frame: das fertige Bild ist dann zusammengesetzt.
                 const rhi::Transform2D toCanvas = renderer.layoutFor(size).inverse();
