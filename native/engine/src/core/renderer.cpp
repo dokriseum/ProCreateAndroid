@@ -5,6 +5,7 @@
 #include "atelier/flood_fill.h"
 #include "atelier/sampling.h"
 #include "atelier/tile_codec.h"
+#include "atelier/value_view.h"
 
 #include <algorithm>
 #include <array>
@@ -115,14 +116,16 @@ rhi::Rect Renderer::toScreen(const rhi::Rect& canvas, const CanvasLayout& layout
 rhi::Transform2D CanvasLayout::transform() const {
     const float c = std::cos(rotation) * scale;
     const float s = std::sin(rotation) * scale;
-    return {c, s, -s, c, originX, originY};
+    const float m = mirrored ? -1.0f : 1.0f;
+    return {m * c, m * s, -s, c, originX, originY};
 }
 
 rhi::Transform2D CanvasLayout::inverse() const {
     const float c = std::cos(rotation) / scale;
     const float s = std::sin(rotation) / scale;
     // Zeilen der inversen Drehung (c, s; −s, c), dann der Ursprung zurückverschoben.
-    return {c, -s, s, c, -(c * originX + s * originY), -(-s * originX + c * originY)};
+    const float m = mirrored ? -1.0f : 1.0f;
+    return {m * c, -s, m * s, c, -m * (c * originX + s * originY), -(-s * originX + c * originY)};
 }
 
 StrokePoint CanvasLayout::toCanvas(float screenX, float screenY, float pressure) const {
@@ -130,7 +133,7 @@ StrokePoint CanvasLayout::toCanvas(float screenX, float screenY, float pressure)
     const float dy = screenY - originY;
     const float c = std::cos(rotation);
     const float s = std::sin(rotation);
-    return {(c * dx + s * dy) / scale, (-s * dx + c * dy) / scale, pressure};
+    return {(mirrored ? -1.0f : 1.0f) * (c * dx + s * dy) / scale, (-s * dx + c * dy) / scale, pressure};
 }
 
 rhi::Rect Renderer::slotRegion(TileSlot slot, size_t tile) const {
@@ -172,6 +175,13 @@ void Renderer::writeNative(rhi::Device& device, rhi::Texture& page, rhi::Rect re
 void Renderer::setColorProof(int32_t model) {
     if (model == colorProof_) return;
     colorProof_ = model;
+    fullRedraw_ = true;
+}
+
+void Renderer::setViewAids(const ViewAids& aids) {
+    if (aids == viewAids_) return;
+    viewAids_ = aids;
+    if (!aids.smoothZoom) zoomTexture_.reset();
     fullRedraw_ = true;
 }
 
@@ -290,6 +300,7 @@ void Renderer::release(rhi::Device* device) {
     limitScratch_.reset();
     paperTexture_.reset();
     paperView_.reset();
+    zoomTexture_.reset();
     groupScratch_.clear();
     selectionTexture_.reset();
     selectionOverlay_.reset();
@@ -327,7 +338,7 @@ CanvasLayout Renderer::fitCanvas(SurfaceSize canvas, SurfaceSize surface) {
 }
 
 CanvasLayout Renderer::layoutOf(SurfaceSize canvas, const ViewTransform& view) {
-    CanvasLayout layout{{}, std::max(view.scale, 1e-4f), view.rotation, view.originX, view.originY};
+    CanvasLayout layout{{}, std::max(view.scale, 1e-4f), view.rotation, view.originX, view.originY, view.mirrored};
     layout.screenRect = layout.transform().mapBounds(
         {0.0f, 0.0f, static_cast<float>(canvas.width), static_cast<float>(canvas.height)});
     return layout;
@@ -444,6 +455,7 @@ void Renderer::syncLayers(const LayerStack& stack) {
         next.back().privateLayer = desc.privateLayer;
         next.back().opacity = viewOpacityFor(desc);
         next.back().docOpacity = std::clamp(desc.opacity, 0.0f, 1.0f);
+        next.back().faded = desc.faded;
         next.back().tinted = desc.tinted;
         next.back().tint = desc.tint;
         next.back().blendMode = desc.blendMode;
@@ -540,9 +552,10 @@ void Renderer::applyInput(const InputSample* samples, size_t count, SurfaceSize 
     for (size_t i = 0; i < count; ++i) {
         const InputSample& s = samples[i];
         StrokePoint point = layout.toCanvas(s.x, s.y, s.pressure);
-        point.azimuth = s.orientation - layout.rotation;  // Azimut relativ zur gedrehten Leinwand
+        // Azimut relativ zur gedrehten Leinwand; gespiegelt läuft der Winkel andersherum (0 = oben bleibt oben).
+        point.azimuth = layout.mirrored ? layout.rotation - s.orientation : s.orientation - layout.rotation;
         point.tilt = s.tilt;
-        point.roll = s.barrelRoll;
+        point.roll = layout.mirrored ? -s.barrelRoll : s.barrelRoll;
         const bool owner = stroke_.active() && s.pointerId == strokePointer_;
 
         // Vorhersage (Spec 10 §3): verlängert den Strich nur zur Anzeige, bis das nächste echte Sample sie ersetzt.
@@ -1688,6 +1701,23 @@ bool Renderer::shown(const TileLayer& layer, const ComposeCtx& ctx) const {
     return layer.opacity > 0.0f && (layer.visible || ctx.includeHidden);
 }
 
+Renderer::TrueLayers::TrueLayers(std::vector<TileLayer>& layers, bool fadedOnly) : layers_(layers) {
+    for (size_t i = 0; i < layers_.size(); ++i) {
+        TileLayer& layer = layers_[i];
+        if (fadedOnly ? !layer.faded : (layer.opacity == layer.docOpacity && !layer.tinted)) continue;
+        shown_.push_back({i, layer.opacity, layer.tinted});
+        layer.opacity = layer.docOpacity;
+        layer.tinted = false;
+    }
+}
+
+Renderer::TrueLayers::~TrueLayers() {
+    for (const Shown& s : shown_) {
+        layers_[s.index].opacity = s.opacity;
+        layers_[s.index].tinted = s.tinted;
+    }
+}
+
 rhi::Texture* Renderer::scratchAt(int level, int index) const {
     if (level == 0) return scratch_[index].get();
     const auto l = static_cast<size_t>(level - 1);
@@ -2249,6 +2279,7 @@ void Renderer::mergeLayers(rhi::Device& device, const std::vector<int64_t>& sour
     // der Ebenen sind damit eingebacken (Spec 04 §6).
     ComposeCtx ctx;
     ctx.includeHidden = true;
+    const TrueLayers truth(layers_, false);  // Zwiebelhaut und Durchpausen werden nicht eingebacken
     for (size_t tile : tiles) {
         Target t;
         device.setRenderTarget(scratch_[0].get());
@@ -3119,10 +3150,25 @@ std::optional<rhi::Color> Renderer::sampleColor(rhi::Device& device, float canva
     const int32_t bottom = std::min(canvas.height, cy - (n - 1) / 2 + n);
     const rhi::Rect area{static_cast<float>(left), static_cast<float>(top), static_cast<float>(right - left),
                          static_cast<float>(bottom - top)};
+    // Durchpausen senkt die Deckkraft nur in der Anzeige: die berührten Tiles kurz mit der echten zusammensetzen.
+    const std::vector<size_t> tiles = grid_.tilesIn(area);
+    const auto rebuild = [&] {
+        for (size_t tile : tiles) {
+            rebuildBelow(device, tile);
+            rebuildAbove(device, tile);
+            composeFinal(device, tile);
+            trimLayers(device);
+        }
+    };
+    std::optional<TrueLayers> truth;
+    if (!activeLayerOnly) {
+        truth.emplace(layers_, true);
+        if (truth->changed()) rebuild();
+    }
     const TileLayer& source = activeLayerOnly ? layers_[active_] : final_;
     Pages& pages = activeLayerOnly ? layerPages_ : cachePages_;
     double sum[4] = {0, 0, 0, 0};
-    for (size_t tile : grid_.tilesIn(area)) {
+    for (size_t tile : tiles) {
         if (activeLayerOnly) ensureResident(source, tile);
         rhi::Texture* page = source.has(tile) ? pageOf(pages, source.slot(tile)) : nullptr;
         if (page == nullptr) continue;  // leeres Tile: durchsichtig
@@ -3137,6 +3183,10 @@ std::optional<rhi::Color> Renderer::sampleColor(rhi::Device& device, float canva
         tilePixels_.resize(static_cast<size_t>(region.width) * static_cast<size_t>(region.height) * 4);
         if (!device.readRegion(*page, region, tilePixels_.data())) continue;
         for (size_t i = 0; i < tilePixels_.size(); ++i) sum[i % 4] += tilePixels_[i];
+    }
+    if (truth && truth->changed()) {
+        truth.reset();
+        rebuild();
     }
     device.setRenderTarget(nullptr);
     const double count = static_cast<double>(right - left) * static_cast<double>(bottom - top) * 255.0;
@@ -4471,6 +4521,40 @@ rhi::Rect Renderer::overlayBounds(const CanvasLayout& layout) const {
     return screen;
 }
 
+void Renderer::gatherZoom(rhi::Device& device, const CanvasLayout& layout, SurfaceSize surface) {
+    zoomArea_ = {};
+    if (!viewAids_.smoothZoom || layout.scale <= kNearestZoom) return;
+    // Tiles liegen einzeln im Atlas: direkt geglättet bliebe an jeder Tile-Grenze eine Kante. Der sichtbare Ausschnitt
+    // (bei diesem Zoom höchstens ein Viertel der Bildschirmlänge) kommt daher erst 1:1 in eine eigene Textur.
+    const SurfaceSize canvas = canvasSize();
+    const rhi::Rect seen = layout.inverse().mapBounds(
+        {0.0f, 0.0f, static_cast<float>(surface.width), static_cast<float>(surface.height)});
+    const float left = std::max(0.0f, std::floor(seen.x) - 1.0f);
+    const float top = std::max(0.0f, std::floor(seen.y) - 1.0f);
+    const float right = std::min(static_cast<float>(canvas.width), std::ceil(seen.x + seen.width) + 1.0f);
+    const float bottom = std::min(static_cast<float>(canvas.height), std::ceil(seen.y + seen.height) + 1.0f);
+    if (right <= left || bottom <= top) return;
+    const rhi::Rect area{left, top, right - left, bottom - top};
+    const auto enough = [](float side, int32_t have) { return std::max(have, (static_cast<int32_t>(side) + 255) / 256 * 256); };
+    const int32_t width = enough(area.width, zoomTexture_ ? zoomTexture_->desc().width : 0);
+    const int32_t height = enough(area.height, zoomTexture_ ? zoomTexture_->desc().height : 0);
+    if (!zoomTexture_ || zoomTexture_->desc().width != width || zoomTexture_->desc().height != height) {
+        zoomTexture_ = device.createTexture({width, height, pageFormat_, rhi::TextureFilter::Linear, /* renderTarget = */ true}, nullptr);
+        if (!zoomTexture_) return;  // dann eben mit sichtbaren Pixeln
+    }
+    device.setRenderTarget(zoomTexture_.get());
+    device.clear(kTransparent);
+    const rhi::Transform2D shift{1.0f, 0.0f, 0.0f, 1.0f, -area.x, -area.y};
+    device.setQuadTransform(&shift, true);
+    for (size_t tile : grid_.tilesIn(area)) {
+        rhi::Texture* page = final_.has(tile) ? pageOf(cachePages_, final_.slot(tile)) : nullptr;
+        if (page != nullptr) device.drawTexturedQuad(*page, grid_.tileRect(tile), slotRegion(final_.slot(tile), tile));
+    }
+    device.setQuadTransform(nullptr, false);
+    device.setRenderTarget(nullptr);
+    zoomArea_ = area;
+}
+
 void Renderer::drawScene(rhi::Device& device, const CanvasLayout& layout) {
     device.clear(workspaceColor_);
     // Leinwand in Leinwandpixeln, die Abbildung übernimmt Zoom, Drehung und Lage. Benachbarte Tiles teilen so
@@ -4486,12 +4570,19 @@ void Renderer::drawScene(rhi::Device& device, const CanvasLayout& layout) {
     }
     // Druckvorschau nur für das Bild selbst, nicht für Schachbrett, Auswahl und Bedienelemente.
     device.setColorProof(colorProof_);
-    for (size_t tile = 0; tile < final_.tileCount(); ++tile) {
+    device.setValueView(viewAids_.values);
+    if (!zoomArea_.isEmpty()) {
+        device.setQuadTransform(&transform, false);
+        device.drawTexturedQuad(*zoomTexture_, zoomArea_, {0.0f, 0.0f, zoomArea_.width, zoomArea_.height});
+    }
+    for (size_t tile = 0; zoomArea_.isEmpty() && tile < final_.tileCount(); ++tile) {
         rhi::Texture* page = final_.has(tile) ? pageOf(cachePages_, final_.slot(tile)) : nullptr;
         if (page == nullptr) continue;
         device.drawTexturedQuad(*page, grid_.tileRect(tile), slotRegion(final_.slot(tile), tile));
     }
     device.setColorProof(0);
+    device.setValueView(0.0f);
+    if (!zoomArea_.isEmpty()) device.setQuadTransform(&transform, true);
     if (hasSelection() && selectionOverlay_) {
         const rhi::Rect all{0.0f, 0.0f, static_cast<float>(canvas.width), static_cast<float>(canvas.height)};
         device.drawTexturedQuad(*selectionOverlay_, all, all);
@@ -4506,12 +4597,22 @@ void Renderer::drawScene(rhi::Device& device, const CanvasLayout& layout) {
             dab.x = transform.mapX(x, dab.y);
             dab.y = transform.mapY(x, dab.y);
             dab.radius *= layout.scale;
+            if (layout.mirrored) {
+                dab.angle = -dab.angle;
+                dab.scaleX = -dab.scaleX;
+            }
             dab.angle += layout.rotation;
+            if (viewAids_.values > 0.0f) {
+                dab.r = dab.g = dab.b = valueOf({dab.r, dab.g, dab.b, 1.0f}, viewAids_.values);
+            }
             dab.opacity *= stroke_.brush().opacity;
             screenDabs_.push_back(dab);
         }
         rhi::DabStyle style = dabStyle(device, stroke_.brush());
         style.toCanvas = layout.inverse();
+        if (viewAids_.values > 0.0f) {
+            style.color.r = style.color.g = style.color.b = valueOf(style.color, viewAids_.values);
+        }
         if (paperApplies(stroke_.brush()) && stroke_.brush().lasso != LassoMode::Outline) style.paper = paperTexture(device);
         device.drawDabs(screenDabs_.data(), screenDabs_.size(), style);
     }
@@ -4551,6 +4652,11 @@ SurfaceSize Renderer::renderFrame(rhi::Device& device, SurfaceSize requested, do
         return size;
     }
     const CanvasLayout layout = layoutFor(size);
+    gatherZoom(device, layout, size);
+    // Geglättet reicht jedes Pixel bis zur Mitte seiner Nachbarn.
+    if (!zoomArea_.isEmpty() && !dirtyCanvas_.isEmpty()) {
+        dirtyCanvas_ = {dirtyCanvas_.x - 1.0f, dirtyCanvas_.y - 1.0f, dirtyCanvas_.width + 2.0f, dirtyCanvas_.height + 2.0f};
+    }
     const rhi::Rect overlay = overlayBounds(layout);
     // Teilweise neu zeichnen nur, wenn der Puffer den vorigen, vollständig gezeichneten Frame noch enthält.
     const bool preserved = device.frameContentsPreserved();

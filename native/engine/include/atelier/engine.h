@@ -209,6 +209,8 @@ public:
     bool deepColor() const { return deepColor_.load(std::memory_order_relaxed); }
     /// Druckvorschau (ColorProof); 0 = aus.
     void setColorProof(int32_t model);
+    /// Werteansicht und Glättung bei starkem Zoom (Spec 13 §2.2), nur Anzeige.
+    void setViewAids(const ViewAids& aids);
     /// Auswahl (Spec 06 §1) wie readImage, aber als Maske mit 1 Byte je Pixel; leere rgba = keine Auswahl.
     std::optional<Image> readSelection(int timeoutMillis = 15000);
     /// Kopieren (Spec 02 §6): Pixel einer Ebene wie readImage; leere rgba ohne Gerät oder ohne diese Ebene.
@@ -364,6 +366,7 @@ private:
     bool imagePlain_ = false;      ///< readImagePlain statt readImage
     int32_t colorProof_ = 0;
     bool colorProofPending_ = false;
+    std::optional<ViewAids> viewAids_;
     bool imageDone_ = false;
     Image imageResult_;
     std::string recordResult_;

@@ -100,6 +100,11 @@ Diese Spec beschreibt, was nach M3 dazukommt. Die Pakete stehen in `android/12_r
 - **Glättung** auch über 400 % als Schalter. **Ansicht spiegeln** über Tastenkürzel, ohne die Leinwand zu ändern.
 - Erreichbar über Aktionen › Leinwand, QuickMenu und Kürzel.
 
+> **Stand M4-UI-01:** Aktionen › Leinwand › „Ansicht…" öffnet das Panel mit allen Schaltern. Im QuickMenu (Gruppe Ansicht) gibt es Werteansicht, Durchpausen, Ansicht spiegeln, Aufrecht und Drehung sperren; Kürzel: G Werteansicht, T Durchpausen, F Ansicht spiegeln, R Aufrecht. Werteansicht, Durchpausen und Spiegeln gelten, bis die Leinwand geschlossen wird; Kontrast (50–200 %), Abdunkeln (10–100 %), Glättung, Drehsperre und Einpassen merkt sich die App.
+> **Nur Anzeige:** Werteansicht und Glättung rechnet erst der letzte Schritt auf den Bildschirm. Durchpausen schwächt Ebenen nur im angezeigten Bild ab; Pipette, Export, Vorschaubild, Zeitraffer und Zusammenführen nehmen die Deckkraft laut Dokument. Damit backt Zusammenführen auch die Zwiebelhaut nicht mehr ein. Gruppen treten als Ganzes zurück, außer die aktive Ebene liegt darin oder sie reichen durch. Über 400 % mit Glättung wird der sichtbare Ausschnitt erst zusammengesetzt und dann vergrößert, damit an Tile-Grenzen keine Naht entsteht.
+> **Gespiegelt** arbeiten Malen, Gesten, Transformieren und Pfeiltasten in Bildschirmrichtung; die Zoomanzeige nennt „gespiegelt". Die Richtung der Bewegungsunschärfe folgt jetzt auch der gedrehten Ansicht. Pfeiltasten verschieben beim Transformieren jetzt wirklich; vorher nahm die Oberfläche sie für den Fokus. Die 3D-Ansicht zeigt keine der Hilfen, das Panel sagt es und sperrt die Schalter.
+> Geprüft mit Bildvergleich auf GLES und Vulkan und auf dem Emulator (Vulkan). **Offen:** Bildrate auf echten Geräten.
+
 ### 2.3 Tastatur und Schnellring (M4-UI-02)
 - Jede Aktion der Kürzelliste neu belegbar; doppelte Belegung wird sofort gezeigt und lässt sich tauschen. Einzeln und insgesamt zurücksetzen. Systemkürzel sind gesperrt.
 - Zusätzlich belegbar: Zoom, Drehen in Schritten, Verschieben. Taste halten und mit dem Stift ziehen verschiebt, dreht oder zoomt.

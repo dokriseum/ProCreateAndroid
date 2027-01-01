@@ -58,7 +58,7 @@ Recording richRecording() {
     r.events.push_back(image);
     RecordedEvent view;
     view.kind = RecordedEvent::Kind::View;
-    view.view = atelier::ViewTransform{1.5f, 0.3f, -12.25f, 40.0f};
+    view.view = atelier::ViewTransform{1.5f, 0.3f, -12.25f, 40.0f, true};
     r.events.push_back(view);
     RecordedEvent brush;
     brush.kind = RecordedEvent::Kind::Brush;

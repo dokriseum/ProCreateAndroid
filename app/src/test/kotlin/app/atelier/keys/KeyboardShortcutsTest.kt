@@ -35,6 +35,10 @@ class KeyboardShortcutsTest {
         assertEquals(KeyAction.QuickMenu, cmd(KeyEvent.KEYCODE_SPACE)?.action)
         assertEquals(KeyAction.Modify, cmd(KeyEvent.KEYCODE_M)?.action)
         assertEquals(KeyAction.Modify, cmd(KeyEvent.KEYCODE_ALT_LEFT, alt = true)?.action)
+        assertEquals(KeyAction.MirrorView, cmd(KeyEvent.KEYCODE_F)?.action)
+        assertEquals(KeyAction.ValueView, cmd(KeyEvent.KEYCODE_G)?.action)
+        assertEquals(KeyAction.TraceLayers, cmd(KeyEvent.KEYCODE_T)?.action)
+        assertEquals(KeyAction.UprightView, cmd(KeyEvent.KEYCODE_R)?.action)
         assertNull(cmd(KeyEvent.KEYCODE_Q))
         assertNull(cmd(KeyEvent.KEYCODE_Q, ctrl = true))
     }

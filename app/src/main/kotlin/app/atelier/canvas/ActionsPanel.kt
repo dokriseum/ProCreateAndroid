@@ -75,6 +75,9 @@ interface CanvasActions {
     /** Leinwand › Papier (Spec 13 §3.2). */
     fun openPaper() {}
 
+    /** Leinwand › Ansicht (Spec 13 §2.2). */
+    fun openViewAids() {}
+
     /** Leinwand › Referenz (Spec 08 §5). */
     fun setReference(on: Boolean) {}
 
@@ -276,6 +279,7 @@ fun ActionsPanel(
                         )
                     }
                     ActionRow(stringResource(R.string.actions_edit_drawing_guide), "actions-edit-drawing-guide", actions::editDrawingGuide)
+                    ActionRow(stringResource(R.string.actions_view), "actions-view", actions::openViewAids)
                     if (model3D == null) ActionRow(stringResource(R.string.actions_paper), "actions-paper", actions::openPaper)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(

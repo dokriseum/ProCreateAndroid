@@ -65,9 +65,11 @@ Lange drücken auf Wischen/Radieren → „Mit aktuellem Pinsel" übernehmen.
 | 2 Finger Drehen | Drehen (mit Einrasten bei 0/90/180/270° innerhalb ±5°, abschaltbar) |
 | Schnelles Pinch-In (Flick) | Leinwand einpassen („Fit to screen") |
 | 2 Finger Halten nach Zoom | Zoomstufe & Winkel einblenden |
-| Spiegeln (Aktionen > Leinwand > Ansicht spiegeln) | Nur Anzeige horizontal spiegeln, Dokument unverändert |
+| Spiegeln (Aktionen > Leinwand > Ansicht… > Ansicht spiegeln, Taste F) | Nur Anzeige horizontal spiegeln, Dokument unverändert |
 
-Anzeige: Bei Zoom > 400 % **Nearest-Neighbor** (Pixel sichtbar), darunter **Trilinear + Mipmaps**.
+Anzeige: Bei Zoom > 400 % **Nearest-Neighbor** (Pixel sichtbar), darunter **Trilinear + Mipmaps**. Glättung auch darüber als Schalter.
+
+> **Stand M4-UI-01:** Ansicht spiegeln, Aufrecht, Drehung sperren, Einpassen per schnellem Zusammenziehen abschalten, Glättung bei starkem Zoom, Werteansicht und Durchpausen sind umgesetzt; Einzelheiten in Spec 13 §2.2.
 
 ## 3. Gesten-Kontrollen (konfigurierbar, Standardbelegung)
 

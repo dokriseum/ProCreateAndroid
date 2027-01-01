@@ -345,6 +345,15 @@ void Engine::setSpeedDistance(float pxPerSecond) {
     wake_.notify_all();
 }
 
+void Engine::setViewAids(const ViewAids& aids) {
+    {
+        std::lock_guard lock(mutex_);
+        viewAids_ = aids;
+        renderRequested_ = true;
+    }
+    wake_.notify_all();
+}
+
 void Engine::setColorProof(int32_t model) {
     {
         std::lock_guard lock(mutex_);
@@ -853,6 +862,10 @@ void Engine::renderLoop() {
         if (colorProofPending_) {
             renderer.setColorProof(colorProof_);
             colorProofPending_ = false;
+        }
+        if (viewAids_) {
+            renderer.setViewAids(*viewAids_);
+            viewAids_.reset();
         }
         if (selectionVisibilityPending_) {
             renderer.setSelectionVisibility(selectionVisibility_);

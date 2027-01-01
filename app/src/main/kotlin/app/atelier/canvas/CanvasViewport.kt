@@ -17,6 +17,8 @@ data class CanvasViewport(
     val originX: Float = 0f,
     val originY: Float = 0f,
     val fitted: Boolean = false,
+    /** Waagerecht gespiegelt gezeigt (Spec 13 §2.2): erst gespiegelt, dann gedreht. Die Leinwand bleibt, wie sie ist. */
+    val mirrored: Boolean = false,
 ) {
     /** Zoom in Prozent (100 = ein Leinwandpixel pro Bildschirmpixel). */
     val zoomPercent: Int get() = (scale * 100).roundToInt()
@@ -32,7 +34,17 @@ data class CanvasViewport(
         val newScale = (this.scale * scale).coerceIn(MIN_ZOOM, MAX_ZOOM)
         val factor = newScale / this.scale
         val (x, y) = rotateAround(originX, originY, focusX, focusY, rotation, factor)
-        return CanvasViewport(newScale, this.rotation + rotation, x + panX, y + panY)
+        return CanvasViewport(newScale, this.rotation + rotation, x + panX, y + panY, mirrored = mirrored)
+    }
+
+    /** Was auf dem Bildschirm zu sehen ist, an der Senkrechten durch [centerX] gespiegelt. */
+    fun flipped(centerX: Float): CanvasViewport =
+        copy(rotation = if (rotation == 0f) 0f else -rotation, originX = 2 * centerX - originX, fitted = false, mirrored = !mirrored)
+
+    /** „Aufrecht": Drehung um den Punkt ([pivotX], [pivotY]) zurücknehmen, Zoom und Spiegelung bleiben. */
+    fun upright(pivotX: Float, pivotY: Float): CanvasViewport {
+        val (x, y) = rotateAround(originX, originY, pivotX, pivotY, -rotation, 1f)
+        return copy(rotation = 0f, originX = x, originY = y)
     }
 
     /** Rastet auf 0/90/180/270° ein, wenn die Drehung höchstens [SNAP_DEGREES] davon abweicht (Drehpunkt pivot). */
@@ -46,8 +58,15 @@ data class CanvasViewport(
     }
 
     /** Leinwandpunkt auf dem Bildschirm (für Tests und die Anzeige). */
-    fun screenX(canvasX: Float, canvasY: Float) = originX + scale * (cos(rotation) * canvasX - sin(rotation) * canvasY)
-    fun screenY(canvasX: Float, canvasY: Float) = originY + scale * (sin(rotation) * canvasX + cos(rotation) * canvasY)
+    fun screenX(canvasX: Float, canvasY: Float) = originX + scale * (cos(rotation) * side * canvasX - sin(rotation) * canvasY)
+    fun screenY(canvasX: Float, canvasY: Float) = originY + scale * (sin(rotation) * side * canvasX + cos(rotation) * canvasY)
+
+    /** Leinwandpunkt unter einem Bildschirmpunkt. */
+    fun canvasX(screenX: Float, screenY: Float) =
+        side * (cos(rotation) * (screenX - originX) + sin(rotation) * (screenY - originY)) / scale
+    fun canvasY(screenX: Float, screenY: Float) = (cos(rotation) * (screenY - originY) - sin(rotation) * (screenX - originX)) / scale
+
+    private val side: Float get() = if (mirrored) -1f else 1f
 
     companion object {
         /** Spec 02 §2: 1 %–3200 %. */
@@ -72,6 +91,7 @@ data class CanvasViewport(
             top: Float = 0f,
             right: Float = 0f,
             bottom: Float = 0f,
+            mirrored: Boolean = false,
         ): CanvasViewport {
             val areaW = surfaceWidth - left - right
             val areaH = surfaceHeight - top - bottom
@@ -80,9 +100,10 @@ data class CanvasViewport(
             val scale = minOf(availableW / canvasWidth, availableH / canvasHeight)
             return CanvasViewport(
                 scale = scale,
-                originX = left + (areaW - canvasWidth * scale) / 2,
+                originX = left + (areaW + (if (mirrored) 1 else -1) * canvasWidth * scale) / 2,
                 originY = top + (areaH - canvasHeight * scale) / 2,
                 fitted = true,
+                mirrored = mirrored,
             )
         }
 

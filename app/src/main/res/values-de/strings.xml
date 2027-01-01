@@ -1269,6 +1269,22 @@
     </plurals>
     <string name="history_paper">Papier</string>
     <string name="actions_paper">Papier …</string>
+    <string name="actions_view">Ansicht …</string>
+    <string name="view_title">Ansicht</string>
+    <string name="view_close">Schließen</string>
+    <string name="view_hint">Nur auf diesem Bildschirm: Export, Pipette, Vorschaubild und Zeitraffer bleiben unverändert.</string>
+    <string name="view_hint_3d">Die 3D-Ansicht zeigt davon nichts. In der flachen Textur wirken die Hilfen.</string>
+    <string name="view_values">Werteansicht</string>
+    <string name="view_contrast">Kontrast</string>
+    <string name="view_trace">Durchpausen</string>
+    <string name="view_trace_strength">Andere Ebenen zurücknehmen</string>
+    <string name="view_trace_unavailable">Nicht beim Animieren (dort hilft die Zwiebelhaut) und nicht auf 3D-Modellen.</string>
+    <string name="view_mirror">Ansicht spiegeln</string>
+    <string name="view_upright">Aufrecht</string>
+    <string name="view_lock_rotation">Drehung sperren</string>
+    <string name="view_flick">Schnelles Zusammenziehen passt ein</string>
+    <string name="view_smooth">Starken Zoom glätten</string>
+    <string name="viewport_hud_mirrored">%1$d %% · %2$d° · gespiegelt</string>
     <string name="actions_with_paper">Mit Papier</string>
     <string name="studio_paper">Papier der Leinwand annehmen</string>
     <string name="paper_title">Papier</string>

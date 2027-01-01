@@ -3,6 +3,7 @@
 // (Ansicht), uSource wählt den Texturausschnitt (UV: Ursprung, Größe). uClamp (UV min, max) liegt einen halben
 // Texel innerhalb des Ausschnitts: die lineare Filterung greift so nie auf benachbarte Atlasplätze zu.
 // uProof > 0: Druckvorschau einer CMYK-Leinwand (atelier/color_proof.h, dieselben Formeln und Zahlen).
+// uValue > 0: Werteansicht, Helligkeit statt Farbe mit diesem Kontrast (atelier/value_view.h).
 
 PARAMS
     PARAM vec4 uRect;
@@ -14,6 +15,7 @@ PARAMS
     PARAM float uYSign;
     PARAM vec2 uViewport;
     PARAM float uProof;
+    PARAM float uValue;
 END_PARAMS
 
 LOC(0) VARYING vec2 vUv;
@@ -77,6 +79,10 @@ void main() {
     vec4 c = texture(uTexture, clamp(vUv, uClamp.xy, uClamp.zw));
     c = c / max(c.a, 1.0);  // additiv gesammelte Puffer auf Alpha 1 begrenzen
     if (uProof > 0.5 && c.a > 0.0) c.rgb = proof(c.rgb / c.a, uProof > 1.5) * c.a;
+    if (uValue > 0.0 && c.a > 0.0) {
+        float y = dot(toLinear(clamp(c.rgb / c.a, 0.0, 1.0)), vec3(0.2126, 0.7152, 0.0722));
+        c.rgb = vec3(clamp((toSrgb(vec3(y)).r - 0.5) * uValue + 0.5, 0.0, 1.0)) * c.a;
+    }
     outColor = c * uOpacity;
 }
 #endif

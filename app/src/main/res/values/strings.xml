@@ -1271,6 +1271,22 @@
     </plurals>
     <string name="history_paper">Paper</string>
     <string name="actions_paper">Paper…</string>
+    <string name="actions_view">View…</string>
+    <string name="view_title">View</string>
+    <string name="view_close">Close</string>
+    <string name="view_hint">On this screen only: export, eyedropper, preview image and time-lapse stay unchanged.</string>
+    <string name="view_hint_3d">The 3D view shows none of this. The aids work on the flat texture.</string>
+    <string name="view_values">Value view</string>
+    <string name="view_contrast">Contrast</string>
+    <string name="view_trace">Trace</string>
+    <string name="view_trace_strength">Fade other layers</string>
+    <string name="view_trace_unavailable">Not while animating (use onion skin there) and not on 3D models.</string>
+    <string name="view_mirror">Mirror view</string>
+    <string name="view_upright">Upright</string>
+    <string name="view_lock_rotation">Lock rotation</string>
+    <string name="view_flick">Quick pinch fits the canvas</string>
+    <string name="view_smooth">Smooth strong zoom</string>
+    <string name="viewport_hud_mirrored">%1$d %% · %2$d° · mirrored</string>
     <string name="actions_with_paper">Include paper</string>
     <string name="studio_paper">Use canvas paper</string>
     <string name="paper_title">Paper</string>

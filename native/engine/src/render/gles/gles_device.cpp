@@ -386,6 +386,7 @@ bool GlesDevice::initPipelines() {
     quadClamp_ = glGetUniformLocation(quadProgram_, "uClamp");
     quadOpacity_ = glGetUniformLocation(quadProgram_, "uOpacity");
     quadProof_ = glGetUniformLocation(quadProgram_, "uProof");
+    quadValue_ = glGetUniformLocation(quadProgram_, "uValue");
     dabViewport_ = glGetUniformLocation(dabProgram_, "uViewport");
     dabYSign_ = glGetUniformLocation(dabProgram_, "uYSign");
     dabColor_ = glGetUniformLocation(dabProgram_, "uColor");
@@ -709,6 +710,7 @@ void GlesDevice::drawTexturedQuad(const rhi::Texture& texture, rhi::Rect destina
     glUniform2f(quadViewport_, static_cast<float>(targetSize_.width), static_cast<float>(targetSize_.height));
     glUniform1f(quadYSign_, targetYSign_);
     glUniform1f(quadProof_, static_cast<float>(colorProof_));
+    glUniform1f(quadValue_, valueView_);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, glTexture.id());
     glUniform1i(quadTexture_, 0);

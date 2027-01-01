@@ -166,6 +166,7 @@ if(ATELIER_BUILD_TESTS)
             tests/gpu_quickshape_test.cpp
             tests/gpu_mesh_test.cpp
             tests/gpu_guides_test.cpp
+            tests/gpu_view_aids_test.cpp
             tests/golden_image.cpp
             ${atelier_render_sources}
         )

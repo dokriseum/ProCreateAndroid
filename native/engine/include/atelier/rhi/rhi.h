@@ -376,6 +376,10 @@ public:
     /// (atelier/color_proof.h). Gilt bis zum nächsten Aufruf; ohne eigene Umsetzung ohne Wirkung.
     virtual void setColorProof(int32_t /*model*/) {}
 
+    /// Werteansicht (Spec 13 §2.2) für folgende drawTexturedQuad: 0 = aus, sonst Helligkeit statt Farbe mit diesem
+    /// Kontrast (atelier/value_view.h). Gilt bis zum nächsten Aufruf; ohne eigene Umsetzung ohne Wirkung.
+    virtual void setValueView(float /*contrast*/) {}
+
     /// Liest eine Render-Target-Textur als RGBA8 zurück (Zeile 0 oben, ohne Padding), z. B. zur Sicherung
     /// vor einem Gerätewechsel. Auch außerhalb eines Frames erlaubt. false bei Fehler.
     virtual bool readTexture(const Texture& texture, void* out) = 0;

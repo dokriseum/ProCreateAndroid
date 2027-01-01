@@ -236,6 +236,9 @@ import app.atelier.color.ColorPanel
 import app.atelier.color.ContinueFillBanner
 import app.atelier.color.FillBusyBanner
 import app.atelier.color.FillOptionsPanel
+import app.atelier.canvas.ViewAidsPanel
+import app.atelier.canvas.ViewAidsState
+import app.atelier.core.document.canTrace
 import app.atelier.color.ThresholdBar
 import app.atelier.canvas.ColorDrag
 import androidx.compose.foundation.background
@@ -454,7 +457,7 @@ class MainActivity : ComponentActivity() {
         val top = barHeightPx + CROP_MARGIN_DP * density
         val bottom = surfaceHeight - safeEdges.bottom - CROP_PANEL_DP * density
         if (surfaceWidth > 0 && bottom - top > 100f) {
-            val area = CanvasViewport.fit(surfaceWidth, (bottom - top).toInt(), doc.width, doc.height)
+            val area = CanvasViewport.fit(surfaceWidth, (bottom - top).toInt(), doc.width, doc.height, mirrored = viewAids.mirrored)
             showView(area.copy(originY = area.originY + top, fitted = false))
         }
     }
@@ -467,7 +470,7 @@ class MainActivity : ComponentActivity() {
         val previous = viewBeforeCrop
         viewBeforeCrop = null
         if (previous != null) {
-            showView(previous)
+            showView(if (previous.mirrored != viewAids.mirrored) previous.flipped(surfaceWidth / 2f) else previous)
         } else {
             fitCanvas()
         }
@@ -539,15 +542,9 @@ class MainActivity : ComponentActivity() {
     /** Bildschirm ↔ Leinwand nach der aktuellen Ansicht (eingepasst, wenn keine gesetzt ist). */
     private fun canvasMapping(): CanvasMapping? {
         val v = viewport ?: fittedViewport() ?: return null
-        val c = kotlin.math.cos(v.rotation)
-        val s = kotlin.math.sin(v.rotation)
         return object : CanvasMapping {
             override fun toScreen(canvas: Offset) = Offset(v.screenX(canvas.x, canvas.y), v.screenY(canvas.x, canvas.y))
-            override fun toCanvas(screen: Offset): Offset {
-                val dx = (screen.x - v.originX) / v.scale
-                val dy = (screen.y - v.originY) / v.scale
-                return Offset(c * dx + s * dy, -s * dx + c * dy)
-            }
+            override fun toCanvas(screen: Offset) = Offset(v.canvasX(screen.x, screen.y), v.canvasY(screen.x, screen.y))
             override val scale: Float get() = v.scale
         }
     }
@@ -716,6 +713,11 @@ class MainActivity : ComponentActivity() {
         override fun openPaper() {
             closePanels()
             paperOpen = true
+        }
+
+        override fun openViewAids() {
+            closePanels()
+            viewAidsOpen = true
         }
 
         override fun fillOptions() = openFillOptions()
@@ -1510,6 +1512,7 @@ class MainActivity : ComponentActivity() {
             copyMenuOpen -> copyMenuOpen = false
             interfaceOpen -> interfaceOpen = false
             paperOpen -> paperOpen = false
+            viewAidsOpen -> viewAidsOpen = false
             fillOptionsOpen -> fillOptionsOpen = false
             pressureOpen -> pressureOpen = false
             gestureSettingsOpen -> gestureSettingsOpen = false
@@ -1546,7 +1549,7 @@ class MainActivity : ComponentActivity() {
     /** Menüs schließt jede Berührung der Leinwand; Panels nur, wenn sie beim Malen nicht offen bleiben sollen. */
     private fun touchCloses(): Boolean = actionsOpen || copyMenuOpen || layerPick != null || (
         !prefs.keepPanelsOpen && (
-            layersOpen || libraryOpen || colorOpen || paperOpen || fillOptionsOpen || gestureSettingsOpen || pressureOpen || interfaceOpen || layerOpacityOpen
+            layersOpen || libraryOpen || colorOpen || paperOpen || viewAidsOpen || fillOptionsOpen || gestureSettingsOpen || pressureOpen || interfaceOpen || layerOpacityOpen
             )
         )
 
@@ -1561,6 +1564,7 @@ class MainActivity : ComponentActivity() {
             libraryOpen = false
             colorOpen = false
             paperOpen = false
+            viewAidsOpen = false
             fillOptionsOpen = false
             gestureSettingsOpen = false
             pressureOpen = false
@@ -1584,6 +1588,7 @@ class MainActivity : ComponentActivity() {
             engine.setSelectionVisibility(prefs.selectionMaskVisibility)
             engine.setSpeedDistance(prefs.speedDistancePx.toFloat())
             engine.setWorkspaceColor(prefs.workspaceColor ?: DEFAULT_WORKSPACE)
+            applyViewAids()
         }
         controller.simplifiedUndo = prefs.simplifiedUndo
         timelapse?.globallyDisabled = prefs.timelapseDisabled
@@ -2003,6 +2008,7 @@ class MainActivity : ComponentActivity() {
         actionsOpen = false
         copyMenuOpen = false
         paperOpen = false
+        viewAidsOpen = false
         fillOptionsOpen = false
         pressureOpen = false
         interfaceOpen = false
@@ -2189,7 +2195,12 @@ class MainActivity : ComponentActivity() {
             KeyAction.QuickMenu -> if (quickMenuAt != null) closeQuickMenu() else openQuickMenu(surfaceWidth / 2f, surfaceHeight / 2f, glide = false)
             KeyAction.Fullscreen -> fullscreen = !fullscreen
             KeyAction.DrawingGuide -> updateGuide(guide.copy(enabled = !guide.enabled))
-            KeyAction.Nudge -> transformTool?.apply { it.translated(cmd.dx.toFloat(), cmd.dy.toFloat()) }
+            KeyAction.MirrorView -> toggleMirrorView()
+            KeyAction.ValueView -> toggleValueView()
+            KeyAction.TraceLayers -> toggleTrace()
+            KeyAction.UprightView -> uprightView()
+            // Gespiegelt gezeigt läuft die Leinwand andersherum: der Pfeil gilt für das, was zu sehen ist.
+            KeyAction.Nudge -> transformTool?.apply { it.translated((if (viewAids.mirrored) -cmd.dx else cmd.dx).toFloat(), cmd.dy.toFloat()) }
             KeyAction.Modify -> Unit  // über Drücken und Loslassen, siehe onKeyDown/onKeyUp
         }
     }
@@ -2279,6 +2290,14 @@ class MainActivity : ComponentActivity() {
             QuickAction.DynamicBrushScaling -> {
                 updatePrefs(prefs.copy(dynamicBrushScaling = !prefs.dynamicBrushScaling))
                 showToggle(R.string.quick_action_dynamic_scaling, prefs.dynamicBrushScaling)
+            }
+            QuickAction.ValueView -> toggleValueView()
+            QuickAction.TraceLayers -> toggleTrace()
+            QuickAction.MirrorView -> toggleMirrorView()
+            QuickAction.UprightView -> uprightView()
+            QuickAction.LockRotation -> {
+                updatePrefs(prefs.copy(lockRotation = !prefs.lockRotation))
+                showToggle(R.string.view_lock_rotation, prefs.lockRotation)
             }
             QuickAction.LassoFill -> {
                 updatePrefs(prefs.copy(lassoFill = !prefs.lassoFill))
@@ -2717,6 +2736,53 @@ class MainActivity : ComponentActivity() {
     /** Papier der Leinwand (Spec 13 §3.2). */
     private var paperOpen by mutableStateOf(false)
 
+    /** Ansichtshilfen nur für den Bildschirm (Spec 13 §2.2); gelten, bis die Leinwand geschlossen wird. */
+    private var viewAidsOpen by mutableStateOf(false)
+    private var viewAids by mutableStateOf(ViewAidsState())
+
+    private fun updateViewAids(next: ViewAidsState) {
+        val mirror = next.mirrored != viewAids.mirrored
+        viewAids = next
+        if (mirror) {
+            val v = viewport
+            if (v != null) showView(v.flipped(surfaceWidth / 2f)) else fitCanvas()
+            viewportHudToken++
+        }
+        applyViewAids()
+    }
+
+    private fun applyViewAids() {
+        if (engine.isClosed) return
+        engine.setViewAids(if (viewAids.values) prefs.valueContrast else 0f, prefs.smoothZoom)
+        val trace = if (viewAids.trace) prefs.traceStrength else 0f
+        if (trace != engine.traceStrength) {
+            engine.traceStrength = trace
+            engine.setDocument(controller.document)
+        }
+    }
+
+    private fun toggleValueView() {
+        updateViewAids(viewAids.copy(values = !viewAids.values))
+        showToggle(R.string.view_values, viewAids.values)
+    }
+
+    private fun toggleTrace() {
+        if (!viewAids.trace && !controller.document.canTrace) return showNotice(getString(R.string.view_trace_unavailable))
+        updateViewAids(viewAids.copy(trace = !viewAids.trace))
+        showToggle(R.string.view_trace, viewAids.trace)
+    }
+
+    private fun toggleMirrorView() {
+        updateViewAids(viewAids.copy(mirrored = !viewAids.mirrored))
+        showToggle(R.string.view_mirror, viewAids.mirrored)
+    }
+
+    /** „Aufrecht": Drehung um die Bildschirmmitte zurücknehmen. */
+    private fun uprightView() {
+        viewport?.let { showView(it.upright(surfaceWidth / 2f, surfaceHeight / 2f)) }
+        viewportHudToken++
+    }
+
     /** Panel „Füllen" (Spec 13 §4.1). */
     private var fillOptionsOpen by mutableStateOf(false)
 
@@ -2855,7 +2921,7 @@ class MainActivity : ComponentActivity() {
                 return
             }
             val base = viewport ?: fittedViewport() ?: return
-            showView(base.transformed(focusX, focusY, panX, panY, scale, rotation))
+            showView(base.transformed(focusX, focusY, panX, panY, scale, if (prefs.lockRotation) 0f else rotation))
         }
 
         override fun onTransformEnd(fit: Boolean) {
@@ -2864,9 +2930,9 @@ class MainActivity : ComponentActivity() {
                 commitCamera3D()
                 return
             }
-            if (fit) {
+            if (fit && prefs.flickToFit) {
                 fitCanvas()
-            } else {
+            } else if (!prefs.lockRotation) {
                 viewport?.let { showView(it.snapped(surfaceWidth / 2f, surfaceHeight / 2f)) }
             }
             viewportHudToken++
@@ -2930,7 +2996,7 @@ class MainActivity : ComponentActivity() {
     private fun fittedViewport(): CanvasViewport? {
         val doc = document ?: return null
         if (surfaceWidth <= 0 || surfaceHeight <= 0) return null
-        if (!prefs.fitWithinInterface || fullscreen) return CanvasViewport.fit(surfaceWidth, surfaceHeight, doc.width, doc.height)
+        if (!prefs.fitWithinInterface || fullscreen) return CanvasViewport.fit(surfaceWidth, surfaceHeight, doc.width, doc.height, mirrored = viewAids.mirrored)
         // Erweiterte Einstellungen: zwischen oberer Leiste und Seitenleiste einpassen.
         val side = SIDEBAR_INSET.value * uiDensity
         return CanvasViewport.fit(
@@ -2939,15 +3005,19 @@ class MainActivity : ComponentActivity() {
             top = barHeightPx,
             right = safeEdges.right + if (prefs.rightHandedInterface) side else 0f,
             bottom = safeEdges.bottom,
+            mirrored = viewAids.mirrored,
         )
     }
 
-    /** Leinwand einpassen: ohne Ränder übernimmt das der Kern, mit Rändern bekommt er die errechnete Ansicht. */
+    /** Eingepasst, aber nicht so, wie der Kern es von selbst tut: er bekommt die errechnete Ansicht. */
+    private val ownFit: Boolean get() = (prefs.fitWithinInterface && !fullscreen) || viewAids.mirrored
+
+    /** Leinwand einpassen: ohne Ränder übernimmt das der Kern, mit Rändern oder gespiegelt bekommt er die errechnete Ansicht. */
     private fun fitCanvas() {
         viewport = null
         if (engine.isClosed) return
-        val inside = if (prefs.fitWithinInterface && !fullscreen) fittedViewport() else null
-        if (inside != null) engine.setView(inside.scale, inside.rotation, inside.originX, inside.originY) else engine.fitView()
+        val own = if (ownFit) fittedViewport() else null
+        if (own != null) engine.setView(own.scale, own.rotation, own.originX, own.originY, own.mirrored) else engine.fitView()
     }
 
     // Erweiterte Einstellungen: Ansicht pro Leinwand merken (Zoom, Drehung, Lage).
@@ -2958,7 +3028,7 @@ class MainActivity : ComponentActivity() {
     private fun storeView() {
         if (!::controller.isInitialized || openFailed) return
         val key = controller.document.id.value
-        val v = viewport
+        val v = viewport?.let { if (it.mirrored) it.flipped(surfaceWidth / 2f) else it }  // Spiegeln wird nicht gemerkt
         savedViews.edit().apply {
             if (prefs.rememberCanvasView && v != null) putString(key, "${v.scale},${v.rotation},${v.originX},${v.originY}") else remove(key)
         }.apply()
@@ -2977,7 +3047,7 @@ class MainActivity : ComponentActivity() {
     private fun showView(next: CanvasViewport) {
         viewport = next
         viewportHudVisible = true
-        if (!engine.isClosed) engine.setView(next.scale, next.rotation, next.originX, next.originY)
+        if (!engine.isClosed) engine.setView(next.scale, next.rotation, next.originX, next.originY, next.mirrored)
     }
 
     private fun updateColors(next: ColorState) {
@@ -3421,7 +3491,7 @@ class MainActivity : ComponentActivity() {
                                         surfaceWidth = v.width
                                         surfaceHeight = v.height
                                         if (changed) v.post {
-                                            if (viewport == null && prefs.fitWithinInterface) fitCanvas()
+                                            if (viewport == null && ownFit) fitCanvas()
                                             restoreView()
                                         }
                                     }
@@ -4305,7 +4375,7 @@ class MainActivity : ComponentActivity() {
                         // Bei offenen Panels und unteren Leisten ausgeblendet, damit der Begleiter keine Bedienelemente
                         // verdeckt.
                         val panelOpen = actionsOpen || layersOpen || libraryOpen || colorOpen ||
-                            paperOpen || fillOptionsOpen || pressureOpen || interfaceOpen || advancedOpen || shortcutsOpen || logOpen || bottomBarOpen
+                            paperOpen || viewAidsOpen || fillOptionsOpen || pressureOpen || interfaceOpen || advancedOpen || shortcutsOpen || logOpen || bottomBarOpen
                         if (prefs.singleTouchCompanion && !panelOpen) {
                             val density = LocalDensity.current
                             val at = companionOffset
@@ -4344,6 +4414,19 @@ class MainActivity : ComponentActivity() {
                                 onChange = ::updatePrefs,
                                 onClose = { fillOptionsOpen = false },
                                 modifier = Modifier.align(Alignment.Center).windowInsetsPadding(safe),
+                            )
+                        }
+                        if (viewAidsOpen && guideDoc != null) {
+                            ViewAidsPanel(
+                                state = viewAids,
+                                settings = prefs,
+                                canTrace = guideDoc.canTrace,
+                                flat = !is3DShown,
+                                onState = ::updateViewAids,
+                                onSettings = ::updatePrefs,
+                                onUpright = ::uprightView,
+                                onClose = { viewAidsOpen = false },
+                                modifier = Modifier.align(Alignment.TopStart).windowInsetsPadding(safe).padding(top = BAR_HEIGHT + 8.dp, start = 72.dp, bottom = 8.dp),
                             )
                         }
                         if (paperOpen && guideDoc != null) {
@@ -4598,8 +4681,11 @@ class MainActivity : ComponentActivity() {
                 MotionEvent.ACTION_MOVE -> {
                     val d = p - adjustDragStart
                     if (settings.kind == AdjustmentKind.MotionBlur) {
-                        if (d.getDistance() > 8f) {
-                            updateAdjust(settings.copy(angle = kotlin.math.atan2(d.y, d.x), amount = (d.getDistance() / (surfaceWidth * 0.5f)).coerceIn(0f, 1f)))
+                        val mapping = canvasMapping()
+                        if (d.getDistance() > 8f && mapping != null) {
+                            // Richtung auf der Leinwand: die Ansicht kann gedreht oder gespiegelt sein.
+                            val along = mapping.toCanvas(p) - mapping.toCanvas(adjustDragStart)
+                            updateAdjust(settings.copy(angle = kotlin.math.atan2(along.y, along.x), amount = (d.getDistance() / (surfaceWidth * 0.5f)).coerceIn(0f, 1f)))
                         }
                     } else if (settings.kind != AdjustmentKind.Curves) {
                         val range = 1f - settings.mainMin
@@ -5260,6 +5346,19 @@ class MainActivity : ComponentActivity() {
     }
 
     private var keyModifyDown = 0L
+
+    /** Beim Transformieren verschieben die Pfeiltasten; sonst nähme die Oberfläche sie vorher für den Fokus. */
+    @SuppressLint("RestrictedApi") // Öffentlich in Activity; nur die Zwischenklasse von androidx trägt den Vermerk.
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (event.action == android.view.KeyEvent.ACTION_DOWN && transformTool != null && textEditing == null && !engine.isClosed) {
+            val cmd = KeyboardShortcuts.command(event.keyCode, event.isCtrlPressed, event.isShiftPressed, event.isAltPressed, transforming = true)
+            if (cmd?.action == KeyAction.Nudge) {
+                runKey(cmd)
+                return true
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
 
     /**
      * Tastaturkürzel (R01 §5); im Kopieren-&-Einfügen-Menü wählen die Zifferntasten 1–6 den Eintrag. Beim Bearbeiten

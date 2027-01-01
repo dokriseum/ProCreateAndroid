@@ -77,6 +77,7 @@ public:
     bool readRegionNative(const rhi::Texture& texture, rhi::Rect region, void* out) override;
     void writeRegionNative(rhi::Texture& texture, rhi::Rect region, const void* pixels) override;
     void setColorProof(int32_t model) override { colorProof_ = model; }
+    void setValueView(float contrast) override { valueView_ = contrast; }
     bool readTexture(const rhi::Texture& texture, void* out) override;
 
     /// Von VulkanTexture: Objekte erst freigeben, wenn die GPU sie nicht mehr benutzt.
@@ -267,6 +268,7 @@ private:
     rhi::Transform2D quadTransform_;
     bool quadNearest_ = false;
     int32_t colorProof_ = 0;
+    float valueView_ = 0.0f;
 };
 
 }  // namespace atelier::vulkan

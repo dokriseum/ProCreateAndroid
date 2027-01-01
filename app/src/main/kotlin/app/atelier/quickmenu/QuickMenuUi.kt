@@ -301,6 +301,11 @@ fun quickActionLabel(action: QuickAction): String = stringResource(
         QuickAction.Reference -> R.string.quick_action_reference
         QuickAction.DynamicBrushScaling -> R.string.quick_action_dynamic_scaling
         QuickAction.LassoFill -> R.string.quick_action_lasso_fill
+        QuickAction.ValueView -> R.string.view_values
+        QuickAction.TraceLayers -> R.string.view_trace
+        QuickAction.MirrorView -> R.string.view_mirror
+        QuickAction.UprightView -> R.string.view_upright
+        QuickAction.LockRotation -> R.string.view_lock_rotation
         QuickAction.SingleFingerPan -> R.string.quick_action_single_pan
         QuickAction.SingleFingerZoom -> R.string.quick_action_single_zoom
         QuickAction.Paint -> R.string.quick_action_paint

@@ -16,6 +16,7 @@ internal interface EngineNative {
     fun deepColor(handle: Long): Boolean = false
     /** Druckvorschau (Spec 05 §4): 0 = aus, 1 = gestrichen, 2 = ungestrichen. */
     fun setColorProof(handle: Long, model: Int) {}
+    fun setViewAids(handle: Long, values: Float, smoothZoom: Boolean) {}
     /** Wie [readImage] im Speicherformat der Ebenen; int[]{Breite, Höhe, 1 = RGBA16F}. */
     fun readImageNative(handle: Long): Array<Any>? = null
     /** Wie [readImageNative] ohne sichtbares Papier; [deep] = im Speicherformat der Ebenen. */
@@ -107,7 +108,7 @@ internal interface EngineNative {
     fun stopRecording(handle: Long): String
     fun requestColorSample(handle: Long, x: Float, y: Float, activeLayerOnly: Boolean, size: Int): Long
     fun takeColorSample(handle: Long, out: FloatArray): Long
-    fun setView(handle: Long, fit: Boolean, scale: Float, rotation: Float, originX: Float, originY: Float)
+    fun setView(handle: Long, fit: Boolean, scale: Float, rotation: Float, originX: Float, originY: Float, mirrored: Boolean)
     fun swapPixels(handle: Long, record: Long)
     fun retainHistory(handle: Long, layers: LongArray, records: LongArray)
 
@@ -192,6 +193,7 @@ internal object JniEngineNative : EngineNative {
     override fun create(width: Int, height: Int, deepColor: Boolean): Long = nativeCreate(width, height, deepColor)
     override fun deepColor(handle: Long): Boolean = nativeDeepColor(handle)
     override fun setColorProof(handle: Long, model: Int) = nativeSetColorProof(handle, model)
+    override fun setViewAids(handle: Long, values: Float, smoothZoom: Boolean) = nativeSetViewAids(handle, values, smoothZoom)
     override fun readImageNative(handle: Long): Array<Any>? = nativeReadImageNative(handle)
     override fun readImagePlain(handle: Long, deep: Boolean): Array<Any>? = nativeReadImagePlain(handle, deep)
     override fun setPaper(handle: Long, image: Int, scale: Float, strength: Float, tooth: Float, visibility: Float) =
@@ -266,8 +268,8 @@ internal object JniEngineNative : EngineNative {
     override fun fillCommit(handle: Long, record: Long) = nativeFillCommit(handle, record)
     override fun fillCancel(handle: Long, record: Long) = nativeFillCancel(handle, record)
     override fun fillCommitting(handle: Long): Boolean = nativeFillCommitting(handle)
-    override fun setView(handle: Long, fit: Boolean, scale: Float, rotation: Float, originX: Float, originY: Float) =
-        nativeSetView(handle, fit, scale, rotation, originX, originY)
+    override fun setView(handle: Long, fit: Boolean, scale: Float, rotation: Float, originX: Float, originY: Float, mirrored: Boolean) =
+        nativeSetView(handle, fit, scale, rotation, originX, originY, mirrored)
     override fun setBrush(
         handle: Long, diameter: Float, opacity: Float, argb: Int, tool: Int, floats: FloatArray, ints: IntArray,
         secondaryArgb: Int, dualFloats: FloatArray?, dualInts: IntArray?, combineMode: Int,
@@ -332,6 +334,7 @@ internal object JniEngineNative : EngineNative {
     private external fun nativeCreate(width: Int, height: Int, deepColor: Boolean): Long
     private external fun nativeDeepColor(handle: Long): Boolean
     private external fun nativeSetColorProof(handle: Long, model: Int)
+    private external fun nativeSetViewAids(handle: Long, values: Float, smoothZoom: Boolean)
     private external fun nativeReadImageNative(handle: Long): Array<Any>?
     private external fun nativeReadImagePlain(handle: Long, deep: Boolean): Array<Any>?
     private external fun nativeSetPaper(handle: Long, image: Int, scale: Float, strength: Float, tooth: Float, visibility: Float)
@@ -373,7 +376,7 @@ internal object JniEngineNative : EngineNative {
     private external fun nativeTransformBounds(handle: Long): FloatArray?
     private external fun nativeReadSelection(handle: Long): Array<Any>?
     private external fun nativeSetView(
-        handle: Long, fit: Boolean, scale: Float, rotation: Float, originX: Float, originY: Float,
+        handle: Long, fit: Boolean, scale: Float, rotation: Float, originX: Float, originY: Float, mirrored: Boolean,
     )
     private external fun nativeSetBrush(
         handle: Long, diameter: Float, opacity: Float, argb: Int, tool: Int, floats: FloatArray, ints: IntArray,

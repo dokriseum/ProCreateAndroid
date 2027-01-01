@@ -36,6 +36,12 @@ enum class KeyAction {
     Fullscreen,
     DrawingGuide,
 
+    /** Ansichtshilfen (Spec 13 §2.2). */
+    MirrorView,
+    ValueView,
+    TraceLayers,
+    UprightView,
+
     /** Im Transformieren: um einen Pixel verschieben. */
     Nudge,
 }
@@ -93,6 +99,10 @@ object KeyboardShortcuts {
             KeyEvent.KEYCODE_C -> KeyCommand(KeyAction.Colors)
             KeyEvent.KEYCODE_M, KeyEvent.KEYCODE_ALT_LEFT, KeyEvent.KEYCODE_ALT_RIGHT -> KeyCommand(KeyAction.Modify)
             KeyEvent.KEYCODE_SPACE -> KeyCommand(KeyAction.QuickMenu)
+            KeyEvent.KEYCODE_F -> KeyCommand(KeyAction.MirrorView)
+            KeyEvent.KEYCODE_G -> KeyCommand(KeyAction.ValueView)
+            KeyEvent.KEYCODE_T -> KeyCommand(KeyAction.TraceLayers)
+            KeyEvent.KEYCODE_R -> KeyCommand(KeyAction.UprightView)
             else -> null
         }
     }
@@ -115,6 +125,10 @@ object KeyboardShortcuts {
             Entry(R.string.keys_actions, KeyEvent.KEYCODE_K, KeyEvent.META_CTRL_ON),
             Entry(R.string.keys_fullscreen, KeyEvent.KEYCODE_0, KeyEvent.META_CTRL_ON),
             Entry(R.string.keys_drawing_guide, KeyEvent.KEYCODE_SEMICOLON, KeyEvent.META_CTRL_ON),
+            Entry(R.string.view_mirror, KeyEvent.KEYCODE_F),
+            Entry(R.string.view_values, KeyEvent.KEYCODE_G),
+            Entry(R.string.view_trace, KeyEvent.KEYCODE_T),
+            Entry(R.string.view_upright, KeyEvent.KEYCODE_R),
             Entry(R.string.keys_layers, KeyEvent.KEYCODE_L),
             Entry(R.string.keys_colors, KeyEvent.KEYCODE_C),
             Entry(R.string.keys_quick_menu, KeyEvent.KEYCODE_SPACE),

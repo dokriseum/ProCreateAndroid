@@ -97,6 +97,22 @@ class InterfaceSettingsTest {
     }
 
     @Test
+    fun `Ansichtshilfen werden gespeichert und begrenzt`() {
+        val d = InterfaceSettings()
+        assertEquals(0.7f, d.traceStrength)
+        assertFalse(d.smoothZoom, "Standard: Pixel sichtbar")
+        assertTrue(d.flickToFit)
+        val file = File(dir, "einstellungen.json")
+        val s = d.copy(valueContrast = 1.5f, traceStrength = 0.4f, smoothZoom = true, lockRotation = true, flickToFit = false)
+        InterfaceStore(file).save(s)
+        assertEquals(s, InterfaceStore(file).load())
+        file.writeText("""{"format":"atelier.settings","version":1,"valueContrast":9,"traceStrength":0}""")
+        val limited = InterfaceStore(file).load()
+        assertEquals(InterfaceSettings.MAX_CONTRAST, limited.valueContrast)
+        assertEquals(InterfaceSettings.MIN_TRACE, limited.traceStrength)
+    }
+
+    @Test
     fun `Barrierefreiheit und erweiterte Einstellungen werden gespeichert und begrenzt`() {
         val d = InterfaceSettings()
         assertTrue(d.simplifiedUndo, "Vereinfachtes Rückgängig ist standardmäßig an")

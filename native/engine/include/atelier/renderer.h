@@ -46,6 +46,17 @@ struct ViewTransform {
     float rotation = 0.0f;
     float originX = 0.0f;
     float originY = 0.0f;
+    bool mirrored = false;  ///< waagerecht gespiegelt gezeigt (Spec 13 §2.2): erst spiegeln, dann drehen
+
+    bool operator==(const ViewTransform&) const = default;
+};
+
+/// Ansichtshilfen nur für den Bildschirm (Spec 13 §2.2).
+struct ViewAids {
+    float values = 0.0f;      ///< Werteansicht: 0 = aus, sonst der Kontrast (1 = unverändert)
+    bool smoothZoom = false;  ///< auch über kNearestZoom geglättet statt mit sichtbaren Pixeln
+
+    bool operator==(const ViewAids&) const = default;
 };
 
 /// Abbildung zwischen Leinwand- und Bildschirmpixeln: eingepasst und zentriert oder nach einer ViewTransform.
@@ -55,6 +66,7 @@ struct CanvasLayout {
     float rotation = 0.0f;
     float originX = 0.0f;  ///< Bildschirmlage des Leinwandpunkts (0, 0)
     float originY = 0.0f;
+    bool mirrored = false;
 
     rhi::Transform2D transform() const;
     /// Umkehrung von transform(): Bildschirm- → Leinwandpixel.
@@ -95,6 +107,9 @@ public:
     /// Druckvorschau einer CMYK-Leinwand (ColorProof, atelier/color_proof.h); 0 = aus.
     void setColorProof(int32_t model);
     int32_t colorProof() const { return colorProof_; }
+    /// Werteansicht und Glättung; wirken nur in der 2D-Anzeige, nie auf gelesene Bilder.
+    void setViewAids(const ViewAids& aids);
+    const ViewAids& viewAids() const { return viewAids_; }
 
     /// Mindestabstand der Leinwand zum Oberflächenrand in Pixeln.
     static constexpr float kCanvasMargin = 24.0f;
@@ -208,7 +223,7 @@ public:
     std::vector<uint8_t> readLayerTile(rhi::Device& device, int64_t layerId, size_t tile);
     /// Pipette (Spec 05 §2): Mittelwert von size × size Leinwandpixeln um (canvasX, canvasY), premultiplied 0..1 –
     /// aus dem fertigen Bild (mit Hintergrund) oder nur aus der aktiven Ebene. Außerhalb der Leinwand nullopt;
-    /// Pixel außerhalb zählen nicht mit.
+    /// Pixel außerhalb zählen nicht mit. Durchpausen verfälscht die Farbe nicht.
     std::optional<rhi::Color> sampleColor(rhi::Device& device, float canvasX, float canvasY, bool activeLayerOnly,
                                           int32_t size);
     /// Speichern (Spec 09 §1): Tiles der Ebenen des Dokuments, die sich seit dem letzten Aufruf geändert haben, und
@@ -572,6 +587,25 @@ private:
         bool includeHidden = false;  ///< Zusammenführen: auch ausgeblendete Ebenen (kein Inhalt geht verloren)
         bool stroke = false;         ///< laufenden Strich auf der aktiven Ebene bzw. Maske zeigen
     };
+    /// Solange es lebt, gelten Deckkraft und Farbe laut Dokument statt der angezeigten; fadedOnly = nur wo Durchpausen
+    /// die Deckkraft senkt.
+    class TrueLayers {
+    public:
+        TrueLayers(std::vector<TileLayer>& layers, bool fadedOnly);
+        ~TrueLayers();
+        TrueLayers(const TrueLayers&) = delete;
+        TrueLayers& operator=(const TrueLayers&) = delete;
+        bool changed() const { return !shown_.empty(); }
+
+    private:
+        struct Shown {
+            size_t index;
+            float opacity;
+            bool tinted;
+        };
+        std::vector<TileLayer>& layers_;
+        std::vector<Shown> shown_;
+    };
     /// Ziel des Zusammensetzens: Ping-Pong-Paar einer Ebene der Gruppen-Schachtelung. external = das Bild liegt noch im
     /// Eingang backdrop (z. B. Cache unten); der erste Zeichenaufruf liest von dort.
     struct Target {
@@ -613,6 +647,8 @@ private:
     rhi::Texture* scratchAt(int level, int index) const;
     void ensureLevel(rhi::Device& device, int level);
     void compose(rhi::Device& device);
+    /// Füllt zoomTexture_ und zoomArea_, wenn geglättet über kNearestZoom gezeigt wird.
+    void gatherZoom(rhi::Device& device, const CanvasLayout& layout, SurfaceSize surface);
     void rebuildBelow(rhi::Device& device, size_t tile);
     void rebuildAbove(rhi::Device& device, size_t tile);
     void composeFinal(rhi::Device& device, size_t tile);
@@ -864,6 +900,9 @@ private:
     rhi::TextureFormat pageFormat_ = rhi::TextureFormat::RGBA8;   ///< Format der Ebenen- und Zwischenseiten
     bool formatChosen_ = false;  ///< pageFormat_ beim ersten init festgelegt
     int32_t colorProof_ = 0;
+    ViewAids viewAids_;
+    std::unique_ptr<rhi::Texture> zoomTexture_;  ///< sichtbarer Ausschnitt 1:1 für geglätteten starken Zoom
+    rhi::Rect zoomArea_;                         ///< Leinwandbereich in zoomTexture_; leer = nicht benutzt
     bool strokeVisible_ = false;  ///< Strich-Puffer hat Inhalt des laufenden Strichs
 
     // Bereichsweises Neuzeichnen im Front-Buffer-Betrieb

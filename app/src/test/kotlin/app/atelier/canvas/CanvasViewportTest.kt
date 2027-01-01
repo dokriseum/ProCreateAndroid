@@ -66,6 +66,56 @@ class CanvasViewportTest {
     }
 
     @Test
+    fun `Spiegeln kehrt das Bild am Bildschirm um und laesst sich zuruecknehmen`() {
+        val view = fit.transformed(400f, 200f, 30f, -20f, 2.5f, 0.6f)
+        val mirrored = view.flipped(500f)
+        for ((x, y) in listOf(0f to 0f, 300f to 1200f, 2048f to 10f)) {
+            assertEquals(1000f - view.screenX(x, y), mirrored.screenX(x, y), 1e-2f)
+            assertEquals(view.screenY(x, y), mirrored.screenY(x, y), 1e-2f)
+            assertEquals(x, mirrored.canvasX(mirrored.screenX(x, y), mirrored.screenY(x, y)), 1e-1f)
+            assertEquals(y, mirrored.canvasY(mirrored.screenX(x, y), mirrored.screenY(x, y)), 1e-1f)
+        }
+        val back = mirrored.flipped(500f)
+        assertEquals(view.originX, back.originX, 1e-3f)
+        assertEquals(view, back.copy(originX = view.originX))
+    }
+
+    @Test
+    fun `Gespiegelt folgen Zoom, Drehen und Verschieben weiter den Fingern`() {
+        val mirrored = fit.flipped(500f)
+        val cx = mirrored.canvasX(420f, 210f)
+        val cy = mirrored.canvasY(420f, 210f)
+        val moved = mirrored.transformed(420f, 210f, 15f, 25f, 1.7f, 0.3f)
+        assertTrue(moved.mirrored)
+        assertEquals(435f, moved.screenX(cx, cy), 1e-2f)
+        assertEquals(235f, moved.screenY(cx, cy), 1e-2f)
+        assertEquals(0.3f, moved.rotation, 1e-6f)
+    }
+
+    @Test
+    fun `Gespiegelt eingepasst liegt die Leinwand an derselben Stelle`() {
+        val plain = CanvasViewport.fit(1000, 800, 900, 700, left = 64f, top = 52f)
+        val mirrored = CanvasViewport.fit(1000, 800, 900, 700, left = 64f, top = 52f, mirrored = true)
+        assertEquals(plain.screenX(0f, 0f), mirrored.screenX(900f, 0f), 1e-2f)
+        assertEquals(plain.screenX(900f, 0f), mirrored.screenX(0f, 0f), 1e-2f)
+        assertEquals(plain.screenY(0f, 700f), mirrored.screenY(0f, 700f), 1e-2f)
+    }
+
+    @Test
+    fun `Aufrecht dreht um die Bildschirmmitte zurueck`() {
+        for (view in listOf(fit.transformed(200f, 500f, 0f, 0f, 2f, 2.1f), fit.transformed(200f, 500f, 0f, 0f, 2f, 2.1f).flipped(500f))) {
+            val cx = view.canvasX(500f, 300f)
+            val cy = view.canvasY(500f, 300f)
+            val upright = view.upright(500f, 300f)
+            assertEquals(0, upright.degrees)
+            assertEquals(view.scale, upright.scale)
+            assertEquals(view.mirrored, upright.mirrored)
+            assertEquals(500f, upright.screenX(cx, cy), 1e-2f)
+            assertEquals(300f, upright.screenY(cx, cy), 1e-2f)
+        }
+    }
+
+    @Test
     fun `Einpassen zwischen den Leisten nutzt nur den freien Bereich`() {
         val full = CanvasViewport.fit(1000, 800, 1000, 1000)
         val inside = CanvasViewport.fit(1000, 800, 1000, 1000, left = 64f, top = 52f)

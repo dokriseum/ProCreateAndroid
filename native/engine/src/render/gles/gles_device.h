@@ -60,6 +60,7 @@ public:
     bool readRegionNative(const rhi::Texture& texture, rhi::Rect region, void* out) override;
     void writeRegionNative(rhi::Texture& texture, rhi::Rect region, const void* pixels) override;
     void setColorProof(int32_t model) override { colorProof_ = model; }
+    void setValueView(float contrast) override { valueView_ = contrast; }
     uint64_t lastFrameId() const override { return lastFrameId_; }
     rhi::PresentStatus queryPresentTime(uint64_t frameId, int64_t& presentNanos) override;
 
@@ -101,7 +102,9 @@ private:
     GLint quadViewport_ = -1;
     GLint quadYSign_ = -1;
     GLint quadProof_ = -1;
+    GLint quadValue_ = -1;
     int32_t colorProof_ = 0;
+    float valueView_ = 0.0f;
     GLint quadTexture_ = -1;
     GLint quadSource_ = -1;
     GLint quadClamp_ = -1;

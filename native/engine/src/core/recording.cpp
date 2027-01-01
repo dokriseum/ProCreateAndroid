@@ -271,6 +271,7 @@ Json Recording::toJson() const {
                     view["rotation"] = e.view->rotation;
                     view["originX"] = e.view->originX;
                     view["originY"] = e.view->originY;
+                    if (e.view->mirrored) view["mirrored"] = true;
                 } else {
                     view["fit"] = true;
                 }
@@ -336,7 +337,7 @@ bool Recording::fromJson(const Json& json, Recording& out, std::string* error) {
             if (!e["fit"].boolean(false)) {
                 event.view = ViewTransform{static_cast<float>(e.get("scale", 1.0)), static_cast<float>(e.get("rotation", 0.0)),
                                            static_cast<float>(e.get("originX", 0.0)),
-                                           static_cast<float>(e.get("originY", 0.0))};
+                                           static_cast<float>(e.get("originY", 0.0)), e["mirrored"].boolean(false)};
             }
         } else if (type == "image") {
             event.kind = RecordedEvent::Kind::Image;

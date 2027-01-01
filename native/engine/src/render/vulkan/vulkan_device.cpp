@@ -62,8 +62,9 @@ struct QuadParams {
     float ySign;
     float viewport[2];
     float proof;
+    float value;
 };
-static_assert(sizeof(QuadParams) == 92 && offsetof(QuadParams, proof) == 88, "Layout wie quad.glsl");
+static_assert(sizeof(QuadParams) == 96 && offsetof(QuadParams, proof) == 88, "Layout wie quad.glsl");
 
 struct DabParams {
     float color[4];
@@ -1888,6 +1889,7 @@ void VulkanDevice::drawTexturedQuad(const rhi::Texture& texture, rhi::Rect desti
     p.viewport[0] = static_cast<float>(targetSize_.width);
     p.viewport[1] = static_cast<float>(targetSize_.height);
     p.proof = static_cast<float>(colorProof_);
+    p.value = valueView_;
     const bool nearest = quadNearest_ && t.desc().filter != rhi::TextureFilter::Nearest;
     const VkSampler s = nearest ? sampler(false, t.desc().repeat, false) : samplerFor(t);
     bindDraw(Program::Quad, Blend::Over, &p, sizeof(p), {&t, nullptr, nullptr}, {s, VK_NULL_HANDLE, VK_NULL_HANDLE});

@@ -292,6 +292,13 @@ enum class QuickAction {
     LayerOpacity,
     /** Lasso-Füllung für alle Pinsel an/aus (Spec 13 §3.1). */
     LassoFill,
+    /** Ansichtshilfen, nur für den Bildschirm (Spec 13 §2.2). */
+    ValueView,
+    TraceLayers,
+    MirrorView,
+    /** Drehung der Ansicht zurücknehmen. */
+    UprightView,
+    LockRotation,
     ;
 
     /** Gruppe im Belegen-Menü (R01 §7). */
@@ -301,7 +308,8 @@ enum class QuickAction {
             DrawingGuide, AssistedDrawing, QuickShapeToggle, QuickShapeStroke, PageAssist, NextPage, PreviousPage,
             AnimationAssist, NextFrame, PreviousFrame, OnionSkin ->
                 QuickActionCategory.Guides
-            ActualSize, FitScreen, Fullscreen, Reference, DynamicBrushScaling, SingleFingerPan, SingleFingerZoom, ProjectCanvas ->
+            ActualSize, FitScreen, Fullscreen, Reference, DynamicBrushScaling, SingleFingerPan, SingleFingerZoom, ProjectCanvas,
+            ValueView, TraceLayers, MirrorView, UprightView, LockRotation ->
                 QuickActionCategory.View
             Paint, Erase, Smudge, Eyedropper, Recolor, Select, Transform, Liquify, Clone, Adjustments,
             HueSaturationBrightness, ColorBalance, Curves, GaussianBlur, InvertSelection, Deselect -> QuickActionCategory.Tools

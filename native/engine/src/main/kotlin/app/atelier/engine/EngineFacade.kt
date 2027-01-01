@@ -6,6 +6,7 @@ import app.atelier.core.document.Document
 import app.atelier.core.document.currentPage
 import app.atelier.core.document.isPageHidden
 import app.atelier.core.document.onionSkins
+import app.atelier.core.document.traceFactors
 import app.atelier.core.document.pageOf
 import app.atelier.core.document.DocumentRenderer
 import app.atelier.core.document.DrawingGuide
@@ -64,6 +65,19 @@ class EngineFacade internal constructor(
         native.setColorProof(handle, model)
     }
 
+    /**
+     * Ansichtshilfen nur für den Bildschirm (Spec 13 §2.2): Werteansicht mit [valueContrast] (0 = aus, 1 = unverändert)
+     * und [smoothZoom], Glättung auch über 400 %.
+     */
+    fun setViewAids(valueContrast: Float, smoothZoom: Boolean) {
+        checkUsable()
+        require(valueContrast >= 0f) { "Kontrast darf nicht negativ sein" }
+        native.setViewAids(handle, valueContrast, smoothZoom)
+    }
+
+    /** Durchpausen (Spec 13 §2.2): so weit treten die übrigen Ebenen zurück, 0 = aus. Gilt ab dem nächsten [setDocument]. */
+    var traceStrength: Float = 0f
+
     init {
         check(handle != 0L) { "Native-Engine konnte nicht erzeugt werden" }
     }
@@ -120,7 +134,7 @@ class EngineFacade internal constructor(
      */
     override fun setDocument(document: Document) {
         checkUsable()
-        val entries = nativeEntries(document)
+        val entries = nativeEntries(document, traceStrength)
         val structure = LongArray(entries.size * 3)
         entries.forEachIndexed { i, e ->
             structure[i * 3] = e.kind.toLong()
@@ -439,18 +453,19 @@ class EngineFacade internal constructor(
 
     /**
      * Ansicht der Leinwand: Leinwandpunkt (0, 0) bei ([originX], [originY]) in Oberflächenpixeln, gedreht um
-     * [rotation] (Bogenmaß, im Uhrzeigersinn), [scale] Oberflächenpixel pro Leinwandpixel.
+     * [rotation] (Bogenmaß, im Uhrzeigersinn), [scale] Oberflächenpixel pro Leinwandpixel; [mirrored] = vor dem Drehen
+     * waagerecht gespiegelt.
      */
-    fun setView(scale: Float, rotation: Float, originX: Float, originY: Float) {
+    fun setView(scale: Float, rotation: Float, originX: Float, originY: Float, mirrored: Boolean = false) {
         checkUsable()
         require(scale > 0f) { "Zoom muss positiv sein" }
-        native.setView(handle, false, scale, rotation, originX, originY)
+        native.setView(handle, false, scale, rotation, originX, originY, mirrored)
     }
 
     /** Leinwand wieder eingepasst und zentriert zeigen. */
     fun fitView() {
         checkUsable()
-        native.setView(handle, true, 1f, 0f, 0f, 0f)
+        native.setView(handle, true, 1f, 0f, 0f, 0f, false)
     }
 
     /**
@@ -830,7 +845,7 @@ internal data class NativeLayerEntry(
     val parent: Long,
     /**
      * 1 Alpha-Sperre, 2 Clipping, 4 Referenz, 8 Durchreichen, 16 durch Solo ausgeblendet, 32 privat; nur Anzeige:
-     * 64 trotz Ausblenden gezeigt (Zwiebelhaut), 128 in [view] eingefärbt
+     * 64 trotz Ausblenden gezeigt (Zwiebelhaut), 128 in [view] eingefärbt, 256 durch Durchpausen abgeschwächt
      */
     val flags: Int,
     /** Nur Anzeige: ARGB, A = Deckkraft-Faktor, RGB = Farbe bei Flag 128; 0 = unverändert. */
@@ -843,8 +858,9 @@ private fun viewWord(opacity: Float, color: Int): Int {
     return (a shl 24) or (color and 0xFFFFFF)
 }
 
-internal fun nativeEntries(document: Document): List<NativeLayerEntry> {
+internal fun nativeEntries(document: Document, traceStrength: Float = 0f): List<NativeLayerEntry> {
     val skins = document.onionSkins()
+    val traced = document.traceFactors(traceStrength)
     val current = if (document.animationAssist) document.currentPage.id else null
     return document.layers.flatMap { layer ->
         val flags = (if (layer.alphaLock) 1 else 0) or (if (layer.clipping) 2 else 0) or (if (layer.reference) 4 else 0) or
@@ -861,9 +877,11 @@ internal fun nativeEntries(document: Document): List<NativeLayerEntry> {
             onion != null && page -> viewWord(onion.opacity, onion.color)
             document.animationAssist && document.animation.blendPrimary && page && layer.id == current &&
                 document.animation.onionFrames > 0 -> viewWord(0.5f, 0)
+            layer.id in traced -> viewWord(traced.getValue(layer.id), 0)
             else -> 0
         }
-        val viewFlags = (if (onion != null) 64 else 0) or (if (onion != null && page) 128 else 0)
+        val viewFlags = (if (onion != null) 64 else 0) or (if (onion != null && page) 128 else 0) or
+            (if (layer.id in traced) 256 else 0)
         val own = NativeLayerEntry(
             // Textebenen nimmt der Kern wie gesperrte: Striche malen nicht hinein, ihre Pixel entstehen aus dem Text.
             layer.id.value, visible, layer.opacity, layer.blendMode.code, layer.locked || layer.isText,

@@ -664,7 +664,9 @@ fun ViewportHud(viewport: CanvasViewport, modifier: Modifier = Modifier) {
         color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.85f),
     ) {
         Text(
-            stringResource(R.string.viewport_hud, viewport.zoomPercent, viewport.degrees),
+            stringResource(
+                if (viewport.mirrored) R.string.viewport_hud_mirrored else R.string.viewport_hud, viewport.zoomPercent, viewport.degrees,
+            ),
             color = MaterialTheme.colorScheme.inverseOnSurface,
             style = MaterialTheme.typography.labelLarge,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),

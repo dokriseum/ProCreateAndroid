@@ -103,6 +103,16 @@ data class InterfaceSettings(
     val workspaceColor: Int? = null,
     /** Größe der Oberfläche; 1 = wie vom System vorgegeben. */
     val interfaceScale: Float = 1f,
+    /** Ansicht (Spec 13 §2.2), nur für den Bildschirm: Kontrast der Werteansicht … */
+    val valueContrast: Float = 1f,
+    /** … wie weit beim Durchpausen die übrigen Ebenen zurücktreten … */
+    val traceStrength: Float = DEFAULT_TRACE,
+    /** … und ob auch über 400 % geglättet wird, statt die Pixel zu zeigen. */
+    val smoothZoom: Boolean = false,
+    /** Zwei Finger zoomen und verschieben, drehen die Leinwand aber nicht. */
+    val lockRotation: Boolean = false,
+    /** Schnelles Zusammenziehen passt die Leinwand ein. */
+    val flickToFit: Boolean = true,
     /** Kurzer Hinweis, welcher Schritt zurückgenommen oder wiederholt wurde. */
     val undoHints: Boolean = true,
 ) {
@@ -141,6 +151,8 @@ data class InterfaceSettings(
         speedDistancePx = speedDistancePx.coerceIn(MIN_SPEED_DISTANCE, MAX_SPEED_DISTANCE),
         autoHidePauseMs = autoHidePauseMs.coerceIn(MIN_HIDE_PAUSE_MS, MAX_HIDE_PAUSE_MS),
         interfaceScale = if (interfaceScale.isFinite()) interfaceScale.coerceIn(MIN_SCALE, MAX_SCALE) else 1f,
+        valueContrast = if (valueContrast.isFinite()) valueContrast.coerceIn(MIN_CONTRAST, MAX_CONTRAST) else 1f,
+        traceStrength = if (traceStrength.isFinite()) traceStrength.coerceIn(MIN_TRACE, 1f) else DEFAULT_TRACE,
         companionX = companionX?.takeIf { it.isFinite() },
         companionY = companionY?.takeIf { it.isFinite() },
     )
@@ -158,6 +170,10 @@ data class InterfaceSettings(
         const val MAX_HIDE_PAUSE_MS = 3000
         const val MIN_SCALE = 0.8f
         const val MAX_SCALE = 1.3f
+        const val MIN_CONTRAST = 0.5f
+        const val MAX_CONTRAST = 2f
+        const val DEFAULT_TRACE = 0.7f
+        const val MIN_TRACE = 0.1f
         const val DEFAULT_SPEED_DISTANCE = 2500
         const val MIN_SPEED_DISTANCE = 250
         const val MAX_SPEED_DISTANCE = 10000

@@ -83,8 +83,8 @@ class EngineFacadeTest {
             background = backgroundArgb to backgroundVisible
             return true
         }
-        override fun setView(handle: Long, fit: Boolean, scale: Float, rotation: Float, originX: Float, originY: Float) {
-            calls += if (fit) "fit" else "view($scale,$rotation,$originX,$originY)"
+        override fun setView(handle: Long, fit: Boolean, scale: Float, rotation: Float, originX: Float, originY: Float, mirrored: Boolean) {
+            calls += if (fit) "fit" else "view($scale,$rotation,$originX,$originY" + (if (mirrored) ",gespiegelt)" else ")")
         }
         var brushFloats = FloatArray(0)
         var brushInts = IntArray(0)
@@ -478,7 +478,8 @@ class EngineFacadeTest {
         val engine = EngineFacade(native)
         engine.setView(2f, 0.5f, 10f, 20f)
         engine.fitView()
-        assertEquals(listOf("create", "view(2.0,0.5,10.0,20.0)", "fit"), native.calls)
+        engine.setView(2f, 0.5f, 10f, 20f, mirrored = true)
+        assertEquals(listOf("create", "view(2.0,0.5,10.0,20.0)", "fit", "view(2.0,0.5,10.0,20.0,gespiegelt)"), native.calls)
         assertThrows<IllegalArgumentException> { engine.setView(0f, 0f, 0f, 0f) }
     }
 
@@ -929,6 +930,22 @@ class EngineFacadeTest {
         // Ausgabe eines Frames: keine Zwiebelhaut, keine Mischung.
         val out = nativeEntries(doc.frameForOutput(LayerId(2)))
         assertTrue(out.all { it.flags and 192 == 0 && it.view == 0 })
+    }
+
+    @Test
+    fun `Durchpausen geht nur als Anzeige-Kennzeichen an den Kern`() {
+        val doc = Document.create(DocumentId.random(), 100, 100, "1").addLayer("2")
+        val entries = nativeEntries(doc, traceStrength = 0.6f)
+        assertEquals(listOf(256, 0), entries.map { it.flags })
+        assertEquals(listOf(102 shl 24, 0), entries.map { it.view })
+        assertEquals(listOf(1f, 1f), entries.map { it.opacity }, "die Deckkraft laut Dokument bleibt")
+        assertTrue(nativeEntries(doc).all { it.flags == 0 && it.view == 0 })
+        // Der Stand gilt ab dem nächsten Abgleich.
+        val native = FakeNative()
+        val engine = EngineFacade(native)
+        engine.traceStrength = 0.6f
+        engine.setDocument(doc)
+        assertEquals(256L, native.structure[2] and 0xFFFFFFFFL)
     }
 
     @Test

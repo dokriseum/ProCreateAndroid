@@ -1277,6 +1277,75 @@ TEST(RendererView, LeinwandWirdMitDerAnsichtGezeichnetUndEinpassenStelltZurueck)
     EXPECT_EQ(bounds(f.lastScreenQuads()), fitted);
 }
 
+TEST(RendererView, GespiegelteAnsichtBildetHinUndZurueckAb) {
+    const float kAngle = 0.4f;
+    const atelier::CanvasLayout plain = Renderer::layoutOf({1000, 1000}, {2.0f, kAngle, 300.0f, 80.0f});
+    // Am Bildschirm um x = 500 gespiegelt: Drehung andersherum, Ursprung gespiegelt (wie CanvasViewport.flipped).
+    const atelier::CanvasLayout mirrored = Renderer::layoutOf({1000, 1000}, {2.0f, -kAngle, 700.0f, 80.0f, true});
+    for (const auto& [x, y] : std::vector<std::pair<float, float>>{{0, 0}, {120, 40}, {900, 700}}) {
+        const float sx = mirrored.screenX(x, y);
+        const float sy = mirrored.screenY(x, y);
+        EXPECT_NEAR(sx, 1000.0f - plain.screenX(x, y), 1e-2f);
+        EXPECT_NEAR(sy, plain.screenY(x, y), 1e-2f);
+        const auto back = mirrored.toCanvas(sx, sy, 1.0f);
+        EXPECT_NEAR(back.x, x, 1e-2f);
+        EXPECT_NEAR(back.y, y, 1e-2f);
+        EXPECT_NEAR(mirrored.inverse().mapX(sx, sy), x, 1e-2f);
+        EXPECT_NEAR(mirrored.inverse().mapY(sx, sy), y, 1e-2f);
+    }
+}
+
+TEST(RendererView, GespiegeltLiegtDieVorhersageWieDerStrich) {
+    Fixture f;
+    const atelier::ViewTransform view{2.0f, 0.25f, 700.0f, 50.0f, true};
+    f.renderer.setView(&view);
+    BrushParams brush;
+    brush.rotation = 1.0f;
+    brush.roundness = 0.5f;
+    f.renderer.setBrush(brush);
+    InputSample predicted = sample(InputPhase::Move, 400.0f, 320.0f);
+    predicted.flags = atelier::InputFlags::Predicted;
+    f.input({sample(InputPhase::Down, 300.0f, 300.0f), sample(InputPhase::Move, 350.0f, 300.0f), predicted});
+    ASSERT_FALSE(f.renderer.predictionDabs().empty());
+    const atelier::rhi::DabInstance canvas = f.renderer.predictionDabs().back();
+    f.device.drawnDabs.clear();
+    f.renderer.renderFrame(f.device, kSurface);
+    const atelier::rhi::DabInstance screen = f.device.drawnDabs.back();
+    const auto layout = f.renderer.layoutFor(kSurface);
+    // Jeder Punkt der Form muss dort liegen, wo ihn die gespiegelte Leinwand zeigen wird.
+    const auto at = [](const atelier::rhi::DabInstance& d, float u, float v) {
+        const float x = u * d.scaleX * d.radius;
+        const float y = v * d.scaleY * d.radius;
+        return std::pair{d.x + std::cos(d.angle) * x - std::sin(d.angle) * y, d.y + std::sin(d.angle) * x + std::cos(d.angle) * y};
+    };
+    for (const auto& [u, v] : std::vector<std::pair<float, float>>{{1, 0}, {0, 1}, {0.5f, -0.7f}}) {
+        const auto [cx, cy] = at(canvas, u, v);
+        const auto [sx, sy] = at(screen, u, v);
+        EXPECT_NEAR(sx, layout.screenX(cx, cy), 1e-2f);
+        EXPECT_NEAR(sy, layout.screenY(cx, cy), 1e-2f);
+    }
+}
+
+TEST(RendererView, StarkerZoomGeglaettetAlsEinBild) {
+    Fixture f;
+    f.renderer.setViewAids({0.0f, true});
+    const atelier::ViewTransform close{5.0f, 0.0f, -1200.0f, -1200.0f};  // mitten auf einer Tile-Ecke
+    f.renderer.setView(&close);
+    f.renderer.renderFrame(f.device, kSurface);
+    // Ein einziges geglättetes Rechteck statt vieler Tiles: keine Kante an den Tile-Grenzen.
+    ASSERT_EQ(f.lastScreenQuads().size(), 1u);
+    EXPECT_FALSE(f.device.quadNearest.back());
+    const Rect shown = f.lastScreenQuads().front();
+    EXPECT_LE(shown.x, 0.0f);
+    EXPECT_LE(shown.y, 0.0f);
+    EXPECT_GE(shown.x + shown.width, static_cast<float>(kSurface.width));
+    EXPECT_GE(shown.y + shown.height, static_cast<float>(kSurface.height));
+    f.renderer.setViewAids({});
+    f.renderer.renderFrame(f.device, kSurface);
+    EXPECT_GT(f.lastScreenQuads().size(), 1u);
+    EXPECT_TRUE(f.device.quadNearest.back());
+}
+
 TEST(RendererView, UeberVierhundertProzentOhneGlaettung) {
     Fixture f;
     const atelier::ViewTransform close{5.0f, 0.0f, 0.0f, 0.0f};

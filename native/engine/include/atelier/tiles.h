@@ -125,6 +125,7 @@ public:
     bool docVisible = true;    ///< Sichtbarkeit laut Dokument (ohne Solo); visible ist die angezeigte
     bool privateLayer = false; ///< fehlt im Vorschaubild und im Zeitraffer
     float docOpacity = 1.0f;   ///< Deckkraft laut Dokument; opacity ist die angezeigte (Zwiebelhaut)
+    bool faded = false;        ///< nur Anzeige: opacity durch Durchpausen gesenkt
     bool tinted = false;       ///< nur Anzeige: Farbe durch tint ersetzen (Zwiebelhaut)
     std::array<float, 3> tint{0.0f, 0.0f, 0.0f};
 

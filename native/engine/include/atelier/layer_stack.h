@@ -38,6 +38,8 @@ struct LayerDesc {
     bool viewShown = false;
     /// Nur in der Anzeige: Deckkraft mal diesen Faktor (Zwiebelhaut, Primärframe mischen).
     float viewOpacity = 1.0f;
+    /// viewOpacity stammt vom Durchpausen (Spec 13 §2.2): die Pipette liest trotzdem die volle Farbe.
+    bool faded = false;
     /// Nur in der Anzeige: Farbe der Ebene durch tint ersetzen, Deckung bleibt (Zwiebelhaut-Farben).
     bool tinted = false;
     std::array<float, 3> tint{0.0f, 0.0f, 0.0f};

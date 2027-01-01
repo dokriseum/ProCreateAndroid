@@ -5,6 +5,7 @@
 #include <jni.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <iterator>
@@ -244,6 +245,13 @@ Java_app_atelier_engine_JniEngineNative_nativeSetColorProof(JNIEnv* /* env */, j
     fromHandle(handle)->setColorProof(model);
 }
 
+// Ansichtshilfen (Spec 13 §2.2): values = Kontrast der Werteansicht, 0 = aus.
+JNIEXPORT void JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeSetViewAids(JNIEnv* /* env */, jobject /* this */, jlong handle,
+                                                          jfloat values, jboolean smoothZoom) {
+    fromHandle(handle)->setViewAids({std::isfinite(values) ? std::max(values, 0.0f) : 0.0f, smoothZoom == JNI_TRUE});
+}
+
 JNIEXPORT void JNICALL
 Java_app_atelier_engine_JniEngineNative_nativeDestroy(JNIEnv* /* env */, jobject /* this */, jlong handle) {
     delete fromHandle(handle);
@@ -348,9 +356,10 @@ Java_app_atelier_engine_JniEngineNative_nativeSetLayers(JNIEnv* env, jobject /* 
         desc.passThrough = (flags & 8) != 0;
         desc.soloHidden = (flags & 16) != 0;
         desc.privateLayer = (flags & 32) != 0;
-        // Anzeige (Zwiebelhaut): Bit 6 zeigt trotz Ausblenden, Bit 7 färbt ein; obere 32 Bit = ARGB, A = Deckkraft-Faktor.
+        // Anzeige (Zwiebelhaut): Bit 6 zeigt trotz Ausblenden, Bit 7 färbt ein, Bit 8 = Durchpausen; obere 32 Bit = ARGB, A = Deckkraft-Faktor.
         desc.viewShown = (flags & 64) != 0;
         const auto view = static_cast<uint32_t>(static_cast<uint64_t>(flags) >> 32);
+        desc.faded = (flags & 256) != 0;
         if (view != 0) {
             desc.viewOpacity = static_cast<float>((view >> 24) & 0xFFu) / 255.0f;
             desc.tinted = (flags & 128) != 0;
@@ -862,12 +871,12 @@ Java_app_atelier_engine_JniEngineNative_nativeFillCommitting(JNIEnv* /* env */, 
 JNIEXPORT void JNICALL
 Java_app_atelier_engine_JniEngineNative_nativeSetView(JNIEnv* /* env */, jobject /* this */, jlong handle,
                                                       jboolean fit, jfloat scale, jfloat rotation, jfloat originX,
-                                                      jfloat originY) {
+                                                      jfloat originY, jboolean mirrored) {
     if (fit) {
         fromHandle(handle)->setView(nullptr);
         return;
     }
-    const atelier::ViewTransform view{scale, rotation, originX, originY};
+    const atelier::ViewTransform view{scale, rotation, originX, originY, mirrored == JNI_TRUE};
     fromHandle(handle)->setView(&view);
 }
 
