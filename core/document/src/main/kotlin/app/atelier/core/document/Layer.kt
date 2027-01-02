@@ -28,6 +28,24 @@ data class LayerMask(
     val visible: Boolean = true,
 )
 
+/** Farbmarkierung im Ebenen-Panel (Spec 13 §5.1), ohne Wirkung auf das Bild. Gespeichert wird [key]: nie umbenennen. */
+enum class LayerTag(val key: String) {
+    Red("red"),
+    Orange("orange"),
+    Yellow("yellow"),
+    Green("green"),
+    Turquoise("turquoise"),
+    Blue("blue"),
+    Violet("violet"),
+    Grey("grey"),
+    ;
+
+    companion object {
+        /** Unbekanntes (aus neueren Dateien) bleibt ohne Markierung. */
+        fun fromKey(key: String?): LayerTag? = entries.firstOrNull { it.key == key }
+    }
+}
+
 /**
  * Ebene des Stapels (Spec 04 §2, §7). Kotlin hält nur die Metadaten; die Pixel liegen im Native-Kern (Architektur §5).
  *
@@ -65,6 +83,8 @@ data class Layer(
     val isPrivate: Boolean = false,
     /** Haltedauer im Animationsassistenten (Spec 08 §6): so viele Frames steht dieser Frame zusätzlich. */
     val hold: Int = 0,
+    /** Farbmarkierung (Spec 13 §5.1); null = keine. */
+    val tag: LayerTag? = null,
 ) {
     init {
         require(opacity in 0f..1f) { "Deckkraft muss in 0..1 liegen, war $opacity" }

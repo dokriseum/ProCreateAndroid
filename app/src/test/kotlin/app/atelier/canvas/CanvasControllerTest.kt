@@ -8,6 +8,7 @@ import app.atelier.core.document.DocumentId
 import app.atelier.core.document.DocumentRenderer
 import app.atelier.core.document.HistoryLabel
 import app.atelier.core.document.LayerId
+import app.atelier.core.document.LayerTag
 import app.atelier.core.document.Paper
 import app.atelier.core.document.StrokeStep
 import app.atelier.core.document.currentPage
@@ -87,6 +88,9 @@ class CanvasControllerTest {
         }
         override fun placeImage(id: LayerId, canvasPixels: ByteArray) {
             calls += "place($id,${canvasPixels.size})"
+        }
+        override fun pasteMaskPixels(mask: LayerId, canvasPixels: ByteArray, record: Long) {
+            calls += "pasteMask($mask,${canvasPixels.size}#${record - CanvasController.FIRST_DOCUMENT_RECORD})"
         }
         override fun retainHistory(layers: Set<LayerId>, records: Set<Long>) {
             dropped += (retainedLayers - layers).map { "Ebene ${it.value}" } + (retainedRecords - records).map { "Eintrag $it" }
@@ -665,6 +669,42 @@ class CanvasControllerTest {
         c.setPrivate(c.document.activeLayerId, false)
         assertFalse(c.document.activeLayer.isPrivate)
         assertEquals(HistoryLabel.Private, c.undo()!!.label)
+    }
+
+    // --- Ebenenkomfort (Spec 13 §5.1) ---
+
+    @Test
+    fun `Deckkraft und Farbmarkierung fuer mehrere Ebenen sind je ein Schritt`() {
+        val c = controller()
+        c.addLayer()
+        c.addLayer()
+        val ids = listOf(LayerId(1), LayerId(3))
+        for (o in listOf(0.8f, 0.6f, 0.5f)) c.setOpacityAll(ids, o)
+        assertEquals(listOf(0.5f, 1f, 0.5f), c.document.layers.map { it.opacity })
+        assertEquals(HistoryLabel.Opacity, c.undo()!!.label)
+        assertEquals(listOf(1f, 1f, 1f), c.document.layers.map { it.opacity })
+        c.setTag(ids, LayerTag.Violet)
+        assertEquals(listOf(LayerTag.Violet, null, LayerTag.Violet), c.document.layers.map { it.tag })
+        assertEquals(HistoryLabel.Tag, c.undo()!!.label)
+        assertEquals(listOf(null, null, null), c.document.layers.map { it.tag })
+        c.redo()
+        assertEquals(LayerTag.Violet, c.document.layer(LayerId(1))!!.tag)
+    }
+
+    @Test
+    fun `Einfuegen in eine Maske ist ein Schritt und laesst die Ebenen, wie sie sind`() {
+        val c = controller()
+        c.addMask(LayerId(1))
+        val before = c.document
+        renderer.calls.clear()
+        assertTrue(c.pasteIntoMask(LayerId(2), ByteArray(12)))
+        assertEquals(before, c.document)
+        assertEquals(1, renderer.calls.count { it.startsWith("pasteMask(2,12#") })
+        assertEquals(HistoryLabel.PasteMask, c.undo()!!.label)
+        assertTrue(renderer.calls.last().startsWith("swap(#"))
+        c.setLocked(LayerId(1), true)
+        assertFalse(c.pasteIntoMask(LayerId(2), ByteArray(12)), "gesperrt")
+        assertFalse(c.pasteIntoMask(LayerId(1), ByteArray(12)), "keine Maske")
     }
 
     // --- Striche, die der Kern noch fertig zeichnet (Spec 13 §1.3) ---

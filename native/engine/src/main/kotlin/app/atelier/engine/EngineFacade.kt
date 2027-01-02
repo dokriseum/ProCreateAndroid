@@ -322,6 +322,12 @@ class EngineFacade internal constructor(
         native.placeImage(handle, id.value, canvasPixels)
     }
 
+    override fun pasteMaskPixels(mask: LayerId, canvasPixels: ByteArray, record: Long) {
+        checkUsable()
+        require(canvasPixels.size == canvasWidth * canvasHeight * 4) { "Pixel müssen die Leinwand abdecken" }
+        native.pasteMask(handle, mask.value, canvasPixels, record)
+    }
+
     /**
      * Das fertige Bild in voller Größe zum Teilen (Spec 09 §3), sobald alles vorher Übergebene angewendet ist.
      * Blockiert – nicht auf dem Main-Thread aufrufen. null ohne Antwort oder ohne GPU (App im Hintergrund).

@@ -182,6 +182,14 @@ Diese Spec beschreibt, was nach M3 dazukommt. Die Pakete stehen in `android/12_r
 - Pipette wahlweise nur aus der aktiven Ebene. Eine geschlossene Gruppe zeigt ein Bild ihres Inhalts.
 - Beim Ziehen zeigt eine Lücke das Ziel, die Liste scrollt am Rand mit.
 
+> **Stand M4-LY-01:** Umgesetzt.
+> - **Farbmarkierung:** Ebenenoption und Sammelmenü „Farbmarkierung…", im Manifest als `tag`. Kopien, geglättete Gruppen und beim Zusammenführen die untere Ebene behalten sie; eine unbekannte Farbe aus einer neueren Version wird ignoriert.
+> - **Deckkraft:** Der Regler am Füllmethoden-Kürzel gilt für alle ausgewählten Ebenen, wenn die angetippte dazugehört, ebenso der Regler im Sammelmenü. Alle bekommen denselben Wert. Die Füllmethode bleibt Sache der einzelnen Ebene.
+> - **Maske:** gilt für „Einfügen" aus der Zwischenablage (Menü, QuickMenu, Strg + V), auch für Bilder aus anderen Apps. Das Bild liegt nach seiner Deckung über dem Maskeninhalt, wo es durchsichtig ist, bleibt die Maske. „Datei einfügen" und Fotos legen weiter eine Ebene an.
+> - **Pipette:** Gestensteuerung › Pipette › „Nur aus der aktiven Ebene" bestimmt, womit jede Leinwand beginnt; der zweite Finger wechselt weiter für die geöffnete Leinwand. Ist eine Gruppe aktiv, gilt das fertige Bild.
+> - **Bild der Gruppe:** nur eingeklappt, zusammengesetzt aus den Vorschaubildern der Ebenen mit Sichtbarkeit, Deckkraft, Masken und Clipping. Füllmethoden ohne Entsprechung im System nimmt es durch die nächstverwandte.
+> - **Ziehen:** Die Lücke ist so eingerückt, wie die Ebene dort stünde. Masken und der Inhalt aufgeklappter Gruppen ziehen sichtbar mit.
+
 ### 5.2 Filterebenen (M4-LY-02)
 - Eine Filterebene hat Werte statt Pixel und wirkt auf alles darunter, in einer Gruppe nur auf deren Inhalt, als Clipping-Ebene nur auf die Basis.
 - Werte stehen im Manifest. Antippen öffnet dasselbe Panel wie die Anpassung, Abbrechen stellt die alten Werte her.

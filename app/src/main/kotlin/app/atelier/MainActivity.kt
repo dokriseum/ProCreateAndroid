@@ -79,6 +79,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.graphics.createBitmap
 import app.atelier.canvas.CanvasController
+import app.atelier.canvas.CanvasHud
 import app.atelier.core.document.Interpolation
 import app.atelier.adjust.ADJUST_MARKER_RADIUS
 import app.atelier.color.PaletteActions
@@ -1088,7 +1089,10 @@ class MainActivity : ComponentActivity() {
         importFiles(uris, { uri, step -> insertImage(uri, step, asPrivate, limited = uris.size > 1) })
     }
 
-    private suspend fun insertImage(uri: Uri, step: WorkStep, asPrivate: Boolean = false, limited: Boolean = false) {
+    /** Bild von [uri] als neue Ebene bzw. mit [mask] als Helligkeit in diese Maske. */
+    private suspend fun insertImage(
+        uri: Uri, step: WorkStep, asPrivate: Boolean = false, limited: Boolean = false, mask: LayerId? = null,
+    ) {
         val doc = controller.document
         if (limited && doc.pixelLayerIds.size >= layerLimit(doc.width, doc.height)) throw ImportException(ImportProblem.TooManyLayers)
         val pixels = withContext(Dispatchers.IO) {
@@ -1104,6 +1108,10 @@ class MainActivity : ComponentActivity() {
         // Inzwischen zugeschnitten oder gedreht: die Pixel passen nicht mehr.
         val now = controller.document
         if (now.width != doc.width || now.height != doc.height) throw ImportException(ImportProblem.Failed)
+        if (mask != null) {
+            if (!pasteIntoMask(mask, pixels)) throw ImportException(ImportProblem.Failed)
+            return
+        }
         controller.insertImage(getString(if (asPrivate) R.string.layer_private_photo else R.string.layer_inserted_image), pixels, asPrivate)
     }
 
@@ -1647,6 +1655,8 @@ class MainActivity : ComponentActivity() {
 
     private fun updateGestures(next: GestureSettings) {
         if (next == gestureSettings) return
+        // Der Wechsel mit dem zweiten Finger bleibt, bis jemand die Einstellung selbst ändert.
+        if (next.eyedropperLayerOnly != gestureSettings.eyedropperLayerOnly) eyedropper.activeLayerOnly = next.eyedropperLayerOnly
         gestureSettings = next
         applyGestureSettings()
         gestureSave?.cancel()
@@ -2439,19 +2449,38 @@ class MainActivity : ComponentActivity() {
 
     /**
      * Einfügen als neue Ebene: eigene Kopie an derselben Stelle, solange die System-Zwischenablage noch sie hält;
-     * sonst ein Bild aus der System-Zwischenablage (eingepasst wie „Datei einfügen").
+     * sonst ein Bild aus der System-Zwischenablage (eingepasst wie „Datei einfügen"). Ist eine Maske aktiv, geht beides
+     * als Helligkeit in die Maske (Spec 13 §5.1).
      */
     private fun paste() {
         val clip = runCatching { clipboard.primaryClip }.getOrNull()
         val uri = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
         val doc = controller.document
         val own = clipboardPixels
+        val mask = if (doc.maskSelected) doc.activeLayer.mask?.id else null
+        if (mask != null && doc.isLockedEffectively(doc.activeLayerId)) return notPossible()
         if (own != null && (uri == null || uri == clipboardUri) && clipboardSize == (doc.width to doc.height)) {
+            if (mask != null) {
+                pasteIntoMask(mask, own)
+                return
+            }
             controller.insertImage(getString(R.string.copy_pasted_layer), own)
             return
         }
         val image = uri != null && clip!!.description.let { d -> (0 until d.mimeTypeCount).any { d.getMimeType(it).startsWith("image/") } }
-        if (image) insertImages(listOf(uri!!)) else showNotice(getString(R.string.copy_paste_empty))
+        when {
+            !image -> showNotice(getString(R.string.copy_paste_empty))
+            mask != null -> importFiles(listOf(uri!!), { file, step -> insertImage(file, step, mask = mask) })
+            else -> insertImages(listOf(uri!!))
+        }
+    }
+
+    /** In die Maske einfügen; das Banner nennt Ziel und Wirkung. false, wenn es sie nicht mehr gibt oder sie gesperrt ist. */
+    private fun pasteIntoMask(mask: LayerId, pixels: ByteArray): Boolean {
+        val owner = controller.document.maskOwner(mask) ?: return false
+        if (!controller.pasteIntoMask(mask, pixels)) return false
+        showNotice(getString(R.string.copy_pasted_mask, owner.name))
+        return true
     }
 
     // Referenzfenster (Spec 08 §5): Fenster, Live-Gesamtansicht, Referenzbild (bei der Leinwand gespeichert).
@@ -2849,6 +2878,9 @@ class MainActivity : ComponentActivity() {
     private var eyedropperArmed by mutableStateOf(false)
     private var modifyHeld = false
     private lateinit var eyedropper: Eyedropper
+
+    /** Gruppen haben keine eigenen Pixel: ist eine aktiv, nimmt die Pipette immer das fertige Bild. */
+    private fun eyedropperHasLayer() = !controller.document.activeLayer.isGroup
 
     /** ColorDrop (Spec 05 §3): Ziehen vom Farbknopf, danach „Füllung fortsetzen". */
     private lateinit var colorDrop: ColorDrop
@@ -3384,7 +3416,7 @@ class MainActivity : ComponentActivity() {
         previews = BrushPreviews(lifecycleScope, brushImages::load)
         eyedropper = Eyedropper { x, y, layerOnly ->
             val p = if (engine.isClosed) null else flatPoint(x, y)
-            if (p == null) 0L else engine.requestColorSample(p.x, p.y, layerOnly, EYEDROPPER_SAMPLE_SIZE)
+            if (p == null) 0L else engine.requestColorSample(p.x, p.y, layerOnly && eyedropperHasLayer(), EYEDROPPER_SAMPLE_SIZE)
         }
         tools = tools.copy(colorArgb = colors.primary.argb)
         colorDrop = ColorDrop(object : ColorDrop.Actions {
@@ -3425,6 +3457,7 @@ class MainActivity : ComponentActivity() {
         gestureStore = GestureStore(File(filesDir, GESTURE_FILE))
         lifecycleScope.launch {
             gestureSettings = withContext(Dispatchers.IO) { gestureStore.load() }
+            eyedropper.activeLayerOnly = gestureSettings.eyedropperLayerOnly
             applyGestureSettings()
         }
         paletteStore = PaletteStore(File(filesDir, PALETTE_FILE), getString(R.string.palette_starter))
@@ -4115,11 +4148,10 @@ class MainActivity : ComponentActivity() {
                                     IntOffset((eyedropper.x - half).roundToInt(), (eyedropper.y - half - lift).roundToInt())
                                 },
                             )
-                            Text(
+                            CanvasHud(
                                 stringResource(
-                                    if (eyedropper.activeLayerOnly) R.string.color_eyedropper_layer else R.string.color_eyedropper_canvas,
+                                    if (eyedropper.activeLayerOnly && document?.activeLayer?.isGroup == false) R.string.color_eyedropper_layer else R.string.color_eyedropper_canvas,
                                 ),
-                                style = MaterialTheme.typography.labelMedium,
                                 modifier = Modifier.align(Alignment.TopCenter).windowInsetsPadding(safe).padding(top = BAR_HEIGHT + 16.dp),
                             )
                         }

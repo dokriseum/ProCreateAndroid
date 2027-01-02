@@ -499,6 +499,16 @@ Java_app_atelier_engine_JniEngineNative_nativePlaceImage(JNIEnv* env, jobject /*
     fromHandle(handle)->submit(atelier::DocumentCommand::placeImage(layer, std::move(pixels)));
 }
 
+// In eine Maske einfügen (Spec 13 §5.1): Pixel wie bei nativePlaceImage.
+JNIEXPORT void JNICALL
+Java_app_atelier_engine_JniEngineNative_nativePasteMask(JNIEnv* env, jobject /* this */, jlong handle, jlong mask,
+                                                        jbyteArray rgba, jlong record) {
+    std::vector<uint8_t> pixels(static_cast<size_t>(env->GetArrayLength(rgba)));
+    env->GetByteArrayRegion(rgba, 0, static_cast<jsize>(pixels.size()), reinterpret_cast<jbyte*>(pixels.data()));
+    fromHandle(handle)->submit(
+        atelier::DocumentCommand::pasteMask(mask, std::move(pixels), static_cast<uint64_t>(record)));
+}
+
 // Auswahl (Spec 06 §1). points: Oberflächenkoordinaten x/y abwechselnd (nur Polygon), mask: Leinwandgröße, 1 Byte je
 // Pixel (nur Laden).
 JNIEXPORT void JNICALL

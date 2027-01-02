@@ -121,6 +121,50 @@ TEST(GpuLayers, MaskeUmkehrenVerbirgtAlles) {
     EXPECT_NEAR(pixel(g, 100, 100)[0], 230, 2) << "zweimal umgekehrt zeigt wieder";
 }
 
+TEST(GpuLayers, EinfuegenInDieMaskeMischtNachHelligkeitUndDeckung) {
+    GpuRenderer g;
+    ASSERT_TRUE(g.device);
+    g.submit(DocumentCommand::fillLayer(1, kBlack, 0));
+    g.submit(DocumentCommand::sync(stackOf({raster(1), mask(2, 1)}, 2)));
+    brush(g, kBlack, 40.0f);
+    g.stroke(40, 400, 200, 400);  // verborgener Streifen, der stehen bleiben muss
+
+    // Oben links: weiß, schwarz, reines Rot (Helligkeit 30 %) und Schwarz mit halber Deckung, je 50 Pixel breit.
+    std::vector<uint8_t> image(512 * 512 * 4, 0);
+    const uint8_t colors[4][4] = {{255, 255, 255, 255}, {0, 0, 0, 255}, {255, 0, 0, 255}, {0, 0, 0, 128}};
+    for (size_t y = 0; y < 100; ++y) {
+        for (size_t x = 0; x < 200; ++x) std::copy_n(colors[x / 50], 4, &image[(y * 512 + x) * 4]);
+    }
+    const auto before = g.renderer.readCanvas(*g.device);
+    g.submit(DocumentCommand::pasteMask(2, image, Renderer::kFirstDocumentRecord + 1));
+    // Schwarze Ebene auf Weiß: die Anzeige ist 255 · (1 − Maskenwert).
+    EXPECT_NEAR(pixel(g, 25, 50)[0], 0, 1) << "weiß zeigt";
+    EXPECT_NEAR(pixel(g, 75, 50)[0], 255, 1) << "schwarz verbirgt";
+    EXPECT_NEAR(pixel(g, 125, 50)[0], 178, 2) << "Rot zählt nach Helligkeit";
+    EXPECT_NEAR(pixel(g, 175, 50)[0], 128, 2) << "halbe Deckung verbirgt halb";
+    EXPECT_NEAR(pixel(g, 300, 50)[0], 0, 1) << "neben dem Bild unverändert";
+    EXPECT_NEAR(pixel(g, 100, 400)[0], 255, 1) << "Gemaltes bleibt";
+    EXPECT_EQ(layerPixel(g, 1, 75, 50)[3], 255) << "die Ebene selbst bleibt";
+
+    // Durchsichtiges über einer verborgenen Stelle: halb Weiß darauf zeigt sie halb.
+    std::vector<uint8_t> half(512 * 512 * 4, 0);
+    for (size_t y = 0; y < 100; ++y) {
+        for (size_t x = 50; x < 100; ++x) std::fill_n(&half[(y * 512 + x) * 4], 4, static_cast<uint8_t>(128));
+    }
+    g.submit(DocumentCommand::pasteMask(2, half, Renderer::kFirstDocumentRecord + 2));
+    EXPECT_NEAR(pixel(g, 75, 50)[0], 127, 2);
+
+    g.submit(DocumentCommand::swap(Renderer::kFirstDocumentRecord + 2));
+    g.submit(DocumentCommand::swap(Renderer::kFirstDocumentRecord + 1));
+    EXPECT_EQ(g.renderer.readCanvas(*g.device), before) << "Rückgängig";
+    g.submit(DocumentCommand::swap(Renderer::kFirstDocumentRecord + 1));
+    EXPECT_NEAR(pixel(g, 75, 50)[0], 255, 1) << "Wiederholen";
+
+    // Nur Masken nehmen es an.
+    g.submit(DocumentCommand::pasteMask(1, image, 0));
+    EXPECT_EQ(layerPixel(g, 1, 25, 50), (std::array<int, 4>{0, 0, 0, 255}));
+}
+
 TEST(GpuLayers, ClippingBeschneidetAufDieEbeneDarunter) {
     GpuRenderer g;
     ASSERT_TRUE(g.device);

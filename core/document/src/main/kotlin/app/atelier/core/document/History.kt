@@ -46,6 +46,8 @@ enum class HistoryLabel {
     ForegroundFrame,
     Hold,
     DuplicateFrame,
+    Tag,
+    PasteMask,
 }
 
 /** Ein Schritt der Historie (Architektur §6). */

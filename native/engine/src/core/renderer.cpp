@@ -2086,6 +2086,7 @@ bool Renderer::needsDevice(const DocumentCommand& command) const {
         case DocumentCommand::Type::FillPreview:
         case DocumentCommand::Type::FillCancel:
         case DocumentCommand::Type::PlaceImage:
+        case DocumentCommand::Type::PasteMask:
         case DocumentCommand::Type::ApplyMask:
         case DocumentCommand::Type::InvertLayer:
         case DocumentCommand::Type::FillLayer:
@@ -2177,6 +2178,9 @@ void Renderer::execute(const DocumentCommand& command, rhi::Device* device) {
             break;
         case DocumentCommand::Type::PlaceImage:
             if (device != nullptr && command.pixels) placeImage(*device, command.target, *command.pixels);
+            break;
+        case DocumentCommand::Type::PasteMask:
+            if (device != nullptr && command.pixels) pasteMask(*device, command.target, *command.pixels, command.record);
             break;
         case DocumentCommand::Type::ApplyMask:
             if (device != nullptr) applyMask(*device, command.target, command.record);
@@ -2958,23 +2962,75 @@ void Renderer::placeImage(rhi::Device& device, int64_t layer, const std::vector<
         canvasPixels.size() != static_cast<size_t>(canvas.width) * static_cast<size_t>(canvas.height) * 4) {
         return;
     }
-    const auto stride = static_cast<size_t>(canvas.width) * 4;
     for (size_t tile = 0; tile < grid_.tileCount(); ++tile) {
-        if (!layers_[index].has(tile)) {
-            // Nur Tiles anfassen, in denen das Bild etwas zeigt: die Ebene bleibt sparsam belegt.
-            const rhi::Rect rect = grid_.tileRect(tile);
-            bool any = false;
-            for (size_t y = 0; y < static_cast<size_t>(rect.height) && !any; ++y) {
-                const uint8_t* row = canvasPixels.data() + (static_cast<size_t>(rect.y) + y) * stride +
-                                     static_cast<size_t>(rect.x) * 4;
-                for (size_t x = 0; x < static_cast<size_t>(rect.width) && !any; ++x) any = row[x * 4 + 3] != 0;
-            }
-            if (!any) continue;
-        }
+        // Nur Tiles anfassen, in denen das Bild etwas zeigt: die Ebene bleibt sparsam belegt.
+        if (!layers_[index].has(tile) && !showsInTile(canvasPixels, tile)) continue;
         writeCanvasTile(device, index, tile, canvasPixels);
     }
     device.setRenderTarget(nullptr);
     thumbnailsDirty_.insert(layer);
+}
+
+bool Renderer::showsInTile(const std::vector<uint8_t>& canvasPixels, size_t tile) const {
+    const rhi::Rect rect = grid_.tileRect(tile);
+    const auto stride = static_cast<size_t>(canvasSize().width) * 4;
+    for (size_t y = 0; y < static_cast<size_t>(rect.height); ++y) {
+        const uint8_t* row =
+            canvasPixels.data() + (static_cast<size_t>(rect.y) + y) * stride + static_cast<size_t>(rect.x) * 4;
+        for (size_t x = 0; x < static_cast<size_t>(rect.width); ++x) {
+            if (row[x * 4 + 3] != 0) return true;
+        }
+    }
+    return false;
+}
+
+void Renderer::pasteMask(rhi::Device& device, int64_t mask, const std::vector<uint8_t>& canvasPixels, uint64_t record) {
+    const size_t index = layerIndex(mask);
+    const SurfaceSize canvas = canvasSize();
+    if (index >= layers_.size() || layers_[index].kind != LayerKind::Mask ||
+        canvasPixels.size() != static_cast<size_t>(canvas.width) * static_cast<size_t>(canvas.height) * 4) {
+        return;
+    }
+    TileLayer& layer = layers_[index];
+    std::vector<size_t> tiles;
+    for (size_t tile = 0; tile < grid_.tileCount(); ++tile) {
+        if (showsInTile(canvasPixels, tile)) tiles.push_back(tile);
+    }
+    recordTiles(device, layer, tiles, record);
+    const auto stride = static_cast<size_t>(canvas.width) * 4;
+    for (size_t tile : tiles) {
+        const rhi::Rect rect = grid_.tileRect(tile);
+        const auto w = static_cast<size_t>(rect.width);
+        const auto h = static_cast<size_t>(rect.height);
+        tilePixels_.assign(w * h * 4, 0);
+        ensureResident(layer, tile);
+        if (layer.has(tile) && !device.readRegion(*pageOf(layerPages_, layer.slot(tile)),
+                                                  slotRegion(layer.slot(tile), tile), tilePixels_.data())) {
+            continue;
+        }
+        for (size_t y = 0; y < h; ++y) {
+            const uint8_t* src =
+                canvasPixels.data() + (static_cast<size_t>(rect.y) + y) * stride + static_cast<size_t>(rect.x) * 4;
+            uint8_t* dst = tilePixels_.data() + y * w * 4;
+            for (size_t x = 0; x < w; ++x, src += 4, dst += 4) {
+                if (src[3] == 0) continue;
+                // Grau über den Inhalt legen: der Maskenwert 1 − a + lum(rgb) mischt sich damit genau nach Deckung.
+                const int lum = (30 * src[0] + 59 * src[1] + 11 * src[2] + 50) / 100;
+                const int rest = 255 - src[3];
+                for (int c = 0; c < 4; ++c) {
+                    const int over = c == 3 ? src[3] : std::min(lum, static_cast<int>(src[3]));
+                    dst[c] = static_cast<uint8_t>(std::min(255, over + (dst[c] * rest + 127) / 255));
+                }
+            }
+        }
+        prepareWrite(device, layer, tile);
+        device.writeRegion(*pageOf(layerPages_, layer.slot(tile)), slotRegion(layer.slot(tile), tile), tilePixels_.data());
+        markLayerChanged(index, tile);
+        trimLayers(device);
+    }
+    thumbnailsDirty_.insert(mask);
+    fullRedraw_ = true;
+    device.setRenderTarget(nullptr);
 }
 
 // --- Rückgängig/Wiederholen -------------------------------------------------------

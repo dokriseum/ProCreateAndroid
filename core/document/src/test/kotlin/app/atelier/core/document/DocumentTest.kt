@@ -359,6 +359,27 @@ class DocumentTest {
     }
 
     @Test
+    fun `Farbmarkierung an Ebene und Gruppe uebersteht Duplizieren, Zusammenfuehren und Glaetten`() {
+        val doc = grouped().setTag(listOf(LayerId(1), LayerId(4)), LayerTag.Blue)
+        assertEquals(listOf(LayerId(1), LayerId(4)), doc.layers.filter { it.tag == LayerTag.Blue }.map { it.id })
+        assertEquals(LayerTag.Blue, doc.duplicateLayer(LayerId(1)).document.activeLayer.tag)
+        assertEquals(LayerTag.Blue, doc.duplicateLayer(LayerId(4)).document.activeLayer.tag, "Gruppe")
+        assertEquals(LayerTag.Blue, doc.flattenGroup(LayerId(4)).document.layer(LayerId(4))!!.tag)
+        val two = newDocument().addLayer("b").setTag(listOf(LayerId(1)), LayerTag.Red).setTag(listOf(LayerId(2)), LayerTag.Green)
+        assertEquals(LayerTag.Red, two.mergeDown(LayerId(2)).document.layers.single().tag, "wie der Name von der unteren")
+        assertNull(two.setTag(listOf(LayerId(1)), null).layer(LayerId(1))!!.tag)
+        assertNull(LayerTag.fromKey("pink"))
+    }
+
+    @Test
+    fun `Deckkraft fuer mehrere Ebenen laesst die uebrigen in Ruhe`() {
+        val doc = newDocument().addLayer("b").addLayer("c").setOpacity(listOf(LayerId(1), LayerId(3)), 0.4f)
+        assertEquals(listOf(0.4f, 1f, 0.4f), doc.layers.map { it.opacity })
+        assertEquals(1f, doc.setOpacity(listOf(LayerId(1)), 7f).layer(LayerId(1))!!.opacity)
+        assertThrows<IllegalArgumentException> { doc.setOpacity(listOf(LayerId(9)), 0.4f) }
+    }
+
+    @Test
     fun `Private Ebenen und Duplizieren mehrerer Ebenen`() {
         val doc = newDocument().addLayer("b").addLayer("c").setPrivate(LayerId(2), true)
         assertTrue(doc.layer(LayerId(2))!!.isPrivate)

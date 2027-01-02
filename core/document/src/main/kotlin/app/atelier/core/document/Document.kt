@@ -221,6 +221,13 @@ data class Document(
     /** Deckkraft wird auf 0..1 begrenzt. */
     fun setOpacity(id: LayerId, opacity: Float): Document = update(id) { it.copy(opacity = opacity.coerceIn(0f, 1f)) }
 
+    /** Dieselbe Deckkraft für mehrere Ebenen (Spec 13 §5.1). */
+    fun setOpacity(ids: Collection<LayerId>, opacity: Float): Document =
+        updateAll(ids) { it.copy(opacity = opacity.coerceIn(0f, 1f)) }
+
+    /** Farbmarkierung für Ebenen und Gruppen setzen oder entfernen (null). */
+    fun setTag(ids: Collection<LayerId>, tag: LayerTag?): Document = updateAll(ids) { it.copy(tag = tag) }
+
     /** Bei Gruppen beendet eine Füllmethode das Durchreichen. */
     fun setBlendMode(id: LayerId, mode: BlendMode): Document = update(id) { it.copy(blendMode = mode, passThrough = false) }
 
@@ -450,9 +457,9 @@ data class Document(
             .map { it.id }.toSet()
         val result = if (keepLook) {
             Layer(old.id, old.name, old.visible, old.opacity, if (old.passThrough) BlendMode.Normal else old.blendMode,
-                old.locked, parentId = old.parentId)
+                old.locked, parentId = old.parentId, tag = old.tag)
         } else {
-            Layer(old.id, old.name, parentId = old.parentId, locked = old.locked)
+            Layer(old.id, old.name, parentId = old.parentId, locked = old.locked, tag = old.tag)
         }
         val merged = layers.mapNotNull {
             when {
@@ -482,6 +489,11 @@ data class Document(
     private fun update(id: LayerId, change: (Layer) -> Layer): Document {
         requireLayer(id)
         return copy(layers = layers.map { if (it.id == id) change(it) else it })
+    }
+
+    private fun updateAll(ids: Collection<LayerId>, change: (Layer) -> Layer): Document {
+        ids.forEach(::requireLayer)
+        return copy(layers = layers.map { if (it.id in ids) change(it) else it })
     }
 
     private fun updateRaster(id: LayerId, change: (Layer) -> Layer): Document {

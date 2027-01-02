@@ -116,6 +116,8 @@ data class GestureSettings(
     /** Zwei-/Drei-Finger-Tipp für Rückgängig und Wiederholen. */
     val fingerUndo: Boolean = true,
     val palmRejection: PalmRejection = PalmRejection.Standard,
+    /** Pipette beginnt in jeder Leinwand mit der aktiven Ebene statt mit dem fertigen Bild (Spec 13 §5.1). */
+    val eyedropperLayerOnly: Boolean = false,
     val quickMenus: List<QuickMenuSet> = listOf(QuickMenuSet.default()),
     val activeQuickMenu: Int = 0,
 ) {

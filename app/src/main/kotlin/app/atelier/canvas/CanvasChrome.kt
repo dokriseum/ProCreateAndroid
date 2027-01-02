@@ -658,15 +658,24 @@ fun FullscreenExitButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
 /** Zoom und Winkel während und kurz nach einer Zwei-Finger-Geste. */
 @Composable
 fun ViewportHud(viewport: CanvasViewport, modifier: Modifier = Modifier) {
+    CanvasHud(
+        stringResource(
+            if (viewport.mirrored) R.string.viewport_hud_mirrored else R.string.viewport_hud, viewport.zoomPercent, viewport.degrees,
+        ),
+        modifier.testTag("viewport-hud"),
+    )
+}
+
+/** Kurze Angabe über der Leinwand, auf jedem Untergrund lesbar. */
+@Composable
+fun CanvasHud(text: String, modifier: Modifier = Modifier) {
     Surface(
-        modifier = modifier.testTag("viewport-hud"),
+        modifier = modifier,
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.85f),
     ) {
         Text(
-            stringResource(
-                if (viewport.mirrored) R.string.viewport_hud_mirrored else R.string.viewport_hud, viewport.zoomPercent, viewport.degrees,
-            ),
+            text,
             color = MaterialTheme.colorScheme.inverseOnSurface,
             style = MaterialTheme.typography.labelLarge,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),

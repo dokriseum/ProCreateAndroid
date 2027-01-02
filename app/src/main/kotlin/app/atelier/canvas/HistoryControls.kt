@@ -166,6 +166,8 @@ fun historyBannerText(label: HistoryLabel, undone: Boolean): String {
             HistoryLabel.ForegroundFrame -> R.string.history_foreground_frame
             HistoryLabel.Hold -> R.string.history_hold
             HistoryLabel.DuplicateFrame -> R.string.history_duplicate_frame
+            HistoryLabel.Tag -> R.string.layers_tag
+            HistoryLabel.PasteMask -> R.string.history_paste_mask
         },
     )
     return stringResource(if (undone) R.string.history_undone else R.string.history_redone, action)

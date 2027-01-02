@@ -1,21 +1,31 @@
 package app.atelier.layers
 
+import android.graphics.Color
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTopPositionInRootIsEqualTo
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
+import androidx.core.graphics.createBitmap
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.atelier.canvas.CanvasController
 import app.atelier.core.document.BlendMode
@@ -23,6 +33,7 @@ import app.atelier.core.document.Document
 import app.atelier.core.document.DocumentId
 import app.atelier.core.document.DocumentRenderer
 import app.atelier.core.document.LayerId
+import app.atelier.core.document.LayerTag
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertFalse
@@ -61,6 +72,7 @@ class LayerPanelTest {
     }
 
     private val renderer = RecordingRenderer()
+    private val thumbnails = mutableStateMapOf<LayerId, ImageBitmap>()
     private lateinit var controller: CanvasController
     private val document get() = controller.document
     private fun ids() = document.layers.map { it.id.value }
@@ -73,7 +85,7 @@ class LayerPanelTest {
         controller.addLayer()
         controller.addLayer()
         doc = controller.document
-        compose.setContent { LayerPanel(document = doc, thumbnails = emptyMap(), actions = controller) }
+        compose.setContent { LayerPanel(document = doc, thumbnails = thumbnails, actions = controller) }
     }
 
     private fun row(id: Long) = compose.onNodeWithTag("layer-row-$id")
@@ -333,5 +345,97 @@ class LayerPanelTest {
         compose.onNodeWithTag("layer-option-private").performScrollTo().performClick()
         assertTrue(document.layer(LayerId(3))!!.isPrivate)
         compose.onNodeWithTag("layer-labels-3", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    // --- Ebenenkomfort (Spec 13 §5.1) ---
+
+    @Test
+    fun farbmarkierungUeberDasOptionsmenueUndDasSammelmenue() {
+        row(3).performClick()
+        compose.onNodeWithTag("layer-option-tag").performScrollTo().performClick()
+        compose.onNodeWithTag("layer-tag-Blue").performClick()
+        assertEquals(LayerTag.Blue, document.layer(LayerId(3))!!.tag)
+        compose.onNodeWithTag("layer-tag-of-3", useUnmergedTree = true).assertIsDisplayed()
+        // Mit ausgewählter Ebene 1 gilt das Sammelmenü für beide.
+        row(1).performTouchInput { swipeRight() }
+        compose.onNodeWithTag("layer-title").performClick()
+        compose.onNodeWithTag("layer-bulk-tag").performClick()
+        compose.onNodeWithTag("layer-tag-Red").performClick()
+        assertEquals(listOf(LayerTag.Red, null, LayerTag.Red), document.layers.map { it.tag })
+        row(3).performClick()
+        compose.onNodeWithTag("layer-option-tag").performScrollTo().performClick()
+        compose.onNodeWithTag("layer-tag-Red").assertIsSelected()
+        compose.onNodeWithTag("layer-tag-none").performClick()
+        compose.onNodeWithTag("layer-tag-of-3", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun deckkraftGiltFuerAlleAusgewaehltenAlsEinSchritt() {
+        row(1).performTouchInput { swipeRight() }
+        compose.onNodeWithTag("layer-mode-1").performClick()
+        compose.onNodeWithTag("layer-opacity").performSemanticsAction(SemanticsActions.SetProgress) { it(0.6f) }
+        compose.onNodeWithTag("layer-opacity").performSemanticsAction(SemanticsActions.SetProgress) { it(0.3f) }
+        assertEquals(listOf(0.3f, 1f, 0.3f), document.layers.map { it.opacity })
+        compose.runOnIdle { controller.undo() }
+        assertEquals(listOf(1f, 1f, 1f), document.layers.map { it.opacity })
+    }
+
+    @Test
+    fun nichtAusgewaehlteEbeneBehaeltIhreEigeneDeckkraft() {
+        row(1).performTouchInput { swipeRight() }
+        compose.onNodeWithTag("layer-mode-2").performClick()
+        compose.onNodeWithTag("layer-opacity").performSemanticsAction(SemanticsActions.SetProgress) { it(0.3f) }
+        assertEquals(listOf(1f, 0.3f, 1f), document.layers.map { it.opacity })
+    }
+
+    @Test
+    fun beimZiehenMachenDieZeilenPlatz() {
+        val top = row(3).getUnclippedBoundsInRoot().top
+        val second = row(2).getUnclippedBoundsInRoot().top
+        row(3).performTouchInput {
+            down(center)
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+            moveBy(Offset(0f, height * 2f))
+        }
+        row(2).assertTopPositionInRootIsEqualTo(top)  // aufgerückt
+        row(1).assertTopPositionInRootIsEqualTo(second)
+        row(3).performTouchInput { up() }
+        assertEquals(listOf(3L, 1L, 2L), ids())
+    }
+
+    @Test
+    fun amRandScrolltDieListeBeimZiehenMit() {
+        compose.runOnIdle { repeat(17) { controller.addLayer() } }  // 20 Ebenen, mehr als ins Panel passen
+        row(20).performTouchInput { down(center) }
+        // Die Uhr selbst weiterstellen: eine Wartezeit am Ende des Blocks verfiele, und statt zu ziehen würde gescrollt.
+        compose.mainClock.advanceTimeBy(1_000)
+        // Bis an den unteren Rand ziehen und dort bleiben: die Liste läuft bis zum Ende durch.
+        val list = compose.onNodeWithTag("layer-panel").getUnclippedBoundsInRoot()
+        row(20).performTouchInput { moveBy(Offset(0f, (list.bottom - list.top).toPx() - height * 1.5f)) }
+        compose.waitForIdle()
+        row(20).performTouchInput { up() }
+        assertEquals("ganz unten", 20L, ids().first())
+    }
+
+    @Test
+    fun aufgeklappteGruppeLaesstSichAlsGanzesVerschieben() {
+        compose.runOnIdle { controller.group(listOf(LayerId(2), LayerId(3))) }
+        // Zeilen: Gruppe 4, 3, 2, 1. Eine Zeile nach unten: unter Ebene 1.
+        row(4).performTouchInput {
+            down(center)
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+            moveBy(Offset(0f, height * 1f))
+            up()
+        }
+        assertEquals(listOf(2L, 3L, 4L, 1L), ids())
+    }
+
+    @Test
+    fun eingeklappteGruppeZeigtEinBildIhresInhalts() {
+        compose.runOnIdle { controller.group(listOf(LayerId(2), LayerId(3))) }
+        compose.runOnIdle { thumbnails[LayerId(2)] = createBitmap(8, 8).apply { eraseColor(Color.RED) }.asImageBitmap() }
+        compose.onNodeWithTag("layer-group-image-4", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithTag("layer-collapse-4").performClick()
+        compose.onNodeWithTag("layer-group-image-4", useUnmergedTree = true).assertIsDisplayed()
     }
 }

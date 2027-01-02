@@ -17,6 +17,7 @@ import app.atelier.core.document.Layer
 import app.atelier.core.document.LayerId
 import app.atelier.core.document.LayerKind
 import app.atelier.core.document.LayerMask
+import app.atelier.core.document.LayerTag
 import app.atelier.core.document.Paper
 import app.atelier.core.document.PlaybackMode
 import app.atelier.core.document.SymmetryMode
@@ -159,6 +160,8 @@ data class ManifestLayer(
     val privateLayer: Boolean = false,
     /** Haltedauer als Frame im Animationsassistenten. */
     val hold: Int = 0,
+    /** Farbmarkierung ([LayerTag.key]); fehlt = keine, Unbekanntes wird ignoriert. */
+    val tag: String? = null,
 ) {
     fun toLayer() = Layer(
         id = LayerId(id),
@@ -179,6 +182,7 @@ data class ManifestLayer(
         text = text?.takeIf { !group }?.toContent(),
         isPrivate = privateLayer && !group,
         hold = hold.coerceIn(0, AnimationSettings.MAX_HOLD),
+        tag = LayerTag.fromKey(tag),
     )
 }
 

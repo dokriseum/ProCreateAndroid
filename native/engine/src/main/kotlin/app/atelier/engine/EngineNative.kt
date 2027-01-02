@@ -93,6 +93,9 @@ internal interface EngineNative {
     fun importTiles(handle: Long, layers: LongArray, tiles: IntArray, data: Array<ByteArray>)
     /** Pixel in Leinwandgröße (RGBA8 premultiplied) ersetzen den Inhalt der Ebene, wo sie etwas zeigen. */
     fun placeImage(handle: Long, layer: Long, rgba: ByteArray)
+
+    /** In die Maske [mask] einfügen; Pixel wie bei [placeImage]. */
+    fun pasteMask(handle: Long, mask: Long, rgba: ByteArray, record: Long) {}
     /** Object[2] = { int[]{Breite, Höhe}, byte[] RGBA } oder null ohne Antwort. */
     fun readImage(handle: Long): Array<Any>?
     fun fillPreview(handle: Long, layer: Long, x: Float, y: Float, argb: Int, threshold: Float, recolor: Boolean, boundary: Int, gapPx: Int, mirror: Boolean)
@@ -262,6 +265,7 @@ internal object JniEngineNative : EngineNative {
     override fun importTiles(handle: Long, layers: LongArray, tiles: IntArray, data: Array<ByteArray>) =
         nativeImportTiles(handle, layers, tiles, data)
     override fun placeImage(handle: Long, layer: Long, rgba: ByteArray) = nativePlaceImage(handle, layer, rgba)
+    override fun pasteMask(handle: Long, mask: Long, rgba: ByteArray, record: Long) = nativePasteMask(handle, mask, rgba, record)
     override fun readImage(handle: Long): Array<Any>? = nativeReadImage(handle)
     override fun fillPreview(handle: Long, layer: Long, x: Float, y: Float, argb: Int, threshold: Float, recolor: Boolean, boundary: Int, gapPx: Int, mirror: Boolean) =
         nativeFillPreview(handle, layer, x, y, argb, threshold, recolor, boundary, gapPx, mirror)
@@ -388,6 +392,7 @@ internal object JniEngineNative : EngineNative {
     private external fun nativeExportTiles(handle: Long, fullLayers: LongArray, thumbnailSide: Int): Array<Any>?
     private external fun nativeImportTiles(handle: Long, layers: LongArray, tiles: IntArray, data: Array<ByteArray>)
     private external fun nativePlaceImage(handle: Long, layer: Long, rgba: ByteArray)
+    private external fun nativePasteMask(handle: Long, mask: Long, rgba: ByteArray, record: Long)
     private external fun nativeReadImage(handle: Long): Array<Any>?
 
     private external fun nativeReadLayer(handle: Long, layer: Long): Array<Any>?

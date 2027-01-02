@@ -165,6 +165,9 @@ class EngineFacadeTest {
         override fun placeImage(handle: Long, layer: Long, rgba: ByteArray) {
             calls += "place($layer,${rgba.size})"
         }
+        override fun pasteMask(handle: Long, mask: Long, rgba: ByteArray, record: Long) {
+            calls += "pasteMask($mask,${rgba.size},$record)"
+        }
         override fun readImage(handle: Long): Array<Any>? = imageReply
         override fun readImagePlain(handle: Long, deep: Boolean): Array<Any>? {
             calls += "plain($deep)"
@@ -611,6 +614,11 @@ class EngineFacadeTest {
         assertTrue(native.calls.contains("place(3,32)"))
         assertThrows<IllegalArgumentException> {
             engine.placeImage(app.atelier.core.document.LayerId(3), ByteArray(8))
+        }
+        engine.pasteMaskPixels(app.atelier.core.document.LayerId(5), ByteArray(4 * 2 * 4), 9)
+        assertTrue(native.calls.contains("pasteMask(5,32,9)"))
+        assertThrows<IllegalArgumentException> {
+            engine.pasteMaskPixels(app.atelier.core.document.LayerId(5), ByteArray(8), 9)
         }
         assertEquals(null, engine.readImage(), "ohne Antwort")
         native.imageReply = arrayOf(intArrayOf(4, 2), ByteArray(32) { 7 })

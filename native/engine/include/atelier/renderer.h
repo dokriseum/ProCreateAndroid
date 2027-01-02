@@ -501,6 +501,9 @@ private:
     void writeCanvasTile(rhi::Device& device, size_t layerIndex, size_t tile, const std::vector<uint8_t>& canvas);
     void importTiles(const std::vector<TileData>& tiles);
     void placeImage(rhi::Device& device, int64_t layer, const std::vector<uint8_t>& canvasPixels);
+    void pasteMask(rhi::Device& device, int64_t mask, const std::vector<uint8_t>& canvasPixels, uint64_t record);
+    /// Zeigt ein Bild in Leinwandgröße (RGBA8) in diesem Tile etwas?
+    bool showsInTile(const std::vector<uint8_t>& canvasPixels, size_t tile) const;
     /// Merkt ein Tile einer Ebene zum Speichern vor.
     void markUnsaved(int64_t layer, size_t tile) { unsaved_[layer].insert(tile); }
     void retainHistory(const std::vector<int64_t>& layers, const std::vector<uint64_t>& records, uint64_t knownStroke);

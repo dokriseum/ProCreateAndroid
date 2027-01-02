@@ -118,6 +118,9 @@ struct DocumentCommand {
         /// Bild einfügen (Spec 09 §2): pixels (RGBA8 premultiplied in Leinwandgröße, Zeile 0 oben) ersetzen den
         /// Inhalt von target in allen Tiles, die das Bild berührt; leere Tiles bleiben unbelegt.
         PlaceImage,
+        /// In die Maske target einfügen (Spec 13 §5.1): pixels wie bei PlaceImage, als Helligkeit über den vorhandenen
+        /// Inhalt gelegt; vorher unter record sichern.
+        PasteMask,
         /// Maske in ihre Eigentümerin target backen (Spec 04 §4: Anwenden); vorher unter record sichern.
         ApplyMask,
         /// Farben von target umkehren (Spec 04 §6); bei einer Maske den Maskenwert.
@@ -171,7 +174,7 @@ struct DocumentCommand {
     FillOptions fill;        ///< nur FillPreview: Grenze, Lückenschluss, Symmetrie
     rhi::Color color;        ///< nur FillPreview und FillLayer: nicht premultiplied
     std::shared_ptr<const std::vector<TileData>> tiles;  ///< nur ImportTiles
-    std::shared_ptr<const std::vector<uint8_t>> pixels;  ///< nur PlaceImage und Select (Load)
+    std::shared_ptr<const std::vector<uint8_t>> pixels;  ///< nur PlaceImage, PasteMask und Select (Load)
     SelectionOp selectionOp = SelectionOp::Clear;        ///< nur Select
     bool subtract = false;                               ///< nur Select
     float amount = 0.0f;                                 ///< nur Select (Feather)
@@ -214,6 +217,12 @@ struct DocumentCommand {
         c.type = Type::PlaceImage;
         c.target = layer;
         c.pixels = std::make_shared<const std::vector<uint8_t>>(std::move(canvasPixels));
+        return c;
+    }
+    static DocumentCommand pasteMask(int64_t mask, std::vector<uint8_t> canvasPixels, uint64_t record) {
+        DocumentCommand c = placeImage(mask, std::move(canvasPixels));
+        c.type = Type::PasteMask;
+        c.record = record;
         return c;
     }
     static DocumentCommand fillCommit(uint64_t record) {

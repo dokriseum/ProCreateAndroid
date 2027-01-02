@@ -1306,4 +1306,24 @@
     <string name="paper_color_current">Aktuelle Farbe</string>
     <string name="paper_background_hidden">Der Hintergrund ist ausgeblendet: Papier und Farbe sind nicht zu sehen, Pinsel nehmen die Struktur trotzdem an.</string>
     <string name="paper_hint">Gilt für neue Striche; Gemaltes bleibt. Radieren und Wischen nehmen kein Papier an, und jeder Pinsel lässt sich im Pinselstudio unter Eigenschaften ausnehmen.</string>
+    <string name="layers_tag">Farbmarkierung</string>
+    <string name="layers_tag_of">Farbmarkierung %1$s</string>
+    <string name="layers_tag_menu">Farbmarkierung…</string>
+    <string name="layer_tag_none">Keine</string>
+    <string name="layer_tag_red">Rot</string>
+    <string name="layer_tag_orange">Orange</string>
+    <string name="layer_tag_yellow">Gelb</string>
+    <string name="layer_tag_green">Grün</string>
+    <string name="layer_tag_turquoise">Türkis</string>
+    <string name="layer_tag_blue">Blau</string>
+    <string name="layer_tag_violet">Violett</string>
+    <string name="layer_tag_grey">Grau</string>
+    <plurals name="layers_opacity_all">
+        <item quantity="one">Deckkraft von %1$d Ebene: %2$d %%</item>
+        <item quantity="other">Deckkraft von %1$d Ebenen: %2$d %%</item>
+    </plurals>
+    <string name="layers_blend_of">Füllmethode von %1$s</string>
+    <string name="history_paste_mask">In Maske einfügen</string>
+    <string name="copy_pasted_mask">Als Helligkeit in die Maske von „%1$s“ eingefügt</string>
+    <string name="gestures_eyedropper_layer">Nur aus der aktiven Ebene</string>
 </resources>

@@ -19,9 +19,8 @@ class Eyedropper(private val request: (x: Float, y: Float, activeLayerOnly: Bool
     var y by mutableStateOf(0f)
         private set
 
-    /** Nur die aktive Ebene statt des fertigen Bilds. */
+    /** Nur die aktive Ebene statt des fertigen Bilds; Startwert aus der Gestensteuerung. */
     var activeLayerOnly by mutableStateOf(false)
-        private set
 
     /** Zuletzt gelieferte Farbe unter dem Finger (deckend); null, solange keine da ist oder die Stelle leer war. */
     var sampled by mutableStateOf<Int?>(null)

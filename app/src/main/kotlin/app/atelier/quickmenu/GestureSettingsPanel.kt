@@ -104,6 +104,14 @@ fun GestureSettingsPanel(
                                 tag = "gesture-${f.name}-${t.name}",
                             ) { onChange(settings.toggled(f, t, it)) }
                         }
+                        if (f == GestureFunction.Eyedropper) {
+                            SwitchRow(
+                                label = stringResource(R.string.gestures_eyedropper_layer),
+                                checked = settings.eyedropperLayerOnly,
+                                conflict = false,
+                                tag = "gesture-Eyedropper-layer-only",
+                            ) { onChange(settings.copy(eyedropperLayerOnly = it)) }
+                        }
                         if (f.onPress) {
                             Text(
                                 stringResource(R.string.gestures_press_hint),

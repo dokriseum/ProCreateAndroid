@@ -249,6 +249,7 @@ class CanvasStore(
                     text = layer.text?.let(ManifestText::of),
                     privateLayer = layer.isPrivate,
                     hold = layer.hold,
+                    tag = layer.tag?.key,
                     mask = layer.mask?.let { ManifestMask(it.id.value, it.visible, sortedTiles(maps[it.id.value])) },
                 )
             },

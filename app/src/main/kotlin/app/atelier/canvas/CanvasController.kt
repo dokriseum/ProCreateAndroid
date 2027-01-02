@@ -10,6 +10,7 @@ import app.atelier.core.document.History
 import app.atelier.core.document.HistoryLabel
 import app.atelier.core.document.HistoryStep
 import app.atelier.core.document.LayerId
+import app.atelier.core.document.LayerTag
 import app.atelier.core.document.Paper
 import app.atelier.core.document.Placement
 import app.atelier.core.document.SelectionOp
@@ -194,6 +195,12 @@ class CanvasController(
     override fun setOpacity(id: LayerId, opacity: Float) =
         change(HistoryLabel.Opacity, document.setOpacity(id, opacity), coalesceKey = HistoryLabel.Opacity to id)
 
+    /** Mehrere Ebenen auf dieselbe Deckkraft; den Regler ziehen ist ein Schritt. */
+    override fun setOpacityAll(ids: Collection<LayerId>, opacity: Float) =
+        change(HistoryLabel.Opacity, document.setOpacity(ids, opacity), coalesceKey = HistoryLabel.Opacity to ids.toSet())
+
+    override fun setTag(ids: Collection<LayerId>, tag: LayerTag?) = change(HistoryLabel.Tag, document.setTag(ids, tag))
+
     override fun setBlendMode(id: LayerId, mode: BlendMode) = change(HistoryLabel.BlendMode, document.setBlendMode(id, mode))
 
     override fun setLocked(id: LayerId, locked: Boolean) = change(HistoryLabel.Lock, document.setLocked(id, locked))
@@ -274,6 +281,15 @@ class CanvasController(
         val added = document.addLayer(name)
         change(HistoryLabel.InsertImage, if (asPrivate) added.setPrivate(added.activeLayerId, true) else added)
         renderer.placeImage(document.activeLayerId, canvasPixels)
+    }
+
+    /**
+     * In die Maske [mask] einfügen (Spec 13 §5.1): [canvasPixels] wie bei [insertImage], als Helligkeit. false, wenn es
+     * die Maske nicht (mehr) gibt oder ihre Ebene gesperrt ist.
+     */
+    fun pasteIntoMask(mask: LayerId, canvasPixels: ByteArray): Boolean {
+        if (document.maskOwner(mask) == null) return false
+        return pixelStep(mask, HistoryLabel.PasteMask) { renderer.pasteMaskPixels(mask, canvasPixels, it) }
     }
 
     // --- ColorDrop (Spec 05 §3) ---

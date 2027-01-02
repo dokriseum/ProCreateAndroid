@@ -1308,4 +1308,24 @@
     <string name="paper_color_current">Current colour</string>
     <string name="paper_background_hidden">The background is hidden: paper and colour can’t be seen, but brushes still pick up the texture.</string>
     <string name="paper_hint">Applies to new strokes; existing paint stays. Erasing and smudging ignore paper, and you can exclude any brush in Brush Studio under Properties.</string>
+    <string name="layers_tag">Colour tag</string>
+    <string name="layers_tag_of">Colour tag %1$s</string>
+    <string name="layers_tag_menu">Colour tag…</string>
+    <string name="layer_tag_none">None</string>
+    <string name="layer_tag_red">Red</string>
+    <string name="layer_tag_orange">Orange</string>
+    <string name="layer_tag_yellow">Yellow</string>
+    <string name="layer_tag_green">Green</string>
+    <string name="layer_tag_turquoise">Turquoise</string>
+    <string name="layer_tag_blue">Blue</string>
+    <string name="layer_tag_violet">Violet</string>
+    <string name="layer_tag_grey">Grey</string>
+    <plurals name="layers_opacity_all">
+        <item quantity="one">Opacity of %1$d layer: %2$d %%</item>
+        <item quantity="other">Opacity of %1$d layers: %2$d %%</item>
+    </plurals>
+    <string name="layers_blend_of">Blend mode of %1$s</string>
+    <string name="history_paste_mask">Paste into mask</string>
+    <string name="copy_pasted_mask">Pasted into the mask of “%1$s” as brightness</string>
+    <string name="gestures_eyedropper_layer">Only from the active layer</string>
 </resources>

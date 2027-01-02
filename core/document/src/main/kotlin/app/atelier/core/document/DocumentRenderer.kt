@@ -43,6 +43,12 @@ interface DocumentRenderer {
      */
     fun placeImage(id: LayerId, canvasPixels: ByteArray) {}
 
+    /**
+     * In eine Maske einfügen (Spec 13 §5.1): [canvasPixels] (wie bei [placeImage]) als Helligkeit über den Inhalt der
+     * Maske [mask] legen; wo das Bild durchsichtig ist, bleibt sie, wie sie war. Vorher unter [record] sichern.
+     */
+    fun pasteMaskPixels(mask: LayerId, canvasPixels: ByteArray, record: Long) {}
+
     /** Maske der Ebene [owner] in ihre Pixel backen (Spec 04 §4: Anwenden), vor dem Abgleich; vorher unter [record] sichern. */
     fun applyMaskPixels(owner: LayerId, record: Long) {}
 

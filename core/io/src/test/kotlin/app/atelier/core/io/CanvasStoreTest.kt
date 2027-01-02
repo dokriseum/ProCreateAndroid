@@ -14,6 +14,7 @@ import app.atelier.core.document.DrawingGuide
 import app.atelier.core.document.GuidePoint
 import app.atelier.core.document.GuideType
 import app.atelier.core.document.LayerId
+import app.atelier.core.document.LayerTag
 import app.atelier.core.document.Paper
 import app.atelier.core.document.SymmetryMode
 import app.atelier.core.document.TextAlign
@@ -171,6 +172,8 @@ class CanvasStoreTest {
             .setAlphaLock(LayerId(2), true)
             .setReference(LayerId(1), true)
             .setPrivate(LayerId(1), true)
+            .setTag(listOf(LayerId(1)), LayerTag.Turquoise)
+            .setTag(listOf(LayerId(3)), LayerTag.Grey)
             .addMask(LayerId(2))
             .setMaskVisible(LayerId(2), false)
         assertEquals(LayerId(4), doc.layer(LayerId(2))!!.mask!!.id)
@@ -178,6 +181,8 @@ class CanvasStoreTest {
         val loaded = store.load(doc.id)
         assertEquals(doc, loaded.document)
         assertTrue(loaded.document.layer(LayerId(1))!!.isPrivate)
+        assertEquals(LayerTag.Grey, loaded.document.layer(LayerId(3))!!.tag, "Markierung der Gruppe")
+        assertEquals(null, ManifestLayer(id = 1, name = "neu", tag = "pink").toLayer().tag, "Farbe aus einer neueren Version")
         // Solo gehört zur Ansicht und wird nicht gespeichert.
         store.save(doc.setSolo(LayerId(1)), "", null, emptyList(), now = 1)
         assertEquals(null, store.load(doc.id).document.soloLayerId)
