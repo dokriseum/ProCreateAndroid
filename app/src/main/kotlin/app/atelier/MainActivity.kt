@@ -385,7 +385,9 @@ class MainActivity : ComponentActivity() {
         libraryOpen = false
         colorOpen = false
         actionsOpen = false
-        val settings = AdjustSettings(kind, mode, seed = (System.currentTimeMillis() % 100000).toInt())
+        val settings = AdjustSettings(
+            kind, mode, seed = (System.currentTimeMillis() % 100000).toInt(), inkColor = tools.colorArgb or 0xFF000000.toInt(),
+        )
         adjustSettings = settings
         adjustPainted = false
         controller.updateAdjust(adjustParams(settings))
@@ -3805,6 +3807,7 @@ class MainActivity : ComponentActivity() {
                                     onPreview = { controller.previewAdjust(it) },
                                     onCancel = { finishAdjust(apply = false) },
                                     onApply = { finishAdjust(apply = true) },
+                                    currentColor = tools.colorArgb,
                                     modifier = Modifier.align(Alignment.BottomCenter).windowInsetsPadding(safe).padding(bottom = 16.dp),
                                 )
                             }

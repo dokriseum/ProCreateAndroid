@@ -23,9 +23,12 @@
 #include <utility>
 #include <vector>
 
+#include "atelier/adjust.h"
+#include "atelier/half.h"
 #include "atelier/recording.h"
+#include "atelier/tile_codec.h"
 #include "golden_image.h"
-#include "gpu_device.h"
+#include "gpu_fixture.h"
 
 using atelier::BrushImage;
 using atelier::BrushParams;
@@ -435,6 +438,138 @@ TEST(Golden, AufzeichnungenErgebenIhreReferenzbilder) {
         if (!result.passed()) {
             atelier::testing::writePng(out + "/" + name + ".actual.png", actual);
             if (result.sameSize) atelier::testing::writePng(out + "/" + name + ".diff.png", result.diff);
+        }
+    }
+}
+
+// --- Anpassungen (Spec 07, M4-FX-01) ----------------------------------------------------------
+
+namespace {
+
+/// Vorlage für alle Anpassungen (Tile 0, premultiplied 0…1): Farbfeld, Grauverlauf, Scan mit Linien, zwei Kreise.
+std::vector<float> adjustSource() {
+    std::vector<float> out(256u * 256u * 4u, 0.0f);
+    for (int y = 0; y < 256; ++y) {
+        for (int x = 0; x < 256; ++x) {
+            const float fx = static_cast<float>(x) + 0.5f, fy = static_cast<float>(y) + 0.5f;
+            float c[3] = {0, 0, 0}, alpha = 0;
+            if (x >= 20 && x < 164 && y >= 20 && y < 92) {  // Farbton waagerecht, oben blass, unten satt
+                const float hue = (fx - 20) / 144 * 6, pale = 1 - (fy - 20) / 72;
+                const float rgb[3] = {std::abs(hue - 3) - 1, 2 - std::abs(hue - 2), 2 - std::abs(hue - 4)};
+                for (int k = 0; k < 3; ++k) c[k] = 0.9f * (std::clamp(rgb[k], 0.0f, 1.0f) * (1 - pale) + pale);
+                alpha = 1;
+            } else if (x >= 20 && x < 164 && y >= 100 && y < 124) {  // Grauverlauf
+                c[0] = c[1] = c[2] = (fx - 20) / 144;
+                alpha = 1;
+            } else if (x >= 20 && x < 164 && y >= 132 && y < 236) {  // Scan: getöntes Papier, zum Rand dunkler
+                const float shade = 1 - 0.1f * (fx - 20) / 144;
+                const float paper[3] = {0.96f * shade, 0.94f * shade, 0.88f * shade};
+                const float pencil = std::clamp(2.5f - std::abs((fx - 20) - (fy - 132)), 0.0f, 1.0f) * 0.85f;
+                const float blue = std::clamp(3.0f - std::abs(std::hypot(fx - 110, fy - 184) - 30), 0.0f, 1.0f);
+                const float ink[3] = {0.1f, 0.2f, 0.7f};
+                for (int k = 0; k < 3; ++k) {
+                    c[k] = paper[k] + (0.15f - paper[k]) * pencil;
+                    c[k] += (ink[k] - c[k]) * blue;
+                }
+                alpha = 1;
+            } else {  // Kreise mit geglätteter Kante: deckend und halb durchsichtig
+                const float full = std::clamp(24.5f - std::hypot(fx - 210, fy - 60), 0.0f, 1.0f);
+                const float half = std::clamp(24.5f - std::hypot(fx - 210, fy - 160), 0.0f, 1.0f) * 0.5f;
+                alpha = std::max(full, half);
+                c[0] = 0.85f;
+                c[1] = 0.55f;
+                c[2] = 0.35f;
+            }
+            float* o = out.data() + (static_cast<size_t>(y) * 256 + static_cast<size_t>(x)) * 4;
+            for (int k = 0; k < 3; ++k) o[k] = c[k] * alpha;
+            o[3] = alpha;
+        }
+    }
+    return out;
+}
+
+struct AdjustScene {
+    std::string name;
+    atelier::AdjustKind kind;
+    std::vector<float> values;
+};
+
+std::vector<AdjustScene> adjustScenes() {
+    using atelier::AdjustKind;
+    return {
+        {"tontrennung", AdjustKind::Posterize, {4}},
+        {"schwarzweiss", AdjustKind::BlackWhite, {1, 0.9f, 0.6f, 0.3f, 0.6f, 0.0f, 0.8f}},
+        {"farbtemperatur", AdjustKind::Temperature, {0.7f, 0.2f}},
+        {"dynamik", AdjustKind::Vibrance, {0.9f, 0}},
+        {"kontur", AdjustKind::Outline, {5, 0.1f, 0.3f, 0.8f, 0}},
+        {"kontur_innen", AdjustKind::Outline, {5, 0.1f, 0.3f, 0.8f, 2}},
+        {"linien", AdjustKind::LineArt, {0.3f, 0.4f}},
+        {"verpixeln", AdjustKind::Pixelate, {12}},
+    };
+}
+
+/// Vorlage laden, Anpassung auf die ganze Ebene anwenden, Tile 0 zurücklesen (RGBA8).
+atelier::testing::Image renderAdjust(const AdjustScene& scene, bool deep, bool& supported) {
+    using atelier::DocumentCommand;
+    atelier::testing::GpuRenderer g(deep);
+    supported = g.device != nullptr && g.renderer.deepColor() == deep;
+    if (!supported) return {};
+    const std::vector<float> source = adjustSource();
+    std::vector<uint8_t> bytes(source.size() * (deep ? 2 : 1));
+    for (size_t i = 0; i < source.size(); ++i) {
+        if (deep) {
+            const uint16_t v = atelier::floatToHalf(source[i]);
+            std::copy_n(reinterpret_cast<const uint8_t*>(&v), 2, bytes.begin() + static_cast<std::ptrdiff_t>(i * 2));
+        } else {
+            bytes[i] = static_cast<uint8_t>(std::lround(source[i] * 255.0f));
+        }
+    }
+    g.submit(DocumentCommand::importTiles({atelier::TileData{
+        1, 0, atelier::encodeTile(bytes.data(), 256, 256, deep ? atelier::TileFormat::Rgba16F : atelier::TileFormat::Rgba8)}}));
+    DocumentCommand begin = DocumentCommand::adjustCommand(DocumentCommand::Type::AdjustBegin);
+    begin.target = 1;
+    g.submit(begin);
+    atelier::AdjustParams params;
+    params.kind = scene.kind;
+    std::copy(scene.values.begin(), scene.values.end(), params.v);
+    DocumentCommand set = DocumentCommand::adjustCommand(DocumentCommand::Type::AdjustSet);
+    set.adjust = std::make_shared<const atelier::AdjustParams>(params);
+    g.submit(set);
+    g.submit(DocumentCommand::adjustCommand(DocumentCommand::Type::AdjustCommit));
+    return atelier::testing::fromPremultiplied(256, 256, g.tile(0));
+}
+
+}  // namespace
+
+// Je Filter ein Bild für 8 und eins für 16 Bit: zurückgerechnet aus premultiplied weichen dünn deckende Pixel und die
+// Stufengrenzen der Tontrennung voneinander ab. Den direkten Vergleich beider Tiefen macht adjust_test.cpp.
+TEST(Golden, AnpassungenErgebenIhreReferenzbilder) {
+    const std::string dir = env("ATELIER_GOLDEN_DIR");
+    if (dir.empty()) GTEST_SKIP() << "ATELIER_GOLDEN_DIR nicht gesetzt";
+    const std::string out = env("ATELIER_GOLDEN_OUT").empty() ? dir : env("ATELIER_GOLDEN_OUT");
+    for (const AdjustScene& scene : adjustScenes()) {
+        for (const bool deep : {false, true}) {
+            const std::string name = "anpassung_" + scene.name + (deep ? "_16" : "");
+            SCOPED_TRACE(name);
+            bool supported = false;
+            const atelier::testing::Image actual = renderAdjust(scene, deep, supported);
+            if (deep && !supported) continue;  // Gerät ohne Halbfloat-Zeichenziele
+            ASSERT_FALSE(actual.empty()) << "Kein Gerät verfügbar";
+            if (env("ATELIER_GOLDEN_UPDATE") == "1") {
+                EXPECT_TRUE(atelier::testing::writePng(out + "/" + name + ".png", actual));
+                continue;
+            }
+            atelier::testing::Image expected;
+            std::string error;
+            ASSERT_TRUE(atelier::testing::readPng(dir + "/" + name + ".png", expected, &error))
+                << "Referenzbild fehlt oder ist unlesbar (" << error << "); mit tools/golden.sh update erzeugen";
+            const atelier::testing::Comparison result = atelier::testing::compare(expected, actual, 2);
+            EXPECT_TRUE(result.sameSize);
+            EXPECT_EQ(result.pixelsOver, 0u) << "größte Abweichung " << result.maxDifference << "/255; Bilder in " << out;
+            if (!result.passed()) {
+                atelier::testing::writePng(out + "/" + name + ".actual.png", actual);
+                if (result.sameSize) atelier::testing::writePng(out + "/" + name + ".diff.png", result.diff);
+            }
         }
     }
 }

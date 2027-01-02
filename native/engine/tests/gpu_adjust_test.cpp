@@ -3,9 +3,14 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <cstring>
 #include <memory>
+#include <set>
+#include <utility>
 #include <vector>
 
+#include "atelier/half.h"
+#include "atelier/tile_codec.h"
 #include "gpu_fixture.h"
 
 using atelier::AdjustKind;
@@ -192,4 +197,110 @@ TEST(GpuAdjust, KlonenMaltDieVersetzteQuelle) {
     g.submit(paintAt({100, 300, 200, 300}, 30));
     EXPECT_NEAR(px(g, 150, 300)[0], 255, 2) << "geklont";
     EXPECT_EQ(px(g, 400, 300)[3], 0);
+}
+
+// --- M4-FX-01 ---
+
+namespace {
+
+DocumentCommand adjust(AdjustKind kind, const std::vector<float>& values) {
+    AdjustParams p;
+    p.kind = kind;
+    std::copy(values.begin(), values.end(), p.v);
+    DocumentCommand c = DocumentCommand::adjustCommand(DocumentCommand::Type::AdjustSet);
+    c.adjust = std::make_shared<const AdjustParams>(p);
+    return c;
+}
+
+/// Ebenen-Tile 0 in voller Tiefe (Halbfloat-Bytes).
+std::vector<uint8_t> deepTile(GpuRenderer& g) {
+    const auto saved = g.renderer.exportTiles(g.device.get(), {1});
+    std::vector<uint8_t> out;
+    for (const atelier::TileData& t : saved) {
+        if (t.tile == 0) EXPECT_TRUE(atelier::decodeTileHalf(t.data, 256, 256, out));
+    }
+    return out;
+}
+
+}  // namespace
+
+TEST(GpuAdjust, NeueFilterWirkenAufDieEbeneUndAufgemalt) {
+    const std::vector<std::pair<AdjustKind, std::vector<float>>> filters = {
+        {AdjustKind::Posterize, {2}},
+        {AdjustKind::BlackWhite, {1, 0.3f, 0.89f, 0.59f, 0.7f, 0.11f, 0.41f}},
+        {AdjustKind::Temperature, {-1, 0}},
+        {AdjustKind::Vibrance, {-1, 0}},
+        {AdjustKind::Outline, {10, 0, 0, 1, 2}},
+        {AdjustKind::LineArt, {0.9f, 0}},
+        {AdjustKind::Pixelate, {64}},
+    };
+    for (const bool deep : {false, true}) {
+        for (const auto& [kind, values] : filters) {
+            SCOPED_TRACE(testing::Message() << "Filter " << static_cast<int>(kind) << (deep ? ", 16 Bit" : ", 8 Bit"));
+            GpuRenderer g(deep);
+            ASSERT_TRUE(g.device);
+            if (deep && !g.renderer.deepColor()) GTEST_SKIP() << "Gerät ohne Halbfloat-Zeichenziele";
+            BrushParams b;
+            b.maxDiameter = 40.0f;
+            b.setMinDiameterRatio(1.0f);
+            b.hardness = 1.0f;
+            b.color = {0.8f, 0.5f, 0.3f, 1};
+            g.renderer.setBrush(b);
+            g.stroke(40, 100, 460, 100);
+            const auto before = px(g, 100, 84), far = px(g, 400, 84);
+            g.submit(begin(false));
+            g.submit(adjust(kind, values));
+            EXPECT_NE(px(g, 100, 84), before);
+            EXPECT_NE(px(g, 400, 84), far);
+            g.submit(DocumentCommand::adjustCommand(DocumentCommand::Type::AdjustCancel));
+            EXPECT_EQ(px(g, 100, 84), before);
+            g.submit(begin(true));
+            g.submit(adjust(kind, values));
+            EXPECT_EQ(px(g, 100, 84), before) << "ohne Malen nichts";
+            g.submit(paintAt({80, 84, 120, 84}, 30));
+            EXPECT_NE(px(g, 100, 84), before);
+            EXPECT_EQ(px(g, 400, 84), far) << "daneben unverändert";
+        }
+    }
+}
+
+TEST(GpuAdjust, SechzehnBitBleibenBeimAnpassenRueckgaengigUndVerwerfenErhalten) {
+    GpuRenderer g(true);
+    ASSERT_TRUE(g.device);
+    if (!g.renderer.deepColor()) GTEST_SKIP() << "Gerät ohne Halbfloat-Zeichenziele";
+    // Verlauf über wenige 8-Bit-Stufen: nach 8-Bit-Rechnung blieben höchstens sechs verschiedene Werte.
+    std::vector<uint16_t> pixels(256u * 256u * 4u);
+    for (size_t i = 0; i < pixels.size(); ++i) {
+        pixels[i] = atelier::floatToHalf(i % 4 == 3 ? 1.0f : 0.5f + static_cast<float>(i / 4 % 256) / 256.0f * 0.02f);
+    }
+    std::vector<uint8_t> tile(pixels.size() * 2);
+    std::memcpy(tile.data(), pixels.data(), tile.size());
+    g.submit(DocumentCommand::importTiles(
+        {atelier::TileData{1, 0, atelier::encodeTile(tile.data(), 256, 256, atelier::TileFormat::Rgba16F)}}));
+    const auto distinct = [](const std::vector<uint8_t>& t) {
+        std::set<uint16_t> values;
+        for (size_t x = 0; x < 256; ++x) {
+            uint16_t v = 0;
+            std::memcpy(&v, t.data() + x * 8, 2);
+            values.insert(v);
+        }
+        return values.size();
+    };
+    g.submit(begin(false));
+    g.submit(adjust(AdjustKind::Temperature, {0.3f, 0}));
+    EXPECT_GT(distinct(deepTile(g)), 15u) << "Zwischenstufen bleiben";
+    g.submit(DocumentCommand::adjustCommand(DocumentCommand::Type::AdjustCancel));
+    EXPECT_EQ(deepTile(g), tile) << "Verwerfen stellt bitgleich her";
+
+    g.submit(begin(false));
+    g.submit(adjust(AdjustKind::Temperature, {0.3f, 0}));
+    DocumentCommand commit = DocumentCommand::adjustCommand(DocumentCommand::Type::AdjustCommit);
+    commit.record = kRecord;
+    g.submit(commit);
+    const auto after = deepTile(g);
+    EXPECT_NE(after, tile);
+    g.submit(DocumentCommand::swap(kRecord));
+    EXPECT_EQ(deepTile(g), tile) << "Rückgängig bitgleich";
+    g.submit(DocumentCommand::swap(kRecord));
+    EXPECT_EQ(deepTile(g), after) << "Wiederholen bitgleich";
 }

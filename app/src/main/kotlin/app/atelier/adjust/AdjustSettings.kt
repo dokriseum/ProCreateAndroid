@@ -5,6 +5,7 @@ import app.atelier.core.document.AdjustmentKind
 import app.atelier.core.document.AdjustmentParams
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /** Wirkung im Modus Ebene (ganze Ebene bzw. Auswahl) oder Stift (nur wo gemalt wird), Spec 07. */
@@ -21,6 +22,12 @@ enum class GlitchType { Artifact, Wave, Signal, Diverge }
 
 /** Art des Halbtons (Spec 07). Reihenfolge = Code im Native-Kern. */
 enum class HalftoneType { FullColor, Newspaper, ScreenPrint }
+
+/** Farbbereiche der Schwarz-Weiß-Mischung (Spec 13 §6.2). Reihenfolge = Gewichte im Native-Kern. */
+enum class GrayMix { Red, Yellow, Green, Cyan, Blue, Magenta }
+
+/** Lage der Kontur zur Kante des Inhalts (Spec 13 §6.2). Reihenfolge = Code im Native-Kern. */
+enum class OutlinePosition { Outside, Center, Inside }
 
 /** Modi des Verflüssigens (Spec 06 §3). Reihenfolge = Code im Native-Kern. */
 enum class LiquifyMode { Push, TwirlLeft, TwirlRight, Pinch, Expand, Crystals, Edge, Reconstruct }
@@ -87,6 +94,21 @@ data class AdjustSettings(
     val liquifyPressure: Float = 0.5f,
     val liquifyDistortion: Float = 0f,
     val liquifyAmount: Float = 1f,
+    /** Schwarz-Weiß: Stärke 0..1 und Gewicht je [GrayMix] (−1..2); die Vorgabe ergibt die Luminanz. */
+    val grayStrength: Float = 1f,
+    val grayMix: List<Float> = LUMINANCE_MIX,
+    /** Farbtemperatur: kalt ↔ warm und grün ↔ magenta (−1..1). */
+    val temperature: Float = 0f,
+    val tint: Float = 0f,
+    /** Dynamik (−1..1); dazu gilt [saturation]. */
+    val vibrance: Float = 0f,
+    val outlinePosition: OutlinePosition = OutlinePosition.Outside,
+    /** Linien freistellen: ab welcher Helligkeit das Papier verschwindet, Kontrast der Linien (0..1), eine Farbe statt der eigenen. */
+    val linePaper: Float = 0.3f,
+    val lineContrast: Float = 0.3f,
+    val lineSingleColor: Boolean = false,
+    /** Farbe der Kontur bzw. der freigestellten Linien (ARGB, Deckung zählt nicht). */
+    val inkColor: Int = 0xFF000000.toInt(),
 ) {
     /** Klonen ist immer Stift, Verflüssigen immer Ebene; sonst wählbar. */
     val modeFixed: Boolean get() = kind == AdjustmentKind.Clone || kind == AdjustmentKind.Liquify
@@ -101,6 +123,10 @@ data class AdjustSettings(
             AdjustmentKind.Curves, AdjustmentKind.Clone -> 0f
             AdjustmentKind.Liquify -> liquifyAmount
             AdjustmentKind.GradientMap -> gradientStrength
+            AdjustmentKind.BlackWhite -> grayStrength
+            AdjustmentKind.Temperature -> temperature
+            AdjustmentKind.Vibrance -> vibrance
+            AdjustmentKind.LineArt -> linePaper
             else -> amount
         }
 
@@ -113,15 +139,27 @@ data class AdjustSettings(
         AdjustmentKind.Curves, AdjustmentKind.Clone -> this
         AdjustmentKind.Liquify -> copy(liquifyAmount = value.coerceIn(0f, 1f))
         AdjustmentKind.GradientMap -> copy(gradientStrength = value.coerceIn(0f, 1f))
+        AdjustmentKind.BlackWhite -> copy(grayStrength = value.coerceIn(0f, 1f))
+        AdjustmentKind.Temperature -> copy(temperature = value.coerceIn(-1f, 1f))
+        AdjustmentKind.Vibrance -> copy(vibrance = value.coerceIn(-1f, 1f))
+        AdjustmentKind.LineArt -> copy(linePaper = value.coerceIn(0f, 1f))
         else -> copy(amount = value.coerceIn(0f, 1f))
     }
 
     /** Untere Grenze des Hauptwerts (für das Wischen). */
     val mainMin: Float
-        get() = if (kind == AdjustmentKind.HueSaturationBrightness || kind == AdjustmentKind.ColorBalance) -1f else 0f
+        get() = when (kind) {
+            AdjustmentKind.HueSaturationBrightness, AdjustmentKind.ColorBalance, AdjustmentKind.Temperature, AdjustmentKind.Vibrance -> -1f
+            else -> 0f
+        }
 
-    /** Zurücksetzen: dieselbe Anpassung und derselbe Modus, alle Werte neutral; Punkt, Quelle und Modus des Verflüssigens bleiben. */
-    fun reset(): AdjustSettings = AdjustSettings(kind, mode, seed = seed, focus = focus, cloneSource = cloneSource, liquifyMode = liquifyMode)
+    /** Tontrennung: Stufen je Kanal, von 32 (kaum sichtbar) bis 2; 0 = unverändert. */
+    val posterizeLevels: Int get() = if (amount <= 0f) 0 else (2f * 16f.pow(1f - amount)).roundToInt()
+
+    /** Zurücksetzen: dieselbe Anpassung und derselbe Modus, alle Werte neutral; Punkt, Quelle, Modus des Verflüssigens und die Farbe bleiben. */
+    fun reset(): AdjustSettings = AdjustSettings(
+        kind, mode, seed = seed, focus = focus, cloneSource = cloneSource, liquifyMode = liquifyMode, inkColor = inkColor,
+    )
 
     /** Punkt der perspektivischen Unschärfe bzw. Aberration in Leinwandpixeln. */
     fun focusOr(width: Int, height: Int): Offset = focus ?: Offset(width / 2f, height / 2f)
@@ -191,7 +229,23 @@ data class AdjustSettings(
         AdjustmentKind.Liquify -> AdjustmentParams(
             kind, floatArrayOf(liquifyMode.ordinal.toFloat(), liquifyPressure, liquifyDistortion, liquifyAmount),
         )
+        AdjustmentKind.Posterize -> AdjustmentParams(kind, floatArrayOf(posterizeLevels.toFloat()))
+        AdjustmentKind.BlackWhite -> AdjustmentParams(kind, floatArrayOf(grayStrength) + grayMix.toFloatArray())
+        AdjustmentKind.Temperature -> AdjustmentParams(kind, floatArrayOf(temperature, tint))
+        AdjustmentKind.Vibrance -> AdjustmentParams(kind, floatArrayOf(vibrance, saturation))
+        AdjustmentKind.Outline -> AdjustmentParams(
+            kind, floatArrayOf(amount * longSide * OUTLINE_MAX) + ink() + floatArrayOf(outlinePosition.ordinal.toFloat()),
+        )
+        AdjustmentKind.LineArt -> AdjustmentParams(
+            kind, floatArrayOf(linePaper, lineContrast, if (lineSingleColor) 1f else 0f) + ink(),
+        )
+        AdjustmentKind.Pixelate -> AdjustmentParams(
+            kind, floatArrayOf(if (amount <= 0f) 0f else (2f + amount * longSide * PIXELATE_MAX).roundToInt().toFloat()),
+        )
     }
+
+    /** [inkColor] als Rot, Grün, Blau 0..1. */
+    private fun ink(): FloatArray = FloatArray(3) { ((inkColor shr (16 - 8 * it)) and 0xFF) / 255f }
 
     companion object {
         const val MAX_CURVE_POINTS = 11
@@ -205,6 +259,11 @@ data class AdjustSettings(
         const val GLITCH_BLOCK_MAX = 0.05f
         const val HALFTONE_MAX = 0.03f
         const val CHROMA_MAX = 0.02f
+        const val OUTLINE_MAX = 0.02f
+        const val PIXELATE_MAX = 0.05f
+
+        /** Gewichte je [GrayMix], die genau die Luminanz ergeben. */
+        val LUMINANCE_MIX = listOf(0.30f, 0.89f, 0.59f, 0.70f, 0.11f, 0.41f)
 
         /** Verflüssigen bei Größe 100 %: Radius als Anteil der langen Kante. */
         const val LIQUIFY_MAX = 0.25f

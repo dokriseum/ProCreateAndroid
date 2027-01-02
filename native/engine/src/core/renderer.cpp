@@ -2510,6 +2510,28 @@ void Renderer::writeCanvasTile(rhi::Device& device, size_t index, size_t tile, c
     writeTilePixels(device, index, tile);
 }
 
+void Renderer::writeCanvasTile(rhi::Device& device, size_t index, size_t tile, const std::vector<uint16_t>& canvas) {
+    const rhi::Rect rect = grid_.tileRect(tile);
+    const auto w = static_cast<size_t>(rect.width) * 4;
+    const auto h = static_cast<size_t>(rect.height);
+    const auto stride = static_cast<size_t>(canvasSize().width) * 4;
+    std::vector<uint8_t> bytes(w * h * sizeof(uint16_t));
+    bool any = false;
+    for (size_t y = 0; y < h; ++y) {
+        const uint16_t* src = canvas.data() + (static_cast<size_t>(rect.y) + y) * stride + static_cast<size_t>(rect.x) * 4;
+        for (size_t x = 3; x < w && !any; x += 4) any = src[x] != 0;
+        std::memcpy(bytes.data() + y * w * sizeof(uint16_t), src, w * sizeof(uint16_t));
+    }
+    TileLayer& layer = layers_[index];
+    if (!any) {
+        dropTile(layer, tile);
+    } else {
+        prepareWrite(device, layer, tile);
+        writeNative(device, *pageOf(layerPages_, layer.slot(tile)), slotRegion(layer.slot(tile), tile), bytes);
+    }
+    markLayerChanged(index, tile);
+}
+
 void Renderer::writeTilePixels(rhi::Device& device, size_t index, size_t tile) {
     TileLayer& layer = layers_[index];
     bool any = false;
@@ -2788,6 +2810,24 @@ void Renderer::readLayerCanvas(rhi::Device& device, const TileLayer& layer, std:
             std::copy_n(tilePixels_.begin() + static_cast<std::ptrdiff_t>(y * w * 4), w * 4,
                         out.begin() + static_cast<std::ptrdiff_t>((static_cast<size_t>(rect.y) + y) * stride +
                                                                   static_cast<size_t>(rect.x) * 4));
+        }
+        trimLayers(device);
+    }
+}
+
+void Renderer::readLayerCanvas(rhi::Device& device, const TileLayer& layer, std::vector<uint16_t>& out,
+                               std::vector<bool>* empty) {
+    const auto stride = static_cast<size_t>(canvasSize().width) * 4;
+    std::vector<uint8_t> bytes;
+    for (size_t tile : layer.allocatedTiles()) {
+        const rhi::Rect rect = grid_.tileRect(tile);
+        const auto w = static_cast<size_t>(rect.width) * 4;
+        ensureResident(layer, tile);
+        if (!readNative(device, *pageOf(layerPages_, layer.slot(tile)), slotRegion(layer.slot(tile), tile), bytes)) continue;
+        if (empty != nullptr) (*empty)[tile] = false;
+        for (size_t y = 0; y < static_cast<size_t>(rect.height); ++y) {
+            std::memcpy(out.data() + (static_cast<size_t>(rect.y) + y) * stride + static_cast<size_t>(rect.x) * 4,
+                        bytes.data() + y * w * sizeof(uint16_t), w * sizeof(uint16_t));
         }
         trimLayers(device);
     }
@@ -3909,10 +3949,13 @@ void Renderer::adjustBegin(rhi::Device& device, int64_t layer, bool pen) {
     session.pen = pen;
     const SurfaceSize canvas = canvasSize();
     const size_t count = static_cast<size_t>(canvas.width) * static_cast<size_t>(canvas.height);
-    session.original.assign(count * 4, 0);
+    session.half = deepColor();
     session.empty.assign(grid_.tileCount(), true);
-    readLayerCanvas(device, layers_[index], session.original, &session.empty);
-    session.filtered = session.original;
+    session.pixels([&](auto& original, auto& filtered) {
+        original.assign(count * 4, 0);
+        readLayerCanvas(device, layers_[index], original, &session.empty);
+        filtered = original;
+    });
     if (pen) session.mask.assign(count, 0);
     // Rahmen des Inhalts: nur dort (und in der Reichweite von Weichzeichnern) wird gerechnet.
     const auto width = static_cast<size_t>(canvas.width);
@@ -3921,7 +3964,8 @@ void Renderer::adjustBegin(rhi::Device& device, int64_t layer, bool pen) {
         const rhi::Rect r = grid_.tileRect(tile);
         for (size_t y = static_cast<size_t>(r.y); y < static_cast<size_t>(r.y + r.height); ++y) {
             for (size_t x = static_cast<size_t>(r.x); x < static_cast<size_t>(r.x + r.width); ++x) {
-                if (session.original[(y * width + x) * 4 + 3] == 0) continue;
+                const size_t alpha = (y * width + x) * 4 + 3;
+                if (session.half ? session.original16[alpha] == 0 : session.original[alpha] == 0) continue;
                 x0 = std::min(x0, static_cast<float>(x));
                 y0 = std::min(y0, static_cast<float>(y));
                 x1 = std::max(x1, static_cast<float>(x + 1));
@@ -3958,15 +4002,19 @@ void Renderer::adjustSet(rhi::Device& device, const AdjustParams& params) {
         const auto w = static_cast<size_t>(canvas.width);
         for (auto y = static_cast<size_t>(before.y); y < static_cast<size_t>(before.y + before.height); ++y) {
             const size_t i = (y * w + static_cast<size_t>(before.x)) * 4;
-            std::copy_n(s.original.begin() + static_cast<std::ptrdiff_t>(i), static_cast<size_t>(before.width) * 4,
-                        s.filtered.begin() + static_cast<std::ptrdiff_t>(i));
+            s.pixels([&](auto& original, auto& filtered) {
+                std::copy_n(original.begin() + static_cast<std::ptrdiff_t>(i), static_cast<size_t>(before.width) * 4,
+                            filtered.begin() + static_cast<std::ptrdiff_t>(i));
+            });
         }
     }
     if (!s.region.isEmpty()) {
         if (params.kind == AdjustKind::Liquify) {
             liquifyRender(s.region);
         } else {
-            applyAdjustment(s.original, s.filtered, canvas.width, canvas.height, s.region, params);
+            s.pixels([&](auto& original, auto& filtered) {
+                applyAdjustment(original, filtered, canvas.width, canvas.height, s.region, params);
+            });
         }
     }
     s.updated = true;
@@ -4033,10 +4081,12 @@ void Renderer::adjustWrite(rhi::Device& device, const rhi::Rect& area) {
     const size_t index = layerIndex(s.layer);
     if (index >= layers_.size()) return;
     const auto width = static_cast<size_t>(canvasSize().width);
+    std::vector<uint8_t> deepPixels;  // 16-Bit-Leinwand: Halbfloat-Bytes des Tiles
     for (size_t tile : grid_.tilesIn(area)) {
         const rhi::Rect rect = grid_.tileRect(tile);
         const auto w = static_cast<size_t>(rect.width), h = static_cast<size_t>(rect.height);
-        tilePixels_.assign(w * h * 4, 0);
+        tilePixels_.resize(w * h * 4);
+        deepPixels.resize(s.half ? w * h * 4 * sizeof(uint16_t) : 0);
         bool any = false;
         for (size_t y = 0; y < h; ++y) {
             for (size_t x = 0; x < w; ++x) {
@@ -4044,6 +4094,16 @@ void Renderer::adjustWrite(rhi::Device& device, const rhi::Rect& area) {
                 float weight = s.showOriginal ? 0.0f : 1.0f;
                 if (s.pen) weight *= static_cast<float>(s.mask[px]) / 255.0f;
                 if (!selection_.empty()) weight *= static_cast<float>(selection_[px]) / 255.0f;
+                if (s.half) {
+                    uint16_t d[4];
+                    for (int c = 0; c < 4; ++c) {
+                        const float o = halfToFloat(s.original16[px * 4 + c]);
+                        d[c] = floatToHalf(o + (halfToFloat(s.filtered16[px * 4 + c]) - o) * weight);
+                    }
+                    std::memcpy(deepPixels.data() + (y * w + x) * sizeof(d), d, sizeof(d));
+                    any = any || d[3] != 0;
+                    continue;
+                }
                 uint8_t* d = tilePixels_.data() + (y * w + x) * 4;
                 for (int c = 0; c < 4; ++c) {
                     const float o = s.original[px * 4 + c];
@@ -4057,7 +4117,8 @@ void Renderer::adjustWrite(rhi::Device& device, const rhi::Rect& area) {
             dropTile(layer, tile);
         } else {
             prepareWrite(device, layer, tile);
-            device.writeRegion(*pageOf(layerPages_, layer.slot(tile)), slotRegion(layer.slot(tile), tile), tilePixels_.data());
+            writeNative(device, *pageOf(layerPages_, layer.slot(tile)), slotRegion(layer.slot(tile), tile),
+                        s.half ? deepPixels : tilePixels_);
         }
         markLayerChanged(index, tile);
         s.written.insert(tile);
@@ -4236,9 +4297,15 @@ void Renderer::liquifyRender(const rhi::Rect& area) {
                 if (px < 0 || py < 0 || px >= w || py >= h) continue;
                 const float wt = ((k & 1) ? tx : 1 - tx) * ((k >> 1) ? ty : 1 - ty);
                 const size_t i = (static_cast<size_t>(py) * static_cast<size_t>(w) + static_cast<size_t>(px)) * 4;
-                for (int c = 0; c < 4; ++c) out[c] += static_cast<float>(s.original[i + c]) * wt;
+                for (int c = 0; c < 4; ++c) {
+                    out[c] += (s.half ? halfToFloat(s.original16[i + c]) : static_cast<float>(s.original[i + c])) * wt;
+                }
             }
             const size_t o = (static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 4;
+            if (s.half) {
+                for (int c = 0; c < 4; ++c) s.filtered16[o + c] = floatToHalf(std::clamp(out[c], 0.0f, 1.0f));
+                continue;
+            }
             for (int c = 0; c < 4; ++c) s.filtered[o + c] = static_cast<uint8_t>(std::lround(std::clamp(out[c], 0.0f, 255.0f)));
         }
     }
@@ -4258,12 +4325,16 @@ void Renderer::adjustCommit(uint64_t record) {
             if (!snapshot.empty) {
                 const rhi::Rect rect = grid_.tileRect(tile);
                 const auto w = static_cast<size_t>(rect.width);
-                std::vector<uint8_t> pixels(w * static_cast<size_t>(rect.height) * 4);
-                for (size_t y = 0; y < static_cast<size_t>(rect.height); ++y) {
-                    std::copy_n(s.original.begin() + static_cast<std::ptrdiff_t>((static_cast<size_t>(rect.y) + y) * stride +
-                                                                                  static_cast<size_t>(rect.x) * 4),
-                                w * 4, pixels.begin() + static_cast<std::ptrdiff_t>(y * w * 4));
-                }
+                const size_t channel = s.half ? sizeof(uint16_t) : sizeof(uint8_t);
+                std::vector<uint8_t> pixels(w * static_cast<size_t>(rect.height) * 4 * channel);
+                s.pixels([&](auto& original, auto&) {
+                    for (size_t y = 0; y < static_cast<size_t>(rect.height); ++y) {
+                        std::memcpy(pixels.data() + y * w * 4 * channel,
+                                    original.data() + (static_cast<size_t>(rect.y) + y) * stride + static_cast<size_t>(rect.x) * 4,
+                                    w * 4 * channel);
+                    }
+                });
+                snapshot.half = s.half;
                 snapshot.data = PixelRecords::compress(pixels.data(), pixels.size());
             }
             before.push_back(std::move(snapshot));
@@ -4277,7 +4348,9 @@ void Renderer::adjustCancel(rhi::Device& device) {
     if (!adjust_) return;
     const size_t index = layerIndex(adjust_->layer);
     if (index < layers_.size()) {
-        for (size_t tile : adjust_->written) writeCanvasTile(device, index, tile, adjust_->original);
+        adjust_->pixels([&](auto& original, auto&) {
+            for (size_t tile : adjust_->written) writeCanvasTile(device, index, tile, original);
+        });
         thumbnailsDirty_.insert(adjust_->layer);
     }
     adjust_.reset();

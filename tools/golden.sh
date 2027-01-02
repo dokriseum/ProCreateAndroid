@@ -58,7 +58,7 @@ case "$MODE" in
         echo "Szenen geschrieben nach $GOLDEN; Referenzbilder mit: tools/golden.sh update"
         ;;
     update)
-        adb shell "ATELIER_GOLDEN_DIR=$DEVICE_DIR ATELIER_GOLDEN_OUT=$DEVICE_OUT ATELIER_GOLDEN_UPDATE=1 /data/local/tmp/atelier_gpu_tests --gtest_filter=Golden.AufzeichnungenErgebenIhreReferenzbilder --gtest_color=no"
+        adb shell "ATELIER_GOLDEN_DIR=$DEVICE_DIR ATELIER_GOLDEN_OUT=$DEVICE_OUT ATELIER_GOLDEN_UPDATE=1 /data/local/tmp/atelier_gpu_tests --gtest_filter=Golden.*ErgebenIhreReferenzbilder --gtest_color=no"
         pull_all '*.png' "$GOLDEN"
         echo "Referenzbilder aktualisiert in $GOLDEN – vor dem Einchecken ansehen."
         ;;

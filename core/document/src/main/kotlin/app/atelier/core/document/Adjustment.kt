@@ -17,10 +17,17 @@ enum class AdjustmentKind {
     ChromaticAberration,
     Clone,
     Liquify,
+    Posterize,
+    BlackWhite,
+    Temperature,
+    Vibrance,
+    Outline,
+    LineArt,
+    Pixelate,
     ;
 
     /** Farbanpassung (sonst Filter), wie die Gruppen im Menü. */
-    val isColor: Boolean get() = ordinal <= GradientMap.ordinal
+    val isColor: Boolean get() = ordinal <= GradientMap.ordinal || ordinal in Posterize.ordinal..Vibrance.ordinal
 
     /** Werkzeug mit eigenem Verhalten (Klonen, Verflüssigen) statt Filter: eigene Gruppe im Menü. */
     val isTool: Boolean get() = this == Clone || this == Liquify

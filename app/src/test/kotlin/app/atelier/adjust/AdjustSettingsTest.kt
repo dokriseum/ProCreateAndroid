@@ -108,4 +108,56 @@ class AdjustSettingsTest {
         assertEquals(1f, reset.liquifyAmount)
         assertEquals(Offset(1f, 2f), reset.focus)
     }
+
+    // --- M4-FX-01 ---
+
+    @Test
+    fun `Neue Anpassungen stehen in der richtigen Gruppe und am Ende der Codes`() {
+        val color = AdjustmentKind.entries.filter { it.isColor }
+        assertEquals(
+            listOf(
+                AdjustmentKind.HueSaturationBrightness, AdjustmentKind.ColorBalance, AdjustmentKind.Curves, AdjustmentKind.GradientMap,
+                AdjustmentKind.Posterize, AdjustmentKind.BlackWhite, AdjustmentKind.Temperature, AdjustmentKind.Vibrance,
+            ),
+            color,
+        )
+        assertEquals(15, AdjustmentKind.Posterize.ordinal)  // atelier::AdjustKind
+        assertEquals(21, AdjustmentKind.Pixelate.ordinal)
+        assertTrue(listOf(AdjustmentKind.Outline, AdjustmentKind.LineArt, AdjustmentKind.Pixelate).none { it.isTool })
+    }
+
+    @Test
+    fun `Tontrennung von 32 bis 2 Stufen, bei 0 unveraendert`() {
+        val s = AdjustSettings(AdjustmentKind.Posterize)
+        assertEquals(0f, s.params(100, 100).values[0])
+        assertEquals(listOf(8, 2), listOf(0.5f, 1f).map { s.withMainValue(it).posterizeLevels })
+        assertTrue(s.withMainValue(0.01f).posterizeLevels in 30..32)
+    }
+
+    @Test
+    fun `Schwarz-Weiss, Temperatur und Dynamik geben Hauptwert und Regler weiter`() {
+        val gray = AdjustSettings(AdjustmentKind.BlackWhite)
+        assertEquals(listOf(1f) + AdjustSettings.LUMINANCE_MIX, gray.params(100, 100).values.toList())
+        assertEquals(0f, gray.withMainValue(-1f).grayStrength)
+        val warm = AdjustSettings(AdjustmentKind.Temperature, tint = 0.25f).withMainValue(-3f)
+        assertEquals(listOf(-1f, 0.25f), warm.params(100, 100).values.toList())
+        assertEquals(-1f, warm.mainMin)
+        val vibrance = AdjustSettings(AdjustmentKind.Vibrance, saturation = 0.5f).withMainValue(0.2f)
+        assertEquals(listOf(0.2f, 0.5f), vibrance.params(100, 100).values.toList())
+    }
+
+    @Test
+    fun `Kontur, Linien und Verpixeln wachsen mit der Leinwand und nehmen die Farbe`() {
+        val orange = 0xFFFF8000.toInt()
+        val outline = AdjustSettings(AdjustmentKind.Outline, amount = 0.5f, inkColor = orange, outlinePosition = OutlinePosition.Inside)
+        val v = outline.params(2000, 1000).values
+        assertEquals(2000 * 0.5f * AdjustSettings.OUTLINE_MAX, v[0], 1e-3f)
+        assertEquals(listOf(1f, 128 / 255f, 0f, 2f), v.drop(1))
+        assertEquals(orange, outline.reset().inkColor)
+        val lines = AdjustSettings(AdjustmentKind.LineArt, lineSingleColor = true, inkColor = orange).withMainValue(0.6f).params(10, 10).values
+        assertEquals(listOf(0.6f, 0.3f, 1f, 1f, 128 / 255f, 0f), lines.toList())
+        val pixelate = AdjustSettings(AdjustmentKind.Pixelate)
+        assertEquals(0f, pixelate.params(1000, 1000).values[0])
+        assertEquals(52f, pixelate.withMainValue(1f).params(1000, 1000).values[0])
+    }
 }

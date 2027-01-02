@@ -218,6 +218,8 @@ Diese Spec beschreibt, was nach M3 dazukommt. Die Pakete stehen in `android/12_r
 - **Verflüssigen:** jeder Strich, „Anpassen" und „Zurücksetzen" einzeln rückgängig; nach dem Verlassen ein gemeinsamer Schritt. Pinselkreis sichtbar, Schwung einstellbar, folgt auf Wunsch der Symmetrie.
 - **Mehrere Ebenen:** eine Anpassung auf Auswahl oder Gruppe in einem Schritt. Das weicht von Spec 04 („Anpassungen nicht bei Mehrfachauswahl") ab, siehe Offene Fragen.
 
+> **Stand M4-FX-01:** Die sieben ersten Filter sind umgesetzt, Einzelheiten in Spec 07. Anpassungen rechnen auf 16-Bit-Leinwänden in voller Tiefe.
+
 ## 7. Hilfswerkzeuge
 
 ### 7.1 Formen und Symmetrie (M4-TL-01, M4-TL-02)

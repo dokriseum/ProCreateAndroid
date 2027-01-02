@@ -18,7 +18,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import app.atelier.core.ui.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -32,6 +34,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -48,6 +51,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import app.atelier.R
@@ -72,6 +76,13 @@ fun adjustmentLabel(kind: AdjustmentKind): Int = when (kind) {
     AdjustmentKind.ChromaticAberration -> R.string.adjust_chromatic
     AdjustmentKind.Clone -> R.string.adjust_clone
     AdjustmentKind.Liquify -> R.string.adjust_liquify
+    AdjustmentKind.Posterize -> R.string.adjust_posterize
+    AdjustmentKind.BlackWhite -> R.string.adjust_black_white
+    AdjustmentKind.Temperature -> R.string.adjust_temperature
+    AdjustmentKind.Vibrance -> R.string.adjust_vibrance
+    AdjustmentKind.Outline -> R.string.adjust_outline
+    AdjustmentKind.LineArt -> R.string.adjust_line_art
+    AdjustmentKind.Pixelate -> R.string.adjust_pixelate
 }
 
 /**
@@ -130,6 +141,8 @@ fun AdjustPanel(
     onApply: () -> Unit,
     modifier: Modifier = Modifier,
     onReset: () -> Unit = { onChange(settings.reset()) },
+    /** Aktuelle Malfarbe, zur Wahl für Kontur und freigestellte Linien. */
+    currentColor: Int = 0xFF000000.toInt(),
 ) {
     val current by rememberUpdatedState(settings)
     Surface(
@@ -168,7 +181,7 @@ fun AdjustPanel(
                     )
                 }
             }
-            AdjustControls(settings, onChange)
+            AdjustControls(settings, currentColor, onChange)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 // Halten zeigt das Bild vorher.
                 Text(
@@ -212,7 +225,7 @@ private fun LabeledSlider(label: String, value: Float, range: ClosedFloatingPoin
 }
 
 @Composable
-private fun AdjustControls(s: AdjustSettings, onChange: (AdjustSettings) -> Unit) {
+private fun AdjustControls(s: AdjustSettings, currentColor: Int, onChange: (AdjustSettings) -> Unit) {
     val pct = { v: Float -> (v * 100).roundToInt() }
     when (s.kind) {
         AdjustmentKind.HueSaturationBrightness -> {
@@ -395,6 +408,107 @@ private fun AdjustControls(s: AdjustSettings, onChange: (AdjustSettings) -> Unit
                 }
             }
         }
+        AdjustmentKind.Posterize -> {
+            val levels = if (s.posterizeLevels == 0) stringResource(R.string.adjust_levels_off) else stringResource(R.string.adjust_levels, s.posterizeLevels)
+            LabeledSlider(levels, s.amount, 0f..1f, "adjust-amount") { onChange(s.copy(amount = it)) }
+        }
+        AdjustmentKind.BlackWhite -> {
+            LabeledSlider(stringResource(R.string.adjust_strength, pct(s.grayStrength)), s.grayStrength, 0f..1f, "adjust-strength") {
+                onChange(s.copy(grayStrength = it))
+            }
+            val labels = listOf(
+                R.string.adjust_mix_red, R.string.adjust_mix_yellow, R.string.adjust_mix_green,
+                R.string.adjust_mix_cyan, R.string.adjust_mix_blue, R.string.adjust_mix_magenta,
+            )
+            // Zwei Regler je Zeile, damit das Feld wenig von der Leinwand verdeckt.
+            for (pair in GrayMix.entries.chunked(2)) {
+                Row {
+                    for (mix in pair) {
+                        val i = mix.ordinal
+                        LabeledSlider(stringResource(labels[i], pct(s.grayMix[i])), s.grayMix[i], -1f..2f, "adjust-mix-${mix.name}") { v ->
+                            onChange(s.copy(grayMix = s.grayMix.toMutableList().also { it[i] = v }))
+                        }
+                    }
+                }
+            }
+        }
+        AdjustmentKind.Temperature -> {
+            LabeledSlider(stringResource(R.string.adjust_cold_warm, pct(s.temperature)), s.temperature, -1f..1f, "adjust-temperature") {
+                onChange(s.copy(temperature = it))
+            }
+            LabeledSlider(stringResource(R.string.adjust_green_magenta, pct(s.tint)), s.tint, -1f..1f, "adjust-tint") { onChange(s.copy(tint = it)) }
+        }
+        AdjustmentKind.Vibrance -> {
+            LabeledSlider(stringResource(R.string.adjust_vibrance_value, pct(s.vibrance)), s.vibrance, -1f..1f, "adjust-vibrance") {
+                onChange(s.copy(vibrance = it))
+            }
+            LabeledSlider(stringResource(R.string.adjust_saturation, pct(s.saturation)), s.saturation, -1f..1f, "adjust-saturation") {
+                onChange(s.copy(saturation = it))
+            }
+        }
+        AdjustmentKind.Outline -> {
+            LabeledSlider(stringResource(R.string.adjust_width, pct(s.amount)), s.amount, 0f..1f, "adjust-amount") { onChange(s.copy(amount = it)) }
+            Choices(
+                listOf(
+                    OutlinePosition.Outside to R.string.adjust_outline_outside, OutlinePosition.Center to R.string.adjust_outline_center,
+                    OutlinePosition.Inside to R.string.adjust_outline_inside,
+                ),
+                s.outlinePosition, "adjust-outline",
+            ) { onChange(s.copy(outlinePosition = it)) }
+            InkColors(s.inkColor, currentColor) { onChange(s.copy(inkColor = it)) }
+        }
+        AdjustmentKind.LineArt -> {
+            LabeledSlider(stringResource(R.string.adjust_paper, pct(s.linePaper)), s.linePaper, 0f..1f, "adjust-paper") { onChange(s.copy(linePaper = it)) }
+            LabeledSlider(stringResource(R.string.adjust_contrast, pct(s.lineContrast)), s.lineContrast, 0f..1f, "adjust-contrast") {
+                onChange(s.copy(lineContrast = it))
+            }
+            Choices(
+                listOf(false to R.string.adjust_line_own, true to R.string.adjust_line_single), s.lineSingleColor, "adjust-line-single",
+            ) { onChange(s.copy(lineSingleColor = it)) }
+            if (s.lineSingleColor) InkColors(s.inkColor, currentColor) { onChange(s.copy(inkColor = it)) }
+        }
+        AdjustmentKind.Pixelate ->
+            LabeledSlider(stringResource(R.string.adjust_size, pct(s.amount)), s.amount, 0f..1f, "adjust-amount") { onChange(s.copy(amount = it)) }
+    }
+}
+
+/** Farbwahl für Kontur und Linien: aktuelle Malfarbe, Schwarz, Weiß. Eine andere Farbe entsteht über den Farbwähler. */
+@Composable
+private fun InkColors(selected: Int, current: Int, onSelect: (Int) -> Unit) {
+    // Ist die Malfarbe gewählt und ändert sie sich (Farbwähler neben dem Feld), zieht die Wahl mit.
+    val latest by rememberUpdatedState(selected)
+    var previous by remember { mutableIntStateOf(current) }
+    LaunchedEffect(current) {
+        if (current != previous && latest == (previous or 0xFF000000.toInt())) onSelect(current or 0xFF000000.toInt())
+        previous = current
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        val options = listOf(
+            Triple("current", current or 0xFF000000.toInt(), R.string.adjust_ink_current),
+            Triple("black", 0xFF000000.toInt(), R.string.adjust_ink_black),
+            Triple("white", 0xFFFFFFFF.toInt(), R.string.adjust_ink_white),
+        )
+        // Gleicht die Malfarbe Schwarz oder Weiß, ist nur ihr Feld markiert.
+        val chosen = options.indexOfFirst { it.second == selected }
+        options.forEachIndexed { i, (tag, argb, label) ->
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(48.dp)
+                    .selectable(selected = i == chosen, role = Role.RadioButton) { onSelect(argb) }
+                    .spokenAs(stringResource(label))
+                    .testTag("adjust-ink-$tag"),
+            ) {
+                Box(
+                    Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(Color(argb))
+                        .border(if (i == chosen) 3.dp else 1.dp, if (i == chosen) MaterialTheme.colorScheme.primary else Color.Gray, CircleShape),
+                )
+            }
+        }
+        Hint(R.string.adjust_ink_hint)
     }
 }
 

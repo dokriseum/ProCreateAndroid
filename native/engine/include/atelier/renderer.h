@@ -499,6 +499,9 @@ private:
                          std::vector<bool>* empty);
     /// Schreibt RGBA8 der ganzen Leinwand (canvas) für ein Tile in die Ebene; ganz leer = Tile freigeben.
     void writeCanvasTile(rhi::Device& device, size_t layerIndex, size_t tile, const std::vector<uint8_t>& canvas);
+    /// Dasselbe in voller Tiefe für 16-Bit-Leinwände (Halbfloat, 4 Kanäle je Pixel).
+    void readLayerCanvas(rhi::Device& device, const TileLayer& layer, std::vector<uint16_t>& out, std::vector<bool>* empty);
+    void writeCanvasTile(rhi::Device& device, size_t layerIndex, size_t tile, const std::vector<uint16_t>& canvas);
     void importTiles(const std::vector<TileData>& tiles);
     void placeImage(rhi::Device& device, int64_t layer, const std::vector<uint8_t>& canvasPixels);
     void pasteMask(rhi::Device& device, int64_t mask, const std::vector<uint8_t>& canvasPixels, uint64_t record);
@@ -835,14 +838,20 @@ private:
         float x = 0.0f;
         float y = 0.0f;
     };
-    // Anpassung: Original und gefiltertes Bild der Ebene (RGBA8 der ganzen Leinwand), im Stift-Modus die Maske.
+    // Anpassung: Original und gefiltertes Bild der Ebene (RGBA der ganzen Leinwand in deren Tiefe), im Stift-Modus die Maske.
     struct AdjustSession {
         int64_t layer = 0;
         bool pen = false;
         bool showOriginal = false;
         bool updated = false;
+        bool half = false;  ///< 16-Bit-Leinwand: original16/filtered16 (Halbfloat) statt original/filtered
         std::vector<uint8_t> original;
         std::vector<uint8_t> filtered;
+        std::vector<uint16_t> original16;
+        std::vector<uint16_t> filtered16;
+        /// f(Original, Gefiltertes) mit dem Paar in der Tiefe der Leinwand.
+        template <typename F>
+        decltype(auto) pixels(F f) { return half ? f(original16, filtered16) : f(original, filtered); }
         std::vector<uint8_t> mask;  ///< 1 Byte je Pixel, nur Stift-Modus
         std::vector<bool> empty;
         rhi::Rect content;

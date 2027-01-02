@@ -3,6 +3,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
+
+#include "atelier/half.h"
 
 namespace atelier {
 
@@ -24,27 +27,46 @@ Area clip(const rhi::Rect& r, int32_t w, int32_t h) {
     return a;
 }
 
-uint8_t to8(float v) { return static_cast<uint8_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); }
+/// Kanalwert einer 8-Bit- bzw. 16-Bit-Leinwand (Halbfloat) in der gemeinsamen Skala 0…255.
+inline float load(uint8_t v) { return static_cast<float>(v); }
+inline float load(uint16_t v) { return halfToFloat(v) * 255.0f; }
+
+/// Gegenstück zu load: begrenzt auf 0…255 und rundet auf die Tiefe der Leinwand.
+template <typename P>
+P store(float v);
+template <>
+inline uint8_t store<uint8_t>(float v) { return static_cast<uint8_t>(std::lround(std::clamp(v, 0.0f, 255.0f))); }
+template <>
+inline uint16_t store<uint16_t>(float v) { return floatToHalf(std::clamp(v, 0.0f, 255.0f) / 255.0f); }
 
 float lum(float r, float g, float b) { return 0.3f * r + 0.59f * g + 0.11f * b; }
 
+/// Ausschnitt unverändert übernehmen.
+template <typename P>
+void copyArea(const std::vector<P>& src, std::vector<P>& dst, int32_t w, const Area& a) {
+    for (int32_t y = a.y0; y < a.y1; ++y) {
+        const auto i = static_cast<std::ptrdiff_t>((static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(a.x0)) * 4);
+        std::copy_n(src.begin() + i, static_cast<size_t>(a.x1 - a.x0) * 4, dst.begin() + i);
+    }
+}
+
 /// Farbfunktion je Pixel (nicht premultiplied, 0…1); Alpha bleibt.
-template <typename F>
-void perPixel(const std::vector<uint8_t>& src, std::vector<uint8_t>& dst, int32_t w, const Area& a, F f) {
+template <typename P, typename F>
+void perPixel(const std::vector<P>& src, std::vector<P>& dst, int32_t w, const Area& a, F f) {
     for (int32_t y = a.y0; y < a.y1; ++y) {
         for (int32_t x = a.x0; x < a.x1; ++x) {
             const size_t i = (static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 4;
-            const uint8_t alpha = src[i + 3];
-            if (alpha == 0) {
+            const float alpha = load(src[i + 3]);
+            if (alpha <= 0) {
                 for (int c = 0; c < 4; ++c) dst[i + c] = 0;
                 continue;
             }
             const float al = alpha / 255.0f;
-            float c[3] = {src[i] / 255.0f / al, src[i + 1] / 255.0f / al, src[i + 2] / 255.0f / al};
+            float c[3] = {load(src[i]) / 255.0f / al, load(src[i + 1]) / 255.0f / al, load(src[i + 2]) / 255.0f / al};
             for (float& v : c) v = std::clamp(v, 0.0f, 1.0f);
             f(c, x, y);
-            for (int k = 0; k < 3; ++k) dst[i + k] = to8(std::clamp(c[k], 0.0f, 1.0f) * al);
-            dst[i + 3] = alpha;
+            for (int k = 0; k < 3; ++k) dst[i + k] = store<P>((std::clamp(c[k], 0.0f, 1.0f) * al) * 255.0f);
+            dst[i + 3] = src[i + 3];
         }
     }
 }
@@ -119,8 +141,10 @@ void boxPass(std::vector<float>& data, int32_t w, int32_t h, int32_t r, bool hor
 }
 
 /// Gauß genähert durch drei Kastenpässe je Richtung; Ergebnis als Gleitkomma (premultiplied, 0…255).
-std::vector<float> gaussian(const std::vector<uint8_t>& src, int32_t w, int32_t h, float radius, const Area& a) {
-    std::vector<float> data(src.begin(), src.end());
+template <typename P>
+std::vector<float> gaussian(const std::vector<P>& src, int32_t w, int32_t h, float radius, const Area& a) {
+    std::vector<float> data(src.size());
+    std::transform(src.begin(), src.end(), data.begin(), [](P v) { return load(v); });
     const int32_t r = std::max(1, static_cast<int32_t>(std::lround(radius / 1.73f)));
     // Zeilen über die ganze Höhe des Ausschnitts plus Reichweite, damit die Spalten richtige Werte lesen.
     const Area rows{a.x0, std::max(0, a.y0 - 3 * r), a.x1, std::min(h, a.y1 + 3 * r)};
@@ -158,9 +182,10 @@ float perlin(float x, float y, uint32_t seed) {
     return nx0 + (nx1 - nx0) * v;  // etwa −0,7…0,7
 }
 
-/// Bilineare Probe (premultiplied, 0…255) eines RGBA8-Bilds; außerhalb transparent.
+/// Bilineare Probe (premultiplied, 0…255) eines RGBA-Bilds; außerhalb transparent.
+template <typename P>
 struct Bilinear {
-    const std::vector<uint8_t>& img;
+    const std::vector<P>& img;
     int32_t w, h;
     void at(float x, float y, float* out) const {
         const float fx = x - 0.5f, fy = y - 0.5f;
@@ -173,10 +198,136 @@ struct Bilinear {
             const int32_t sx = x0 + ox[k], sy = y0 + oy[k];
             if (sx < 0 || sy < 0 || sx >= w || sy >= h || wt[k] == 0) continue;
             const size_t i = (static_cast<size_t>(sy) * static_cast<size_t>(w) + static_cast<size_t>(sx)) * 4;
-            for (int c = 0; c < 4; ++c) out[c] += img[i + c] * wt[k];
+            for (int c = 0; c < 4; ++c) out[c] += load(img[i + c]) * wt[k];
         }
     }
 };
+
+/// Zu jedem Pixel des Ausschnitts der Abstand (Pixel) zum nächsten Pixel mit seed und dessen Index im Ausschnitt
+/// (−1 = keines), exakt euklidisch: erst je Spalte, dann je Zeile die untere Hülle der Parabeln.
+struct Nearest {
+    std::vector<float> distance;
+    std::vector<int32_t> index;
+};
+
+Nearest nearestSeed(const std::vector<uint8_t>& seed, int32_t w, int32_t h) {
+    const size_t count = static_cast<size_t>(w) * static_cast<size_t>(h);
+    Nearest out{std::vector<float>(count, std::numeric_limits<float>::infinity()), std::vector<int32_t>(count, -1)};
+    // Spalten: Zeile des nächsten Seeds (in index zwischengespeichert).
+    for (int32_t x = 0; x < w; ++x) {
+        const auto at = [&](int32_t y) { return static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x); };
+        int32_t last = -1;
+        for (int32_t y = 0; y < h; ++y) {
+            if (seed[at(y)] != 0) last = y;
+            out.index[at(y)] = last;
+        }
+        last = -1;
+        for (int32_t y = h - 1; y >= 0; --y) {
+            if (seed[at(y)] != 0) last = y;
+            int32_t& best = out.index[at(y)];
+            if (last >= 0 && (best < 0 || last - y < y - best)) best = last;
+        }
+    }
+    std::vector<int32_t> rows(static_cast<size_t>(w)), sites(static_cast<size_t>(w));
+    std::vector<double> starts(static_cast<size_t>(w) + 1);
+    for (int32_t y = 0; y < h; ++y) {
+        const size_t line = static_cast<size_t>(y) * static_cast<size_t>(w);
+        std::copy_n(out.index.begin() + static_cast<std::ptrdiff_t>(line), w, rows.begin());
+        const auto height = [&](int32_t x) {
+            const double d = rows[static_cast<size_t>(x)] - y;
+            return d * d + static_cast<double>(x) * x;
+        };
+        int32_t n = 0;
+        for (int32_t x = 0; x < w; ++x) {
+            if (rows[static_cast<size_t>(x)] < 0) continue;
+            double start = -1;
+            while (n > 0) {
+                const int32_t previous = sites[static_cast<size_t>(n - 1)];
+                start = (height(x) - height(previous)) / (2.0 * (x - previous));
+                if (start > starts[static_cast<size_t>(n - 1)]) break;
+                --n;
+                start = -1;
+            }
+            sites[static_cast<size_t>(n)] = x;
+            starts[static_cast<size_t>(n)] = start;
+            ++n;
+        }
+        if (n == 0) continue;
+        int32_t k = 0;
+        for (int32_t x = 0; x < w; ++x) {
+            while (k + 1 < n && starts[static_cast<size_t>(k + 1)] <= x) ++k;
+            const int32_t sx = sites[static_cast<size_t>(k)], sy = rows[static_cast<size_t>(sx)];
+            out.distance[line + static_cast<size_t>(x)] = std::hypot(static_cast<float>(x - sx), static_cast<float>(y - sy));
+            out.index[line + static_cast<size_t>(x)] = sy * w + sx;
+        }
+    }
+    return out;
+}
+
+/// Ab dieser Deckung gehört ein Pixel für die Kontur zum Inhalt.
+constexpr float kOutlineEdge = 0.1f;
+
+/// Kontur um den Ebeneninhalt: Abstand zur Kante (geglättete Kantenpixel zählen anteilig), außen hinter dem Inhalt,
+/// innen darauf (nur wo Inhalt ist).
+template <typename P>
+void outline(const std::vector<P>& src, std::vector<P>& dst, int32_t w, int32_t h, const Area& a, const AdjustParams& p) {
+    const auto pixel = [&](int32_t x, int32_t y) {
+        return (static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 4;
+    };
+    const float width = std::max(0.0f, p.v[0]);
+    const int position = static_cast<int>(std::lround(p.v[4]));  // 0 außen, 1 mittig, 2 innen
+    const float outside = position == 0 ? width : position == 1 ? width * 0.5f : 0.0f;
+    const float inside = position == 2 ? width : position == 1 ? width * 0.5f : 0.0f;
+    const auto margin = static_cast<int32_t>(std::ceil(width)) + 2;
+    const Area b{std::max(0, a.x0 - margin), std::max(0, a.y0 - margin), std::min(w, a.x1 + margin), std::min(h, a.y1 + margin)};
+    const int32_t bw = b.x1 - b.x0, bh = b.y1 - b.y0;
+    const auto local = [&](int32_t x, int32_t y) {
+        return static_cast<size_t>(y - b.y0) * static_cast<size_t>(bw) + static_cast<size_t>(x - b.x0);
+    };
+    std::vector<uint8_t> solid(static_cast<size_t>(bw) * static_cast<size_t>(bh));
+    for (int32_t y = b.y0; y < b.y1; ++y) {
+        for (int32_t x = b.x0; x < b.x1; ++x) solid[local(x, y)] = load(src[pixel(x, y) + 3]) >= kOutlineEdge * 255.0f ? 1 : 0;
+    }
+    const auto solidAt = [&](int32_t x, int32_t y) {  // der Leinwandrand ist keine Kante
+        return x < b.x0 || y < b.y0 || x >= b.x1 || y >= b.y1 || solid[local(x, y)] != 0;
+    };
+    Nearest content, empty;
+    if (outside > 0) content = nearestSeed(solid, bw, bh);
+    if (inside > 0) {
+        std::vector<uint8_t> hollow(solid.size());
+        std::transform(solid.begin(), solid.end(), hollow.begin(), [](uint8_t v) { return static_cast<uint8_t>(v == 0 ? 1 : 0); });
+        empty = nearestSeed(hollow, bw, bh);
+    }
+    for (int32_t y = a.y0; y < a.y1; ++y) {
+        for (int32_t x = a.x0; x < a.x1; ++x) {
+            const size_t i = pixel(x, y), l = local(x, y);
+            const float alpha = load(src[i + 3]) / 255.0f;
+            const bool isSolid = solid[l] != 0;
+            const bool edge = isSolid && !(solidAt(x - 1, y) && solidAt(x + 1, y) && solidAt(x, y - 1) && solidAt(x, y + 1));
+            float out[4];
+            for (int c = 0; c < 4; ++c) out[c] = load(src[i + c]) / 255.0f;
+            if (inside > 0 && alpha > 0) {
+                const float depth = !isSolid || edge ? alpha - 0.5f : empty.distance[l] - 0.5f;  // Abstand nach innen
+                const float cover = std::clamp(inside - depth + 0.5f, 0.0f, 1.0f);
+                for (int c = 0; c < 3; ++c) out[c] += (p.v[1 + c] * alpha - out[c]) * cover;
+            }
+            if (outside > 0 && (!isSolid || edge)) {
+                float distance;
+                if (edge) {
+                    distance = 0.5f - alpha;
+                } else {
+                    const int32_t q = content.index[l];
+                    distance = std::numeric_limits<float>::infinity();
+                    if (q >= 0) distance = content.distance[l] + 0.5f - load(src[pixel(b.x0 + q % bw, b.y0 + q / bw) + 3]) / 255.0f;
+                }
+                const float cover = std::clamp(outside - distance + 0.5f, 0.0f, 1.0f) * (1 - alpha);
+                for (int c = 0; c < 3; ++c) out[c] += p.v[1 + c] * cover;
+                out[3] += cover;
+            }
+            for (int c = 0; c < 4; ++c) dst[i + c] = store<P>(out[c] * 255.0f);
+        }
+    }
+}
 
 float overlay(float base, float blend) {
     return base < 0.5f ? 2 * base * blend : 1 - 2 * (1 - base) * (1 - blend);
@@ -203,12 +354,15 @@ float adjustReach(const AdjustParams& p) {
         case AdjustKind::GaussianBlur: return std::max(0.0f, p.v[0]) * 1.8f + 2.0f;
         case AdjustKind::MotionBlur: return std::max(0.0f, p.v[0]) + 2.0f;
         case AdjustKind::Sharpen: return 4.0f;
+        case AdjustKind::Outline: return p.v[4] > 1.5f ? 0.0f : std::max(0.0f, p.v[0]) + 2.0f;
+        case AdjustKind::Pixelate: return std::max(0.0f, p.v[0]);
         default: return 0.0f;
     }
 }
 
-void applyAdjustment(const std::vector<uint8_t>& src, std::vector<uint8_t>& dst, int32_t w, int32_t h,
-                     const rhi::Rect& area, const AdjustParams& p) {
+template <typename P>
+void applyAdjustmentTo(const std::vector<P>& src, std::vector<P>& dst, int32_t w, int32_t h, const rhi::Rect& area,
+                       const AdjustParams& p) {
     const Area a = clip(area, w, h);
     if (a.x1 <= a.x0 || a.y1 <= a.y0) return;
     switch (p.kind) {
@@ -267,18 +421,14 @@ void applyAdjustment(const std::vector<uint8_t>& src, std::vector<uint8_t>& dst,
         }
         case AdjustKind::GaussianBlur: {
             if (p.v[0] < 0.5f) {
-                for (int32_t y = a.y0; y < a.y1; ++y) {
-                    const size_t i = (static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(a.x0)) * 4;
-                    std::copy_n(src.begin() + static_cast<std::ptrdiff_t>(i), static_cast<size_t>(a.x1 - a.x0) * 4,
-                                dst.begin() + static_cast<std::ptrdiff_t>(i));
-                }
+                copyArea(src, dst, w, a);
                 break;
             }
             const std::vector<float> blurred = gaussian(src, w, h, p.v[0], a);
             for (int32_t y = a.y0; y < a.y1; ++y) {
                 for (int32_t x = a.x0; x < a.x1; ++x) {
                     const size_t i = (static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 4;
-                    for (int c = 0; c < 4; ++c) dst[i + c] = static_cast<uint8_t>(std::lround(std::clamp(blurred[i + c], 0.0f, 255.0f)));
+                    for (int c = 0; c < 4; ++c) dst[i + c] = store<P>(std::clamp(blurred[i + c], 0.0f, 255.0f));
                 }
             }
             break;
@@ -296,10 +446,10 @@ void applyAdjustment(const std::vector<uint8_t>& src, std::vector<uint8_t>& dst,
                         const auto sy = static_cast<int32_t>(std::lround(static_cast<float>(y) + dy * t));
                         if (sx < 0 || sy < 0 || sx >= w || sy >= h) continue;
                         const size_t j = (static_cast<size_t>(sy) * static_cast<size_t>(w) + static_cast<size_t>(sx)) * 4;
-                        for (int c = 0; c < 4; ++c) sum[c] += src[j + c];
+                        for (int c = 0; c < 4; ++c) sum[c] += load(src[j + c]);
                     }
                     const size_t i = (static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 4;
-                    for (int c = 0; c < 4; ++c) dst[i + c] = static_cast<uint8_t>(std::lround(sum[c] / static_cast<float>(samples)));
+                    for (int c = 0; c < 4; ++c) dst[i + c] = store<P>(sum[c] / static_cast<float>(samples));
                 }
             }
             break;
@@ -310,11 +460,11 @@ void applyAdjustment(const std::vector<uint8_t>& src, std::vector<uint8_t>& dst,
             for (int32_t y = a.y0; y < a.y1; ++y) {
                 for (int32_t x = a.x0; x < a.x1; ++x) {
                     const size_t i = (static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 4;
-                    const float alpha = src[i + 3];
+                    const float alpha = load(src[i + 3]);
                     dst[i + 3] = src[i + 3];
                     for (int c = 0; c < 3; ++c) {
-                        const float v = src[i + c] + (src[i + c] - blurred[i + c]) * amount;
-                        dst[i + c] = static_cast<uint8_t>(std::lround(std::clamp(v, 0.0f, alpha)));
+                        const float v = load(src[i + c]) + (load(src[i + c]) - blurred[i + c]) * amount;
+                        dst[i + c] = store<P>(std::clamp(v, 0.0f, alpha));
                     }
                 }
             }
@@ -329,7 +479,7 @@ void applyAdjustment(const std::vector<uint8_t>& src, std::vector<uint8_t>& dst,
             const float diagonal = std::hypot(static_cast<float>(w), static_cast<float>(h));
             constexpr int kSamples = 24;
             float t[4];
-            const Bilinear sampler{src, w, h};
+            const Bilinear<P> sampler{src, w, h};
             for (int32_t y = a.y0; y < a.y1; ++y) {
                 for (int32_t x = a.x0; x < a.x1; ++x) {
                     float sum[4] = {0, 0, 0, 0};
@@ -349,7 +499,7 @@ void applyAdjustment(const std::vector<uint8_t>& src, std::vector<uint8_t>& dst,
                         for (int c = 0; c < 4; ++c) sum[c] += t[c];
                     }
                     const size_t i = (static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 4;
-                    for (int c = 0; c < 4; ++c) dst[i + c] = static_cast<uint8_t>(std::lround(std::clamp(sum[c] / kSamples, 0.0f, 255.0f)));
+                    for (int c = 0; c < 4; ++c) dst[i + c] = store<P>(std::clamp(sum[c] / kSamples, 0.0f, 255.0f));
                 }
             }
             break;
@@ -362,13 +512,13 @@ void applyAdjustment(const std::vector<uint8_t>& src, std::vector<uint8_t>& dst,
             const float amount = std::clamp(p.v[3], 0.0f, 1.0f);
             const Area wide{std::max(0, a.x0 - static_cast<int32_t>(size * 2)), std::max(0, a.y0 - static_cast<int32_t>(size * 2)),
                             std::min(w, a.x1 + static_cast<int32_t>(size * 2)), std::min(h, a.y1 + static_cast<int32_t>(size * 2))};
-            std::vector<uint8_t> bright(src.size(), 0);
+            std::vector<P> bright(src.size(), 0);
             for (int32_t y = wide.y0; y < wide.y1; ++y) {
                 for (int32_t x = wide.x0; x < wide.x1; ++x) {
                     const size_t i = (static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 4;
-                    const float l = lum(src[i], src[i + 1], src[i + 2]) / 255.0f;
+                    const float l = lum(load(src[i]), load(src[i + 1]), load(src[i + 2])) / 255.0f;
                     const float k = std::clamp((l - threshold) / (1 - threshold), 0.0f, 1.0f);
-                    for (int c = 0; c < 4; ++c) bright[i + c] = static_cast<uint8_t>(std::lround(src[i + c] * k));
+                    for (int c = 0; c < 4; ++c) bright[i + c] = store<P>(load(src[i + c]) * k);
                 }
             }
             const std::vector<float> glow = gaussian(bright, w, h, size, a);
@@ -378,12 +528,12 @@ void applyAdjustment(const std::vector<uint8_t>& src, std::vector<uint8_t>& dst,
                     const float gain = amount * (1.0f + burn * 2.0f);
                     float out[4];
                     for (int c = 0; c < 4; ++c) {
-                        const float base = src[i + c] / 255.0f;
+                        const float base = load(src[i + c]) / 255.0f;
                         const float add = std::clamp(glow[i + c] / 255.0f * gain, 0.0f, 1.0f);
                         out[c] = base + add - base * add;  // Screen auf premultiplied Werten
                     }
                     for (int c = 0; c < 3; ++c) out[c] = std::min(out[c], out[3]);
-                    for (int c = 0; c < 4; ++c) dst[i + c] = to8(out[c]);
+                    for (int c = 0; c < 4; ++c) dst[i + c] = store<P>((out[c]) * 255.0f);
                 }
             }
             break;
@@ -395,7 +545,7 @@ void applyAdjustment(const std::vector<uint8_t>& src, std::vector<uint8_t>& dst,
             const float zoom = std::max(0.1f, p.v[3]);
             const auto seed = static_cast<uint32_t>(p.v[4]);
             const float maxShift = amount * static_cast<float>(w) * 0.08f;
-            const Bilinear sampler{src, w, h};
+            const Bilinear<P> sampler{src, w, h};
             float t[4];
             for (int32_t y = a.y0; y < a.y1; ++y) {
                 for (int32_t x = a.x0; x < a.x1; ++x) {
@@ -432,7 +582,7 @@ void applyAdjustment(const std::vector<uint8_t>& src, std::vector<uint8_t>& dst,
                         out[3] = std::max(out[3], t[3]);
                     }
                     for (int c = 0; c < 3; ++c) out[c] = std::min(out[c], out[3]);
-                    for (int c = 0; c < 4; ++c) dst[i + c] = static_cast<uint8_t>(std::lround(std::clamp(out[c], 0.0f, 255.0f)));
+                    for (int c = 0; c < 4; ++c) dst[i + c] = store<P>(std::clamp(out[c], 0.0f, 255.0f));
                 }
             }
             break;
@@ -443,7 +593,7 @@ void applyAdjustment(const std::vector<uint8_t>& src, std::vector<uint8_t>& dst,
             const int mode = static_cast<int>(std::lround(p.v[0]));
             if (p.v[1] < 2.0f) break;  // Menge 0: unverändert
             const float cell = p.v[1];
-            const Bilinear sampler{src, w, h};
+            const Bilinear<P> sampler{src, w, h};
             const auto dot = [&](float x, float y, float angle, float darkness, float& coverage) {
                 const float cs = std::cos(angle), sn = std::sin(angle);
                 const float u = (x * cs + y * sn) / cell, v = (-x * sn + y * cs) / cell;
@@ -494,7 +644,7 @@ void applyAdjustment(const std::vector<uint8_t>& src, std::vector<uint8_t>& dst,
                             out[3] = coverage * 255.0f;
                         }
                     }
-                    for (int c = 0; c < 4; ++c) dst[i + c] = static_cast<uint8_t>(std::lround(std::clamp(out[c], 0.0f, 255.0f)));
+                    for (int c = 0; c < 4; ++c) dst[i + c] = store<P>(std::clamp(out[c], 0.0f, 255.0f));
                 }
             }
             break;
@@ -508,7 +658,7 @@ void applyAdjustment(const std::vector<uint8_t>& src, std::vector<uint8_t>& dst,
             const float opacity = 1.0f - std::clamp(p.v[5], 0.0f, 1.0f);
             const float dx = std::cos(p.v[6]), dy = std::sin(p.v[6]);
             const float maxDist = std::hypot(static_cast<float>(w), static_cast<float>(h)) * 0.5f;
-            const Bilinear sampler{src, w, h};
+            const Bilinear<P> sampler{src, w, h};
             float t[4];
             for (int32_t y = a.y0; y < a.y1; ++y) {
                 for (int32_t x = a.x0; x < a.x1; ++x) {
@@ -525,8 +675,7 @@ void applyAdjustment(const std::vector<uint8_t>& src, std::vector<uint8_t>& dst,
                         oy = ry * k;
                     }
                     const size_t i = (static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 4;
-                    float out[4] = {static_cast<float>(src[i]), static_cast<float>(src[i + 1]), static_cast<float>(src[i + 2]),
-                                    static_cast<float>(src[i + 3])};
+                    float out[4] = {load(src[i]), load(src[i + 1]), load(src[i + 2]), load(src[i + 3])};
                     sampler.at(px - ox, py - oy, t);
                     const float red = t[0], ra = t[3];
                     sampler.at(px + ox, py + oy, t);
@@ -535,20 +684,142 @@ void applyAdjustment(const std::vector<uint8_t>& src, std::vector<uint8_t>& dst,
                     out[2] += (blue - out[2]) * opacity;
                     out[3] = std::max(out[3], std::max(ra, ba) * opacity);
                     for (int c = 0; c < 3; ++c) out[c] = std::min(out[c], out[3]);
-                    for (int c = 0; c < 4; ++c) dst[i + c] = static_cast<uint8_t>(std::lround(std::clamp(out[c], 0.0f, 255.0f)));
+                    for (int c = 0; c < 4; ++c) dst[i + c] = store<P>(std::clamp(out[c], 0.0f, 255.0f));
                 }
             }
             break;
         }
         case AdjustKind::Clone: {
             // Klonen: das Original um (v[0], v[1]) versetzt; aufgetragen wird es im Stift-Modus.
-            const Bilinear sampler{src, w, h};
+            const Bilinear<P> sampler{src, w, h};
             float t[4];
             for (int32_t y = a.y0; y < a.y1; ++y) {
                 for (int32_t x = a.x0; x < a.x1; ++x) {
                     sampler.at(static_cast<float>(x) + 0.5f + p.v[0], static_cast<float>(y) + 0.5f + p.v[1], t);
                     const size_t i = (static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 4;
-                    for (int c = 0; c < 4; ++c) dst[i + c] = static_cast<uint8_t>(std::lround(std::clamp(t[c], 0.0f, 255.0f)));
+                    for (int c = 0; c < 4; ++c) dst[i + c] = store<P>(std::clamp(t[c], 0.0f, 255.0f));
+                }
+            }
+            break;
+        }
+        case AdjustKind::Posterize: {
+            const float levels = std::round(p.v[0]);
+            if (levels < 2) {  // unverändert
+                copyArea(src, dst, w, a);
+                break;
+            }
+            perPixel(src, dst, w, a, [&](float* c, int32_t, int32_t) {
+                for (int k = 0; k < 3; ++k) c[k] = std::min(std::floor(c[k] * levels), levels - 1) / (levels - 1);
+            });
+            break;
+        }
+        case AdjustKind::BlackWhite: {
+            // Grauwert aus dem kleinsten Kanal plus den bunten Anteilen: die Grundfarbe (Rot, Grün, Blau) und die
+            // Mischfarbe (Gelb, Cyan, Magenta) des Pixels zählen mit ihrem Gewicht.
+            const float strength = std::clamp(p.v[0], 0.0f, 1.0f);
+            const float primary[3] = {p.v[1], p.v[3], p.v[5]};
+            const float secondary[3] = {p.v[4], p.v[6], p.v[2]};  // ohne Rot: Cyan, ohne Grün: Magenta, ohne Blau: Gelb
+            perPixel(src, dst, w, a, [&](float* c, int32_t, int32_t) {
+                const int hi = c[0] >= c[1] ? (c[0] >= c[2] ? 0 : 2) : (c[1] >= c[2] ? 1 : 2);
+                int lo = hi == 0 ? 1 : 0;
+                for (int k = 0; k < 3; ++k) {
+                    if (k != hi && c[k] < c[lo]) lo = k;
+                }
+                const int mid = 3 - hi - lo;
+                const float gray = std::clamp(c[lo] + (c[hi] - c[mid]) * primary[hi] + (c[mid] - c[lo]) * secondary[lo], 0.0f, 1.0f);
+                for (int k = 0; k < 3; ++k) c[k] += (gray - c[k]) * strength;
+            });
+            break;
+        }
+        case AdjustKind::Temperature: {
+            // Kanalverstärkung wie beim Weißabgleich, danach auf die alte Helligkeit zurück.
+            const float warm = std::clamp(p.v[0], -1.0f, 1.0f), tint = std::clamp(p.v[1], -1.0f, 1.0f);
+            const float gain[3] = {std::exp2(0.45f * warm + 0.15f * tint), std::exp2(-0.3f * tint), std::exp2(-0.45f * warm + 0.15f * tint)};
+            perPixel(src, dst, w, a, [&](float* c, int32_t, int32_t) {
+                const float before = lum(c[0], c[1], c[2]);
+                for (int k = 0; k < 3; ++k) c[k] *= gain[k];
+                const float after = lum(c[0], c[1], c[2]);
+                if (after > 0) {
+                    for (int k = 0; k < 3; ++k) c[k] *= before / after;
+                }
+            });
+            break;
+        }
+        case AdjustKind::Vibrance: {
+            // Dynamik: blasse Farben stärker als satte, Hauttöne geschont; nie über den Rand des Farbraums.
+            const float vibrance = std::clamp(p.v[0], -1.0f, 1.0f), saturation = std::clamp(p.v[1], -1.0f, 1.0f);
+            perPixel(src, dst, w, a, [&](float* c, int32_t, int32_t) {
+                float hue, s, v;
+                rgbToHsv(c, hue, s, v);
+                const float skin = std::clamp(1 - std::abs(hue - 28.0f) / 25.0f, 0.0f, 1.0f);
+                float factor = vibrance >= 0 ? 1 + vibrance * 1.5f * (1 - s) * (1 - 0.6f * skin) : 1 + vibrance * (1 - 0.5f * s);
+                factor *= 1 + saturation;
+                const float l = lum(c[0], c[1], c[2]);
+                for (int k = 0; k < 3 && factor > 1; ++k) {
+                    const float d = c[k] - l;
+                    if (d > 1e-5f) factor = std::min(factor, std::max(1.0f, (1 - l) / d));
+                    if (d < -1e-5f) factor = std::min(factor, std::max(1.0f, -l / d));
+                }
+                for (int k = 0; k < 3; ++k) c[k] = l + (c[k] - l) * factor;
+            });
+            break;
+        }
+        case AdjustKind::Outline:
+            if (p.v[0] <= 0) copyArea(src, dst, w, a);
+            else outline(src, dst, w, h, a, p);
+            break;
+        case AdjustKind::LineArt: {
+            // Papier (hell) wird durchsichtig, Linien (dunkel) bleiben. Mit eigener Farbe zählt nur die Deckung; sonst wird
+            // das Papierweiß aus der Farbe herausgerechnet, damit Kanten ohne hellen Saum stehen.
+            const float white = 1.0f - 0.8f * std::clamp(p.v[0], 0.0f, 1.0f);
+            const float black = white * 0.95f * std::clamp(p.v[1], 0.0f, 1.0f);
+            const bool single = p.v[2] > 0.5f;
+            for (int32_t y = a.y0; y < a.y1; ++y) {
+                for (int32_t x = a.x0; x < a.x1; ++x) {
+                    const size_t i = (static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 4;
+                    const float alpha = load(src[i + 3]);
+                    if (alpha <= 0) {
+                        for (int c = 0; c < 4; ++c) dst[i + c] = 0;
+                        continue;
+                    }
+                    float c[3];
+                    for (int k = 0; k < 3; ++k) c[k] = std::min(load(src[i + k]) / alpha, 1.0f);
+                    const float ink = std::clamp((white - lum(c[0], c[1], c[2])) / (white - black), 0.0f, 1.0f);
+                    for (int k = 0; k < 3; ++k) {
+                        const float paint = single ? p.v[3 + k] * ink : std::clamp(c[k] - (1 - ink), 0.0f, ink);
+                        dst[i + k] = store<P>(paint * alpha);
+                    }
+                    dst[i + 3] = store<P>(ink * alpha);
+                }
+            }
+            break;
+        }
+        case AdjustKind::Pixelate: {
+            const auto cell = static_cast<int32_t>(std::lround(p.v[0]));
+            if (cell < 2) {
+                copyArea(src, dst, w, a);
+                break;
+            }
+            // Raster ab der linken oberen Ecke der Leinwand; jede Zelle bekommt ihren Mittelwert (auch der Deckung).
+            for (int32_t cy = a.y0 / cell * cell; cy < a.y1; cy += cell) {
+                for (int32_t cx = a.x0 / cell * cell; cx < a.x1; cx += cell) {
+                    const int32_t ex = std::min(w, cx + cell), ey = std::min(h, cy + cell);
+                    double sum[4] = {0, 0, 0, 0};
+                    for (int32_t y = cy; y < ey; ++y) {
+                        for (int32_t x = cx; x < ex; ++x) {
+                            const size_t i = (static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 4;
+                            for (int c = 0; c < 4; ++c) sum[c] += load(src[i + c]);
+                        }
+                    }
+                    P mean[4];
+                    const double count = static_cast<double>(ex - cx) * (ey - cy);
+                    for (int c = 0; c < 4; ++c) mean[c] = store<P>(static_cast<float>(sum[c] / count));
+                    for (int32_t y = std::max(cy, a.y0); y < std::min(ey, a.y1); ++y) {
+                        for (int32_t x = std::max(cx, a.x0); x < std::min(ex, a.x1); ++x) {
+                            const size_t i = (static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 4;
+                            std::copy_n(mean, 4, dst.begin() + static_cast<std::ptrdiff_t>(i));
+                        }
+                    }
                 }
             }
             break;
@@ -583,6 +854,16 @@ void applyAdjustment(const std::vector<uint8_t>& src, std::vector<uint8_t>& dst,
             break;
         }
     }
+}
+
+void applyAdjustment(const std::vector<uint8_t>& src, std::vector<uint8_t>& dst, int32_t width, int32_t height,
+                     const rhi::Rect& area, const AdjustParams& params) {
+    applyAdjustmentTo(src, dst, width, height, area, params);
+}
+
+void applyAdjustment(const std::vector<uint16_t>& src, std::vector<uint16_t>& dst, int32_t width, int32_t height,
+                     const rhi::Rect& area, const AdjustParams& params) {
+    applyAdjustmentTo(src, dst, width, height, area, params);
 }
 
 }  // namespace atelier
