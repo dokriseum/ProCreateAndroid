@@ -29,6 +29,20 @@ class DrawingGuideTest {
     }
 
     @Test
+    fun segmenteBeimSpiegelnNurGerade() {
+        val g = DrawingGuide()
+        assertEquals(8, g.sectors)
+        assertEquals(6, g.withSectors(5).sectors, "gespiegelt: nächste gerade Zahl")
+        val five = g.withRotational(true).withSectors(5)
+        assertEquals(5, five.sectors)
+        assertEquals(6, five.withRotational(false).sectors, "zurück zum Spiegeln")
+        assertEquals(32, g.withRotational(true).withSectors(31).withRotational(false).sectors)
+        assertEquals(2, g.withSectors(0).sectors)
+        assertEquals(32, g.withSectors(99).sectors)
+        assertThrows<IllegalArgumentException> { DrawingGuide(sectors = 33) }
+    }
+
+    @Test
     fun unterstuetztNurFuerRasterebenen() {
         val doc = Document.create(DocumentId.random(), 100, 100, "Ebene 1")
         val id = doc.activeLayerId

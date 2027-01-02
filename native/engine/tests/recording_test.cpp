@@ -78,6 +78,18 @@ Recording richRecording() {
     RecordedEvent fit;
     fit.kind = RecordedEvent::Kind::View;
     r.events.push_back(fit);
+    RecordedEvent guide;
+    guide.kind = RecordedEvent::Kind::Guide;
+    guide.guide.type = atelier::GuideType::Symmetry;
+    guide.guide.assist = true;
+    guide.guide.originX = 256.5f;
+    guide.guide.originY = 190.0f;
+    guide.guide.rotation = 0.25f;
+    guide.guide.vanishing = {{1.0f, 2.0f}, {3.0f, 4.0f}};
+    guide.guide.symmetry = atelier::SymmetryMode::Radial;
+    guide.guide.rotational = true;
+    guide.guide.sectors = 5;
+    r.events.push_back(guide);
     return r;
 }
 
@@ -197,7 +209,10 @@ TEST(Recording, AufzeichnungGehtVerlustfreiHinUndZurueck) {
     EXPECT_EQ(back.toJson().dump(), text);
     EXPECT_EQ(back.canvas, (SurfaceSize{512, 384}));
     EXPECT_EQ(back.tolerance, 3);
-    ASSERT_EQ(back.events.size(), 5u);
+    ASSERT_EQ(back.events.size(), 6u);
+    EXPECT_EQ(back.events[5].guide.symmetry, atelier::SymmetryMode::Radial);
+    EXPECT_EQ(back.events[5].guide.sectors, 5);
+    EXPECT_EQ(back.events[5].guide.vanishing.size(), 2u);
     EXPECT_EQ(back.events[0].image.gray, (std::vector<uint8_t>{0, 1, 2, 250, 254, 255}));
     EXPECT_FLOAT_EQ(back.events[1].view->originX, -12.25f);
     EXPECT_FALSE(back.events[4].view.has_value());
@@ -217,7 +232,7 @@ TEST(Recording, FremdeOderNeuereFormateWerdenAbgelehnt) {
     Json extra = richRecording().toJson();
     extra.object()["events"].array().push_back(Json(Json::Object{{"type", "zukunft"}}));
     ASSERT_TRUE(Recording::fromJson(extra, out, &error)) << error;
-    EXPECT_EQ(out.events.size(), 5u);
+    EXPECT_EQ(out.events.size(), 6u);
 }
 
 TEST(Recording, WiedergabeMaltWieDieDirekteEingabe) {
@@ -255,6 +270,33 @@ TEST(Recording, WiedergabeMaltWieDieDirekteEingabe) {
     EXPECT_EQ(a.drawnDabs, b.drawnDabs);
     direct.release(nullptr);
     replayed.release(nullptr);
+}
+
+TEST(Recording, EngineZeichnetDieZeichenhilfeAuf) {
+    CallLog log;
+    atelier::Engine engine([&log](atelier::RenderSurface&) { return std::make_unique<FakeDevice>(&log); },
+                           SurfaceSize{256, 256});
+    engine.startRecording();
+    atelier::GuideParams guide;
+    guide.type = atelier::GuideType::Symmetry;
+    guide.assist = true;
+    guide.symmetry = atelier::SymmetryMode::Radial;
+    guide.sectors = 12;
+    engine.setGuide(guide);
+    const std::vector<InputSample> input = zigzag(5);
+    ASSERT_EQ(engine.pushInput(input.data(), input.size()), input.size());
+    Json json;
+    ASSERT_TRUE(Json::parse(engine.stopRecording(), json));
+    Recording r;
+    ASSERT_TRUE(Recording::fromJson(json, r));
+    const RecordedEvent* last = nullptr;
+    for (const RecordedEvent& e : r.events) {
+        if (e.kind == RecordedEvent::Kind::Samples) break;
+        if (e.kind == RecordedEvent::Kind::Guide) last = &e;
+    }
+    ASSERT_NE(last, nullptr) << "vor der ersten Eingabe";
+    EXPECT_EQ(last->guide.sectors, 12);
+    EXPECT_TRUE(last->guide.assist);
 }
 
 TEST(Recording, EngineZeichnetPinselBilderAnsichtUndEingabeAuf) {

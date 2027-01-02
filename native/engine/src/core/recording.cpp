@@ -293,6 +293,24 @@ Json Recording::toJson() const {
                                                  {"tooth", e.paper.tooth},
                                                  {"visibility", e.paper.visibility}}));
                 break;
+            case RecordedEvent::Kind::Guide: {
+                Json::Array vanishing;
+                for (const ShapePoint& p : e.guide.vanishing) {
+                    vanishing.emplace_back(p.x);
+                    vanishing.emplace_back(p.y);
+                }
+                list.push_back(Json(Json::Object{{"type", "guide"},
+                                                 {"kind", static_cast<int32_t>(e.guide.type)},
+                                                 {"assist", e.guide.assist},
+                                                 {"originX", e.guide.originX},
+                                                 {"originY", e.guide.originY},
+                                                 {"rotation", e.guide.rotation},
+                                                 {"vanishing", Json(std::move(vanishing))},
+                                                 {"symmetry", static_cast<int32_t>(e.guide.symmetry)},
+                                                 {"rotational", e.guide.rotational},
+                                                 {"sectors", e.guide.sectors}}));
+                break;
+            }
         }
     }
     return Json(Json::Object{
@@ -352,6 +370,24 @@ bool Recording::fromJson(const Json& json, Recording& out, std::string* error) {
             event.paper.strength = static_cast<float>(e.get("strength", event.paper.strength));
             event.paper.tooth = static_cast<float>(e.get("tooth", event.paper.tooth));
             event.paper.visibility = static_cast<float>(e.get("visibility", event.paper.visibility));
+        } else if (type == "guide") {
+            event.kind = RecordedEvent::Kind::Guide;
+            GuideParams& g = event.guide;
+            const auto code = [&e](const char* key, int32_t max) {
+                return std::clamp(static_cast<int32_t>(e.get(key, 0)), 0, max);
+            };
+            g.type = static_cast<GuideType>(code("kind", static_cast<int32_t>(GuideType::Symmetry)));
+            g.assist = e["assist"].boolean(false);
+            g.originX = static_cast<float>(e.get("originX", 0.0));
+            g.originY = static_cast<float>(e.get("originY", 0.0));
+            g.rotation = static_cast<float>(e.get("rotation", 0.0));
+            const Json::Array& v = e["vanishing"].array();
+            for (size_t i = 0; i + 1 < v.size() && g.vanishing.size() < 3; i += 2) {
+                g.vanishing.push_back({static_cast<float>(v[i].number()), static_cast<float>(v[i + 1].number())});
+            }
+            g.symmetry = static_cast<SymmetryMode>(code("symmetry", static_cast<int32_t>(SymmetryMode::Radial)));
+            g.rotational = e["rotational"].boolean(false);
+            g.sectors = static_cast<int32_t>(e.get("sectors", kDefaultSectors));
         } else {
             continue;  // unbekannte Ereignisse späterer Versionen überspringen
         }
@@ -367,6 +403,7 @@ void StrokeRecorder::start(const Renderer& renderer) {
     recording_.canvas = renderer.canvasSize();
     for (int32_t id : renderer.brushImageIds()) image(id, *renderer.brushImage(id));
     if (!(renderer.paper() == Paper{})) paper(renderer.paper());
+    if (renderer.guide().type != GuideType::None) guide(renderer.guide());
     view(renderer.view());
     brush(renderer.brush());
 }
@@ -416,6 +453,14 @@ void StrokeRecorder::paper(const Paper& paper) {
     recording_.events.push_back(std::move(event));
 }
 
+void StrokeRecorder::guide(const GuideParams& guide) {
+    if (!active_) return;
+    RecordedEvent event;
+    event.kind = RecordedEvent::Kind::Guide;
+    event.guide = guide;
+    recording_.events.push_back(std::move(event));
+}
+
 Recording StrokeRecorder::stop() {
     active_ = false;
     return std::move(recording_);
@@ -439,6 +484,9 @@ void replay(const Recording& recording, Renderer& renderer, rhi::Device& device)
                 break;
             case RecordedEvent::Kind::Paper:
                 renderer.setPaper(e.paper);
+                break;
+            case RecordedEvent::Kind::Guide:
+                renderer.setGuide(e.guide);
                 break;
         }
     }

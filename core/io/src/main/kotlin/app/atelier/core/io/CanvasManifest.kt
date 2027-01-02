@@ -347,6 +347,8 @@ data class ManifestGuide(
     val vanishing: List<Float> = emptyList(),
     val symmetry: Int = 0,
     val rotational: Boolean = false,
+    /** Segmente der Radialsymmetrie; fehlt in älteren Dateien = 8. */
+    val sectors: Int = DrawingGuide.DEFAULT_SECTORS,
 ) {
     fun toGuide() = DrawingGuide(
         enabled = enabled,
@@ -360,7 +362,7 @@ data class ManifestGuide(
         vanishing = vanishing.chunked(2).filter { it.size == 2 }.take(DrawingGuide.MAX_VANISHING).map { GuidePoint(it[0], it[1]) },
         symmetry = SymmetryMode.entries.firstOrNull { it.code == symmetry } ?: SymmetryMode.Vertical,
         rotational = rotational,
-    )
+    ).withSectors(sectors)
 
     companion object {
         fun of(guide: DrawingGuide) = ManifestGuide(
@@ -375,6 +377,7 @@ data class ManifestGuide(
             vanishing = guide.vanishing.flatMap { listOf(it.x, it.y) },
             symmetry = guide.symmetry.code,
             rotational = guide.rotational,
+            sectors = guide.sectors,
         )
     }
 }

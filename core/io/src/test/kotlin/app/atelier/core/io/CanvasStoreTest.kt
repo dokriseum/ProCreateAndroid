@@ -23,6 +23,7 @@ import app.atelier.core.document.TileBlob
 import app.atelier.core.document.addPage
 import app.atelier.core.document.setBackgroundPage
 import app.atelier.core.document.setPageAssist
+import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -240,6 +241,7 @@ class CanvasStoreTest {
             vanishing = listOf(GuidePoint(1f, 2f), GuidePoint(3f, 4f)),
             symmetry = SymmetryMode.Radial,
             rotational = true,
+            sectors = 5,
         )
         store.save(doc, "Skizze", colors, emptyList(), now = 1000, guide = guide)
         val loaded = store.load(doc.id)
@@ -248,6 +250,19 @@ class CanvasStoreTest {
         // Ohne neue Hilfe bleibt die gespeicherte erhalten.
         store.save(doc, "Skizze", colors, emptyList(), now = 2000)
         assertEquals(guide, store.load(doc.id).guide)
+    }
+
+    @Test
+    fun `Radialsymmetrie ohne gespeicherte Segmentzahl behaelt acht`() {
+        val json = Json { ignoreUnknownKeys = true }
+        val old = json.decodeFromString<ManifestGuide>("""{"enabled":true,"type":4,"symmetry":3}""").toGuide()
+        assertEquals(SymmetryMode.Radial, old.symmetry)
+        assertEquals(8, old.sectors)
+        // Unsinnige Werte fremder Dateien kommen in die Grenzen, gespiegelt auf eine gerade Zahl.
+        assertEquals(32, json.decodeFromString<ManifestGuide>("""{"sectors":500}""").toGuide().sectors)
+        assertEquals(2, json.decodeFromString<ManifestGuide>("""{"sectors":-3}""").toGuide().sectors)
+        assertEquals(6, json.decodeFromString<ManifestGuide>("""{"sectors":5}""").toGuide().sectors)
+        assertEquals(5, json.decodeFromString<ManifestGuide>("""{"sectors":5,"rotational":true}""").toGuide().sectors)
     }
 
     @Test

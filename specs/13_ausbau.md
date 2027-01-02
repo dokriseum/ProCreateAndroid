@@ -225,6 +225,8 @@ Diese Spec beschreibt, was nach M3 dazukommt. Die Pakete stehen in `android/12_r
 - **Kurven:** ein gehaltener Strich mit mehreren Biegungen wird zu einer glatten Kurve mit wenigen Punkten. Ecken im Strich bleiben Ecken, ein geschlossener Weg wird eine geschlossene Kurve. Griffe laufen gekoppelt, Tippen wechselt zwischen glatt, frei und Ecke.
 - Die erkannte Form bleibt in der Leiste wählbar, etwa Kurve, Polylinie oder Ellipse.
 
+> **Stand M4-TL-01:** Umgesetzt. Bei Radial steht im Editor der Zeichenhilfe ein Regler „Segmente". Gespiegelt rastet er auf geraden Zahlen ein, mit Rotationssymmetrie auf jeder; wer zum Spiegeln zurückschaltet, bekommt aus einer ungeraden Zahl die nächste gerade. Gespeichert wird sie im Manifest-Feld `guide.sectors`; fehlt es (ältere Leinwände), gelten 8. Gerade Zahlen zeigen durchgehende Linien, ungerade Strahlen ab dem Ursprung. Die Zahl gilt auch für Lasso-Füllung, QuickShape und gespiegelten ColorDrop. Strich-Aufzeichnungen enthalten jetzt die Zeichenhilfe; die Golden-Szenen `radial_5` (gedreht) und `radial_12` (gespiegelt) laufen mit GLES und Vulkan.
+
 ### 7.2 Referenzen (M4-TL-03)
 - Bis zu vier Fenster, jedes mit eigenem Zoom, Leinwand oder Bild. Auf kleinen Bildschirmen zu einem schmalen Reiter einklappbar.
 - Ablagefläche rund um die Leinwand für Bilder: verschieben, skalieren, drehen, zuschneiden, Deckkraft, sperren. Pipette liest daraus, Export nicht.

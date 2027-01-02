@@ -29,6 +29,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import app.atelier.R
 import app.atelier.core.document.DrawingGuide
@@ -42,6 +45,7 @@ import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -171,7 +175,19 @@ fun guideLines(guide: DrawingGuide, width: Int, height: Int): List<Pair<GuidePoi
                 through(o, r)
                 through(o, r + HALF_PI)
             }
-            SymmetryMode.Radial -> for (k in 0 until 4) through(o, r + (PI / 4).toFloat() * k)
+            SymmetryMode.Radial -> {
+                val n = guide.sectors
+                val sector = (2 * PI / n).toFloat()
+                if (n % 2 == 0) {
+                    for (k in 0 until n / 2) through(o, r + sector * k)
+                } else {
+                    // Ungerade Zahl: keine Grenze setzt sich jenseits des Ursprungs fort, also Strahlen statt Geraden.
+                    for (k in 0 until n) {
+                        val a = r + sector * k
+                        lines += o to GuidePoint(o.x + cos(a) * diag * 2f, o.y + sin(a) * diag * 2f)
+                    }
+                }
+            }
         }
     }
     return lines
@@ -309,6 +325,9 @@ fun GuideEditorPanel(
                     }
                 }
             }
+            if (guide.type == GuideType.Symmetry && guide.symmetry == SymmetryMode.Radial) {
+                SectorSlider(guide, onChange)
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 // Assistenz links: rechts unten liegt auf Testgeräten die Latenz-Anzeige.
                 Box(Modifier.weight(1f)) {
@@ -316,11 +335,43 @@ fun GuideEditorPanel(
                 }
                 Box(Modifier.weight(1f)) {
                     if (guide.type == GuideType.Symmetry) {
-                        SwitchRow(R.string.guide_rotational, guide.rotational, "guide-rotational") { onChange(guide.copy(rotational = it)) }
+                        SwitchRow(R.string.guide_rotational, guide.rotational, "guide-rotational") { onChange(guide.withRotational(it)) }
                     }
                 }
             }
         }
+    }
+}
+
+/** Zahl der Segmente (Radial); gespiegelt rastet der Regler nur auf geraden Zahlen ein. */
+@Composable
+private fun SectorSlider(guide: DrawingGuide, onChange: (DrawingGuide) -> Unit) {
+    val range = DrawingGuide.MIN_SECTORS..DrawingGuide.MAX_SECTORS
+    val stride = if (guide.rotational) 1 else 2
+    val label = stringResource(R.string.guide_sectors)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(96.dp))
+        Slider(
+            value = guide.sectors.toFloat(),
+            onValueChange = {
+                val next = guide.withSectors(it.roundToInt())
+                if (next != guide) onChange(next)
+            },
+            valueRange = range.first.toFloat()..range.last.toFloat(),
+            steps = (range.last - range.first) / stride - 1,
+            modifier = Modifier
+                .weight(1f)
+                .semantics {
+                    contentDescription = label
+                    stateDescription = guide.sectors.toString()
+                }
+                .testTag("guide-sectors"),
+        )
+        Text(
+            guide.sectors.toString(),
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(start = 8.dp).width(64.dp).testTag("guide-sectors-value"),
+        )
     }
 }
 

@@ -207,8 +207,9 @@ class EngineFacadeTest {
             vanishing: FloatArray,
             symmetry: Int,
             rotational: Boolean,
+            sectors: Int,
         ) {
-            calls += "guide($type,$assist,$originX,$originY,${vanishing.joinToString()},$symmetry,$rotational)"
+            calls += "guide($type,$assist,$originX,$originY,${vanishing.joinToString()},$symmetry,$rotational,$sectors)"
         }
         var previewRequests = mutableListOf<Int>()
         var preview: Pair<IntArray, ByteArray>? = null
@@ -780,7 +781,7 @@ class EngineFacadeTest {
     fun `Zeichenhilfe geht mit Ursprung und Fluchtpunkten an den Kern`() {
         val native = FakeNative()
         val engine = EngineFacade(native)
-        engine.setGuide(DrawingGuide(enabled = true, type = GuideType.Symmetry), assist = true, canvasWidth = 100, canvasHeight = 60)
+        engine.setGuide(DrawingGuide(enabled = true, type = GuideType.Symmetry, sectors = 12), assist = true, canvasWidth = 100, canvasHeight = 60)
         engine.setGuide(
             DrawingGuide(enabled = true, type = GuideType.Perspective, vanishing = listOf(GuidePoint(1f, 2f))),
             assist = false, canvasWidth = 100, canvasHeight = 60,
@@ -789,9 +790,9 @@ class EngineFacadeTest {
         assertEquals(
             listOf(
                 "create",
-                "guide(4,true,50.0,30.0,,0,false)",
-                "guide(3,false,50.0,30.0,1.0, 2.0,0,false)",
-                "guide(0,false,0.0,0.0,,0,false)",
+                "guide(4,true,50.0,30.0,,0,false,12)",
+                "guide(3,false,50.0,30.0,1.0, 2.0,0,false,8)",
+                "guide(0,false,0.0,0.0,,0,false,8)",
             ),
             native.calls,
         )

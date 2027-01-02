@@ -1082,7 +1082,7 @@ JNIEXPORT void JNICALL
 Java_app_atelier_engine_JniEngineNative_nativeSetGuide(JNIEnv* env, jobject /* this */, jlong handle, jint type,
                                                        jboolean assist, jfloat originX, jfloat originY,
                                                        jfloat rotation, jfloatArray vanishing, jint symmetry,
-                                                       jboolean rotational) {
+                                                       jboolean rotational, jint sectors) {
     atelier::GuideParams guide;
     guide.type = type >= 0 && type <= 4 ? static_cast<atelier::GuideType>(type) : atelier::GuideType::None;
     guide.assist = assist == JNI_TRUE;
@@ -1092,6 +1092,7 @@ Java_app_atelier_engine_JniEngineNative_nativeSetGuide(JNIEnv* env, jobject /* t
     guide.symmetry = symmetry >= 0 && symmetry <= 3 ? static_cast<atelier::SymmetryMode>(symmetry)
                                                      : atelier::SymmetryMode::Vertical;
     guide.rotational = rotational == JNI_TRUE;
+    guide.sectors = sectors;
     if (vanishing != nullptr) {
         const jsize n = std::min<jsize>(env->GetArrayLength(vanishing) / 2, 3);
         std::vector<jfloat> values(static_cast<size_t>(n) * 2);

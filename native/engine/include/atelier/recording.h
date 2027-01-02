@@ -1,7 +1,7 @@
 #pragma once
 
 // Strich-Aufzeichnung und Wiedergabe (Spec 10 §4 „Stroke-Replay"): eine Sitzung als JSON mit allem, was den
-// Renderer beeinflusst – Pinsel, Pinselbilder, Ansicht und Eingabe-Samples in Reihenfolge. Die Wiedergabe ist
+// Renderer beeinflusst – Pinsel, Pinselbilder, Ansicht, Zeichenhilfe und Eingabe-Samples in Reihenfolge. Die Wiedergabe ist
 // deterministisch (Seeds pro Strich, Zeitstempel für die Glättung) und Grundlage der Golden-Image-Tests.
 //
 // Version 1 enthält keine Ebenen-Befehle: Aufzeichnungen beziehen sich auf die Startebene.
@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "atelier/brush.h"
+#include "atelier/guides.h"
 #include "atelier/input.h"
 #include "atelier/json.h"
 #include "atelier/renderer.h"
@@ -19,7 +20,7 @@
 namespace atelier {
 
 struct RecordedEvent {
-    enum class Kind { Samples, Brush, View, Image, Paper };
+    enum class Kind { Samples, Brush, View, Image, Paper, Guide };
     Kind kind = Kind::Samples;
     SurfaceSize surface;                // Samples: Größe der Oberfläche, auf die sich die Koordinaten beziehen
     std::vector<InputSample> samples;  // Samples
@@ -28,6 +29,7 @@ struct RecordedEvent {
     int32_t imageId = 0;                // Image
     BrushImage image;                   // Image (ungültig = entfernt)
     atelier::Paper paper;               // Paper
+    GuideParams guide;                  // Guide
 };
 
 struct Recording {
@@ -53,7 +55,7 @@ BrushParams brushFromJson(const Json& json);
 /// Oberflächengröße werden zu einem Ereignis zusammengefasst.
 class StrokeRecorder {
 public:
-    /// Beginnt mit dem aktuellen Zustand des Renderers (Pinsel, Ansicht, Pinselbilder) als ersten Ereignissen.
+    /// Beginnt mit dem aktuellen Zustand des Renderers (Pinsel, Ansicht, Pinselbilder, Zeichenhilfe) als ersten Ereignissen.
     void start(const Renderer& renderer);
     bool active() const { return active_; }
 
@@ -62,6 +64,7 @@ public:
     void view(const std::optional<ViewTransform>& view);
     void image(int32_t id, const BrushImage& image);
     void paper(const Paper& paper);
+    void guide(const GuideParams& guide);
 
     /// Beendet die Aufzeichnung und gibt sie zurück.
     Recording stop();

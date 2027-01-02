@@ -44,8 +44,11 @@ data class DrawingGuide(
     val symmetry: SymmetryMode = SymmetryMode.Vertical,
     /** Drehen statt spiegeln. */
     val rotational: Boolean = false,
+    /** Radial: Zahl der Segmente, beim Spiegeln immer gerade; ändern über [withSectors] und [withRotational]. */
+    val sectors: Int = DEFAULT_SECTORS,
 ) {
     init {
+        require(sectors in MIN_SECTORS..MAX_SECTORS) { "Segmente zwischen $MIN_SECTORS und $MAX_SECTORS" }
         require(vanishing.size <= MAX_VANISHING) { "Höchstens $MAX_VANISHING Fluchtpunkte" }
     }
 
@@ -61,6 +64,12 @@ data class DrawingGuide(
     fun removeVanishing(index: Int): DrawingGuide =
         if (index !in vanishing.indices) this else copy(vanishing = vanishing.filterIndexed { i, _ -> i != index })
 
+    /** Zahl der Segmente (Spec 13 §7.1): gespiegelt nur gerade Zahlen, eine ungerade wird zur nächsten geraden. */
+    fun withSectors(count: Int): DrawingGuide = copy(sectors = allowedSectors(count, rotational))
+
+    /** Drehen oder spiegeln; die Zahl der Segmente passt sich an. */
+    fun withRotational(on: Boolean): DrawingGuide = copy(rotational = on, sectors = allowedSectors(sectors, on))
+
     /** Zurücksetzen des Ursprungs-Knotens (Knoten antippen): Mitte, ohne Drehung. */
     fun resetOrigin(): DrawingGuide = copy(origin = null, rotation = 0f)
 
@@ -70,5 +79,13 @@ data class DrawingGuide(
         const val DEFAULT_GRID = 150f
         const val MIN_GRID = 10f
         const val MAX_GRID = 1000f
+        const val MIN_SECTORS = 2
+        const val MAX_SECTORS = 32
+        const val DEFAULT_SECTORS = 8
+
+        private fun allowedSectors(count: Int, rotational: Boolean): Int {
+            val n = count.coerceIn(MIN_SECTORS, MAX_SECTORS)
+            return if (rotational) n else n + n % 2
+        }
     }
 }

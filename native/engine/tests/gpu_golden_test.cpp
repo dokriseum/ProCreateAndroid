@@ -71,6 +71,13 @@ public:
         recording_.events.push_back(e);
         return *this;
     }
+    SceneBuilder& guide(const atelier::GuideParams& guide) {
+        RecordedEvent e;
+        e.kind = RecordedEvent::Kind::Guide;
+        e.guide = guide;
+        recording_.events.push_back(e);
+        return *this;
+    }
     SceneBuilder& view(std::optional<ViewTransform> view) {
         RecordedEvent e;
         e.kind = RecordedEvent::Kind::View;
@@ -296,6 +303,32 @@ std::vector<std::pair<std::string, Recording>> builtInScenes() {
         w.hardness = 0.8f;
         s.brush(w).stroke({{420, 50, 1}, {430, 260, 0.6f}, {440, 470, 0.1f}});
         scenes.emplace_back("radieren_wischen", s.build());
+    }
+    // Radialsymmetrie (Spec 13 §7.1): 5 Segmente gedreht, 12 gespiegelt. Ein Bogen mit Druckverlauf, eine schräge Feder
+    // (ihre Form dreht und spiegelt sich mit) und ein durchscheinender Strich über die Mitte.
+    for (const bool mirrored : {false, true}) {
+        SceneBuilder s(mirrored ? "Radialsymmetrie mit 12 gespiegelten Segmenten" : "Radialsymmetrie mit 5 gedrehten Segmenten");
+        atelier::GuideParams g;
+        g.type = atelier::GuideType::Symmetry;
+        g.symmetry = atelier::SymmetryMode::Radial;
+        g.assist = true;
+        g.rotational = !mirrored;
+        g.sectors = mirrored ? 12 : 5;
+        g.originX = 256.0f;
+        g.originY = 256.0f;
+        g.rotation = 0.2f;
+        s.image(1, nib()).guide(g);
+        BrushParams b = pen(16.0f, blue);
+        s.brush(b).stroke({{300, 262, 0.2f}, {400, 275, 1.0f}, {450, 300, 0.3f}});
+        b = pen(24.0f, black);
+        b.setMinDiameterRatio(1.0f);
+        b.shape = 1;
+        b.spacing = 0.04f;
+        s.brush(b).stroke({{350, 300, 1}, {400, 340, 1}});
+        b = pen(14.0f, red);
+        b.opacity = 0.5f;
+        s.brush(b).stroke({{240, 256, 1}, {300, 300, 1}});
+        scenes.emplace_back(mirrored ? "radial_12" : "radial_5", s.build());
     }
     return scenes;
 }

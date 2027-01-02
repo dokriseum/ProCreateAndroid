@@ -3,6 +3,8 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <string>
+#include <vector>
 
 #include "atelier/guides.h"
 
@@ -65,6 +67,56 @@ TEST(Guides, RadialVerteiltAufAchtSegmente) {
         if (std::abs(m.y) < 1e-3f || std::abs(m.x) < 1e-3f) ++onAxis;
     }
     EXPECT_EQ(onAxis, 3) << "90°, 180°, 270°";
+}
+
+TEST(Guides, RadialMitFreierZahlVerteiltGleichmaessig) {
+    for (const bool rotational : {true, false}) {
+        for (int32_t sectors = 2; sectors <= 32; ++sectors) {
+            SCOPED_TRACE(std::to_string(sectors) + (rotational ? " gedreht" : " gespiegelt"));
+            GuideParams p;
+            p.type = GuideType::Symmetry;
+            p.symmetry = SymmetryMode::Radial;
+            p.rotational = rotational;
+            p.rotation = 0.3f;
+            p.sectors = sectors;
+            // Gespiegelt gelten nur gerade Zahlen: ungerade werden zur nächsten geraden.
+            const int32_t n = rotational ? sectors : sectors + sectors % 2;
+            ASSERT_EQ(p.radialSectors(), n);
+            const auto copies = atelier::symmetryCopies(p);
+            ASSERT_EQ(copies.size(), static_cast<size_t>(n - 1));
+
+            // In jedem Segment genau ein Bild, im selben Abstand vom Ursprung.
+            const float sector = 2 * kPi / static_cast<float>(n);
+            const float inside = 0.3f * sector;
+            std::vector<int> hits(static_cast<size_t>(n), 0);
+            const auto visit = [&](const atelier::rhi::DabInstance& d, bool mirror) {
+                EXPECT_NEAR(std::hypot(d.x - 5, d.y - 7), 100.0f, 1e-2f);
+                float a = std::atan2(d.y - 7, d.x - 5) - p.rotation;
+                while (a < 0) a += 2 * kPi;
+                const int k = static_cast<int>(a / sector) % n;
+                ++hits[static_cast<size_t>(k)];
+                EXPECT_NEAR(a - static_cast<float>(k) * sector, mirror ? sector - inside : inside, 1e-3f);
+                EXPECT_EQ(mirror, !rotational && k % 2 == 1) << "Segment " << k;
+            };
+            const auto original = dab(5 + 100 * std::cos(p.rotation + inside), 7 + 100 * std::sin(p.rotation + inside));
+            visit(original, false);
+            for (const auto& c : copies) visit(atelier::mirrorDab(original, c, 5, 7), c.mirror);
+            for (int h : hits) EXPECT_EQ(h, 1);
+        }
+    }
+}
+
+TEST(Guides, RadialHaeltDieGrenzenEin) {
+    GuideParams p;
+    EXPECT_EQ(p.radialSectors(), 8) << "ohne Angabe wie bisher";
+    p.sectors = 0;
+    EXPECT_EQ(p.radialSectors(), 2);
+    p.sectors = 1000;
+    EXPECT_EQ(p.radialSectors(), 32);
+    p.sectors = 31;
+    EXPECT_EQ(p.radialSectors(), 32);
+    p.rotational = true;
+    EXPECT_EQ(p.radialSectors(), 31);
 }
 
 TEST(Guides, RasterRastetWaagerechtOderSenkrechtEin) {

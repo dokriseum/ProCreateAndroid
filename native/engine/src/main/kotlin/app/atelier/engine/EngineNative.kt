@@ -131,7 +131,7 @@ internal interface EngineNative {
     /** Ältestes Bild nach [buffer], Maße nach [size]; 1 = entnommen, 0 = keins, -1 = Puffer zu klein. */
     fun takeFrameCapture(handle: Long, buffer: ByteBuffer, size: IntArray): Int
 
-    /** Zeichenhilfe: Typ-Code (0 = keine), Assistenz, Ursprung, Drehung, Fluchtpunkte als x/y-Paare, Symmetrie. */
+    /** Zeichenhilfe: Typ-Code (0 = keine), Assistenz, Ursprung, Drehung, Fluchtpunkte als x/y-Paare, Symmetrie samt Zahl der Segmente (Radial). */
     fun setGuide(
         handle: Long,
         type: Int,
@@ -142,6 +142,7 @@ internal interface EngineNative {
         vanishing: FloatArray,
         symmetry: Int,
         rotational: Boolean,
+        sectors: Int,
     )
 
     /** QuickShape bearbeiten: op 0 Griff [index] nach (x, y), 1 skalieren mit [amount], 2 perfekt, 3 letzten Strich umwandeln. */
@@ -305,7 +306,8 @@ internal object JniEngineNative : EngineNative {
         vanishing: FloatArray,
         symmetry: Int,
         rotational: Boolean,
-    ) = nativeSetGuide(handle, type, assist, originX, originY, rotation, vanishing, symmetry, rotational)
+        sectors: Int,
+    ) = nativeSetGuide(handle, type, assist, originX, originY, rotation, vanishing, symmetry, rotational, sectors)
     override fun shapeEdit(handle: Long, record: Long, op: Int, index: Int, x: Float, y: Float, amount: Float) =
         nativeShapeEdit(handle, record, op, index, x, y, amount)
     override fun historyBytes(handle: Long): Long = nativeHistoryBytes(handle)
@@ -422,6 +424,7 @@ internal object JniEngineNative : EngineNative {
         vanishing: FloatArray,
         symmetry: Int,
         rotational: Boolean,
+        sectors: Int,
     )
     private external fun nativeShapeEdit(handle: Long, record: Long, op: Int, index: Int, x: Float, y: Float, amount: Float)
     private external fun nativeHistoryBytes(handle: Long): Long

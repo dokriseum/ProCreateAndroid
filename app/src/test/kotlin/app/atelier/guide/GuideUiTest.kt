@@ -40,6 +40,17 @@ class GuideUiTest {
     }
 
     @Test
+    fun radialLinienFolgenDerSegmentzahl() {
+        val g = DrawingGuide(type = GuideType.Symmetry, symmetry = SymmetryMode.Radial, origin = GuidePoint(40f, 30f))
+        assertEquals(6, guideLines(g.withSectors(12), 100, 100).size, "12 Segmente = 6 Geraden")
+        assertEquals(1, guideLines(g.withSectors(2), 100, 100).size)
+        val rays = guideLines(g.withRotational(true).withSectors(5), 100, 100)
+        assertEquals(5, rays.size, "ungerade: Strahlen ab dem Ursprung")
+        assertTrue(rays.all { (a, _) -> a == GuidePoint(40f, 30f) })
+        assertEquals(GuidePoint(rays[0].second.x, 30f), rays[0].second)
+    }
+
+    @Test
     fun ursprungZiehenUndDrehen() {
         val t = GuideEditTouch(grabPx = 20f, rotatePx = 50f, slopPx = 5f)
         val g = DrawingGuide(type = GuideType.Grid)

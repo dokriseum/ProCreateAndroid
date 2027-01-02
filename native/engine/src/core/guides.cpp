@@ -47,15 +47,18 @@ std::vector<SymmetryCopy> symmetryCopies(const GuideParams& p) {
                 out.push_back(rotation(kPi));
             }
             break;
-        case SymmetryMode::Radial:
+        case SymmetryMode::Radial: {
+            const int32_t n = p.radialSectors();
+            const float sector = 2.0f * kPi / static_cast<float>(n);
             if (p.rotational) {
-                for (int k = 1; k < 8; ++k) out.push_back(rotation(kPi / 4.0f * static_cast<float>(k)));
+                for (int32_t k = 1; k < n; ++k) out.push_back(rotation(sector * static_cast<float>(k)));
             } else {
-                // Acht Segmente, abwechselnd gespiegelt: drei Drehungen um 90° und vier Spiegelachsen im 45°-Abstand.
-                for (int k = 1; k < 4; ++k) out.push_back(rotation(kPi / 2.0f * static_cast<float>(k)));
-                for (int k = 0; k < 4; ++k) out.push_back(reflection(t + kPi / 4.0f * static_cast<float>(k)));
+                // Segmente abwechselnd gespiegelt: Drehungen um je zwei Segmente, Spiegelachsen im Abstand eines Segments.
+                for (int32_t k = 1; k < n / 2; ++k) out.push_back(rotation(2.0f * sector * static_cast<float>(k)));
+                for (int32_t k = 0; k < n / 2; ++k) out.push_back(reflection(t + sector * static_cast<float>(k)));
             }
             break;
+        }
     }
     return out;
 }

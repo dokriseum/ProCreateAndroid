@@ -883,6 +883,7 @@ void Engine::renderLoop() {
 
         if (guidePending_) {
             renderer.setGuide(guide_);
+            recorder_.guide(guide_);
             guidePending_ = false;
         }
 

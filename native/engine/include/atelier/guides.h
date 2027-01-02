@@ -3,6 +3,7 @@
 // Zeichenhilfen (Spec 08 §1): Assistiertes Zeichnen für Raster, Isometrisch und Perspektive (Strich auf eine Gerade
 // projizieren) und Symmetrie (Dabs in Echtzeit vervielfältigen). Reine Geometrie in Leinwandpixeln.
 
+#include <algorithm>
 #include <cstdint>
 #include <vector>
 
@@ -15,6 +16,11 @@ namespace atelier {
 enum class GuideType : int32_t { None = 0, Grid = 1, Isometric = 2, Perspective = 3, Symmetry = 4 };
 enum class SymmetryMode : int32_t { Vertical = 0, Horizontal = 1, Quadrant = 2, Radial = 3 };
 
+/// Radialsymmetrie (Spec 13 §7.1): erlaubte Zahl der Segmente.
+constexpr int32_t kMinSectors = 2;
+constexpr int32_t kMaxSectors = 32;
+constexpr int32_t kDefaultSectors = 8;
+
 struct GuideParams {
     GuideType type = GuideType::None;
     /// Assistiertes Zeichnen auf der aktiven Ebene; ohne zeichnet die Hilfe nur Linien (in Kotlin).
@@ -25,6 +31,7 @@ struct GuideParams {
     std::vector<ShapePoint> vanishing;  ///< Perspektive: 1–3 Fluchtpunkte
     SymmetryMode symmetry = SymmetryMode::Vertical;
     bool rotational = false;  ///< drehen statt spiegeln
+    int32_t sectors = kDefaultSectors;  ///< Radial: Zahl der Segmente, siehe radialSectors()
 
     /// Projiziert die Hilfe Striche auf Geraden?
     bool projects() const {
@@ -32,6 +39,12 @@ struct GuideParams {
                           (type == GuideType::Perspective && !vanishing.empty()));
     }
     bool mirrors() const { return assist && type == GuideType::Symmetry; }
+    /// Segmente, die wirklich gelten: in den Grenzen und beim Spiegeln gerade (sonst die nächste gerade Zahl), denn
+    /// gespiegelte Segmente wechseln sich ab.
+    int32_t radialSectors() const {
+        const int32_t n = std::clamp(sectors, kMinSectors, kMaxSectors);
+        return rotational ? n : n + n % 2;
+    }
 };
 
 /// Eine Kopie der Symmetrie: lineare Abbildung um den Ursprung; gespiegelt dreht die Dab-Form gegenläufig.
@@ -41,7 +54,7 @@ struct SymmetryCopy {
     float angle = 0.0f;  ///< Drehung: Winkel + angle; Spiegelung an der Achse α: angle = 2α, Winkel' = angle − Winkel
 };
 
-/// Kopien ohne die Identität (Vertikal/Horizontal 1, Quadrant 3, Radial 7).
+/// Kopien ohne die Identität (Vertikal/Horizontal 1, Quadrant 3, Radial Segmente − 1).
 std::vector<SymmetryCopy> symmetryCopies(const GuideParams& params);
 
 /// Dab an der Kopie abbilden (Lage um den Ursprung, Drehung, Spiegelung über scaleY).

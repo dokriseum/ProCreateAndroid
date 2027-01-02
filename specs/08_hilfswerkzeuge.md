@@ -10,7 +10,7 @@ Gemeinsame Optionen: Farbe der Hilfslinien (Farbtonbalken), Deckkraft, Dicke, **
 | **2D-Raster** | Rastergröße (px/mm/in), Deckkraft, Dicke, verschiebbarer/rotierbarer Ursprung (blauer/grüner Knoten) |
 | **Isometrisch** | Rastergröße, Ursprung, Drehung |
 | **Perspektive** | 1-, 2-, 3-Punkt; Fluchtpunkte per Tippen setzen, ziehen, löschen (Tippen → Löschen); Horizontlinie |
-| **Symmetrie** | Vertikal, Horizontal, Quadrant, Radial (8 Segmente); „Rotationssymmetrie" an/aus; Achse verschiebbar/drehbar |
+| **Symmetrie** | Vertikal, Horizontal, Quadrant, Radial (2–32 Segmente, Standard 8); „Rotationssymmetrie" an/aus; Achse verschiebbar/drehbar |
 
 - **Assistiertes Zeichnen** pro Ebene aktivierbar (Ebenen-Option „Zeichenhilfe") → Ebenen-Untertitel „Unterstützt"
 - Perspektive-Assist: Strichrichtung wird auf Linie zum nächstgelegenen Fluchtpunkt bzw. horizontal/vertikal projiziert (Richtung aus erstem 10-px-Segment bestimmt)

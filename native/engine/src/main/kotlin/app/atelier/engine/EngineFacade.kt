@@ -597,12 +597,14 @@ class EngineFacade internal constructor(
         checkUsable()
         val g = guide?.takeIf { it.enabled }
         if (g == null) {
-            native.setGuide(handle, 0, false, 0f, 0f, 0f, FloatArray(0), 0, false)
+            native.setGuide(handle, 0, false, 0f, 0f, 0f, FloatArray(0), 0, false, DrawingGuide.DEFAULT_SECTORS)
             return
         }
         val origin = g.originOr(canvasWidth, canvasHeight)
         val vanishing = FloatArray(g.vanishing.size * 2) { if (it % 2 == 0) g.vanishing[it / 2].x else g.vanishing[it / 2].y }
-        native.setGuide(handle, g.type.code, assist, origin.x, origin.y, g.rotation, vanishing, g.symmetry.code, g.rotational)
+        native.setGuide(
+            handle, g.type.code, assist, origin.x, origin.y, g.rotation, vanishing, g.symmetry.code, g.rotational, g.sectors,
+        )
     }
 
     /** Zeitraffer (Spec 08 §7): fertiges Bild nach dem nächsten Frame aufnehmen; kostet den Aufrufer fast nichts. */
