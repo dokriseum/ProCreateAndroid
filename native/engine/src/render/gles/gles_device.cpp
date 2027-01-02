@@ -817,8 +817,9 @@ void GlesDevice::drawComposite(rhi::Rect destination, rhi::CompositeInput source
     glUniform4f(compositeRect_, destination.x, destination.y, destination.width, destination.height);
     glUniform2f(compositeViewport_, static_cast<float>(targetSize_.width), static_cast<float>(targetSize_.height));
     glUniform1f(compositeYSign_, targetYSign_);
+    if (options.filter != nullptr) source = {options.filter, {}};
     const rhi::CompositeInput inputs[6] = {source, backdrop, overlay, options.mask, options.clip, options.selection};
-    GLint flags = 0;
+    GLint flags = options.filter != nullptr ? 2048 | (options.filterKind & 15) << 12 : 0;
     for (int i = 0; i < 6; ++i) {
         const auto* texture = static_cast<const GlesTexture*>(inputs[i].texture);
         glActiveTexture(GL_TEXTURE0 + static_cast<GLenum>(i));

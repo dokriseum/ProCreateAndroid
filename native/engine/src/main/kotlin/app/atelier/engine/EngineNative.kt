@@ -72,6 +72,12 @@ internal interface EngineNative {
     /** Kopieren (Spec 02 §6): wie [readImage], aber die Pixel einer Ebene. */
     fun readLayer(handle: Long, layer: Long): Array<Any>? = null
 
+    /** Siehe [EngineFacade.readFiltered]. */
+    fun readFiltered(handle: Long, layer: Long): Array<Any>? = null
+
+    /** Filterebene rasterisieren; vorheriger Stand unter record. */
+    fun rasterizeFilter(handle: Long, layer: Long, record: Long) {}
+
     /** 3D-Malen (Spec 08 §8): Netz (leere Ecken entfernen es); false bei ungültigen Daten. */
     fun setModel(handle: Long, vertices: FloatArray, indices: IntArray, ranges: IntArray, materials: FloatArray): Boolean =
         true
@@ -183,6 +189,7 @@ internal interface EngineNative {
         activeId: Long,
         backgroundArgb: Int,
         backgroundVisible: Boolean,
+        filters: Array<FloatArray?>?,
     ): Boolean
 }
 
@@ -243,6 +250,8 @@ internal object JniEngineNative : EngineNative {
     override fun readSelection(handle: Long): Array<Any>? = nativeReadSelection(handle)
 
     override fun readLayer(handle: Long, layer: Long): Array<Any>? = nativeReadLayer(handle, layer)
+    override fun readFiltered(handle: Long, layer: Long): Array<Any>? = nativeReadFiltered(handle, layer)
+    override fun rasterizeFilter(handle: Long, layer: Long, record: Long) = nativeRasterizeFilter(handle, layer, record)
     override fun setModel(handle: Long, vertices: FloatArray, indices: IntArray, ranges: IntArray, materials: FloatArray) =
         nativeSetModel(handle, vertices, indices, ranges, materials)
     override fun setScene(handle: Long, scene: FloatArray) = nativeSetScene(handle, scene)
@@ -333,8 +342,9 @@ internal object JniEngineNative : EngineNative {
         activeId: Long,
         backgroundArgb: Int,
         backgroundVisible: Boolean,
+        filters: Array<FloatArray?>?,
     ): Boolean =
-        nativeSetLayers(handle, ids, visible, opacity, blendModes, locked, structure, activeId, backgroundArgb, backgroundVisible)
+        nativeSetLayers(handle, ids, visible, opacity, blendModes, locked, structure, activeId, backgroundArgb, backgroundVisible, filters)
 
     private external fun nativeVersion(): String
     private external fun nativeCreate(width: Int, height: Int, deepColor: Boolean): Long
@@ -398,6 +408,8 @@ internal object JniEngineNative : EngineNative {
     private external fun nativeReadImage(handle: Long): Array<Any>?
 
     private external fun nativeReadLayer(handle: Long, layer: Long): Array<Any>?
+    private external fun nativeReadFiltered(handle: Long, layer: Long): Array<Any>?
+    private external fun nativeRasterizeFilter(handle: Long, layer: Long, record: Long)
     private external fun nativeFillPreview(handle: Long, layer: Long, x: Float, y: Float, argb: Int, threshold: Float, recolor: Boolean, boundary: Int, gapPx: Int, mirror: Boolean)
     private external fun nativeFillCommit(handle: Long, record: Long)
     private external fun nativeFillCancel(handle: Long, record: Long)
@@ -454,5 +466,6 @@ internal object JniEngineNative : EngineNative {
         activeId: Long,
         backgroundArgb: Int,
         backgroundVisible: Boolean,
+        filters: Array<FloatArray?>?,
     ): Boolean
 }

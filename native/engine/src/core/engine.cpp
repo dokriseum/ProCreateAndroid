@@ -507,6 +507,17 @@ std::optional<Engine::Image> Engine::readLayer(int64_t layerId, int timeoutMilli
     return result;
 }
 
+std::optional<Engine::Image> Engine::readFiltered(int64_t layerId, int timeoutMillis) {
+    {
+        std::lock_guard lock(mutex_);
+        imageFiltered_ = true;
+    }
+    auto result = readLayer(layerId, timeoutMillis);
+    std::lock_guard lock(mutex_);
+    imageFiltered_ = false;
+    return result;
+}
+
 std::optional<Engine::Image> Engine::readImage(int timeoutMillis) {
     std::unique_lock lock(mutex_);
     if (!renderThread_.joinable()) return std::nullopt;
@@ -774,6 +785,7 @@ void Engine::renderLoop() {
             const bool selection = imageSelection_;
             const bool transform = imageTransform_;
             const int64_t layer = imageLayer_;
+            const bool filtered = imageFiltered_;
             const bool native = imageNative_;
             const auto canvasView = imagePlain_ ? Renderer::CanvasView::Plain : Renderer::CanvasView::Document;
             const auto view3D = view3DRequest_;
@@ -798,7 +810,7 @@ void Engine::renderLoop() {
                     result.width = renderer.canvasSize().width;
                     result.height = renderer.canvasSize().height;
                 } else if (layer != 0) {
-                    if (device) result.rgba = renderer.readLayer(*device, layer);
+                    if (device) result.rgba = filtered ? renderer.readFiltered(*device, layer) : renderer.readLayer(*device, layer);
                     if (!result.rgba.empty()) {
                         result.width = renderer.canvasSize().width;
                         result.height = renderer.canvasSize().height;

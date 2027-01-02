@@ -52,6 +52,9 @@ interface DocumentRenderer {
     /** Maske der Ebene [owner] in ihre Pixel backen (Spec 04 §4: Anwenden), vor dem Abgleich; vorher unter [record] sichern. */
     fun applyMaskPixels(owner: LayerId, record: Long) {}
 
+    /** Filterebene rasterisieren (Spec 13 §5.2): ihr sichtbares Ergebnis wird ihr Pixelinhalt; vor dem Abgleich aufrufen. */
+    fun rasterizeFilterPixels(layer: LayerId, record: Long) {}
+
     /** Farben der Ebene bzw. Maske [id] umkehren (Spec 04 §6); vorher unter [record] sichern. */
     fun invertLayerPixels(id: LayerId, record: Long) {}
 

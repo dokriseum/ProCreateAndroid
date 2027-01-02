@@ -42,6 +42,11 @@ internal object GroupPreview {
                 }
                 continue
             }
+            if (layer.isFilter) {
+                // Filterebenen rechnet nur der Kern; das kleine Bild zeigt den Inhalt ohne sie.
+                if (!layer.clipping || base == null) base = null
+                continue
+            }
             val clip = base.takeIf { layer.clipping }
             if (!layer.clipping) base = layer
             if (!layer.visible || clip?.visible == false) continue

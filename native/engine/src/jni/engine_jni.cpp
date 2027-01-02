@@ -313,11 +313,29 @@ Java_app_atelier_engine_JniEngineNative_nativePushInput(
 }
 
 // Ebenenstapel von unten nach oben als parallele Arrays gleicher Länge; Farbe ARGB, nicht premultiplied.
+namespace {
+/// Filterebene: Art, zwölf Werte, dann die Tabelle; null = keiner bzw. unbekannt.
+std::shared_ptr<const atelier::AdjustParams> filterParams(JNIEnv* env, jobjectArray filters, jsize index) {
+    const auto words = static_cast<jfloatArray>(env->GetObjectArrayElement(filters, index));
+    if (words == nullptr) return nullptr;
+    std::vector<float> v(static_cast<size_t>(env->GetArrayLength(words)));
+    env->GetFloatArrayRegion(words, 0, static_cast<jsize>(v.size()), v.data());
+    env->DeleteLocalRef(words);
+    if (v.size() < 13 || !(v[0] >= 0.0f && v[0] <= static_cast<float>(atelier::kLastAdjustKind))) return nullptr;
+    atelier::AdjustParams p;
+    p.kind = static_cast<atelier::AdjustKind>(static_cast<int32_t>(v[0]));
+    std::copy_n(v.begin() + 1, 12, p.v);
+    p.lut.assign(v.begin() + 13, v.end());
+    return std::make_shared<const atelier::AdjustParams>(std::move(p));
+}
+}  // namespace
+
 JNIEXPORT jboolean JNICALL
 Java_app_atelier_engine_JniEngineNative_nativeSetLayers(JNIEnv* env, jobject /* this */, jlong handle, jlongArray ids,
                                                         jbooleanArray visible, jfloatArray opacity, jintArray blendModes,
                                                         jbooleanArray locked, jlongArray structure, jlong activeId,
-                                                        jint backgroundArgb, jboolean backgroundVisible) {
+                                                        jint backgroundArgb, jboolean backgroundVisible,
+                                                        jobjectArray filters) {
     const jsize count = env->GetArrayLength(ids);
     if (count == 0 || env->GetArrayLength(visible) != count || env->GetArrayLength(opacity) != count ||
         env->GetArrayLength(blendModes) != count || env->GetArrayLength(locked) != count ||
@@ -347,7 +365,9 @@ Java_app_atelier_engine_JniEngineNative_nativeSetLayers(JNIEnv* env, jobject /* 
                                 lockedValues[static_cast<size_t>(i)] == JNI_TRUE};
         const auto at = static_cast<size_t>(i) * 3;
         const jlong kind = structureValues[at];
-        desc.kind = kind == 1 ? atelier::LayerKind::Group : kind == 2 ? atelier::LayerKind::Mask : atelier::LayerKind::Raster;
+        desc.kind = kind == 1 ? atelier::LayerKind::Group : kind == 2 ? atelier::LayerKind::Mask
+                    : kind == 3 ? atelier::LayerKind::Filter : atelier::LayerKind::Raster;
+        if (kind == 3 && filters != nullptr && i < env->GetArrayLength(filters)) desc.filter = filterParams(env, filters, i);
         desc.parent = structureValues[at + 1];
         const jlong flags = structureValues[at + 2];
         desc.alphaLock = (flags & 1) != 0;
@@ -366,7 +386,7 @@ Java_app_atelier_engine_JniEngineNative_nativeSetLayers(JNIEnv* env, jobject /* 
             desc.tint = {static_cast<float>((view >> 16) & 0xFFu) / 255.0f, static_cast<float>((view >> 8) & 0xFFu) / 255.0f,
                          static_cast<float>(view & 0xFFu) / 255.0f};
         }
-        stack.layers.push_back(desc);
+        stack.layers.push_back(std::move(desc));
     }
     stack.activeId = activeId;
     const auto argb = static_cast<uint32_t>(backgroundArgb);
@@ -399,6 +419,12 @@ JNIEXPORT void JNICALL
 Java_app_atelier_engine_JniEngineNative_nativeApplyMask(JNIEnv* /* env */, jobject /* this */, jlong handle, jlong owner,
                                                         jlong record) {
     fromHandle(handle)->submit(atelier::DocumentCommand::applyMask(owner, static_cast<uint64_t>(record)));
+}
+
+JNIEXPORT void JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeRasterizeFilter(JNIEnv* /* env */, jobject /* this */, jlong handle,
+                                                              jlong layer, jlong record) {
+    fromHandle(handle)->submit(atelier::DocumentCommand::rasterizeFilter(layer, static_cast<uint64_t>(record)));
 }
 
 JNIEXPORT void JNICALL
@@ -734,6 +760,12 @@ Java_app_atelier_engine_JniEngineNative_nativeReadSelection(JNIEnv* env, jobject
 JNIEXPORT jobjectArray JNICALL
 Java_app_atelier_engine_JniEngineNative_nativeReadLayer(JNIEnv* env, jobject /* this */, jlong handle, jlong layer) {
     return imageResult(env, fromHandle(handle)->readLayer(layer));
+}
+
+// Wie nativeReadLayer, aber durch Filterebenen (Spec 13 §5.2).
+JNIEXPORT jobjectArray JNICALL
+Java_app_atelier_engine_JniEngineNative_nativeReadFiltered(JNIEnv* env, jobject /* this */, jlong handle, jlong layer) {
+    return imageResult(env, fromHandle(handle)->readFiltered(layer));
 }
 
 namespace {

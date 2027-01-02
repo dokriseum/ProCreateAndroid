@@ -77,7 +77,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import app.atelier.R
+import app.atelier.adjust.adjustmentLabel
+import app.atelier.core.document.AdjustmentKind
 import app.atelier.core.document.BlendMode
+import app.atelier.core.document.FilterContent
+import app.atelier.core.document.filterWorks
 import app.atelier.core.document.Document
 import app.atelier.core.document.isViewHidden
 import app.atelier.core.document.Layer
@@ -141,7 +145,13 @@ interface LayerActions {
     /** Assistiertes Zeichnen (Spec 08 §1: Ebenenoption „Zeichenhilfe"). */
     fun setAssisted(id: LayerId, on: Boolean)
 
-    /** Textebene in eine Rasterebene wandeln (Spec 08 §4). */
+    /** Neue Filterebene der Art [kind] (Spec 13 §5.2), gleich mit offenem Bedienfeld (ohne Oberfläche wirkungslos). */
+    fun addFilter(kind: AdjustmentKind) {}
+
+    /** Werte einer Filterebene ändern (öffnet das Bedienfeld der Anpassung; ohne Oberfläche wirkungslos). */
+    fun editFilter(id: LayerId) {}
+
+    /** Text- oder Filterebene in eine Rasterebene wandeln (Spec 08 §4, 13 §5.2). */
     fun rasterize(id: LayerId)
 
     /** Textebene bearbeiten (öffnet den Text-Editor; ohne Oberfläche wirkungslos). */
@@ -309,8 +319,27 @@ fun LayerPanel(
                         onPick = { actions.setTag(chosen, it) },
                     )
                 }
-                TextButton(onClick = actions::addLayer, modifier = Modifier.testTag("layer-add")) {
-                    Text(stringResource(R.string.layers_add))
+                Row {
+                    Box {
+                        var filterOpen by remember { mutableStateOf(false) }
+                        val hint = stringResource(R.string.layers_add_filter_hint)
+                        TextButton(
+                            onClick = { filterOpen = true },
+                            modifier = Modifier.testTag("layer-add-filter").semantics { contentDescription = hint },
+                        ) {
+                            Text(stringResource(R.string.layers_add_filter), maxLines = 1)
+                        }
+                        DropdownMenu(expanded = filterOpen, onDismissRequest = { filterOpen = false }) {
+                            for (kind in FilterContent.KINDS) {
+                                MenuEntry(adjustmentLabel(kind), "layer-add-filter-${kind.name}", onDismiss = { filterOpen = false }) {
+                                    actions.addFilter(kind)
+                                }
+                            }
+                        }
+                    }
+                    TextButton(onClick = actions::addLayer, modifier = Modifier.testTag("layer-add")) {
+                        Text(stringResource(R.string.layers_add), maxLines = 1)
+                    }
                 }
             }
             document.soloLayer?.let { solo ->
@@ -437,6 +466,7 @@ fun LayerPanel(
                                     expanded = optionsFor == row.key,
                                     onDismiss = { optionsFor = null },
                                     onInvert = { actions.invert(mask.id) },
+                                    canApply = layer.hasPixels,
                                     onApply = { actions.applyMask(layer.id) },
                                     onFill = { actions.fill(mask.id, fillColor) },
                                     onClear = { actions.clear(mask.id) },
@@ -514,12 +544,16 @@ fun LayerPanel(
                                     selection = if (layer.id in selection) selection - layer.id else selection + layer.id
                                 },
                                 onTwoFingerSwipeRight = {
-                                    if (!layer.isGroup) actions.setAlphaLock(layer.id, !layer.alphaLock)
+                                    if (layer.hasPixels) actions.setAlphaLock(layer.id, !layer.alphaLock)
                                 },
                                 onTwoFingerHold = { actions.selectLayerContent(layer.id) },
                                 onTap = {
                                     revealed = null
                                     if (activeLayer) optionsFor = row.key else actions.select(layer.id)
+                                },
+                                onEditFilter = {
+                                    revealed = null
+                                    actions.editFilter(layer.id)
                                 },
                                 onToggleCollapsed = { actions.setCollapsed(layer.id, !layer.collapsed) },
                                 onModeTap = { blendFor = layer.id },
@@ -658,6 +692,7 @@ private fun LayerRow(
     onTwoFingerSwipeRight: () -> Unit,
     onTwoFingerHold: () -> Unit,
     onTap: () -> Unit,
+    onEditFilter: () -> Unit,
     onToggleCollapsed: () -> Unit,
     onModeTap: () -> Unit,
     onVisibleChange: (Boolean) -> Unit,
@@ -766,7 +801,9 @@ private fun LayerRow(
                 if (layer.clipping) {
                     Text("↳", modifier = Modifier.padding(end = 4.dp).testTag("layer-clipping-${layer.id}"))
                 }
-                Box {
+                if (layer.isFilter) {
+                    FilterIcon(layer, onEditFilter)
+                } else Box {
                     Thumbnail(thumbnail)
                     if (layer.isText) {
                         // Textebenen tragen ein „A" auf der Miniatur (Spec 08 §4).
@@ -793,6 +830,7 @@ private fun LayerRow(
                     )
                 }
                 val labels = buildList {
+                    layer.filter?.let { add(stringResource(if (it.kind == null) R.string.layers_filter_unknown else R.string.layers_filter)) }
                     if (layer.locked) add(stringResource(R.string.layers_locked))
                     if (layer.alphaLock) add(stringResource(R.string.layers_alpha_lock))
                     if (layer.reference) add(stringResource(R.string.layers_reference))
@@ -834,6 +872,24 @@ private fun LayerRow(
             }
         }
         menus()
+    }
+}
+
+/** Zeichen statt Miniatur: eine Filterebene hat kein eigenes Bild. Antippen öffnet ihre Werte. */
+@Composable
+private fun FilterIcon(layer: Layer, onEdit: () -> Unit) {
+    val hint = stringResource(R.string.layers_edit_filter)
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(48.dp)
+            .clip(RoundedCornerShape(4.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .clickable(enabled = layer.filter?.kind != null && !layer.locked, role = Role.Button, onClick = onEdit)
+            .semantics { contentDescription = hint }
+            .testTag("layer-filter-${layer.id}"),
+    ) {
+        Text("ƒ", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -1008,7 +1064,7 @@ private fun LayerOptionsMenu(
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
         val id = layer.id
         MenuEntry(R.string.layers_rename, "layer-option-rename", onDismiss = onDismiss, action = onRename)
-        if (!layer.isGroup) {
+        if (layer.hasPixels) {
             MenuEntry(R.string.layers_select, "layer-option-select", onDismiss = onDismiss) { actions.selectLayerContent(id) }
         }
         if (layer.isGroup) {
@@ -1016,7 +1072,14 @@ private fun LayerOptionsMenu(
                 actions.flatten(id)
             }
         } else {
-            if (layer.isText) {
+            if (layer.isFilter) {
+                MenuEntry(R.string.layers_edit_filter, "layer-option-edit-filter", !layer.locked && layer.filter?.kind != null, onDismiss = onDismiss) {
+                    actions.editFilter(id)
+                }
+                MenuEntry(R.string.layers_rasterize, "layer-option-rasterize", !layer.locked && layer.filterWorks, onDismiss = onDismiss) {
+                    actions.rasterize(id)
+                }
+            } else if (layer.isText) {
                 // Vektortext erlaubt nur Verschieben, Deckkraft, Maske, Clipping und Gruppieren; der Rest nach Rasterisieren.
                 MenuEntry(R.string.layers_edit_text, "layer-option-edit-text", !layer.locked, onDismiss = onDismiss) {
                     actions.editText(id)
@@ -1037,14 +1100,18 @@ private fun LayerOptionsMenu(
             MenuEntry(R.string.layers_clipping, "layer-option-clipping", checked = layer.clipping, onDismiss = onDismiss) {
                 actions.setClipping(id, !layer.clipping)
             }
-            MenuEntry(R.string.layers_invert, "layer-option-invert", !layer.locked && !layer.isText, onDismiss = onDismiss) {
-                actions.invert(id)
+            if (!layer.isFilter) {
+                MenuEntry(R.string.layers_invert, "layer-option-invert", !layer.locked && !layer.isText, onDismiss = onDismiss) {
+                    actions.invert(id)
+                }
             }
             MenuEntry(R.string.layers_drawing_guide, "layer-option-assisted", checked = layer.assisted, onDismiss = onDismiss) {
                 actions.setAssisted(id, !layer.assisted)
             }
-            MenuEntry(R.string.layers_reference, "layer-option-reference", checked = layer.reference, onDismiss = onDismiss) {
-                actions.setReference(id, !layer.reference)
+            if (!layer.isFilter) {
+                MenuEntry(R.string.layers_reference, "layer-option-reference", checked = layer.reference, onDismiss = onDismiss) {
+                    actions.setReference(id, !layer.reference)
+                }
             }
             MenuEntry(R.string.layers_private, "layer-option-private", checked = layer.isPrivate, onDismiss = onDismiss) {
                 actions.setPrivate(id, !layer.isPrivate)
@@ -1072,6 +1139,7 @@ private fun MaskOptionsMenu(
     expanded: Boolean,
     onDismiss: () -> Unit,
     onInvert: () -> Unit,
+    canApply: Boolean,
     onApply: () -> Unit,
     onFill: () -> Unit,
     onClear: () -> Unit,
@@ -1079,7 +1147,7 @@ private fun MaskOptionsMenu(
 ) {
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
         MenuEntry(R.string.layers_invert, "mask-option-invert", onDismiss = onDismiss, action = onInvert)
-        MenuEntry(R.string.layers_mask_apply, "mask-option-apply", onDismiss = onDismiss, action = onApply)
+        MenuEntry(R.string.layers_mask_apply, "mask-option-apply", canApply, onDismiss = onDismiss, action = onApply)
         MenuEntry(R.string.layers_fill, "mask-option-fill", onDismiss = onDismiss, action = onFill)
         MenuEntry(R.string.layers_clear, "mask-option-clear", onDismiss = onDismiss, action = onClear)
         MenuEntry(R.string.layers_mask_delete, "mask-option-delete", onDismiss = onDismiss, action = onDelete)

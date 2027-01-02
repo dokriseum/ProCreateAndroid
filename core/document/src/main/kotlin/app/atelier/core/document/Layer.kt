@@ -85,10 +85,13 @@ data class Layer(
     val hold: Int = 0,
     /** Farbmarkierung (Spec 13 §5.1); null = keine. */
     val tag: LayerTag? = null,
+    /** Filterebene (Spec 13 §5.2): zeigt alles darunter durch diese Anpassung; null = Ebene mit Pixeln. */
+    val filter: FilterContent? = null,
 ) {
     init {
         require(opacity in 0f..1f) { "Deckkraft muss in 0..1 liegen, war $opacity" }
         require(hold in 0..AnimationSettings.MAX_HOLD) { "Haltedauer in 0..${AnimationSettings.MAX_HOLD}, war $hold" }
+        require(filter == null || (kind == LayerKind.Raster && text == null)) { "Eine Filterebene hat keine anderen Inhalte" }
         require(kind == LayerKind.Raster || (mask == null && !clipping && !alphaLock && !reference && !assisted && text == null)) {
             "Gruppen haben keine Maske, kein Clipping, keine Alpha-Sperre, sind keine Referenz und nicht unterstützt"
         }
@@ -98,6 +101,12 @@ data class Layer(
 
     /** Textebene: wird nicht bemalt, ihre Pixel entstehen aus [text]. */
     val isText: Boolean get() = text != null
+
+    /** Filterebene: hat Werte statt Pixel; bemalen lässt sich nur ihre Maske. */
+    val isFilter: Boolean get() = filter != null
+
+    /** Hat die Ebene eigene Pixel (Raster- und Textebenen)? */
+    val hasPixels: Boolean get() = !isGroup && !isFilter
 }
 
 /**

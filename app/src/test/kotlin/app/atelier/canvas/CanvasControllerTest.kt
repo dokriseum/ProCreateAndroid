@@ -2,7 +2,9 @@ package app.atelier.canvas
 
 import app.atelier.core.document.FillBoundary
 import app.atelier.core.document.FillOptions
+import app.atelier.core.document.AdjustmentKind
 import app.atelier.core.document.BlendMode
+import app.atelier.core.document.FilterContent
 import app.atelier.core.document.Document
 import app.atelier.core.document.DocumentId
 import app.atelier.core.document.DocumentRenderer
@@ -58,6 +60,9 @@ class CanvasControllerTest {
         }
         override fun applyMaskPixels(owner: LayerId, record: Long) {
             calls += "applyMask($owner#${record - CanvasController.FIRST_DOCUMENT_RECORD})"
+        }
+        override fun rasterizeFilterPixels(layer: LayerId, record: Long) {
+            calls += "rasterizeFilter($layer#${record - CanvasController.FIRST_DOCUMENT_RECORD})"
         }
         override fun invertLayerPixels(id: LayerId, record: Long) {
             calls += "invert($id#${record - CanvasController.FIRST_DOCUMENT_RECORD})"
@@ -135,6 +140,75 @@ class CanvasControllerTest {
         val c = controller()
         assertEquals(listOf("doc(1)"), renderer.calls)
         assertFalse(c.canUndo)
+    }
+
+    private fun hsb(hue: Float) = FilterContent.of(AdjustmentKind.HueSaturationBrightness, mapOf(FilterContent.HSB to listOf(hue, 0f, 0f)))
+
+    @Test
+    fun `Filterebene anlegen und einstellen ist ein Schritt, Verwerfen entfernt sie`() {
+        val c = controller()
+        c.addFilter(hsb(0f), "Farbton")
+        assertFalse(c.canUndo)
+        c.endFilterEdit(apply = false)
+        assertEquals(listOf(LayerId(1)), c.document.layers.map { it.id })
+        c.addFilter(hsb(0f), "Farbton")
+        val id = c.document.activeLayerId
+        assertEquals(LayerId(3), id, "Ids werden nicht wiederverwendet")
+        for (h in listOf(0.1f, 0.2f)) c.previewFilter(id, hsb(h))
+        c.endFilterEdit(apply = true)
+        assertEquals(HistoryLabel.AddFilter, c.undo()?.label)
+        assertEquals(1, c.document.layers.size)
+        c.redo()
+        assertEquals(hsb(0.2f), c.document.layer(id)?.filter)
+    }
+
+    @Test
+    fun `Filter aendern - Abbrechen stellt her, ein anderer Schritt schliesst ab`() {
+        val c = controller()
+        c.addFilter(hsb(0.1f), "Farbton")
+        c.endFilterEdit(apply = true)
+        val id = c.document.activeLayerId
+        c.previewFilter(id, hsb(0.5f))
+        c.endFilterEdit(apply = false)
+        assertEquals(hsb(0.1f), c.document.layer(id)?.filter)
+        c.previewFilter(id, hsb(0.5f))
+        c.setOpacity(id, 0.5f)
+        assertEquals(HistoryLabel.Opacity, c.undo()?.label)
+        assertEquals(hsb(0.5f), c.document.layer(id)?.filter)
+        assertEquals(HistoryLabel.EditFilter, c.undo()?.label)
+        assertEquals(hsb(0.1f), c.document.layer(id)?.filter)
+    }
+
+    @Test
+    fun `Filterebene nimmt keine Pixel an, ihre Maske schon`() {
+        val c = controller()
+        c.addFilter(hsb(0.1f), "Farbton")
+        c.endFilterEdit(apply = true)
+        val id = c.document.activeLayerId
+        assertFalse(c.canPaint() || c.beginAdjust(pen = false) || c.beginTransform())
+        assertFalse(c.clear(id) || c.invert(id) || c.fill(id, 0) || c.copyPasteSelection("x") || c.applyMask(id))
+        c.addMask(id)
+        assertTrue(c.canPaint())
+        assertEquals(listOf(c.document.activeLayer.mask!!.id), c.transformTargets())
+        c.addLayer()
+        assertFalse(c.canMergeDown(c.document.activeLayerId), "auf einen Filter lässt sich nichts legen")
+        assertFalse(c.merge(listOf(id, c.document.activeLayerId)))
+        assertTrue(c.canMergeDown(id))
+    }
+
+    @Test
+    fun `Filterebene rasterisieren uebergibt erst die Pixel, dann den Stapel`() {
+        val c = controller()
+        c.addFilter(hsb(0.1f), "Farbton")
+        c.endFilterEdit(apply = true)
+        val id = c.document.activeLayerId
+        renderer.calls.clear()
+        c.rasterize(id)
+        assertEquals(listOf("rasterizeFilter(2#0)", "doc(1,2)"), renderer.calls)
+        assertTrue(c.document.activeLayer.hasPixels)
+        c.undo()
+        assertEquals("swap(#0)", renderer.calls.last())
+        assertTrue(c.document.activeLayer.isFilter)
     }
 
     @Test

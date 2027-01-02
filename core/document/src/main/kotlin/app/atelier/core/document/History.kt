@@ -48,6 +48,8 @@ enum class HistoryLabel {
     DuplicateFrame,
     Tag,
     PasteMask,
+    AddFilter,
+    EditFilter,
 }
 
 /** Ein Schritt der Historie (Architektur §6). */

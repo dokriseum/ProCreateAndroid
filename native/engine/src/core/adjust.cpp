@@ -347,6 +347,32 @@ bool adjustCoversCanvas(const AdjustParams& p) {
     }
 }
 
+bool filterSupported(const AdjustParams& p) {
+    switch (p.kind) {
+        case AdjustKind::HueSaturationBrightness:
+        case AdjustKind::ColorBalance: return true;
+        case AdjustKind::Curves: return p.lut.size() == 4 * kFilterTexels;
+        case AdjustKind::GradientMap: return p.lut.size() == 3 * kFilterTexels;
+        default: return false;
+    }
+}
+
+std::vector<uint16_t> filterTexels(const AdjustParams& p) {
+    std::vector<uint16_t> out(static_cast<size_t>(kFilterTexels) * 2 * 4, 0);
+    if (!filterSupported(p)) return out;
+    const size_t channels = p.kind == AdjustKind::Curves ? 4 : p.kind == AdjustKind::GradientMap ? 3 : 0;
+    for (size_t i = 0; i < kFilterTexels; ++i) {
+        for (size_t c = 0; c < channels; ++c) {
+            out[i * 4 + c] = floatToHalf(p.lut[p.kind == AdjustKind::Curves ? c * kFilterTexels + i : i * 3 + c]);
+        }
+    }
+    for (size_t i = 0; i < 12; ++i) {
+        const bool hue = p.kind == AdjustKind::HueSaturationBrightness && i == 0;
+        out[static_cast<size_t>(kFilterTexels) * 4 + i] = floatToHalf(hue ? p.v[i] / 180.0f : p.v[i]);
+    }
+    return out;
+}
+
 float adjustReach(const AdjustParams& p) {
     switch (p.kind) {
         case AdjustKind::Bloom: return std::max(0.0f, p.v[1]) * 1.8f + 2.0f;

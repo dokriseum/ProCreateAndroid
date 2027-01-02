@@ -3,8 +3,12 @@ package app.atelier.adjust
 import androidx.compose.ui.geometry.Offset
 import app.atelier.core.document.AdjustmentKind
 import app.atelier.core.document.AdjustmentParams
+import app.atelier.core.document.FilterContent
+import app.atelier.core.document.GradientPresets
+import app.atelier.core.document.GradientStops
+import app.atelier.core.document.curveLut
+import app.atelier.core.document.gradientLut
 import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
@@ -31,13 +35,6 @@ enum class OutlinePosition { Outside, Center, Inside }
 
 /** Modi des Verflüssigens (Spec 06 §3). Reihenfolge = Code im Native-Kern. */
 enum class LiquifyMode { Push, TwirlLeft, TwirlRight, Pinch, Expand, Crystals, Edge, Reconstruct }
-
-/** Verlauf aus Farbstopps (Position 0..1 → ARGB) für die Verlaufsumsetzung. */
-data class GradientStops(val stops: List<Pair<Float, Int>>) {
-    init {
-        require(stops.size in 2..12) { "2 bis 12 Farbpunkte" }
-    }
-}
 
 /**
  * Einstellungen aller Anpassungen der Sitzung (Spec 07); daraus entstehen die Parameter für den Native-Kern ([params]).
@@ -244,11 +241,23 @@ data class AdjustSettings(
         )
     }
 
+    /** Werte für eine Filterebene (Spec 13 §5.2); nur für die Arten in [FilterContent.KINDS]. */
+    fun toFilter(): FilterContent = FilterContent.of(
+        kind,
+        when (kind) {
+            AdjustmentKind.HueSaturationBrightness -> mapOf(FilterContent.HSB to listOf(hue, saturation, brightness))
+            AdjustmentKind.ColorBalance -> mapOf(FilterContent.BALANCE to balance)
+            AdjustmentKind.Curves ->
+                CurveChannel.entries.associate { c -> FilterContent.CURVES[c.ordinal] to curves.getValue(c).flatMap { listOf(it.x, it.y) } }
+            else -> mapOf(FilterContent.GRADIENT to listOf(gradient.toFloat()), FilterContent.STRENGTH to listOf(gradientStrength))
+        },
+    )
+
     /** [inkColor] als Rot, Grün, Blau 0..1. */
     private fun ink(): FloatArray = FloatArray(3) { ((inkColor shr (16 - 8 * it)) and 0xFF) / 255f }
 
     companion object {
-        const val MAX_CURVE_POINTS = 11
+        const val MAX_CURVE_POINTS = FilterContent.MAX_CURVE_POINTS
         val IDENTITY_CURVE = listOf(Offset(0f, 0f), Offset(1f, 1f))
 
         /** Weichzeichner bei 100 %: Radius als Anteil der langen Kante (≈ 200 px bei 2560). */
@@ -268,88 +277,22 @@ data class AdjustSettings(
         /** Verflüssigen bei Größe 100 %: Radius als Anteil der langen Kante. */
         const val LIQUIFY_MAX = 0.25f
 
-        /** Acht Verläufe für die Verlaufsumsetzung (Spec 07, R03 §4). */
-        val GRADIENT_PRESETS: List<GradientStops> = listOf(
-            GradientStops(listOf(0f to 0xFF000000.toInt(), 1f to 0xFFFFFFFF.toInt())),
-            GradientStops(listOf(0f to 0xFF1B0E3A.toInt(), 0.5f to 0xFFD9445B.toInt(), 1f to 0xFFFFE08A.toInt())),
-            GradientStops(listOf(0f to 0xFF0B1E3F.toInt(), 0.5f to 0xFF2E86AB.toInt(), 1f to 0xFFE8F6FF.toInt())),
-            GradientStops(listOf(0f to 0xFF2B1B10.toInt(), 0.6f to 0xFFA0703C.toInt(), 1f to 0xFFF5E6C8.toInt())),
-            GradientStops(listOf(0f to 0xFF06281F.toInt(), 0.5f to 0xFF3FA36B.toInt(), 1f to 0xFFE9F7C0.toInt())),
-            GradientStops(listOf(0f to 0xFF000000.toInt(), 0.35f to 0xFF7B1FA2.toInt(), 0.7f to 0xFFFF6F00.toInt(), 1f to 0xFFFFFF8D.toInt())),
-            GradientStops(listOf(0f to 0xFF263238.toInt(), 0.5f to 0xFF90A4AE.toInt(), 1f to 0xFFFFE0B2.toInt())),
-            GradientStops(listOf(0f to 0xFFFFFFFF.toInt(), 1f to 0xFF000000.toInt())),
-        )
+        val GRADIENT_PRESETS: List<GradientStops> = GradientPresets.ALL
 
-        /**
-         * 256 Werte einer Kurve durch die Knoten: monotone kubische Interpolation (Fritsch–Carlson), außerhalb der Enden
-         * waagerecht.
-         */
-        fun curveLut(points: List<Offset>): FloatArray {
-            val p = points.sortedBy { it.x }.distinctBy { it.x }
-            val out = FloatArray(256)
-            if (p.size < 2) {
-                for (i in 0 until 256) out[i] = p.firstOrNull()?.y ?: i / 255f
-                return out
-            }
-            val n = p.size
-            val d = FloatArray(n - 1) { (p[it + 1].y - p[it].y) / max(1e-6f, p[it + 1].x - p[it].x) }
-            val m = FloatArray(n)
-            m[0] = d[0]
-            m[n - 1] = d[n - 2]
-            for (i in 1 until n - 1) m[i] = if (d[i - 1] * d[i] <= 0f) 0f else (d[i - 1] + d[i]) / 2f
-            for (i in 0 until n - 1) {
-                if (d[i] == 0f) {
-                    m[i] = 0f
-                    m[i + 1] = 0f
-                    continue
-                }
-                val a = m[i] / d[i]
-                val b = m[i + 1] / d[i]
-                val s = a * a + b * b
-                if (s > 9f) {
-                    val t = 3f / kotlin.math.sqrt(s)
-                    m[i] = t * a * d[i]
-                    m[i + 1] = t * b * d[i]
-                }
-            }
-            for (k in 0 until 256) {
-                val x = k / 255f
-                val y = when {
-                    x <= p[0].x -> p[0].y
-                    x >= p[n - 1].x -> p[n - 1].y
-                    else -> {
-                        val i = (0 until n - 1).first { x <= p[it + 1].x }
-                        val h = p[i + 1].x - p[i].x
-                        val t = (x - p[i].x) / h
-                        val t2 = t * t
-                        val t3 = t2 * t
-                        (2 * t3 - 3 * t2 + 1) * p[i].y + (t3 - 2 * t2 + t) * h * m[i] +
-                            (-2 * t3 + 3 * t2) * p[i + 1].y + (t3 - t2) * h * m[i + 1]
-                    }
-                }
-                out[k] = min(1f, max(0f, y))
-            }
-            return out
-        }
+        fun curveLut(points: List<Offset>): FloatArray = curveLut(points.map { it.x to it.y })
 
-        /** 256 × RGB (0..1) eines Verlaufs, linear zwischen den Farbpunkten. */
-        fun gradientLut(gradient: GradientStops): FloatArray {
-            val stops = gradient.stops.sortedBy { it.first }
-            val out = FloatArray(256 * 3)
-            for (k in 0 until 256) {
-                val x = k / 255f
-                val upper = stops.indexOfFirst { it.first >= x }.let { if (it < 0) stops.lastIndex else it }
-                val lower = max(0, upper - 1)
-                val (p0, c0) = stops[lower]
-                val (p1, c1) = stops[upper]
-                val t = if (p1 - p0 < 1e-6f) 0f else ((x - p0) / (p1 - p0)).coerceIn(0f, 1f)
-                for ((ch, shift) in listOf(16, 8, 0).withIndex()) {
-                    val a = ((c0 shr shift) and 0xFF) / 255f
-                    val b = ((c1 shr shift) and 0xFF) / 255f
-                    out[k * 3 + ch] = a + (b - a) * t
-                }
-            }
-            return out
+        /** Einstellungen zum Bearbeiten einer Filterebene; null, wenn diese Version den Filter nicht kennt. */
+        fun of(filter: FilterContent): AdjustSettings? {
+            val kind = filter.kind ?: return null
+            val hsb = filter.list(FilterContent.HSB, 3)
+            return AdjustSettings(
+                kind, hue = hsb[0], saturation = hsb[1], brightness = hsb[2],
+                balance = filter.list(FilterContent.BALANCE, 9),
+                curves = CurveChannel.entries.associateWith { c ->
+                    filter.curve(FilterContent.CURVES[c.ordinal]).map { Offset(it.first, it.second) }
+                },
+                gradient = filter.gradient, gradientStrength = filter.strength,
+            )
         }
     }
 }

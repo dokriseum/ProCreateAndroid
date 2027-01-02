@@ -4,7 +4,9 @@
 // uFlags: Bits 0–4 = source, backdrop, overlay, mask, clip vorhanden; 8 = Auswahl vorhanden; 5 = overlay radiert;
 // 6 = Alpha-Sperre (overlay ändert nur die Farbe); 7 = Alpha von clip übernehmen statt damit abzuschwächen;
 // 9 = Ergebnis zwischen backdrop und source nach der Auswahl mischen (ohne Füllmethode);
-// 10 = source in uTint.rgb einfärben, Deckung bleibt (Zwiebelhaut).
+// 10 = source in uTint.rgb einfärben, Deckung bleibt (Zwiebelhaut);
+// 11 = Filterebene: uSource hält statt Pixeln die Werte der Anpassung (Art in den Bits 12–15, Aufbau siehe
+// filterTexels in src/core/adjust.cpp). Gerechnet wird wie dort auf der CPU, Änderungen nur paarweise.
 
 PARAMS
     PARAM vec4 uRect;
@@ -128,7 +130,86 @@ vec3 blendColors(int mode, vec3 cb, vec3 cs) {
     return vec3(separable(mode, cb.r, cs.r), separable(mode, cb.g, cs.g), separable(mode, cb.b, cs.b));
 }
 
+// --- Filterebene (Spec 13 §5.2) ---
+
+float filterValue(int i) { return texelFetch(uSource, ivec2(i / 4, 1), 0)[i % 4]; }
+float filterLut(float x, int channel) {
+    float pos = clamp(x, 0.0, 1.0) * 255.0;
+    int i = int(pos);
+    return mix(texelFetch(uSource, ivec2(i, 0), 0)[channel], texelFetch(uSource, ivec2(min(i + 1, 255), 0), 0)[channel],
+               pos - float(i));
+}
+
+vec3 hueSaturationBrightness(vec3 c) {
+    float mx = max(max(c.r, c.g), c.b);
+    float d = mx - min(min(c.r, c.g), c.b);
+    float h = 0.0;  // 0…6
+    if (d > 0.0) {
+        if (mx == c.r) h = mod((c.g - c.b) / d + 6.0, 6.0);
+        else if (mx == c.g) h = (c.b - c.r) / d + 2.0;
+        else h = (c.r - c.g) / d + 4.0;
+    }
+    float s = mx > 0.0 ? d / mx : 0.0;
+    float sat = clamp(filterValue(1), -1.0, 1.0);
+    float bright = clamp(filterValue(2), -1.0, 1.0);
+    h = mod(h + filterValue(0) * 3.0 + 12.0, 6.0);  // ±1 = ±180°
+    s = clamp(sat >= 0.0 ? s + (1.0 - s) * sat * s : s * (1.0 + sat), 0.0, 1.0);
+    float v = clamp(bright >= 0.0 ? mx + (1.0 - mx) * bright : mx * (1.0 + bright), 0.0, 1.0);
+    int i = int(h) % 6;
+    float f = h - floor(h);
+    float p = v * (1.0 - s);
+    float q = v * (1.0 - s * f);
+    float t = v * (1.0 - s * (1.0 - f));
+    if (i == 0) return vec3(v, t, p);
+    if (i == 1) return vec3(q, v, p);
+    if (i == 2) return vec3(p, v, t);
+    if (i == 3) return vec3(p, q, v);
+    if (i == 4) return vec3(t, p, v);
+    return vec3(v, p, q);
+}
+
+vec3 colorBalance(vec3 c) {
+    float l = lum(c);
+    float shadows = clamp(1.0 - l * 2.5, 0.0, 1.0);
+    float highlights = clamp((l - 0.6) * 2.5, 0.0, 1.0);
+    float midtones = clamp(1.0 - abs(l - 0.5) * 3.0, 0.0, 1.0);
+    vec3 shift;
+    for (int k = 0; k < 3; ++k) {
+        shift[k] = (filterValue(k) * shadows + filterValue(3 + k) * midtones + filterValue(6 + k) * highlights) * 0.5;
+    }
+    return c + shift - 0.5 * (shift.brg + shift.gbr);
+}
+
+vec3 filterColor(int kind, vec3 c) {
+    if (kind == 0) return hueSaturationBrightness(c);
+    if (kind == 1) return colorBalance(c);
+    if (kind == 2) return vec3(filterLut(filterLut(c.r, 0), 1), filterLut(filterLut(c.g, 0), 2), filterLut(filterLut(c.b, 0), 3));
+    if (kind == 3) {
+        float l = lum(c);
+        return mix(c, vec3(filterLut(l, 0), filterLut(l, 1), filterLut(l, 2)), clamp(filterValue(0), 0.0, 1.0));
+    }
+    return c;
+}
+
+/// Das Bild darunter durch die Anpassung, nach Füllmethode, Maske und Deckkraft; seine Deckung bleibt.
+vec4 filterBackdrop() {
+    vec4 b = hasFlag(2) ? fetch(uBackdrop, uBackdropAt) : vec4(0.0);
+    if (b.a <= 0.0) return vec4(0.0);
+    vec3 c = clamp(b.rgb / b.a, 0.0, 1.0);
+    vec3 m = clamp(blendColors(uMode, c, clamp(filterColor((uFlags >> 12) & 15, c), 0.0, 1.0)), 0.0, 1.0);
+    float weight = clamp(uOpacity, 0.0, 1.0);
+    if (hasFlag(8)) {
+        vec4 k = fetch(uMask, uMaskAt);
+        weight *= clamp(1.0 - k.a + lum(k.rgb), 0.0, 1.0);
+    }
+    return vec4(mix(b.rgb, m * b.a, weight), b.a);
+}
+
 void main() {
+    if (hasFlag(2048)) {
+        outColor = filterBackdrop();
+        return;
+    }
     vec4 s = hasFlag(1) ? fetch(uSource, uSourceAt) : vec4(0.0);
     if (hasFlag(4)) {
         vec4 o = fetch(uOverlay, uOverlayAt) * clamp(uOverlayOpacity, 0.0, 1.0);

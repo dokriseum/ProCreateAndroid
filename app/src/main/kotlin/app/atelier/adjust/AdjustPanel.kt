@@ -143,6 +143,8 @@ fun AdjustPanel(
     onReset: () -> Unit = { onChange(settings.reset()) },
     /** Aktuelle Malfarbe, zur Wahl für Kontur und freigestellte Linien. */
     currentColor: Int = 0xFF000000.toInt(),
+    /** false bei Filterebenen: sie wirken immer ganz, begrenzt nur durch ihre Maske. */
+    modeChoice: Boolean = true,
 ) {
     val current by rememberUpdatedState(settings)
     Surface(
@@ -166,7 +168,7 @@ fun AdjustPanel(
                             .testTag("adjust-percent"),
                     )
                 }
-                if (!settings.modeFixed) {
+                if (modeChoice && !settings.modeFixed) {
                     FilterChip(
                         selected = settings.mode == AdjustMode.Layer,
                         onClick = { onChange(current.copy(mode = AdjustMode.Layer)) },

@@ -28,7 +28,9 @@ import androidx.compose.ui.test.swipeRight
 import androidx.core.graphics.createBitmap
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.atelier.canvas.CanvasController
+import app.atelier.core.document.AdjustmentKind
 import app.atelier.core.document.BlendMode
+import app.atelier.core.document.FilterContent
 import app.atelier.core.document.Document
 import app.atelier.core.document.DocumentId
 import app.atelier.core.document.DocumentRenderer
@@ -75,6 +77,20 @@ class LayerPanelTest {
     private val thumbnails = mutableStateMapOf<LayerId, ImageBitmap>()
     private lateinit var controller: CanvasController
     private val document get() = controller.document
+    private val filterCalls = mutableListOf<String>()
+    private val actions by lazy {
+        object : LayerActions by controller {
+            override fun addFilter(kind: AdjustmentKind) {
+                filterCalls += "add $kind"
+                controller.addFilter(FilterContent.of(kind), "Filter")
+                controller.endFilterEdit(apply = true)
+            }
+
+            override fun editFilter(id: LayerId) {
+                filterCalls += "edit $id"
+            }
+        }
+    }
     private fun ids() = document.layers.map { it.id.value }
 
     /** Drei Ebenen (1 unten, 3 oben und aktiv). */
@@ -85,7 +101,7 @@ class LayerPanelTest {
         controller.addLayer()
         controller.addLayer()
         doc = controller.document
-        compose.setContent { LayerPanel(document = doc, thumbnails = thumbnails, actions = controller) }
+        compose.setContent { LayerPanel(document = doc, thumbnails = thumbnails, actions = actions) }
     }
 
     private fun row(id: Long) = compose.onNodeWithTag("layer-row-$id")
@@ -111,6 +127,22 @@ class LayerPanelTest {
         compose.onNodeWithTag("layer-option-merge-down").performClick()
         assertEquals(listOf(1L, 2L), ids())
         assertEquals(listOf("merge(2,3>2)"), renderer.calls)
+    }
+
+    /** Filterebene (Spec 13 §5.2): Menü für die Art, Zeichen statt Miniatur, nur passende Optionen. */
+    @Test
+    fun filterebeneAnlegenUndBearbeiten() {
+        compose.onNodeWithTag("layer-add-filter").performClick()
+        compose.onNodeWithTag("layer-add-filter-Curves").performClick()
+        assertEquals(listOf(1L, 2L, 3L, 4L), ids())
+        assertTrue(document.activeLayer.isFilter)
+        compose.onNodeWithTag("layer-filter-4").performClick()
+        assertEquals(listOf("add Curves", "edit 4"), filterCalls)
+        row(4).performClick()
+        compose.onNodeWithTag("layer-option-fill").assertDoesNotExist()
+        compose.onNodeWithTag("layer-option-invert").assertDoesNotExist()
+        compose.onNodeWithTag("layer-option-rasterize").performClick()
+        assertTrue(document.activeLayer.hasPixels)
     }
 
     @Test

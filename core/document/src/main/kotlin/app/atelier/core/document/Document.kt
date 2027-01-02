@@ -141,7 +141,7 @@ data class Document(
 
     /** Alle Ids mit Pixeln im Native-Kern: Rasterebenen und Masken, von unten nach oben. */
     val pixelLayerIds: List<LayerId>
-        get() = layers.flatMap { if (it.isGroup) emptyList() else listOfNotNull(it.id, it.mask?.id) }
+        get() = layers.flatMap { listOfNotNull(it.id.takeIf { _ -> it.hasPixels }, it.mask?.id) }
 
     /** Kinder einer Gruppe (null = oberste Ebene), von unten nach oben. */
     fun children(parent: LayerId?): List<Layer> = layers.filter { it.parentId == parent }
@@ -202,8 +202,28 @@ data class Document(
         layer.copy(text = content, name = if (followsText) content.layerName(fallbackName) else layer.name)
     }
 
-    /** Textebene in eine gewöhnliche Rasterebene wandeln; die Pixel bleiben. */
-    fun rasterize(id: LayerId): Document = updateRaster(id) { it.copy(text = null) }
+    /**
+     * Textebene in eine gewöhnliche Rasterebene wandeln; die Pixel bleiben. Eine Filterebene wird zur Ebene mit dem
+     * sichtbaren Ergebnis (DocumentRenderer.rasterizeFilterPixels vor dem Abgleich): Deckkraft, Füllmethode und Maske
+     * sind darin eingerechnet.
+     */
+    fun rasterize(id: LayerId): Document {
+        if (layer(id)?.isFilter != true) return updateRaster(id) { it.copy(text = null) }
+        val unmasked = if (layer(id)?.mask != null) deleteMask(id) else this
+        return unmasked.update(id) { it.copy(filter = null, opacity = 1f, blendMode = BlendMode.Normal) }
+    }
+
+    /** Neue Filterebene direkt über der aktiven (Spec 13 §5.2); sie wird aktiv. */
+    fun addFilterLayer(content: FilterContent, name: String): Document {
+        val added = addLayer(name)
+        return added.update(added.activeLayerId) { it.copy(filter = content) }
+    }
+
+    /** Werte einer Filterebene ändern. */
+    fun setFilter(id: LayerId, content: FilterContent): Document {
+        require(layer(id)?.isFilter == true) { "Ebene $id ist keine Filterebene" }
+        return update(id) { it.copy(filter = content) }
+    }
 
     fun selectLayer(id: LayerId): Document {
         requireLayer(id)
@@ -250,7 +270,7 @@ data class Document(
 
     /** Referenz-Ebene setzen; eine andere verliert die Markierung (es gibt nur eine). */
     fun setReference(id: LayerId, on: Boolean): Document {
-        require(layer(id)?.isGroup == false) { "Nur Rasterebenen können Referenz sein" }
+        require(layer(id)?.hasPixels == true) { "Nur Rasterebenen können Referenz sein" }
         return copy(layers = layers.map { it.copy(reference = if (it.id == id) on else it.reference && !on) })
     }
 
@@ -297,7 +317,7 @@ data class Document(
         require(!layers[index].locked) { "Gesperrte Ebene kann nicht gelöscht werden" }
         val start = subtreeStart(id)
         val remaining = layers.filterIndexed { i, _ -> i !in start..index }
-        require(remaining.any { !it.isGroup }) { "Die letzte Ebene kann nicht gelöscht werden" }
+        require(remaining.any { it.hasPixels }) { "Die letzte Ebene kann nicht gelöscht werden" }
         val activeGone = activeLayerId == id || isInside(activeLayerId, id)
         val active = if (activeGone) remaining[(start - 1).coerceAtLeast(0)].id else activeLayerId
         return copy(layers = remaining, activeLayerId = active, maskSelected = maskSelected && !activeGone)
@@ -308,7 +328,7 @@ data class Document(
         if (layer(id)?.locked != false) return false
         val start = subtreeStart(id)
         val index = indexOf(id)
-        return layers.filterIndexed { i, _ -> i !in start..index }.any { !it.isGroup }
+        return layers.filterIndexed { i, _ -> i !in start..index }.any { it.hasPixels }
     }
 
     /**
@@ -324,7 +344,7 @@ data class Document(
         val duplicated = layers.subList(start, index + 1).map { layer ->
             val newId = LayerId(next++)
             newIds[layer.id] = newId
-            if (!layer.isGroup) copies += layer.id to newId
+            if (layer.hasPixels) copies += layer.id to newId
             val mask = layer.mask?.let { m -> LayerId(next++).also { copies += m.id to it }.let { m.copy(id = it) } }
             layer.copy(id = newId, mask = mask, reference = false, locked = if (layer.id == id) false else layer.locked)
         }.map { it.copy(parentId = it.parentId?.let { p -> newIds[p] ?: p }) }

@@ -43,6 +43,7 @@ struct LayerDesc {
     /// Nur in der Anzeige: Farbe der Ebene durch tint ersetzen, Deckung bleibt (Zwiebelhaut-Farben).
     bool tinted = false;
     std::array<float, 3> tint{0.0f, 0.0f, 0.0f};
+    std::shared_ptr<const AdjustParams> filter;  ///< nur LayerKind::Filter; ohne wirkungslos
 
     bool operator==(const LayerDesc&) const = default;
 };
@@ -123,6 +124,9 @@ struct DocumentCommand {
         PasteMask,
         /// Maske in ihre Eigentümerin target backen (Spec 04 §4: Anwenden); vorher unter record sichern.
         ApplyMask,
+        /// Filterebene target rasterisieren (Spec 13 §5.2): das Bild darunter samt Filter wird ihr Pixelinhalt – vor dem
+        /// Abgleich, der sie zur Rasterebene macht; vorher unter record sichern.
+        RasterizeFilter,
         /// Farben von target umkehren (Spec 04 §6); bei einer Maske den Maskenwert.
         InvertLayer,
         /// target ganz mit color füllen (Ebene füllen); mit Alpha-Sperre nur die Farbe der vorhandenen Pixel.
@@ -243,6 +247,13 @@ struct DocumentCommand {
         DocumentCommand c;
         c.type = Type::ApplyMask;
         c.target = owner;
+        c.record = record;
+        return c;
+    }
+    static DocumentCommand rasterizeFilter(int64_t layer, uint64_t record) {
+        DocumentCommand c;
+        c.type = Type::RasterizeFilter;
+        c.target = layer;
         c.record = record;
         return c;
     }

@@ -62,6 +62,7 @@ class EngineFacadeTest {
         var activeLayer = 0L
         var modes: List<Int> = emptyList()
         var structure: List<Long> = emptyList()
+        var filters: List<FloatArray?>? = null
         var background = 0 to false
         override fun setLayers(
             handle: Long,
@@ -74,8 +75,10 @@ class EngineFacadeTest {
             activeId: Long,
             backgroundArgb: Int,
             backgroundVisible: Boolean,
+            filters: Array<FloatArray?>?,
         ): Boolean {
             calls += "layers"
+            this.filters = filters?.toList()
             this.structure = structure.toList()
             layers = Triple(ids.toList(), visible.toList(), opacity.toList())
             modes = blendModes.toList()
@@ -905,6 +908,20 @@ class EngineFacadeTest {
         val solo = nativeEntries(doc.setPrivate(app.atelier.core.document.LayerId(1), true).setSolo(app.atelier.core.document.LayerId(1)))
         assertEquals(listOf(32, 2 or 16, 0, 8 or 16), solo.map { it.flags }, "Masken folgen ihrer Ebene")
         assertEquals(listOf(true, true, true, true), solo.map { it.visible }, "die Sichtbarkeit selbst bleibt")
+    }
+
+    @Test
+    fun `Filterebenen gehen mit Art, Werten und Tabelle an den Kern, unbekannte ohne`() {
+        val kind = app.atelier.core.document.AdjustmentKind.GradientMap
+        val doc = app.atelier.core.document.Document.create(app.atelier.core.document.DocumentId.random(), 100, 100, "a")
+            .addFilterLayer(app.atelier.core.document.FilterContent.of(kind), "F")
+            .addFilterLayer(app.atelier.core.document.FilterContent("neu"), "N")
+        val entries = nativeEntries(doc)
+        assertEquals(listOf(0, 3, 3), entries.map { it.kind })
+        assertEquals(listOf(null, 1 + 12 + 3 * 256, null), entries.map { it.filter?.size })
+        assertEquals(kind.ordinal.toFloat(), entries[1].filter!![0])
+        assertEquals(1f, entries[1].filter!![1], "volle Stärke")
+        assertEquals(false, entries[1].locked, "sonst ließe sich ihre Maske nicht bemalen")
     }
 
     @Test

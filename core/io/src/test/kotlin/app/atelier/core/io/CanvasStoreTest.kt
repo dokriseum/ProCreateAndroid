@@ -19,6 +19,8 @@ import app.atelier.core.document.Paper
 import app.atelier.core.document.SymmetryMode
 import app.atelier.core.document.TextAlign
 import app.atelier.core.document.TextContent
+import app.atelier.core.document.AdjustmentKind
+import app.atelier.core.document.FilterContent
 import app.atelier.core.document.TileBlob
 import app.atelier.core.document.addPage
 import app.atelier.core.document.setBackgroundPage
@@ -306,6 +308,18 @@ class CanvasStoreTest {
         val doc = document().addTextLayer(content, "Text")
         store.save(doc, "Skizze", colors, emptyList(), now = 1000)
         assertEquals(doc, store.load(doc.id).document)
+    }
+
+    @Test
+    fun `Filterebenen ueberstehen Speichern und Laden, auch unbekannte`() {
+        val filter = FilterContent.of(AdjustmentKind.Curves, mapOf("master" to listOf(0f, 0f, 0.5f, 0.7f, 1f, 1f)))
+        val doc = document().addFilterLayer(filter, "Kurven").addMask(LayerId(3))
+            .addFilterLayer(FilterContent("aus-der-zukunft", mapOf("x" to listOf(1f, 2f))), "Neu")
+        store.save(doc, "Skizze", colors, listOf(blob(3, 0, 1), blob(4, 0, 2)), now = 1000)
+        val loaded = store.load(doc.id)
+        assertEquals(doc, loaded.document)
+        assertEquals(setOf(blob(4, 0, 2)), loaded.tiles.toSet(), "nur die Maske hat Pixel")
+        assertFalse(File(store.directory(doc.id), "manifest.json").readText().contains("\"filter\": null"))
     }
 
     @Test

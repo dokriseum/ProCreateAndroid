@@ -2,7 +2,10 @@ package app.atelier.share
 
 import android.graphics.BitmapFactory
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.atelier.core.document.AdjustmentKind
 import app.atelier.core.document.Document
+import app.atelier.core.document.FilterContent
+import app.atelier.core.io.formats.PsdCodec
 import app.atelier.core.document.DocumentId
 import app.atelier.core.document.Paper
 import kotlinx.coroutines.runBlocking
@@ -45,5 +48,22 @@ class OffscreenCanvasTest {
         assertTrue("Struktur sichtbar", shades(true, 150).size > 1)
         assertEquals(setOf(0xFFFFFFFF.toInt()), shades(false, 150))
         assertEquals("Farbe deckt", setOf(0xFFFF0000.toInt()), shades(true, 50))
+    }
+
+    /** Filterebenen (Spec 13 §5.2): im Bild wie in der PSD eingerechnet, das Original bleibt ausgeblendet erhalten. */
+    @Test
+    fun filterebeneStecktInBildUndPsd() = runBlocking {
+        val invert = FilterContent.of(AdjustmentKind.Curves, mapOf("master" to listOf(0f, 1f, 1f, 0f)))
+        val doc = Document.create(DocumentId.random(), 300, 200, "Ebene 1").addFilterLayer(invert, "Kurven")
+        val red = ByteArray(300 * 200 * 4) { i -> if (i % 4 == 0 || i % 4 == 3) 0xFF.toByte() else 0 }
+        val saved = OffscreenCanvas.compose(doc, listOf(doc.layers.first().id to red), 128)!!
+        val png = OffscreenCanvas.export(doc, saved.tiles, ExportOptions(ExportFormat.Png), 132, "Hintergrund")!!
+        assertEquals(0xFF00FFFF.toInt(), BitmapFactory.decodeByteArray(png, 0, png.size).getPixel(150, 100))
+        val psd = PsdCodec.read(OffscreenCanvas.export(doc, saved.tiles, ExportOptions(ExportFormat.Psd), 132, "Hintergrund")!!)
+        assertEquals(listOf("Hintergrund", "Ebene 1", "Kurven"), psd.layers.map { it.name })
+        assertEquals(listOf(true, false, true), psd.layers.map { it.visible })
+        fun pixel(layer: Int) = psd.layers[layer].pixels!!.copyOfRange(0, 4).map { it.toInt() and 0xFF }
+        assertEquals(listOf(255, 0, 0, 255), pixel(1))
+        assertEquals(listOf(0, 255, 255, 255), pixel(2))
     }
 }

@@ -215,6 +215,8 @@ public:
     std::optional<Image> readSelection(int timeoutMillis = 15000);
     /// Kopieren (Spec 02 §6): Pixel einer Ebene wie readImage; leere rgba ohne Gerät oder ohne diese Ebene.
     std::optional<Image> readLayer(int64_t layerId, int timeoutMillis = 15000);
+    /// Wie readLayer, aber durch Filterebenen (Renderer::readFiltered).
+    std::optional<Image> readFiltered(int64_t layerId, int timeoutMillis = 15000);
     /// Bild der 3D-Ansicht mit scene (RGBA8 premultiplied, Zeile 0 oben); blockiert wie readImage. Leere rgba ohne
     /// Gerät oder Modell.
     std::optional<Image> readView3D(const Scene3D& scene, int32_t width, int32_t height, int timeoutMillis = 15000);
@@ -362,6 +364,7 @@ private:
     bool imageSelection_ = false;  ///< readSelection statt readImage
     bool imageTransform_ = false;  ///< readTransformBounds statt readImage
     int64_t imageLayer_ = 0;       ///< readLayer statt readImage (0 = keine)
+    bool imageFiltered_ = false;   ///< mit imageLayer_: readFiltered
     bool imageNative_ = false;     ///< readImageNative statt readImage
     bool imagePlain_ = false;      ///< readImagePlain statt readImage
     int32_t colorProof_ = 0;

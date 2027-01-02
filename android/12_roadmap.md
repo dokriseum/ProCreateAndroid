@@ -116,7 +116,7 @@ Reihenfolge nach Nutzen und Aufwand: zuerst Stufe A (von oben nach unten), dann 
 
 | ID | Aufgabe | Fertig, wenn | Größe | Spec |
 |---|---|---|---|---|
-| M4-LY-02 | Filterebenen: eine Ebene ohne eigene Pixel, die alles darunter durch eine Anpassung zeigt; Werte jederzeit änderbar, mit Maske, Deckkraft und Füllmethode. Start mit Farbton/Sättigung/Helligkeit, Kurven, Farbbalance, Verlaufsumsetzung | Bild gleich der fest angewendeten Anpassung (±1/255); PSD-Export rechnet sie ein; Malen darunter hält das Latenzbudget | L | 04, 07 |
+| M4-LY-02 ✅ | Filterebenen: eine Ebene ohne eigene Pixel, die alles darunter durch eine Anpassung zeigt; Werte jederzeit änderbar, mit Maske, Deckkraft und Füllmethode. Start mit Farbton/Sättigung/Helligkeit, Kurven, Farbbalance, Verlaufsumsetzung | Bild gleich der fest angewendeten Anpassung (±1/255); PSD-Export rechnet sie ein; Malen darunter hält das Latenzbudget | L | 04, 07 |
 | M4-TL-06 | Text je Zeichenbereich: Schrift, Größe, Farbe; dazu Kerning, Grundlinie, Schnitte, vertikaler Text, rechts nach links | Alte Textebenen sehen gleich aus; Bearbeiten nach dem Speichern erhält jeden Bereich | L | 08 §4, 13 §7.4 |
 | M4-FX-02 | Verflüssigen mit einzelnen Rückgängig-Schritten, Pinselkreis, Schwung und Symmetrie | Nach dem Verlassen ein gemeinsamer Schritt, erneutes Rückgängig stellt das Original her | M | 06 §3, 13 §6.2 |
 | M4-SEL-01 | Transformieren mit Zahleneingabe und frei teilbarem Netz; Inhalt außerhalb der Leinwand bleibt erhalten; Freihand schließt von selbst | Ebene hinaus- und zurückschieben ist pixelgleich | M | 06, 13 §6.1 |

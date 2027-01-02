@@ -148,6 +148,7 @@ if(ATELIER_BUILD_TESTS)
             tests/gpu_brush_test.cpp
             tests/gpu_color_test.cpp
             tests/gpu_fill_test.cpp
+            tests/gpu_filter_test.cpp
             tests/gpu_lasso_test.cpp
             tests/gpu_paper_test.cpp
             tests/gpu_save_test.cpp

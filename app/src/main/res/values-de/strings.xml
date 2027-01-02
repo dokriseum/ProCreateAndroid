@@ -534,6 +534,8 @@
     <string name="history_clipping">Clipping-Maske</string>
     <string name="history_reference">Referenz-Ebene</string>
     <string name="history_mask">Ebenenmaske</string>
+    <string name="history_add_filter">Filterebene hinzufügen</string>
+    <string name="history_edit_filter">Filter bearbeiten</string>
     <string name="history_apply_mask">Maske anwenden</string>
     <string name="history_invert">Umkehren</string>
     <string name="history_fill_layer">Ebene füllen</string>
@@ -773,6 +775,11 @@
     <string name="text_tracking">Laufweite</string>
     <string name="text_line_spacing">Zeilenabstand</string>
     <string name="text_use_color">Farbe übernehmen</string>
+    <string name="layers_add_filter">+ Filter</string>
+    <string name="layers_add_filter_hint">Filterebene hinzufügen</string>
+    <string name="layers_edit_filter">Filter bearbeiten</string>
+    <string name="layers_filter">Filter</string>
+    <string name="layers_filter_unknown">Filter aus einer neueren App-Version, ohne Wirkung</string>
     <string name="layers_edit_text">Text bearbeiten</string>
     <string name="layers_rasterize">Rasterisieren</string>
     <string name="history_add_text">Text hinzufügen</string>

@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 #include "atelier/blend.h"
@@ -79,8 +80,11 @@ private:
     size_t used_ = 0;
 };
 
-/// Art einer Ebene (Spec 04 §2). Gruppen haben keine Pixel; eine Maske gehört zu ihrer Eigentümerin (parent).
-enum class LayerKind : int32_t { Raster = 0, Group = 1, Mask = 2 };
+/// Art einer Ebene (Spec 04 §2). Gruppen haben keine Pixel; eine Maske gehört zu ihrer Eigentümerin (parent). Eine
+/// Filterebene (Spec 13 §5.2) hat statt Pixeln eine Anpassung, durch die sie alles darunter zeigt.
+enum class LayerKind : int32_t { Raster = 0, Group = 1, Mask = 2, Filter = 3 };
+
+struct AdjustParams;
 
 /// Dünn besetzte Zuordnung Tile → Inhalt für eine Ebene (oder einen Komposit-Cache). Ein Tile hat einen Atlasplatz
 /// (resident), eine komprimierte Kopie in der Ablage (stored, siehe TileStore) oder beides; dann sind beide gleich.
@@ -128,6 +132,7 @@ public:
     bool faded = false;        ///< nur Anzeige: opacity durch Durchpausen gesenkt
     bool tinted = false;       ///< nur Anzeige: Farbe durch tint ersetzen (Zwiebelhaut)
     std::array<float, 3> tint{0.0f, 0.0f, 0.0f};
+    std::shared_ptr<const AdjustParams> filter;  ///< nur Filterebenen; ohne (unbekannter Filter) wirkungslos
 
 private:
     mutable std::vector<TileSlot> slots_;

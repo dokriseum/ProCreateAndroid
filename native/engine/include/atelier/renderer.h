@@ -259,6 +259,10 @@ public:
     /// Kopieren (Spec 02 §6): Pixel einer Ebene in Leinwandgröße, RGBA8 premultiplied, Zeile 0 oben; leer, wenn es
     /// die Ebene nicht gibt.
     std::vector<uint8_t> readLayer(rhi::Device& device, int64_t layerId);
+    /// Für Formate ohne Filterebenen (Spec 13 §5.2): bei einer Filterebene das Bild bis einschließlich ihr (in ihrer
+    /// Gruppe bzw. samt Hintergrund; ist sie auf eine Ebene beschnitten, deren gefilterte Pixel), bei einer Rasterebene
+    /// ihre Pixel durch die auf sie beschnittenen Filter. RGBA8 wie readLayer, Sichtbarkeit laut Dokument.
+    std::vector<uint8_t> readFiltered(rhi::Device& device, int64_t layerId);
 
     size_t layerCount() const { return layers_.size(); }
     size_t activeLayer() const { return active_; }
@@ -430,6 +434,7 @@ private:
     void copyLayer(rhi::Device& device, int64_t from, int64_t to);
     void mergeLayers(rhi::Device& device, const std::vector<int64_t>& sources, int64_t target, uint64_t record);
     void applyMask(rhi::Device& device, int64_t owner, uint64_t record);
+    void rasterizeFilter(rhi::Device& device, int64_t layer, uint64_t record);
     void invertLayer(rhi::Device& device, int64_t layer, uint64_t record);
     void fillLayer(rhi::Device& device, int64_t layer, rhi::Color color, uint64_t record);
     void select(rhi::Device* device, const DocumentCommand& command);
@@ -638,6 +643,17 @@ private:
     bool nodeHasContent(const ComposeNode& node, size_t tile, const ComposeCtx& ctx) const;
     bool unitsHaveContent(size_t tile, size_t first, size_t end, const ComposeCtx& ctx) const;
     bool normalNode(const ComposeNode& node) const;
+    /// Hat die Ebene gerade Wirkung als Filterebene?
+    bool filters(const TileLayer& layer, const ComposeCtx& ctx) const;
+    /// Gruppe als Ganzes zusammensetzen: nicht durchreichend, abgeschwächt, eingefärbt oder mit einer Filterebene
+    /// darin, die nur auf den Inhalt der Gruppe wirkt.
+    bool isolated(const ComposeNode& node, const ComposeCtx& ctx) const;
+    const rhi::Texture* filterTexture(rhi::Device& device, const TileLayer& layer);
+    void drawFilter(rhi::Device& device, size_t tile, size_t index, Target& target, const ComposeCtx& ctx);
+    /// Pixel der Ebene samt laufendem Strich durch die auf sie beschnittenen Filter; ohne solche leer.
+    rhi::CompositeInput filteredBase(rhi::Device& device, size_t tile, const ComposeNode& node, const ComposeCtx& ctx);
+    /// Siehe readFiltered: das Bild eines Tiles in scratch_[Rückgabe]; −1 = leer.
+    int composeFiltered(rhi::Device& device, size_t tile, size_t index, const std::vector<ComposeNode>& siblings);
     bool aboveAllNormal() const;
     rhi::CompositeInput strokeInput(size_t tile) const;
     /// Maske der Ebene owner für das Tile (mit laufendem Strich, wenn auf ihr gemalt wird); leer = keine Wirkung.
@@ -645,8 +661,8 @@ private:
     void draw(rhi::Device& device, size_t tile, Target& target, rhi::CompositeInput source, rhi::CompositeInput overlay,
               BlendMode mode, float opacity, const rhi::CompositeOptions& options);
     static void applyTint(const TileLayer& layer, rhi::CompositeOptions& options);
-    void drawLayer(rhi::Device& device, size_t tile, size_t index, rhi::CompositeInput clip, Target& target,
-                   const ComposeCtx& ctx);
+    void drawLayer(rhi::Device& device, size_t tile, size_t index, rhi::CompositeInput clip, rhi::CompositeInput filtered,
+                   Target& target,                   const ComposeCtx& ctx);
     void composeNode(rhi::Device& device, size_t tile, const ComposeNode& node, Target& target, const ComposeCtx& ctx);
     void composeUnits(rhi::Device& device, size_t tile, size_t first, size_t end, Target& target,
                       const ComposeCtx& ctx);
@@ -811,6 +827,12 @@ private:
     std::unique_ptr<rhi::Texture> maskScratch_;  ///< Maske mit laufendem Strich
     std::unique_ptr<rhi::Texture> limitScratch_;  ///< Auswahl mal Papier (strokeLimit)
     std::unique_ptr<rhi::Texture> clipScratch_;  ///< Deckung der Clipping-Basis
+    std::array<std::unique_ptr<rhi::Texture>, 2> filterScratch_;  ///< Basis durch beschnittene Filter (Stufe −1)
+    struct FilterTexture {
+        std::shared_ptr<const AdjustParams> params;
+        std::unique_ptr<rhi::Texture> texture;
+    };
+    std::map<int64_t, FilterTexture> filterTextures_;  ///< je Filterebene, neu bei anderen Werten
     // Auswahl (Spec 06 §1): auf der CPU maßgeblich, auf der GPU als Maske (Alpha) und als Streifen-Anzeige.
     std::vector<uint8_t> selection_;
     std::vector<uint8_t> selectionBase_;  ///< Stand vor der laufenden Änderung (selectionRecord_)

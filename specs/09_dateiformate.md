@@ -43,7 +43,7 @@ history/                             # optional: Undo-Historie (nicht persistier
 |---|---|---|
 | PNG, JPEG, WebP, HEIC/HEIF, BMP, GIF (1. Frame) | MVP | Als neue Leinwand oder Ebene |
 | `.atelier` | MVP | Eigenes Format |
-| PSD | 1.0 | Ebenen, Gruppen, Füllmethoden, Deckkraft, Masken, Clipping, Textebenen gerastert; Bibliothek: eigener Parser (Referenz: Adobe PSD Spec) |
+| PSD | 1.0 | Ebenen, Gruppen, Füllmethoden, Deckkraft, Masken, Clipping, Textebenen gerastert, Filterebenen eingerechnet (Spec 13 §5.2); Bibliothek: eigener Parser (Referenz: Adobe PSD Spec) |
 | TIFF (ein-/mehrseitig, Ebenen nur als Bild) | 1.0 | libtiff |
 | PDF (Seiten als Bilder) | 1.0 | `PdfRenderer` (Android) |
 | `.procreate` | 1.x (rechtlich prüfen) | ZIP; `Document.archive` = NSKeyedArchiver-Binary-Plist; Ebenen als LZO-komprimierte Chunks → nur Interop-Lesen |

@@ -11,6 +11,7 @@ import app.atelier.core.document.Scene3DSettings
 import app.atelier.core.document.Document
 import app.atelier.core.document.DocumentId
 import app.atelier.core.document.DrawingGuide
+import app.atelier.core.document.FilterContent
 import app.atelier.core.document.GuidePoint
 import app.atelier.core.document.GuideType
 import app.atelier.core.document.Layer
@@ -162,6 +163,8 @@ data class ManifestLayer(
     val hold: Int = 0,
     /** Farbmarkierung ([LayerTag.key]); fehlt = keine, Unbekanntes wird ignoriert. */
     val tag: String? = null,
+    /** Filterebene (Spec 13 §5.2): Werte statt Tiles; einen unbekannten Filter behält die Ebene unverändert. */
+    val filter: ManifestFilter? = null,
 ) {
     fun toLayer() = Layer(
         id = LayerId(id),
@@ -183,6 +186,7 @@ data class ManifestLayer(
         isPrivate = privateLayer && !group,
         hold = hold.coerceIn(0, AnimationSettings.MAX_HOLD),
         tag = LayerTag.fromKey(tag),
+        filter = filter?.takeIf { !group && text == null }?.let { FilterContent(it.type, it.values) },
     )
 }
 
@@ -285,6 +289,10 @@ data class ManifestMask(
     val visible: Boolean = true,
     val tiles: Map<String, String> = emptyMap(),
 )
+
+/** Inhalt einer Filterebene, siehe [FilterContent]. */
+@Serializable
+data class ManifestFilter(val type: String, val values: Map<String, List<Float>> = emptyMap())
 
 /** Inhalt einer Textebene (Spec 08 §4); Ausrichtung als Name. */
 @Serializable

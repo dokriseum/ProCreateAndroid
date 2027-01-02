@@ -149,6 +149,8 @@ fun historyBannerText(label: HistoryLabel, undone: Boolean): String {
             HistoryLabel.Clipping -> R.string.history_clipping
             HistoryLabel.Reference -> R.string.history_reference
             HistoryLabel.Mask -> R.string.history_mask
+            HistoryLabel.AddFilter -> R.string.history_add_filter
+            HistoryLabel.EditFilter -> R.string.history_edit_filter
             HistoryLabel.ApplyMask -> R.string.history_apply_mask
             HistoryLabel.Invert -> R.string.history_invert
             HistoryLabel.FillLayer -> R.string.history_fill_layer

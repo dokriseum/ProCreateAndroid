@@ -237,7 +237,7 @@ class CanvasStore(
                     opacity = layer.opacity,
                     blendMode = layer.blendMode.code,
                     locked = layer.locked,
-                    tiles = if (layer.isGroup) emptyMap() else sortedTiles(maps[layer.id.value]),
+                    tiles = if (layer.hasPixels) sortedTiles(maps[layer.id.value]) else emptyMap(),
                     group = layer.isGroup,
                     parent = layer.parentId?.value ?: 0,
                     alphaLock = layer.alphaLock,
@@ -250,6 +250,7 @@ class CanvasStore(
                     privateLayer = layer.isPrivate,
                     hold = layer.hold,
                     tag = layer.tag?.key,
+                    filter = layer.filter?.let { ManifestFilter(it.type, it.values) },
                     mask = layer.mask?.let { ManifestMask(it.id.value, it.visible, sortedTiles(maps[it.id.value])) },
                 )
             },

@@ -13,6 +13,7 @@
 #include <chrono>
 #include <cstring>
 #include <functional>
+#include <numeric>
 
 namespace atelier {
 
@@ -297,6 +298,8 @@ void Renderer::release(rhi::Device* device) {
     scratch_[1].reset();
     maskScratch_.reset();
     clipScratch_.reset();
+    for (auto& scratch : filterScratch_) scratch.reset();
+    filterTextures_.clear();
     limitScratch_.reset();
     paperTexture_.reset();
     paperView_.reset();
@@ -397,6 +400,30 @@ float viewOpacityFor(const LayerDesc& desc) {
     return std::clamp(desc.opacity * std::clamp(desc.viewOpacity, 0.0f, 1.0f), 0.0f, 1.0f);
 }
 
+/// Solange es lebt, gilt die Sichtbarkeit laut Dokument (ohne Solo und Zwiebelhaut).
+class DocumentVisibility {
+public:
+    explicit DocumentVisibility(std::vector<TileLayer>& layers) : layers_(layers) {
+        for (TileLayer& layer : layers_) {
+            shown_.push_back(layer.visible);
+            layer.visible = layer.docVisible;
+        }
+    }
+    ~DocumentVisibility() {
+        for (size_t i = 0; i < layers_.size(); ++i) layers_[i].visible = shown_[i];
+    }
+    DocumentVisibility(const DocumentVisibility&) = delete;
+    DocumentVisibility& operator=(const DocumentVisibility&) = delete;
+
+private:
+    std::vector<TileLayer>& layers_;
+    std::vector<bool> shown_;
+};
+
+bool sameFilter(const std::shared_ptr<const AdjustParams>& a, const std::shared_ptr<const AdjustParams>& b) {
+    return a == b || (a != nullptr && b != nullptr && *a == *b);
+}
+
 }  // namespace
 
 void Renderer::syncLayers(const LayerStack& stack) {
@@ -436,7 +463,7 @@ void Renderer::syncLayers(const LayerStack& stack) {
             next.push_back(std::move(layers_[old]));
             const TileLayer& l = next.back();
             if (l.visible != shownFor(desc) || l.opacity != viewOpacityFor(desc) || l.blendMode != desc.blendMode ||
-                l.tinted != desc.tinted || (desc.tinted && l.tint != desc.tint)) {
+                l.tinted != desc.tinted || (desc.tinted && l.tint != desc.tint) || !sameFilter(l.filter, desc.filter)) {
                 changed.push_back(next.size() - 1);
             }
         } else if (auto revived = removed_.find(desc.id); revived != removed_.end()) {
@@ -465,6 +492,7 @@ void Renderer::syncLayers(const LayerStack& stack) {
         next.back().clipping = desc.clipping;
         next.back().reference = desc.reference;
         next.back().passThrough = desc.passThrough;
+        next.back().filter = desc.filter;
     }
     // Entfernte Ebenen behalten ihre Pixel, bis die Historie sie nicht mehr braucht (retainHistory).
     for (size_t i = 0; i < layers_.size(); ++i) {
@@ -473,6 +501,7 @@ void Renderer::syncLayers(const LayerStack& stack) {
     }
 
     layers_ = std::move(next);
+    std::erase_if(filterTextures_, [this](const auto& entry) { return layerIndex(entry.first) >= layers_.size(); });
     active_ = layerIndex(stack.activeId);
     if (active_ >= layers_.size()) active_ = layers_.size() - 1;
     buildUnits();
@@ -1719,6 +1748,7 @@ Renderer::TrueLayers::~TrueLayers() {
 }
 
 rhi::Texture* Renderer::scratchAt(int level, int index) const {
+    if (level < 0) return filterScratch_[static_cast<size_t>(index)].get();
     if (level == 0) return scratch_[index].get();
     const auto l = static_cast<size_t>(level - 1);
     return l < groupScratch_.size() ? groupScratch_[l][static_cast<size_t>(index)].get() : nullptr;
@@ -1739,8 +1769,8 @@ std::vector<Renderer::ComposeNode> Renderer::buildNodes(int64_t parent, const st
         if (layer.parent != parent || layer.kind == LayerKind::Mask) continue;
         if (only != nullptr && only->count(layer.id) == 0) continue;
         // Clipping-Ebenen hängen an der nächsten nicht beschnittenen Rasterebene darunter. Ohne solche Basis
-        // (ganz unten oder über einer Gruppe) sind sie inaktiv und werden normal gezeichnet.
-        if (layer.kind == LayerKind::Raster && layer.clipping && !nodes.empty() &&
+        // (ganz unten, über einer Gruppe oder Filterebene) sind sie inaktiv und werden normal gezeichnet.
+        if ((layer.kind == LayerKind::Raster || layer.kind == LayerKind::Filter) && layer.clipping && !nodes.empty() &&
             layers_[nodes.back().layer].kind == LayerKind::Raster) {
             nodes.back().clips.push_back(i);
             continue;
@@ -1778,7 +1808,7 @@ void Renderer::buildUnits() {
 bool Renderer::paintable(size_t index) const {
     if (index >= layers_.size()) return false;
     const TileLayer& layer = layers_[index];
-    if (layer.kind == LayerKind::Group || !layer.visible || layer.locked) return false;
+    if (layer.kind == LayerKind::Group || layer.kind == LayerKind::Filter || !layer.visible || layer.locked) return false;
     // Über alle Eltern: eine ausgeblendete oder gesperrte Gruppe (bzw. Eigentümerin der Maske) sperrt mit.
     int64_t parent = layer.parent;
     for (size_t guard = 0; parent != 0 && guard < layers_.size(); ++guard) {
@@ -1808,6 +1838,10 @@ void Renderer::markSubtree(size_t index) {
     for (int64_t id : ids) {
         const size_t i = layerIndex(id);
         if (i >= layers_.size()) continue;
+        if (layers_[i].kind == LayerKind::Filter) {  // wirkt überall, wo etwas darunter liegt
+            for (size_t tile = 0; tile < grid_.tileCount(); ++tile) markRegion(index, tile);
+            return;
+        }
         for (size_t tile : layers_[i].allocatedTiles()) markRegion(index, tile);
     }
 }
@@ -1818,7 +1852,7 @@ bool Renderer::strokeHits(size_t tile) const { return strokeVisible_ && intersec
 
 bool Renderer::nodeHasContent(const ComposeNode& node, size_t tile, const ComposeCtx& ctx) const {
     const TileLayer& layer = layers_[node.layer];
-    if (!shown(layer, ctx)) return false;
+    if (!shown(layer, ctx) || layer.kind == LayerKind::Filter) return false;  // ein Filter verändert nur Vorhandenes
     if (layer.kind == LayerKind::Group) {
         return std::any_of(node.children.begin(), node.children.end(),
                            [&](const ComposeNode& child) { return nodeHasContent(child, tile, ctx); });
@@ -1860,8 +1894,103 @@ void Renderer::applyTint(const TileLayer& layer, rhi::CompositeOptions& options)
     std::copy(layer.tint.begin(), layer.tint.end(), options.tint);
 }
 
-void Renderer::drawLayer(rhi::Device& device, size_t tile, size_t index, rhi::CompositeInput clip, Target& target,
-                         const ComposeCtx& ctx) {
+// --- Filterebenen (Spec 13 §5.2) ---
+
+bool Renderer::filters(const TileLayer& layer, const ComposeCtx& ctx) const {
+    // Beim Zusammenführen zählt die Sichtbarkeit laut Dokument: ein ausgeblendeter Filter darf nicht plötzlich wirken.
+    const bool on = ctx.includeHidden ? layer.docVisible && layer.opacity > 0.0f : shown(layer, ctx);
+    return layer.kind == LayerKind::Filter && on && !layer.tinted && layer.filter != nullptr &&
+           filterSupported(*layer.filter);
+}
+
+bool Renderer::isolated(const ComposeNode& node, const ComposeCtx& ctx) const {
+    const TileLayer& layer = layers_[node.layer];
+    if (!layer.passThrough || layer.opacity < 1.0f || layer.tinted) return true;
+    return std::any_of(node.children.begin(), node.children.end(),
+                       [&](const ComposeNode& child) { return filters(layers_[child.layer], ctx); });
+}
+
+const rhi::Texture* Renderer::filterTexture(rhi::Device& device, const TileLayer& layer) {
+    FilterTexture& entry = filterTextures_[layer.id];
+    if (entry.texture != nullptr && sameFilter(entry.params, layer.filter)) return entry.texture.get();
+    // Immer eine neue Textur: die vorige kann noch in einem übergebenen Frame stecken.
+    entry.texture = device.createTexture(
+        {kFilterTexels, 2, rhi::TextureFormat::RGBA16F, rhi::TextureFilter::Nearest, /* renderTarget = */ false}, nullptr);
+    entry.params = layer.filter;
+    if (entry.texture != nullptr) {
+        device.writeRegionNative(*entry.texture, {0.0f, 0.0f, static_cast<float>(kFilterTexels), 2.0f},
+                                 filterTexels(*layer.filter).data());
+    }
+    return entry.texture.get();
+}
+
+void Renderer::drawFilter(rhi::Device& device, size_t tile, size_t index, Target& target, const ComposeCtx& ctx) {
+    const TileLayer& layer = layers_[index];
+    if (!filters(layer, ctx)) return;
+    rhi::CompositeOptions options;
+    options.filter = filterTexture(device, layer);
+    if (options.filter == nullptr) return;
+    options.filterKind = static_cast<int32_t>(layer.filter->kind);
+    options.mask = maskInput(device, tile, index, ctx);
+    draw(device, tile, target, {}, {}, layer.blendMode, layer.opacity, options);
+}
+
+rhi::CompositeInput Renderer::filteredBase(rhi::Device& device, size_t tile, const ComposeNode& node, const ComposeCtx& ctx) {
+    const TileLayer& layer = layers_[node.layer];
+    const bool stroke = ctx.stroke && active_ == node.layer && strokeHits(tile);
+    if ((!layer.has(tile) && !stroke) ||
+        std::none_of(node.clips.begin(), node.clips.end(), [&](size_t clip) { return filters(layers_[clip], ctx); })) {
+        return {};
+    }
+    for (auto& scratch : filterScratch_) {
+        if (scratch == nullptr) scratch = device.createTexture(scratchDesc(), nullptr);
+        if (scratch == nullptr) return {};
+    }
+    // Ohne Maske und Deckkraft: die wirken erst, wenn das Ergebnis als Ebene gezeichnet wird.
+    rhi::CompositeOptions options;
+    options.overlayKeepsAlpha = stroke && layer.alphaLock;
+    if (stroke) options.selection = strokeLimit(device, tile);
+    device.setRenderTarget(filterScratch_[0].get());
+    device.drawComposite(scratchRect(tile), layerInput(layer, layerPages_, tile), {},
+                         stroke ? strokeInput(tile) : rhi::CompositeInput{}, BlendMode::Normal, 1.0f, options);
+    Target target{-1, 0, false, {}};
+    for (size_t clip : node.clips) drawFilter(device, tile, clip, target, ctx);
+    return {filterScratch_[static_cast<size_t>(target.current)].get(), scratchRect(tile)};
+}
+
+int Renderer::composeFiltered(rhi::Device& device, size_t tile, size_t index, const std::vector<ComposeNode>& siblings) {
+    const ComposeCtx ctx;
+    const bool withBackground = layers_[index].parent == 0 && backgroundVisible_;
+    Target target;
+    const auto clear = [&](rhi::Color color) {
+        device.setRenderTarget(scratch_[0].get());
+        device.clear(color);
+    };
+    bool content = false;
+    for (const ComposeNode& node : siblings) {
+        const bool attached = std::find(node.clips.begin(), node.clips.end(), index) != node.clips.end();
+        if (attached || (node.layer == index && layers_[index].kind == LayerKind::Raster)) {
+            // Nur die Pixel der Basis, durch ihre Filter.
+            if (!layers_[node.layer].has(tile)) return -1;
+            clear(kTransparent);
+            rhi::CompositeInput pixels = filteredBase(device, tile, node, ctx);
+            if (pixels.texture == nullptr) pixels = layerInput(layers_[node.layer], layerPages_, tile);
+            Target base;
+            draw(device, tile, base, pixels, {}, BlendMode::Normal, 1.0f, {});
+            return base.current;
+        }
+    }
+    clear(withBackground ? premultiplied(background_) : kTransparent);
+    for (const ComposeNode& node : siblings) {
+        content = content || nodeHasContent(node, tile, ctx);
+        composeNode(device, tile, node, target, ctx);
+        if (node.layer == index) break;
+    }
+    return withBackground || content ? target.current : -1;
+}
+
+void Renderer::drawLayer(rhi::Device& device, size_t tile, size_t index, rhi::CompositeInput clip, rhi::CompositeInput filtered,
+                         Target& target, const ComposeCtx& ctx) {
     const TileLayer& layer = layers_[index];
     if (!shown(layer, ctx)) return;
     const bool stroke = ctx.stroke && active_ == index && strokeHits(tile);
@@ -1869,9 +1998,13 @@ void Renderer::drawLayer(rhi::Device& device, size_t tile, size_t index, rhi::Co
     rhi::CompositeOptions options;
     options.mask = maskInput(device, tile, index, ctx);
     options.clip = clip;
+    applyTint(layer, options);
+    if (filtered.texture != nullptr) {  // der laufende Strich ist schon enthalten
+        draw(device, tile, target, filtered, {}, layer.blendMode, layer.opacity, options);
+        return;
+    }
     options.overlayKeepsAlpha = stroke && layer.alphaLock;
     if (stroke) options.selection = strokeLimit(device, tile);
-    applyTint(layer, options);
     draw(device, tile, target, layerInput(layer, layerPages_, tile), stroke ? strokeInput(tile) : rhi::CompositeInput{},
          layer.blendMode, layer.opacity, options);
 }
@@ -1893,7 +2026,7 @@ void Renderer::composeNode(rhi::Device& device, size_t tile, const ComposeNode& 
     const TileLayer& layer = layers_[node.layer];
     if (layer.kind == LayerKind::Group) {
         if (!nodeHasContent(node, tile, ctx)) return;
-        if (layer.passThrough && layer.opacity >= 1.0f && !layer.tinted) {
+        if (!isolated(node, ctx)) {
             // Durchreichen: die Kinder liegen direkt auf dem Bild darunter.
             for (const ComposeNode& child : node.children) composeNode(device, tile, child, target, ctx);
             return;
@@ -1910,13 +2043,18 @@ void Renderer::composeNode(rhi::Device& device, size_t tile, const ComposeNode& 
              layer.passThrough ? BlendMode::Normal : layer.blendMode, layer.opacity, groupOptions);
         return;
     }
-    drawLayer(device, tile, node.layer, {}, target, ctx);
+    if (layer.kind == LayerKind::Filter) {
+        drawFilter(device, tile, node.layer, target, ctx);
+        return;
+    }
+    if (!shown(layer, ctx)) return;
+    drawLayer(device, tile, node.layer, {}, filteredBase(device, tile, node, ctx), target, ctx);
     if (node.clips.empty() || !shown(layer, ctx)) return;  // ausgeblendete Basis verbirgt auch die beschnittenen
     const bool stroke = ctx.stroke && active_ == node.layer && strokeHits(tile);
     if (!layer.has(tile) && !stroke) return;  // ohne Basis bleibt nichts sichtbar
     bool any = false;
     for (size_t clip : node.clips) {
-        any = any || (shown(layers_[clip], ctx) && (layers_[clip].has(tile) || (ctx.stroke && active_ == clip && strokeHits(tile))));
+        any = any || (layers_[clip].kind != LayerKind::Filter && shown(layers_[clip], ctx) && (layers_[clip].has(tile) || (ctx.stroke && active_ == clip && strokeHits(tile))));
     }
     if (!any) return;
     // Deckung der Basis (mit Maske und laufendem Strich) als Clipping-Eingang.
@@ -1928,7 +2066,9 @@ void Renderer::composeNode(rhi::Device& device, size_t tile, const ComposeNode& 
     device.setRenderTarget(clipScratch_.get());
     device.drawComposite(area, layerInput(layer, layerPages_, tile), {}, stroke ? strokeInput(tile) : rhi::CompositeInput{},
                          BlendMode::Normal, 1.0f, baseOptions);
-    for (size_t clip : node.clips) drawLayer(device, tile, clip, {clipScratch_.get(), area}, target, ctx);
+    for (size_t clip : node.clips) {
+        if (layers_[clip].kind != LayerKind::Filter) drawLayer(device, tile, clip, {clipScratch_.get(), area}, {}, target, ctx);
+    }
 }
 
 void Renderer::composeUnits(rhi::Device& device, size_t tile, size_t first, size_t end, Target& target,
@@ -1940,14 +2080,15 @@ bool Renderer::normalNode(const ComposeNode& node) const {
     const TileLayer& layer = layers_[node.layer];
     if (!layer.visible || layer.opacity <= 0.0f) return true;
     if (layer.kind == LayerKind::Group) {
-        if (!(layer.passThrough && layer.opacity >= 1.0f && !layer.tinted)) {
+        if (isolated(node, ComposeCtx{})) {
             return layer.passThrough || layer.blendMode == BlendMode::Normal;
         }
         return std::all_of(node.children.begin(), node.children.end(), [&](const ComposeNode& c) { return normalNode(c); });
     }
+    if (layer.kind == LayerKind::Filter) return !filters(layer, ComposeCtx{});  // braucht das Bild darunter
     if (layer.blendMode != BlendMode::Normal) return false;
     return std::all_of(node.clips.begin(), node.clips.end(), [&](size_t clip) {
-        return !layers_[clip].visible || layers_[clip].opacity <= 0.0f || layers_[clip].blendMode == BlendMode::Normal;
+        return layers_[clip].kind == LayerKind::Filter || !layers_[clip].visible || layers_[clip].opacity <= 0.0f || layers_[clip].blendMode == BlendMode::Normal;
     });
 }
 
@@ -2088,6 +2229,7 @@ bool Renderer::needsDevice(const DocumentCommand& command) const {
         case DocumentCommand::Type::PlaceImage:
         case DocumentCommand::Type::PasteMask:
         case DocumentCommand::Type::ApplyMask:
+        case DocumentCommand::Type::RasterizeFilter:
         case DocumentCommand::Type::InvertLayer:
         case DocumentCommand::Type::FillLayer:
         case DocumentCommand::Type::CopySelection:
@@ -2184,6 +2326,9 @@ void Renderer::execute(const DocumentCommand& command, rhi::Device* device) {
             break;
         case DocumentCommand::Type::ApplyMask:
             if (device != nullptr) applyMask(*device, command.target, command.record);
+            break;
+        case DocumentCommand::Type::RasterizeFilter:
+            if (device != nullptr) rasterizeFilter(*device, command.target, command.record);
             break;
         case DocumentCommand::Type::InvertLayer:
             if (device != nullptr) invertLayer(*device, command.target, command.record);
@@ -2325,6 +2470,28 @@ void Renderer::applyMask(rhi::Device& device, int64_t owner, uint64_t record) {
         markLayerChanged(index, tile);
     }
     thumbnailsDirty_.insert(owner);
+    fullRedraw_ = true;
+    device.setRenderTarget(nullptr);
+}
+
+void Renderer::rasterizeFilter(rhi::Device& device, int64_t id, uint64_t record) {
+    const size_t index = layerIndex(id);
+    if (index >= layers_.size() || layers_[index].kind != LayerKind::Filter) return;
+    std::vector<size_t> tiles(grid_.tileCount());
+    std::iota(tiles.begin(), tiles.end(), size_t{0});
+    recordTiles(device, layers_[index], tiles, record);
+    const TrueLayers truth(layers_, false);  // Zwiebelhaut und Durchpausen werden nicht eingebacken
+    const DocumentVisibility visibility(layers_);
+    const std::vector<ComposeNode> siblings = buildNodes(layers_[index].parent, nullptr);
+    for (size_t tile : tiles) {
+        const int result = composeFiltered(device, tile, index, siblings);
+        if (result >= 0) storeScratchInLayer(device, layers_[index], tile, result);
+        trimLayers(device);
+        finalDirty_[tile] = true;
+        belowDirty_[tile] = true;
+        aboveDirty_[tile] = true;
+    }
+    thumbnailsDirty_.insert(id);
     fullRedraw_ = true;
     device.setRenderTarget(nullptr);
 }
@@ -3296,6 +3463,33 @@ std::vector<uint8_t> Renderer::readLayer(rhi::Device& device, int64_t layerId) {
     const SurfaceSize canvas = canvasSize();
     std::vector<uint8_t> out(static_cast<size_t>(canvas.width) * static_cast<size_t>(canvas.height) * 4, 0);
     readLayerCanvas(device, layers_[index], out, nullptr);
+    return out;
+}
+
+std::vector<uint8_t> Renderer::readFiltered(rhi::Device& device, int64_t layerId) {
+    if (fillWorking()) advanceFill(device, true);
+    const size_t index = layerIndex(layerId);
+    if (index >= layers_.size() || layers_[index].kind == LayerKind::Group || layers_[index].kind == LayerKind::Mask) return {};
+    const auto width = static_cast<size_t>(canvasSize().width);
+    std::vector<uint8_t> out(width * static_cast<size_t>(canvasSize().height) * 4, 0);
+    const TrueLayers truth(layers_, false);
+    const DocumentVisibility visibility(layers_);
+    const std::vector<ComposeNode> siblings = buildNodes(layers_[index].parent, nullptr);
+    for (size_t tile = 0; tile < grid_.tileCount(); ++tile) {
+        const int result = composeFiltered(device, tile, index, siblings);
+        if (result < 0) continue;
+        const rhi::Rect region = scratchRect(tile);
+        const rhi::Rect rect = grid_.tileRect(tile);
+        const auto w = static_cast<size_t>(region.width);
+        tilePixels_.resize(w * static_cast<size_t>(region.height) * 4);
+        if (!device.readRegion(*scratch_[result], region, tilePixels_.data())) continue;
+        for (size_t y = 0; y < static_cast<size_t>(region.height); ++y) {
+            const size_t at = ((static_cast<size_t>(rect.y) + y) * width + static_cast<size_t>(rect.x)) * 4;
+            std::copy_n(tilePixels_.begin() + static_cast<std::ptrdiff_t>(y * w * 4), w * 4, out.begin() + static_cast<std::ptrdiff_t>(at));
+        }
+        trimLayers(device);
+    }
+    device.setRenderTarget(nullptr);
     return out;
 }
 

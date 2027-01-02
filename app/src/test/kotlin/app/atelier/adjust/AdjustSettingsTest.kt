@@ -2,6 +2,8 @@ package app.atelier.adjust
 
 import androidx.compose.ui.geometry.Offset
 import app.atelier.core.document.AdjustmentKind
+import app.atelier.core.document.GradientStops
+import app.atelier.core.document.gradientLut
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -25,7 +27,7 @@ class AdjustSettingsTest {
 
     @Test
     fun `Verlauf linear zwischen den Farbpunkten`() {
-        val lut = AdjustSettings.gradientLut(GradientStops(listOf(0f to 0xFF000000.toInt(), 1f to 0xFFFF8000.toInt())))
+        val lut = gradientLut(GradientStops(listOf(0f to 0xFF000000.toInt(), 1f to 0xFFFF8000.toInt())))
         assertEquals(0f, lut[0], 1e-5f)
         assertEquals(1f, lut[255 * 3], 1e-5f)
         assertEquals(0.5f * 128 / 255f, lut[128 * 3 + 1], 0.01f)
@@ -159,5 +161,24 @@ class AdjustSettingsTest {
         val pixelate = AdjustSettings(AdjustmentKind.Pixelate)
         assertEquals(0f, pixelate.params(1000, 1000).values[0])
         assertEquals(52f, pixelate.withMainValue(1f).params(1000, 1000).values[0])
+    }
+
+    @Test
+    fun `Werte einer Filterebene kommen unveraendert zurueck und ergeben dieselben Parameter`() {
+        val curves = AdjustSettings(AdjustmentKind.Curves, curveChannel = CurveChannel.Blue)
+            .withCurve(listOf(Offset(0f, 0.2f), Offset(0.5f, 0.6f), Offset(1f, 0.9f))).copy(curveChannel = CurveChannel.Master)
+        val all = listOf(
+            AdjustSettings(AdjustmentKind.HueSaturationBrightness, hue = 0.3f, saturation = -0.2f, brightness = 0.1f),
+            AdjustSettings(AdjustmentKind.ColorBalance, balance = List(9) { it / 10f - 0.4f }),
+            AdjustSettings(AdjustmentKind.GradientMap, gradient = 3, gradientStrength = 0.6f),
+            curves,
+        )
+        for (s in all) {
+            assertEquals(s, AdjustSettings.of(s.toFilter()))
+            val direct = s.params(100, 100)
+            val filter = s.toFilter().params()!!
+            assertEquals(direct.values.toList(), filter.values.toList())
+            assertEquals(direct.lut?.toList(), filter.lut?.toList())
+        }
     }
 }

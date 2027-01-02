@@ -6,6 +6,8 @@ import app.atelier.core.document.Document
 import app.atelier.core.document.DocumentRenderer
 import app.atelier.core.document.DocumentStep
 import app.atelier.core.document.FillOptions
+import app.atelier.core.document.FilterContent
+import app.atelier.core.document.filterWorks
 import app.atelier.core.document.History
 import app.atelier.core.document.HistoryLabel
 import app.atelier.core.document.HistoryStep
@@ -266,7 +268,7 @@ class CanvasController(
 
     /** Leeren einer Ebene oder Maske ([id] darf die Id einer Maske sein). */
     override fun clear(id: LayerId): Boolean {
-        if (isLocked(id) || document.layer(id)?.isGroup == true) return false
+        if (isLocked(id) || document.layer(id)?.hasPixels == false) return false
         val record = newRecord()
         renderer.clearLayerPixels(id, record)
         push(DocumentStep(HistoryLabel.ClearLayer, document, document, record))
@@ -344,7 +346,8 @@ class CanvasController(
 
     override fun canMergeDown(id: LayerId): Boolean {
         val below = document.layer(id)?.let { document.layerBelow(id) } ?: return false
-        return !isLocked(id) && !below.locked
+        // Auf eine Filterebene lässt sich nichts legen: für sich allein hat sie kein Bild.
+        return !isLocked(id) && !below.locked && !below.isFilter
     }
 
     override fun combineDown(id: LayerId): Boolean {
@@ -412,9 +415,59 @@ class CanvasController(
         }
     }
 
+    /** Textebene bzw. Filterebene in eine Rasterebene wandeln; ein unsichtbarer oder unbekannter Filter bleibt, wie er ist. */
     override fun rasterize(id: LayerId) {
-        if (document.layer(id)?.isText != true) return
-        change(HistoryLabel.Rasterize, document.rasterize(id))
+        val layer = document.layer(id) ?: return
+        if (layer.isText) {
+            change(HistoryLabel.Rasterize, document.rasterize(id))
+        } else if (layer.filterWorks && !isLocked(id)) {
+            val record = newRecord()
+            renderer.rasterizeFilterPixels(id, record)
+            change(HistoryLabel.Rasterize, document.rasterize(id), record = record)
+        }
+    }
+
+    // --- Filterebenen (Spec 13 §5.2) ---
+
+    private var filterBefore: Document? = null
+    private var filterLabel = HistoryLabel.EditFilter
+
+    /**
+     * Neue Filterebene [name] über der aktiven, gleich zum Bearbeiten: Anlegen und Einstellen sind ein Schritt,
+     * Verwerfen entfernt sie wieder. Endet mit [endFilterEdit].
+     */
+    fun addFilter(content: FilterContent, name: String) {
+        endFilterEdit(apply = true)
+        endSelection()
+        filterBefore = document
+        filterLabel = HistoryLabel.AddFilter
+        show(document.addFilterLayer(content, name))
+    }
+
+    /** Werte einer Filterebene beim Einstellen zeigen; der erste Aufruf beginnt das Bearbeiten (noch kein Schritt). */
+    fun previewFilter(id: LayerId, content: FilterContent) {
+        if (document.layer(id)?.isFilter != true) return
+        if (filterBefore == null) {
+            filterBefore = document
+            filterLabel = HistoryLabel.EditFilter
+        }
+        show(document.setFilter(id, content))
+    }
+
+    /** Bild ohne den Filter zeigen, solange „Vorschau" gehalten wird; ändert das Dokument nicht. */
+    fun peekWithoutFilter(id: LayerId, original: Boolean) {
+        if (document.layer(id)?.isFilter == true) renderer.setDocument(if (original) document.setVisible(id, false) else document)
+    }
+
+    /** Übernehmen (ein Schritt, falls sich etwas geändert hat) oder die alten Werte herstellen. */
+    fun endFilterEdit(apply: Boolean) {
+        val before = filterBefore ?: return
+        filterBefore = null
+        if (!apply) {
+            show(keepIdsUnique(before))
+        } else if (document != before) {
+            push(DocumentStep(filterLabel, before, document))
+        }
     }
 
     /** Vor Operationen, die Pixel verändern (Transformieren, Anpassungen …): Textebenen werden zuerst gerastert. */
@@ -434,7 +487,7 @@ class CanvasController(
     /** Maske in die Ebene backen und entfernen (Spec 04 §4: Anwenden). */
     override fun applyMask(id: LayerId): Boolean {
         val layer = document.layer(id) ?: return false
-        if (layer.mask == null || layer.locked) return false
+        if (layer.mask == null || layer.locked || layer.isFilter) return false
         val record = newRecord()
         renderer.applyMaskPixels(id, record)
         change(HistoryLabel.ApplyMask, document.deleteMask(id), record = record)
@@ -490,7 +543,7 @@ class CanvasController(
      */
     fun copyPasteSelection(name: String): Boolean {
         val source = document.activeLayer
-        if (source.isGroup) return false
+        if (!source.hasPixels) return false
         change(HistoryLabel.CopyPaste, document.addLayer(name))
         renderer.copySelectionPixels(source.id, document.activeLayerId)
         return true
@@ -498,7 +551,7 @@ class CanvasController(
 
     /** Auswählen (Spec 04 §3): Deckung der Ebene als Auswahl. */
     override fun selectLayerContent(id: LayerId) {
-        if (document.layer(id)?.isGroup != false) return
+        if (document.layer(id)?.hasPixels != true) return
         endSelection()
         select(SelectionOp.FromLayer(id))
         endSelection()
@@ -565,7 +618,7 @@ class CanvasController(
         val active = document.activeLayer
         val layers = if (active.isGroup) document.layers.filter { document.isInside(it.id, active.id) } else listOf(active)
         return layers.filter { !it.isGroup && !document.isLockedEffectively(it.id) && document.isShown(it.id) }
-            .flatMap { listOfNotNull(it.id, it.mask?.id) }
+            .flatMap { listOfNotNull(it.id.takeIf { _ -> it.hasPixels }, it.mask?.id) }
     }
 
     /** Beginnt eine Transformation; false, wenn es nichts zu bewegen gibt. */
@@ -602,7 +655,7 @@ class CanvasController(
     fun canPaint(): Boolean {
         val layer = document.activeLayer
         return !layer.isGroup && document.isShown(layer.id) && !document.isLockedEffectively(layer.id) &&
-            (!document.maskSelected || layer.mask!!.visible) && (!layer.isText || document.maskSelected)
+            (!document.maskSelected || layer.mask!!.visible) && (layer.hasPixels && !layer.isText || document.maskSelected)
     }
 
     /** Farbe, mit der gemalt wird: auf einer Maske die Graustufe (Spec 04 §4). */
@@ -610,7 +663,7 @@ class CanvasController(
 
     private fun pixelStep(id: LayerId, label: HistoryLabel, apply: (Long) -> Unit): Boolean {
         val layer = document.layer(id) ?: document.maskOwner(id) ?: return false
-        if (layer.isGroup || document.isLockedEffectively(layer.id)) return false
+        if (layer.isGroup || (layer.id == id && layer.isFilter) || document.isLockedEffectively(layer.id)) return false
         val record = newRecord()
         apply(record)
         push(DocumentStep(label, document, document, record))
@@ -629,7 +682,7 @@ class CanvasController(
             ?: document.layer(ids.first())?.parentId
         if (ids.count { document.layer(it)?.parentId == parent } < 2) return false
         val result = document.mergeLayers(ids)
-        if (result.sources.any { isLocked(it) }) return false
+        if (result.sources.any { isLocked(it) } || document.layer(result.target)?.isFilter == true) return false
         // Zusammengesetzt wird, wie angezeigt: Solo darf dabei keine Ebene verschlucken.
         if (document.soloLayer != null) show(document.setSolo(null))
         val record = newRecord()
@@ -750,6 +803,7 @@ class CanvasController(
 
     private fun change(label: HistoryLabel, next: Document, record: Long? = null, coalesceKey: Any? = null) {
         if (next == document && record == null) return
+        endFilterEdit(apply = true)  // ein offener Filter ist ein eigener Schritt davor
         if (record == null) settle()  // sonst schon mit newRecord
         val before = document
         show(next)

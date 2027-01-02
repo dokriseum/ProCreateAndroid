@@ -196,6 +196,18 @@ Diese Spec beschreibt, was nach M3 dazukommt. Die Pakete stehen in `android/12_r
 - Kennt eine ältere App-Version den Filter nicht, bleibt die Ebene samt Werten erhalten und wirkungslos.
 - „Rasterisieren" legt eine Ebene mit dem sichtbaren Ergebnis an.
 
+> **Stand M4-LY-02:** Umgesetzt mit Farbton/Sättigung/Helligkeit, Kurven, Farbbalance und Verlaufsumsetzung.
+> - **Anlegen und ändern:** „+ Filter" im Ebenen-Panel, das Bedienfeld der Anpassung öffnet sich gleich (ohne Ebene/Stift). Anlegen und Einstellen sind ein Schritt, Abbrechen entfernt die neue Ebene wieder. Später öffnet ein Tippen auf das Zeichen der Ebene (statt einer Miniatur) oder „Filter bearbeiten" im Menü die Werte; Halten von „Vorschau" zeigt das Bild ohne den Filter.
+> - **Rechnung:** im Shader je Pixel auf dem zusammengesetzten Bild, samt Hintergrundfarbe; die Deckung bleibt. Maske, Deckkraft und Füllmethode mischen das Ergebnis mit dem Bild darunter. Gegen die feste Anpassung geprüft für 8 und 16 Bit, GLES und Vulkan (±1/255).
+> - **Gruppe:** Mit einem wirksamen Filter darin wird eine Gruppe als Ganzes zusammengesetzt, auch bei „Durchreichen". Füllmethoden ihrer Ebenen sehen dann das Bild unter der Gruppe nicht mehr.
+> - **Clipping:** auf eine Ebene beschnitten, verändert der Filter nur deren Pixel, bevor ihre Maske, Deckkraft und Füllmethode gelten. Eine Filterebene ist selbst keine Clipping-Basis.
+> - **Keine Pixel:** Malen, Füllen, Leeren, Umkehren, Transformieren und Kopieren gibt es nur für ihre Maske. Nach unten zusammenführen rechnet den Filter in die Ebene darunter ein, auf einen Filter selbst lässt sich nichts zusammenführen. Ausgeblendete Filter wirken beim Zusammenführen nicht.
+> - **Speichern:** im Manifest als `filter` mit Art und Werten. Einen unbekannten Filter behält die Ebene unverändert, das Panel weist darauf hin.
+> - **Rasterisieren:** Die Filterebene selbst wird zur Ebene mit dem Bild bis einschließlich ihr (bei sichtbarem Hintergrund also deckend), Maske, Deckkraft und Füllmethode sind eingerechnet.
+> - **PSD:** Der oberste wirksame Filter einer Gruppe bzw. der obersten Ebene wird zur Bildebene mit dem Ergebnis, die Ebenen darunter bleiben ausgeblendet erhalten. Beschnittene Filter stecken in den Pixeln ihrer Basis.
+> - **Malen darunter:** Es werden genauso viele Kacheln neu gerechnet wie ohne Filter. Die Messung der Latenz auf echten Geräten steht aus.
+> - **Grenzen:** Das Bild einer eingeklappten Gruppe im Panel zeigt den Inhalt ohne Filter. Ein Strich auf eine Filterebene bewirkt nichts und wird wie bei Gruppen nicht gemeldet. Weitere Anpassungen als Filterebene folgen bei Bedarf.
+
 ### 5.3 Vektorebenen (M4-LY-03, Entwurf)
 - Gemalt wird mit jedem Pinsel. Gespeichert werden Eingabepunkte, Pinselstand, Farbe, Größe und Seed; das Bild entsteht daraus neu und bleibt beim Vergrößern scharf.
 - Radierer wählbar: Bereich verdecken, Strich teilen, ganzen Strich löschen.

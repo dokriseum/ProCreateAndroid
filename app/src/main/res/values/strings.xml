@@ -536,6 +536,8 @@
     <string name="history_clipping">Clipping mask</string>
     <string name="history_reference">Reference layer</string>
     <string name="history_mask">Layer mask</string>
+    <string name="history_add_filter">Add filter layer</string>
+    <string name="history_edit_filter">Edit filter</string>
     <string name="history_apply_mask">Apply mask</string>
     <string name="history_invert">Invert</string>
     <string name="history_fill_layer">Fill layer</string>
@@ -775,6 +777,11 @@
     <string name="text_tracking">Tracking</string>
     <string name="text_line_spacing">Leading</string>
     <string name="text_use_color">Use color</string>
+    <string name="layers_add_filter">+ Filter</string>
+    <string name="layers_add_filter_hint">Add a filter layer</string>
+    <string name="layers_edit_filter">Edit filter</string>
+    <string name="layers_filter">Filter</string>
+    <string name="layers_filter_unknown">Filter from a newer app version, no effect</string>
     <string name="layers_edit_text">Edit text</string>
     <string name="layers_rasterize">Rasterize</string>
     <string name="history_add_text">Add text</string>

@@ -44,7 +44,7 @@ object LayerHitTest {
     fun layersAt(document: Document, u: Float, v: Float, alpha: (LayerId, Float, Float) -> Int?): List<LayerId> {
         if (u !in 0f..1f || v !in 0f..1f) return emptyList()
         return document.layers.asReversed()
-            .filter { !it.isGroup && document.isShown(it.id) && !document.isViewHidden(it.id) && it.opacity > 0f }
+            .filter { it.hasPixels && document.isShown(it.id) && !document.isViewHidden(it.id) && it.opacity > 0f }
             .filter { (alpha(it.id, u, v) ?: 0) >= ALPHA_THRESHOLD }
             .map { it.id }
     }

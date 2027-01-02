@@ -152,6 +152,7 @@ class EngineFacade internal constructor(
             document.paintTargetId.value,
             document.background.color,
             document.background.visible,
+            if (entries.any { it.filter != null }) Array(entries.size) { entries[it].filter } else null,
         )
         check(accepted) { "Native-Kern hat den Ebenenstapel abgelehnt" }
     }
@@ -250,6 +251,11 @@ class EngineFacade internal constructor(
     override fun applyMaskPixels(owner: LayerId, record: Long) {
         checkUsable()
         native.applyMask(handle, owner.value, record)
+    }
+
+    override fun rasterizeFilterPixels(layer: LayerId, record: Long) {
+        checkUsable()
+        native.rasterizeFilter(handle, layer.value, record)
     }
 
     override fun invertLayerPixels(id: LayerId, record: Long) {
@@ -422,9 +428,16 @@ class EngineFacade internal constructor(
         return CanvasImage(size[0], size[1], rgba)
     }
 
-    fun readLayer(id: LayerId): CanvasImage? {
-        if (isClosed) return null
-        val result = native.readLayer(handle, id.value) ?: return null
+    fun readLayer(id: LayerId): CanvasImage? = if (isClosed) null else layerImage(native.readLayer(handle, id.value))
+
+    /**
+     * Für Formate ohne Filterebenen (Spec 13 §5.2): bei einer Filterebene das Bild bis einschließlich ihr, bei einer
+     * Rasterebene ihre Pixel durch die auf sie beschnittenen Filter. Blockiert wie [readLayer].
+     */
+    fun readFiltered(id: LayerId): CanvasImage? = if (isClosed) null else layerImage(native.readFiltered(handle, id.value))
+
+    private fun layerImage(result: Array<Any>?): CanvasImage? {
+        if (result == null) return null
         val size = result[0] as IntArray
         val rgba = result[1] as ByteArray
         if (size[0] <= 0 || size[1] <= 0 || rgba.size != size[0] * size[1] * 4) return null
@@ -847,7 +860,7 @@ internal data class NativeLayerEntry(
     val opacity: Float,
     val blendMode: Int,
     val locked: Boolean,
-    /** 0 Raster, 1 Gruppe, 2 Maske */
+    /** 0 Raster, 1 Gruppe, 2 Maske, 3 Filterebene */
     val kind: Int,
     /** Gruppe bzw. Eigentümerin der Maske; 0 = keins */
     val parent: Long,
@@ -858,6 +871,8 @@ internal data class NativeLayerEntry(
     val flags: Int,
     /** Nur Anzeige: ARGB, A = Deckkraft-Faktor, RGB = Farbe bei Flag 128; 0 = unverändert. */
     val view: Int = 0,
+    /** Filterebene: siehe [filterWords]; null = unbekannter Filter, wirkungslos. */
+    val filter: FloatArray? = null,
 )
 
 /** Anzeige-Wort für den Kern: Deckkraft-Faktor im Alpha (mindestens 1/255, 0 hieße „unverändert"), Farbe in RGB. */
@@ -865,6 +880,10 @@ private fun viewWord(opacity: Float, color: Int): Int {
     val a = (opacity.coerceIn(0f, 1f) * 255f + 0.5f).toInt().coerceIn(1, 255)
     return (a shl 24) or (color and 0xFFFFFF)
 }
+
+/** Filterebene für den Kern: Art, zwölf Werte, dann die Tabelle. */
+private fun filterWords(p: AdjustmentParams): FloatArray =
+    floatArrayOf(p.kind.ordinal.toFloat()) + p.values.copyOf(12) + (p.lut ?: FloatArray(0))
 
 internal fun nativeEntries(document: Document, traceStrength: Float = 0f): List<NativeLayerEntry> {
     val skins = document.onionSkins()
@@ -893,7 +912,8 @@ internal fun nativeEntries(document: Document, traceStrength: Float = 0f): List<
         val own = NativeLayerEntry(
             // Textebenen nimmt der Kern wie gesperrte: Striche malen nicht hinein, ihre Pixel entstehen aus dem Text.
             layer.id.value, visible, layer.opacity, layer.blendMode.code, layer.locked || layer.isText,
-            if (layer.isGroup) 1 else 0, layer.parentId?.value ?: 0L, flags or viewFlags, view,
+            if (layer.isGroup) 1 else if (layer.isFilter) 3 else 0, layer.parentId?.value ?: 0L, flags or viewFlags, view,
+            layer.filter?.params()?.let(::filterWords),
         )
         val mask = layer.mask?.let { NativeLayerEntry(it.id.value, it.visible, 1f, 0, layer.locked, 2, layer.id.value, 0) }
         listOfNotNull(own, mask)

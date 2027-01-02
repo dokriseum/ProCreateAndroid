@@ -40,7 +40,16 @@ struct AdjustParams {
     AdjustKind kind = AdjustKind::HueSaturationBrightness;
     float v[12] = {};
     std::vector<float> lut;
+
+    bool operator==(const AdjustParams&) const = default;
 };
+
+/// Anpassungen, die es als Filterebene gibt (Spec 13 §5.2): rein je Pixel, der Shader rechnet sie mit (composite.glsl).
+bool filterSupported(const AdjustParams& params);
+/// Werte einer Filterebene als RGBA16F-Textur kFilterTexels × 2: Zeile 0 = Tabelle (Kurven: Gesamt, Rot, Grün, Blau;
+/// Verlauf: RGB), Zeile 1 = v[0…11] zu je vier (Farbton als Anteil von 180°).
+inline constexpr int32_t kFilterTexels = 256;
+std::vector<uint16_t> filterTexels(const AdjustParams& params);
 
 /// Wie weit die Anpassung über Inhalt hinausreicht (Weichzeichner verteilen Farbe in leere Pixel), in Pixeln.
 float adjustReach(const AdjustParams& params);

@@ -140,6 +140,7 @@ import app.atelier.engine.QuickShapeInfo
 import app.atelier.adjust.AdjustMode
 import app.atelier.adjust.AdjustPanel
 import app.atelier.adjust.AdjustSettings
+import app.atelier.adjust.adjustmentLabel
 import app.atelier.canvas.toCanvasColors
 import app.atelier.core.document.AdjustmentKind
 import app.atelier.core.document.AnimationSettings
@@ -414,10 +415,50 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Filterebene, deren Werte das Bedienfeld gerade ändert; null = Anpassung der aktiven Ebene. */
+    private var filterEditing by mutableStateOf<LayerId?>(null)
+
+    /** Neue Filterebene (Spec 13 §5.2) mit offenem Bedienfeld; Abbrechen entfernt sie wieder. */
+    private fun addFilter(kind: AdjustmentKind) {
+        if (engine.isClosed) return
+        prepareFilterEdit()
+        val settings = AdjustSettings(kind)
+        controller.addFilter(settings.toFilter(), getString(adjustmentLabel(kind)))
+        filterEditing = controller.document.activeLayerId
+        adjustSettings = settings
+    }
+
+    private fun editFilter(id: LayerId) {
+        if (engine.isClosed || controller.document.isLockedEffectively(id)) return
+        val settings = controller.document.layer(id)?.filter?.let(AdjustSettings::of) ?: return
+        prepareFilterEdit()
+        controller.select(id)
+        filterEditing = id
+        adjustSettings = settings
+    }
+
+    private fun prepareFilterEdit() {
+        finishAdjust(apply = true)
+        finishTransform()
+        endContinueFill()
+        if (selecting) {
+            selecting = false
+            selectionTool.reset()
+        }
+        libraryOpen = false
+        layersOpen = false
+        colorOpen = false
+        actionsOpen = false
+    }
+
     /** Neue Einstellungen übernehmen; ein Wechsel Ebene ↔ Stift beginnt die Sitzung neu (andere Maske). */
     private fun updateAdjust(next: AdjustSettings) {
         val previous = adjustSettings ?: return
         adjustSettings = next
+        filterEditing?.let {
+            controller.previewFilter(it, next.toFilter())
+            return
+        }
         if (next.mode != previous.mode) {
             controller.endAdjust(apply = false)
             if (!controller.beginAdjust(next.mode == AdjustMode.Pen)) {
@@ -431,7 +472,8 @@ class MainActivity : ComponentActivity() {
     /** Anpassung beenden: anwenden (ein Rückgängig-Schritt) oder verwerfen. */
     private fun finishAdjust(apply: Boolean) {
         if (adjustSettings == null) return
-        controller.endAdjust(apply)
+        if (filterEditing != null) controller.endFilterEdit(apply) else controller.endAdjust(apply)
+        filterEditing = null
         adjustSettings = null
     }
 
@@ -693,6 +735,10 @@ class MainActivity : ComponentActivity() {
     private val layerActions by lazy {
         object : app.atelier.layers.LayerActions by controller {
             override fun editText(id: LayerId) = startTextEdit(id)
+
+            override fun addFilter(kind: AdjustmentKind) = this@MainActivity.addFilter(kind)
+
+            override fun editFilter(id: LayerId) = this@MainActivity.editFilter(id)
 
             override fun flatten(id: LayerId): Boolean = flattenSafely(id)
 
@@ -959,7 +1005,7 @@ class MainActivity : ComponentActivity() {
     private fun exportLayers(kind: LayerExport, target: ExportTarget, only: Collection<LayerId>? = null) {
         if (engine.isClosed) return
         val now = controller.document
-        val raster = if (only == null) now.layers.filterNot { it.isGroup } else rasterOf(now, only)
+        val raster = if (only == null) now.layers.filter { it.hasPixels } else rasterOf(now, only)
         if (raster.isEmpty()) return
         val names = layerFileNames(canvasName.ifBlank { getString(R.string.gallery_untitled) }, raster.size, "png")
         when {
@@ -991,7 +1037,7 @@ class MainActivity : ComponentActivity() {
 
     /** Rasterebenen unter [ids] (Gruppen samt Inhalt), von unten nach oben. */
     private fun rasterOf(doc: Document, ids: Collection<LayerId>): List<app.atelier.core.document.Layer> =
-        doc.layers.filter { l -> !l.isGroup && (l.id in ids || ids.any { doc.isInside(l.id, it) }) }
+        doc.layers.filter { l -> l.hasPixels && (l.id in ids || ids.any { doc.isInside(l.id, it) }) }
 
     /**
      * Ebenen zwischen Leinwänden (Spec 04 Ergänzungen): die Pixel der Ebenen mitnehmen; abgelegt werden sie in der
@@ -1733,7 +1779,7 @@ class MainActivity : ComponentActivity() {
     private fun pageThumbnail(id: LayerId): ImageBitmap? {
         thumbnails[id]?.let { return it }
         val doc = document ?: return null
-        return doc.layers.lastOrNull { !it.isGroup && doc.isInside(it.id, id) }?.let { thumbnails[it.id] }
+        return doc.layers.lastOrNull { it.hasPixels && doc.isInside(it.id, id) }?.let { thumbnails[it.id] }
     }
 
     private val pageActions = object : PageActions {
@@ -2263,7 +2309,7 @@ class MainActivity : ComponentActivity() {
             QuickAction.Paste -> copyPaste(CopyPasteAction.Paste)
             QuickAction.CopyAll -> copyPaste(CopyPasteAction.CopyAll)
             QuickAction.CopyPaste -> copyPaste(CopyPasteAction.Duplicate)
-            QuickAction.AlphaLock -> controller.setAlphaLock(layer.id, !layer.alphaLock)
+            QuickAction.AlphaLock -> if (layer.hasPixels) controller.setAlphaLock(layer.id, !layer.alphaLock) else notPossible()
             QuickAction.ClippingMask -> controller.setClipping(layer.id, !layer.clipping)
             QuickAction.HideLayer -> controller.setVisible(layer.id, !layer.visible)
             QuickAction.Select -> if (!selecting) toggleSelecting()
@@ -2405,7 +2451,7 @@ class MainActivity : ComponentActivity() {
     private fun copy(all: Boolean, cut: Boolean) {
         val doc = controller.document
         val layer = doc.activeLayer
-        if (copying || engine.isClosed || (!all && layer.isGroup)) {
+        if (copying || engine.isClosed || (!all && !layer.hasPixels)) {
             if (!copying) notPossible()
             return
         }
@@ -2881,8 +2927,8 @@ class MainActivity : ComponentActivity() {
     private var modifyHeld = false
     private lateinit var eyedropper: Eyedropper
 
-    /** Gruppen haben keine eigenen Pixel: ist eine aktiv, nimmt die Pipette immer das fertige Bild. */
-    private fun eyedropperHasLayer() = !controller.document.activeLayer.isGroup
+    /** Gruppen und Filterebenen haben keine eigenen Pixel: ist eine aktiv, nimmt die Pipette immer das fertige Bild. */
+    private fun eyedropperHasLayer() = controller.document.activeLayer.hasPixels
 
     /** ColorDrop (Spec 05 §3): Ziehen vom Farbknopf, danach „Füllung fortsetzen". */
     private lateinit var colorDrop: ColorDrop
@@ -3804,7 +3850,10 @@ class MainActivity : ComponentActivity() {
                                     settings = activeAdjust,
                                     onChange = ::updateAdjust,
                                     onReset = ::resetAdjust,
-                                    onPreview = { controller.previewAdjust(it) },
+                                    onPreview = { original ->
+                                        filterEditing?.let { controller.peekWithoutFilter(it, original) } ?: controller.previewAdjust(original)
+                                    },
+                                    modeChoice = filterEditing == null,
                                     onCancel = { finishAdjust(apply = false) },
                                     onApply = { finishAdjust(apply = true) },
                                     currentColor = tools.colorArgb,
@@ -4153,7 +4202,7 @@ class MainActivity : ComponentActivity() {
                             )
                             CanvasHud(
                                 stringResource(
-                                    if (eyedropper.activeLayerOnly && document?.activeLayer?.isGroup == false) R.string.color_eyedropper_layer else R.string.color_eyedropper_canvas,
+                                    if (eyedropper.activeLayerOnly && document?.activeLayer?.hasPixels == true) R.string.color_eyedropper_layer else R.string.color_eyedropper_canvas,
                                 ),
                                 modifier = Modifier.align(Alignment.TopCenter).windowInsetsPadding(safe).padding(top = BAR_HEIGHT + 16.dp),
                             )

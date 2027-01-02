@@ -198,6 +198,11 @@ struct CompositeOptions {
     /// vormultipliziert), seine Deckung bleibt.
     bool tinted = false;
     float tint[3] = {0.0f, 0.0f, 0.0f};
+    /// Filterebene (Spec 13 §5.2): statt source zu zeichnen, geht backdrop durch diese Anpassung (AdjustKind
+    /// filterKind, Werte in filter, siehe filterTexels). Füllmethode, Maske und Deckkraft wirken auf das Ergebnis, die
+    /// Deckung von backdrop bleibt; source und overlay entfallen.
+    const Texture* filter = nullptr;
+    int32_t filterKind = 0;
 };
 
 /// Ecke eines 3D-Netzes (Spec 08 §8): Lage und Normale in Weltkoordinaten, UV mit Ursprung oben links.

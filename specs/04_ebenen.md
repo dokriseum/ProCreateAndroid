@@ -31,6 +31,7 @@
 | Hintergrundfarbe | Volltonfarbe oder versteckt (Transparenz) |
 | Maskenebene | An Ebene gebunden (§4) |
 | Clipping-Ebene | Wird auf darunterliegende Ebene beschnitten |
+| Filterebene | Werte statt Pixel, zeigt alles darunter durch eine Anpassung (Spec 13 §5.2) |
 
 ## 3. Ebenen-Optionsmenü
 Umbenennen · Auswählen · Kopieren · Ebene füllen · Leeren · **Alpha-Sperre** · **Maske** · **Clipping-Maske** · **Zeichenhilfe** (Ebene folgt Zeichenhilfe) · Umkehren · **Referenz** · Nach unten zusammenführen · Nach unten kombinieren (in Gruppe) · Rasterisieren (bei Text) · Text bearbeiten · (Gruppe: Ausdünnen / Flatten)

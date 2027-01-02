@@ -96,7 +96,7 @@ struct CompositeParams {
     float opacity;
     float overlayOpacity;
     int32_t mode;
-    int32_t flags;  ///< Bits 0–4, 8: Eingang vorhanden; 5: overlay radiert; 6: Alpha-Sperre; 7: Alpha aus clip; 9: Auswahl-Mischung; 10: einfärben
+    int32_t flags;  ///< Bits 0–4, 8: Eingang vorhanden; 5: overlay radiert; 6: Alpha-Sperre; 7: Alpha aus clip; 9: Auswahl-Mischung; 10: einfärben; 11: Filterebene (Art in 12–15)
     float pad;      ///< vec4 beginnt auf 16 Byte
     float tint[4];
 };
@@ -1975,6 +1975,10 @@ void VulkanDevice::drawComposite(rhi::Rect destination, rhi::CompositeInput sour
     p.rect[1] = destination.y;
     p.rect[2] = destination.width;
     p.rect[3] = destination.height;
+    if (options.filter != nullptr) {
+        source = {options.filter, {}};
+        p.flags = 2048 | (options.filterKind & 15) << 12;
+    }
     const rhi::CompositeInput inputs[kTextureSlots] = {source, backdrop, overlay, options.mask, options.clip,
                                                        options.selection};
     std::array<const VulkanTexture*, kTextureSlots> textures{};
