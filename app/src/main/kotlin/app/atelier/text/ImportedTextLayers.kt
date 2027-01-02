@@ -26,15 +26,15 @@ class ImportedTextLayers(private val fonts: FontLibrary, private val dpi: Int) {
         }
         val base = TextContent(
             text = text.text, font = match.id, sizePt = (text.sizePx * 72f / dpi).coerceAtLeast(0.1f), color = text.color,
-            align = text.align, bold = text.bold || match.bold, italic = text.italic || match.italic, underline = text.underline,
+            align = text.align, weight = if (text.bold || match.bold) TextContent.BOLD else TextContent.NORMAL,
+            italic = text.italic || match.italic, underline = text.underline,
             uppercase = text.uppercase, tracking = text.tracking, wrapWidth = text.wrapWidth,
         )
-        val typeface = fonts.typeface(base.font, base.bold, base.italic)
         // Der Zeilenabstand der Datei bezieht sich auf die Schriftgröße, hier auf die Zeilenhöhe der Schrift.
-        val natural = TextRenderer.paint(base, typeface, dpi).fontSpacing
+        val natural = TextRenderer.paint(base.style, fonts.typeface(base.style), dpi).fontSpacing
         val spaced = if (natural > 0f) base.copy(lineSpacing = (text.leading * text.sizePx / natural).coerceIn(0.5f, 3f)) else base
         // Die Datei nennt die linke obere Ecke der Schrift selbst, nicht die des Rahmens.
-        val layout = TextRenderer.layout(spaced, typeface, dpi)
+        val layout = TextRenderer.layout(spaced, fonts::typeface, dpi)
         val shown = spaced.displayText
         var left = Float.MAX_VALUE
         var top = Float.MAX_VALUE

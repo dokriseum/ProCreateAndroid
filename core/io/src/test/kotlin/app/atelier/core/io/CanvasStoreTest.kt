@@ -19,6 +19,8 @@ import app.atelier.core.document.Paper
 import app.atelier.core.document.SymmetryMode
 import app.atelier.core.document.TextAlign
 import app.atelier.core.document.TextContent
+import app.atelier.core.document.TextDirection
+import app.atelier.core.document.TextStyle
 import app.atelier.core.document.AdjustmentKind
 import app.atelier.core.document.FilterContent
 import app.atelier.core.document.TileBlob
@@ -302,12 +304,30 @@ class CanvasStoreTest {
     fun `Textebenen ueberstehen Speichern und Laden`() {
         val content = TextContent(
             text = "Hallo\nWelt", font = "file:Eigen.ttf", sizePt = 36f, color = 0xFF112233.toInt(), align = TextAlign.Justify,
-            bold = true, italic = true, underline = true, outline = true, uppercase = true, tracking = 0.1f,
+            weight = 700, italic = true, underline = true, outline = true, uppercase = true, tracking = 0.1f,
             lineSpacing = 1.5f, baseline = 2f, x = 10f, y = 20f, wrapWidth = 300f,
         )
         val doc = document().addTextLayer(content, "Text")
         store.save(doc, "Skizze", colors, emptyList(), now = 1000)
         assertEquals(doc, store.load(doc.id).document)
+    }
+
+    @Test
+    fun `Zeichenbereiche ueberstehen Speichern und Laden, alte Texte bleiben lesbar`() {
+        val content = TextContent(
+            text = "Hallo Welt", weight = 300, kerning = 0.1f, wrapWidth = 80f, direction = TextDirection.RightToLeft, vertical = true,
+        ).restyled(2, 5) { TextStyle("file:Eigen.ttf", 12f, 0x11223344, 900, true, true, true, true, 0.3f, 4f, -0.2f) }
+            .restyled(7, 10) { it.copy(color = 5) }
+        val doc = document().addTextLayer(content, "Text")
+        store.save(doc, "Skizze", colors, emptyList(), now = 1000)
+        assertEquals(doc, store.load(doc.id).document)
+
+        val old = Json.decodeFromString<ManifestText>("""{"text":"Alt","bold":true}""").toContent()
+        assertEquals(TextContent(text = "Alt", weight = 700), old)
+        // Ältere Versionen lesen den Schnitt weiter aus „bold", neue Felder fehlen bei einfachem Text.
+        val plain = Json.encodeToString(ManifestText.of(old))
+        assertTrue("\"bold\":true" in plain)
+        assertFalse(listOf("weight", "runs", "kerning", "direction", "vertical").any { it in plain })
     }
 
     @Test

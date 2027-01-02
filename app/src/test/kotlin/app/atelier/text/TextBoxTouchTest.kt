@@ -29,6 +29,11 @@ class TextBoxTouchTest {
         val wrap = t.move(Offset(260f, 75f), content) as TextBoxTouch.Result.Change
         assertEquals(160f, wrap.content.wrapWidth)
         t.up()
+        // Vertikal bestimmt der Griff unten die Spaltenlänge.
+        assertNull(t.down(Offset(200f, 100f), Offset(200f, 100f), box, handleScreen = Offset(200f, 100f)))
+        val column = t.move(Offset(210f, 170f), content.copy(vertical = true)) as TextBoxTouch.Result.Change
+        assertEquals(120f, column.content.wrapWidth)
+        t.up()
         // Im Rahmen ziehen verschiebt.
         assertNull(t.down(Offset(150f, 60f), Offset(150f, 60f), box, Offset(305f, 75f)))
         val moved = t.move(Offset(170f, 50f), content) as TextBoxTouch.Result.Change

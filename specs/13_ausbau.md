@@ -257,6 +257,20 @@ Diese Spec beschreibt, was nach M3 dazukommt. Die Pakete stehen in `android/12_r
 - Kerning zwischen zwei Zeichen, Grundlinie, Schnitte von dünn bis fett, vertikaler Text, Schreibrichtung rechts nach links.
 - Handschrifteingabe von Android im Textfeld. Fehlt eine Schrift beim Öffnen, bleibt das gespeicherte Bild sichtbar, bis jemand den Text ändert.
 
+> **Stand M4-TL-06:** Umgesetzt.
+> - **Bereiche:** Schrift, Schnitt, Größe, Farbe, Kursiv, Unterstrichen, Kontur, Großbuchstaben, Laufweite, Grundlinie und Kerning je Zeichenbereich, im Manifest als `runs` neben dem Grundstil. Beim Öffnen ist alles markiert, „Alles" markiert wieder alles. Eingefügtes bekommt den Stil des Zeichens davor bzw. des Ersetzten. Das Eingabefeld zeigt Schrift, Schnitt und Unterstreichung, Farbe und Größe nur die Leinwand.
+> - **Für den ganzen Text** gelten Ausrichtung, Zeilenabstand, Schreibrichtung und Vertikal.
+> - **Bedienfeld:** zwei Seiten, „Schrift" und „Abstände", damit der Text auch mit Bildschirmtastatur zu sehen bleibt.
+> - **Kerning:** Schreibmarke zwischen zwei Zeichen setzen, Regler von −0,5 bis +0,5 em. Der Paarabstand der Schrift bleibt erhalten.
+> - **Schnitte:** 100 bis 900. Fehlt einer in der Schrift, nimmt Android den nächstliegenden oder zeichnet ihn fetter.
+> - **Richtung:** automatisch (je Absatz, wie bisher), links nach rechts oder rechts nach links. Bei fester Richtung sind „Links" und „Rechts" wörtlich gemeint, der Zeilenanfang wechselt beim Umschalten mit.
+> - **Vertikal:** Spalten von rechts nach links. Chinesische, japanische und koreanische Zeichen stehen aufrecht, Satzzeichen in ihrer senkrechten Form, alles andere liegt gedreht. Der Griff unten ändert die Spaltenlänge.
+> - **Satz:** Ohne Kerning und vertikal setzt weiter StaticLayout, Textebenen mit einem einzigen Stil sehen daher pixelgleich aus wie zuvor. Kerning und Vertikal übernimmt ein eigener Setzer (`TextSetter`), der waagerecht Umbruch, Zeilenhöhe und Lage von StaticLayout nachbildet; Gerätetests vergleichen beide.
+> - **Fehlende Schrift:** Das Bedienfeld nennt sie. Das gespeicherte Bild kehrt auch bei Abbrechen und Rückgängig zurück, solange die Leinwand offen ist. Wird die Schrift wieder importiert, entsteht der Text neu aus ihr.
+> - **Handschrift:** bringt das Textfeld von Compose ab Android 14 mit, auf einem Gerät mit Stift noch nicht ausprobiert.
+> - **Ältere App-Versionen** zeigen den Grundstil für den ganzen Text und verlieren die Bereiche beim Speichern.
+> - **Grenzen:** PSD-Texte mit mehreren Stilen kommen weiter als Bild. Die Kontur zeigt bei variablen Schriften überlappende Teilformen, wie bisher.
+
 ### 7.5 3D-Malen (M4-TL-07)
 **Lücke:** Spec 08 §8 nennt Metallisch/Rauheit malen, „Durch Netz malen" und USDZ als offen.
 

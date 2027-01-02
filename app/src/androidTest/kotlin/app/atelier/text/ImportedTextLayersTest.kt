@@ -29,10 +29,10 @@ class ImportedTextLayersTest {
         val layers = ImportedTextLayers(fonts, 132)
         val content = layers.content(text("Roboto-Bold"))!!
         assertEquals("sans-serif", content.font)
-        assertTrue(content.bold)
+        assertTrue(content.style.bold)
         assertEquals(60f, content.sizePt * 132 / 72, 0.01f)
         assertEquals(0, layers.rasterized)
-        val layout = TextRenderer.layout(content, fonts.typeface(content.font, content.bold, content.italic), 132)
+        val layout = TextRenderer.layout(content, fonts::typeface, 132)
         val ink = android.graphics.Rect().also { layout.paint.getTextBounds("Hallo", 0, 5, it) }
         assertTrue(abs(content.x + layout.getLineLeft(0) + ink.left - 100f) < 1f)
         assertTrue(abs(content.y + layout.getLineBaseline(0) + ink.top - 50f) < 1f)

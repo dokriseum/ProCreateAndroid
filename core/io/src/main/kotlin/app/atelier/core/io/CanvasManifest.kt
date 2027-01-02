@@ -24,6 +24,9 @@ import app.atelier.core.document.PlaybackMode
 import app.atelier.core.document.SymmetryMode
 import app.atelier.core.document.TextAlign
 import app.atelier.core.document.TextContent
+import app.atelier.core.document.TextDirection
+import app.atelier.core.document.TextRun
+import app.atelier.core.document.TextStyle
 import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
@@ -294,7 +297,10 @@ data class ManifestMask(
 @Serializable
 data class ManifestFilter(val type: String, val values: Map<String, List<Float>> = emptyMap())
 
-/** Inhalt einer Textebene (Spec 08 §4); Ausrichtung als Name. */
+/**
+ * Inhalt einer Textebene (Spec 08 §4); Ausrichtung und Schreibrichtung als Name. Der Grundstil steht flach wie vor
+ * Spec 13 §7.4, damit ältere App-Versionen ihn weiter lesen; sie kennen nur [bold], den genauen Schnitt nennt [weight].
+ */
 @Serializable
 data class ManifestText(
     val text: String = "",
@@ -313,31 +319,78 @@ data class ManifestText(
     val x: Float = 0f,
     val y: Float = 0f,
     val wrapWidth: Float = 0f,
+    val weight: Int? = null,
+    val kerning: Float = 0f,
+    val direction: String = TextDirection.Auto.name,
+    val vertical: Boolean = false,
+    val runs: List<ManifestTextRun> = emptyList(),
 ) {
-    fun toContent() = TextContent(
-        text = text,
-        font = font,
-        sizePt = sizePt.coerceIn(TextContent.MIN_SIZE_PT, TextContent.MAX_SIZE_PT),
-        color = color,
-        align = TextAlign.entries.firstOrNull { it.name == align } ?: TextAlign.Left,
-        bold = bold,
-        italic = italic,
-        underline = underline,
-        outline = outline,
-        uppercase = uppercase,
-        tracking = tracking,
-        lineSpacing = lineSpacing.coerceIn(0.5f, 4f),
-        baseline = baseline,
-        x = x,
-        y = y,
-        wrapWidth = wrapWidth.coerceAtLeast(0f),
-    )
+    fun toContent(): TextContent {
+        val content = TextContent(
+            text = text,
+            font = font,
+            sizePt = sizePt.coerceIn(TextContent.MIN_SIZE_PT, TextContent.MAX_SIZE_PT),
+            color = color,
+            align = TextAlign.entries.firstOrNull { it.name == align } ?: TextAlign.Left,
+            weight = weight?.coerceIn(1, 1000) ?: if (bold) TextContent.BOLD else TextContent.NORMAL,
+            italic = italic,
+            underline = underline,
+            outline = outline,
+            uppercase = uppercase,
+            tracking = tracking,
+            lineSpacing = lineSpacing.coerceIn(0.5f, 4f),
+            baseline = baseline,
+            kerning = kerning,
+            x = x,
+            y = y,
+            wrapWidth = wrapWidth.coerceAtLeast(0f),
+            direction = TextDirection.entries.firstOrNull { it.name == direction } ?: TextDirection.Auto,
+            vertical = vertical,
+        )
+        return content.copy(runs = TextContent.cleanRuns(text.length, content.style, runs.map { it.toRun() }))
+    }
 
     companion object {
         fun of(t: TextContent) = ManifestText(
-            t.text, t.font, t.sizePt, t.color, t.align.name, t.bold, t.italic, t.underline, t.outline, t.uppercase,
+            t.text, t.font, t.sizePt, t.color, t.align.name, t.style.bold, t.italic, t.underline, t.outline, t.uppercase,
             t.tracking, t.lineSpacing, t.baseline, t.x, t.y, t.wrapWidth,
+            weight = t.weight.takeIf { it != if (t.style.bold) TextContent.BOLD else TextContent.NORMAL },
+            kerning = t.kerning, direction = t.direction.name, vertical = t.vertical, runs = t.runs.map(ManifestTextRun::of),
         )
+    }
+}
+
+/** Zeichenbereich einer Textebene mit eigenem Stil (Spec 13 §7.4). */
+@Serializable
+data class ManifestTextRun(
+    val start: Int,
+    val end: Int,
+    val font: String = TextContent.DEFAULT_FONT,
+    val sizePt: Float = TextContent.DEFAULT_SIZE_PT,
+    val color: Int = 0xFF000000.toInt(),
+    val weight: Int = TextContent.NORMAL,
+    val italic: Boolean = false,
+    val underline: Boolean = false,
+    val outline: Boolean = false,
+    val uppercase: Boolean = false,
+    val tracking: Float = 0f,
+    val baseline: Float = 0f,
+    val kerning: Float = 0f,
+) {
+    fun toRun() = TextRun(
+        start, end,
+        TextStyle(
+            font, sizePt.coerceIn(TextContent.MIN_SIZE_PT, TextContent.MAX_SIZE_PT), color, weight.coerceIn(1, 1000), italic,
+            underline, outline, uppercase, tracking, baseline, kerning,
+        ),
+    )
+
+    companion object {
+        fun of(r: TextRun) = with(r.style) {
+            ManifestTextRun(
+                r.start, r.end, font, sizePt, color, weight, italic, underline, outline, uppercase, tracking, baseline, kerning,
+            )
+        }
     }
 }
 

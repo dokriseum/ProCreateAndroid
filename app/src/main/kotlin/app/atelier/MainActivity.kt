@@ -131,7 +131,9 @@ import app.atelier.timelapse.TimelapseRecorder
 import app.atelier.text.TEXT_HANDLE_GRAB
 import app.atelier.text.TextBoxOverlay
 import app.atelier.text.TextBoxTouch
+import app.atelier.text.TextEdit
 import app.atelier.text.TextEditorPanel
+import app.atelier.text.TextEditorState
 import app.atelier.text.TextRenderer
 import app.atelier.canvas.QuickShapeHandles
 import app.atelier.canvas.SHAPE_HANDLE_GRAB
@@ -2726,28 +2728,54 @@ class MainActivity : ComponentActivity() {
     private val fontLibrary by lazy { FontLibrary(File(filesDir, FONT_DIR)) }
     private var fonts by mutableStateOf<List<FontLibrary.Font>>(emptyList())
     private var textEditing by mutableStateOf<LayerId?>(null)
+    private var textEditor by mutableStateOf<TextEditorState?>(null)
     private val renderedText = HashMap<LayerId, Pair<TextContent, Int>>()
     private val textJobs = HashMap<LayerId, kotlinx.coroutines.Job>()
+
+    /** Leinwand, zu der [renderedText] gehört; Ebenen verschiedener Leinwände haben dieselben Nummern. */
+    private var renderedTextOf: DocumentId? = null
+
+    /** Gespeicherte Bilder von Texten, deren Schrift fehlt, sobald jemand sie ändert; für Abbrechen und Rückgängig. */
+    private val savedText = HashMap<LayerId, Pair<TextContent, ByteArray>>()
     private val pickFont = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(::importFont) }
 
-    /** Pixel aller Textebenen nachziehen, deren Inhalt (oder die DPI) sich seit dem letzten Zeichnen geändert hat. */
+    /**
+     * Pixel aller Textebenen nachziehen, deren Inhalt (oder die DPI) sich seit dem letzten Zeichnen geändert hat. Fehlt eine
+     * Schrift, bleibt das gespeicherte Bild, bis jemand den Text ändert (Spec 13 §7.4).
+     */
     private fun syncTextLayers(doc: Document) {
+        if (renderedTextOf != doc.id) {
+            renderedTextOf = doc.id
+            renderedText.clear()
+            savedText.clear()
+        }
         val present = doc.layers.filter { it.isText }.associate { it.id to it.text!! }
         renderedText.keys.retainAll(present.keys)
+        savedText.keys.retainAll(present.keys)
         for ((id, content) in present) {
             val key = content to canvasDpi
-            if (renderedText[id] == key) continue
-            renderedText[id] = key
+            val before = renderedText.put(id, key)
+            if (before == key) continue
             textJobs[id]?.cancel()
+            val saved = savedText[id]
+            if (saved != null && saved.first == content) {
+                engine.placeImage(id, saved.second)
+                continue
+            }
+            if (saved == null && missingFonts(before?.first ?: content).isNotEmpty()) {
+                if (before == null || before.first == content) continue
+                engine.readLayer(id)?.let { savedText[id] = before.first to it.rgba }
+            }
             val dpi = canvasDpi
             textJobs[id] = lifecycleScope.launch {
-                val pixels = withContext(Dispatchers.Default) {
-                    TextRenderer.render(content, fontLibrary.typeface(content.font, content.bold, content.italic), dpi, doc.width, doc.height)
-                }
+                val pixels = withContext(Dispatchers.Default) { TextRenderer.render(content, fontLibrary::typeface, dpi, doc.width, doc.height) }
                 if (!engine.isClosed && controller.document.layer(id)?.text == content) engine.placeImage(id, pixels)
             }
         }
     }
+
+    private fun missingFonts(content: TextContent): Set<String> =
+        content.styles.mapTo(LinkedHashSet()) { it.font }.filterNotTo(LinkedHashSet(), fontLibrary::has)
 
     /** Aktionen › Hinzufügen › Text hinzufügen: Rahmen mit „Text" in der aktuellen Farbe, gleich im Editor. */
     private fun addText() {
@@ -2755,7 +2783,7 @@ class MainActivity : ComponentActivity() {
         finishAdjust(apply = true)
         finishTransform()
         val content = TextContent(text = getString(R.string.text_placeholder), color = colors.primary.argb)
-        val box = TextRenderer.box(content, fontLibrary.typeface(content.font, false, false), canvasDpi)
+        val box = TextRenderer.box(content, fontLibrary::typeface, canvasDpi)
         val placed = content.copy(x = (doc.width - box.width()) / 2f, y = (doc.height - box.height()) / 2f)
         controller.addText(placed, getString(R.string.text_placeholder))
         startTextEdit(controller.document.activeLayerId)
@@ -2769,18 +2797,25 @@ class MainActivity : ComponentActivity() {
         colorOpen = false
         if (fonts.isEmpty()) fonts = fontLibrary.fonts()
         controller.beginTextEdit()
+        textEditor = controller.document.layer(id)?.text?.let(::TextEditorState)
         textEditing = id
     }
 
     private fun endTextEdit(apply: Boolean) {
         if (textEditing == null) return
         textEditing = null
+        textEditor = null
         controller.endTextEdit(apply)
     }
 
     private fun updateText(content: TextContent) {
         val id = textEditing ?: return
         controller.previewText(id, content, getString(R.string.text_placeholder))
+    }
+
+    /** Änderung aus dem Bedienfeld am neuesten Inhalt. */
+    private fun editText(edit: TextEdit) {
+        controller.document.layer(textEditing ?: return)?.text?.let { updateText(edit(it)) }
     }
 
     private fun importFont(uri: Uri) {
@@ -2802,9 +2837,13 @@ class MainActivity : ComponentActivity() {
                 return@launch
             }
             fonts = fontLibrary.fonts()
+            // Kam eine fehlende Schrift dazu, entstehen ihre Texte jetzt aus dem Inhalt.
+            renderedText.entries.removeAll { (_, shown) -> shown.first.styles.any { it.font == font.id } }
+            savedText.entries.removeAll { (_, saved) -> missingFonts(saved.first).isEmpty() }
             val id = textEditing
             val content = id?.let { controller.document.layer(it)?.text }
-            if (content != null) updateText(content.copy(font = font.id))
+            if (content != null) textEditor?.restyle(content) { it.copy(font = font.id) }?.let(::editText)
+            document?.let(::syncTextLayers)
             Toast.makeText(this@MainActivity, getString(R.string.text_font_imported, font.label), Toast.LENGTH_SHORT).show()
         }
     }
@@ -4081,23 +4120,27 @@ class MainActivity : ComponentActivity() {
                         val editingId = textEditing
                         val editingText = editingId?.let { guideDoc?.layer(it)?.text }
                         if (editingId != null && editingText == null) LaunchedEffect(editingId) { endTextEdit(apply = true) }
-                        if (editingText != null) {
+                        val editor = textEditor
+                        if (editingText != null && editor != null) {
                             canvasMapping()?.let { m ->
-                                val box = TextRenderer.box(editingText, fontLibrary.typeface(editingText.font, editingText.bold, editingText.italic), canvasDpi)
+                                val box = remember(editingText, canvasDpi, fonts) { TextRenderer.box(editingText, fontLibrary::typeface, canvasDpi) }
+                                val handle = TextRenderer.wrapHandle(box, editingText.vertical)
                                 TextBoxOverlay(
                                     listOf(
                                         Offset(box.left, box.top), Offset(box.right, box.top), Offset(box.right, box.bottom), Offset(box.left, box.bottom),
                                     ).map(m::toScreen),
+                                    m.toScreen(Offset(handle.x, handle.y)),
                                 )
                             }
                             TextEditorPanel(
+                                state = editor,
                                 content = editingText,
                                 fonts = fonts,
-                                typefaceOf = { fontLibrary.typeface(it, false, false) },
-                                onChange = ::updateText,
+                                typefaceOf = fontLibrary::typeface,
+                                onEdit = ::editText,
+                                missing = remember(editingText, fonts) { missingFonts(editingText) },
                                 onImportFont = { pickFont.launch(arrayOf("font/*", "application/x-font-ttf", "application/x-font-otf", "application/octet-stream")) },
-                                onUseColor = { updateText(editingText.copy(color = colors.primary.argb)) },
-                                colorArgb = editingText.color,
+                                color = colors.primary.argb,
                                 onCancel = { endTextEdit(apply = false) },
                                 onDone = { endTextEdit(apply = true) },
                                 modifier = Modifier.align(Alignment.TopCenter).windowInsetsPadding(safe).padding(top = BAR_HEIGHT + 8.dp),
@@ -4874,7 +4917,7 @@ class MainActivity : ComponentActivity() {
 
         private var textTouch: TextBoxTouch? = null
 
-        /** Text bearbeiten (Spec 08 §4): Rahmen verschieben, Seitengriff = Umbruchbreite, daneben tippen = Fertig. */
+        /** Text bearbeiten (Spec 08 §4): Rahmen verschieben, Griff = Umbruchlänge, daneben tippen = Fertig. */
         private fun textEditTouch(view: View, event: MotionEvent): Boolean {
             val id = textEditing ?: return true
             val content = controller.document.layer(id)?.text ?: return true
@@ -4892,8 +4935,8 @@ class MainActivity : ComponentActivity() {
             }
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    val box = TextRenderer.box(content, fontLibrary.typeface(content.font, content.bold, content.italic), canvasDpi)
-                    val handle = mapping.toScreen(Offset(box.right, (box.top + box.bottom) / 2f))
+                    val box = TextRenderer.box(content, fontLibrary::typeface, canvasDpi)
+                    val handle = TextRenderer.wrapHandle(box, content.vertical).let { mapping.toScreen(Offset(it.x, it.y)) }
                     apply(touch.down(p, c, androidx.compose.ui.geometry.Rect(box.left, box.top, box.right, box.bottom), handle))
                 }
                 MotionEvent.ACTION_MOVE -> if (event.pointerCount == 1) apply(touch.move(c, content))
